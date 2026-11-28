@@ -1,16 +1,17 @@
 //! The egui UI, laid out for a phone as blink's: Android-sized text and
-//! touch targets, cards, and a menu that slides out from the header. The
-//! pages:
+//! touch targets, cards, and a menu that slides out from the header (and
+//! that a finger pulls shut). The pages:
 //!
 //! - **Results** (`ui/results.rs`, the first page): a card a result, newest
 //!   first, the progress chart above, the running-test banner, the sync
-//!   button and what the sync is doing.
+//!   button and what the sync is doing (and pull down to sync).
 //! - **A result** (`ui/result.rs`, from tapping a card): the summary, the
 //!   heart rate chart with the levels marked, a row per level, Share TCX
 //!   and Share CSV, Delete.
 //! - **Watch** (`ui/watch.rs`): how the watch is connected, when it was last
-//!   heard from and synced, its app's version, Sync now, and its course and
-//!   GPS settings (and its speeds, when the watch's app has that setting).
+//!   heard from and synced, its app's version, Sync now (or pull down to
+//!   sync), and its course and GPS settings (and its speeds, when the
+//!   watch's app has that setting).
 //! - **Settings** (`ui/settings.rs`): the theme, the direct link with its
 //!   picker, the app's version.
 //!
@@ -44,6 +45,16 @@
 //! to the background ([`crate::platform::leave`]): winit reports every key
 //! as handled, so Android wouldn't do it itself.
 //!
+//! **Gestures**, as blink's. The menu (the header's button) slides out over
+//! a scrim; a tap on the scrim or on the button shuts it, and so does a drag
+//! to the left anywhere, which pulls it with the finger: let go past a
+//! third of its width, or with a flick, and it slides the rest of the way
+//! shut, else it springs back open (`DrawerMotion`). Taps on its rows
+//! still open their pages, and a vertical drag leaves it where it is. On
+//! Results and Watch, a pull down from the top of the page dispatches
+//! `Input::SyncNow` as their Sync now buttons do (`ui/pull.rs`), but not
+//! while the menu or a pop-up is open or the watch app is being updated.
+//!
 //! [`App::show`] is a frame without eframe, so the tests drive the pages
 //! headlessly (`tests/ui_*.rs`, with `egui_kittest`).
 
@@ -61,6 +72,7 @@ mod chart;
 mod chip;
 pub mod demo;
 mod dialog;
+mod pull;
 mod result;
 mod results;
 mod settings;
@@ -192,9 +204,13 @@ pub struct App {
     /// save), until the page changes.
     pub(crate) error: Option<String>,
     menu_open: bool,
+    /// Where the menu is as it slides, and the finger dragging it shut.
+    menu_motion: DrawerMotion,
     /// Where the header's menu button was drawn, so the one over the open
     /// menu sits exactly on it.
     menu_button: Option<egui::Rect>,
+    /// Pull down from the top of Results or Watch to sync.
+    pull: pull::State,
     styled: bool,
     opened: bool,
     /// The generation [`View`] was loaded at.
@@ -220,7 +236,9 @@ impl App {
             themer,
             error: None,
             menu_open: false,
+            menu_motion: DrawerMotion::default(),
             menu_button: None,
+            pull: pull::State::default(),
             styled: false,
             opened: false,
             generation: None,
@@ -423,6 +441,12 @@ impl App {
                     .inner_margin(Margin::symmetric(MARGIN as i8, 0)),
             )
             .show(ctx, |ui| {
+                // Pull down to sync where Sync now is, while it's on.
+                let may_sync = matches!(self.page, Page::Results | Page::Watch)
+                    && !self.menu_open
+                    && self.dialog.is_none()
+                    && !platform::watch_app_update().in_flight();
+                let pull = self.pull.update(ctx, may_sync);
                 // Results scrolls on its own, so it keeps its place while
                 // a result (or another page) is open.
                 let id = if self.page == Page::Results {
@@ -436,8 +460,12 @@ impl App {
                 if std::mem::take(&mut self.to_top) {
                     scroll = scroll.vertical_scroll_offset(0.0);
                 }
-                scroll.show(ui, |ui| {
+                let scrolled = scroll.show(ui, |ui| {
                     ui.add_space(8.0);
+                    if let Some(pull) = pull {
+                        pull::indicator(ui, pull);
+                        ui.add_space(4.0);
+                    }
                     if let Some(e) = self.error.clone() {
                         card(ui, |ui| {
                             ui.colored_label(ui.visuals().error_fg_color, e);
@@ -452,6 +480,7 @@ impl App {
                     // Clear of the navigation bar at the end.
                     ui.add_space(24.0 + bottom);
                 });
+                self.pull.scrolled(scrolled.state.offset.y);
             });
         dialog::set_bottom(ctx, bottom);
         result::delete_dialog(self, ctx);
@@ -464,31 +493,64 @@ impl App {
     /// The slide-out menu, as blink's: a scrim over the page and a drawer
     /// from the left, the full height of the screen with its items clear of
     /// the status bar and the navigation bar (`nav`, in points). A tap on
-    /// the scrim shuts it.
+    /// the scrim, or on the menu button over it, shuts it; so does a drag
+    /// to the left anywhere, which pulls it with the finger
+    /// ([`DrawerMotion`]): let go past a third of the way, or with a flick,
+    /// and it slides the rest of the way shut, else it springs back open.
     fn drawer(&mut self, ctx: &egui::Context, top: f32, nav: f32) {
-        let t = ctx.animate_bool_with_time(egui::Id::new("drawer"), self.menu_open, 0.18);
+        let screen = ctx.content_rect();
+        let width = (screen.width() * 0.8).min(320.0);
+        let (released, moved, velocity, dt) = ctx.input(|i| {
+            let d = match (i.pointer.press_origin(), i.pointer.interact_pos()) {
+                (Some(from), Some(to)) => Some(to - from),
+                _ => None,
+            };
+            (
+                i.pointer.any_released(),
+                d,
+                i.pointer.velocity(),
+                // Real time: egui's stable_dt is a guess at the frame rate.
+                i.unstable_dt.min(1.0 / 60.0),
+            )
+        });
+        if self
+            .menu_motion
+            .update(self.menu_open, width, dt, released, moved, velocity)
+        {
+            self.menu_open = false;
+        }
+        if self.menu_motion.moving(self.menu_open) {
+            ctx.request_repaint();
+        }
+        let t = self.menu_motion.pos;
         if t <= 0.0 {
             return;
         }
-        let screen = ctx.content_rect();
-        let width = (screen.width() * 0.8).min(320.0);
         let button = self.menu_button.unwrap_or_else(|| {
             egui::Rect::from_min_size(
                 egui::pos2(screen.min.x + 4.0, screen.min.y + top + 8.0),
                 Vec2::splat(MENU_BUTTON),
             )
         });
-        let scrim = egui::Area::new(egui::Id::new("scrim"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                let (rect, response) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-                ui.painter()
-                    .rect_filled(rect, 0.0, Color32::from_black_alpha((140.0 * t) as u8));
-                response
-            });
-        if scrim.inner.clicked() {
-            self.menu_open = false;
+        let scrim = egui::Id::new("scrim");
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, scrim))
+            .rect_filled(screen, 0.0, Color32::from_black_alpha((140.0 * t) as u8));
+        // It takes taps only while the menu is meant open: once it's shut
+        // (a row picked, a swipe), the page under it has them again while it
+        // slides away, rather than a tap there going nowhere.
+        if self.menu_open {
+            let tapped = egui::Area::new(scrim)
+                .order(egui::Order::Foreground)
+                .fixed_pos(screen.min)
+                .show(ctx, |ui| {
+                    ui.allocate_exact_size(screen.size(), egui::Sense::click())
+                        .1
+                        .clicked()
+                })
+                .inner;
+            if tapped {
+                self.menu_open = false;
+            }
         }
         let fill = ctx.style().visuals.window_fill;
         let bottom_margin = (12.0 + nav).round().min(f32::from(i8::MAX)) as i8;
@@ -571,6 +633,76 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.show(ctx);
+    }
+}
+
+/// How far a drag has to go sideways before the menu follows it, so a tap
+/// or a scroll doesn't nudge it.
+const DRAG_SLOP: f32 = 8.0;
+/// Let go past this much of the menu's width and it shuts.
+const CLOSE_FRACTION: f32 = 1.0 / 3.0;
+/// Or flick it left at least this fast (points a second), over this far.
+const FLING: f32 = 600.0;
+const FLING_MIN: f32 = 24.0;
+/// How quickly it settles once let go (or opened or shut with a tap): most
+/// of the way in about a fifth of a second, easing in at the end.
+const SETTLE: f32 = 14.0;
+
+/// Where the menu is, from 0 (shut) to 1 (open), as blink's. While a finger
+/// drags it to the left it follows the finger; let go and it slides on from
+/// there to open or shut. egui forgets where the press started on the frame
+/// the finger lifts, so this keeps the drag from the frames before.
+#[derive(Debug, Default)]
+struct DrawerMotion {
+    pos: f32,
+    /// How far left the finger has pulled it, while it's held.
+    drag: Option<f32>,
+    /// The finger's sideways speed on the drag's last frame.
+    velocity: f32,
+}
+
+impl DrawerMotion {
+    /// Feeds one frame: whether the menu is meant to be open, its width, the
+    /// frame's time, whether the pointer was released, how far it has moved
+    /// since the press, and its velocity. True when a swipe shuts the menu.
+    fn update(
+        &mut self,
+        open: bool,
+        width: f32,
+        dt: f32,
+        released: bool,
+        moved: Option<Vec2>,
+        velocity: Vec2,
+    ) -> bool {
+        if !open {
+            self.drag = None;
+        } else if let Some(d) = moved
+            && (self.drag.is_some() || (d.x < -DRAG_SLOP && d.x.abs() > d.y.abs()))
+        {
+            self.drag = Some((-d.x).clamp(0.0, width));
+            self.velocity = velocity.x;
+        }
+        let mut close = false;
+        if released && let Some(px) = self.drag.take() {
+            close = px > width * CLOSE_FRACTION || (px > FLING_MIN && self.velocity < -FLING);
+        }
+        match self.drag {
+            Some(px) => self.pos = 1.0 - px / width,
+            None => {
+                let target = if open && !close { 1.0 } else { 0.0 };
+                let step = 1.0 - (-dt.clamp(0.0, 0.1) * SETTLE).exp();
+                self.pos += (target - self.pos) * step;
+                if (target - self.pos).abs() < 0.003 {
+                    self.pos = target;
+                }
+            }
+        }
+        close
+    }
+
+    /// Whether it's still on its way somewhere, so needs another frame.
+    fn moving(&self, open: bool) -> bool {
+        self.drag.is_none() && self.pos != if open { 1.0 } else { 0.0 }
     }
 }
 
@@ -875,6 +1007,117 @@ mod tests {
         .unwrap();
         assert_eq!(medium(16.0).size, 16.0);
         assert_eq!(text_scale(), 1.0);
+    }
+
+    const W: f32 = 300.0;
+    const FRAME: f32 = 1.0 / 60.0;
+
+    /// An open menu, settled.
+    fn open() -> DrawerMotion {
+        let mut m = DrawerMotion::default();
+        for _ in 0..120 {
+            m.update(true, W, FRAME, false, None, Vec2::ZERO);
+        }
+        assert_eq!(m.pos, 1.0);
+        m
+    }
+
+    /// Drags it by `d`, frame by frame at `speed`, then lets go: whether it
+    /// shut.
+    fn swipe(m: &mut DrawerMotion, d: Vec2, speed: f32) -> bool {
+        for i in 1..=10 {
+            m.update(
+                true,
+                W,
+                FRAME,
+                false,
+                Some(d * (i as f32 / 10.0)),
+                Vec2::new(-speed, 0.0),
+            );
+        }
+        // On release egui no longer has the press origin.
+        m.update(true, W, FRAME, true, None, Vec2::ZERO)
+    }
+
+    #[test]
+    fn it_slides_open_and_shut_rather_than_jumping() {
+        let mut m = DrawerMotion::default();
+        m.update(true, W, FRAME, false, None, Vec2::ZERO);
+        assert!(m.pos > 0.0 && m.pos < 0.5, "{}", m.pos);
+        let m = &mut open();
+        m.update(false, W, FRAME, false, None, Vec2::ZERO);
+        assert!(m.pos < 1.0 && m.pos > 0.5, "{}", m.pos);
+        for _ in 0..120 {
+            m.update(false, W, FRAME, false, None, Vec2::ZERO);
+        }
+        assert_eq!(m.pos, 0.0);
+        assert!(!m.moving(false));
+    }
+
+    #[test]
+    fn it_follows_the_finger_while_held() {
+        let mut m = open();
+        m.update(
+            true,
+            W,
+            FRAME,
+            false,
+            Some(Vec2::new(-100.0, 5.0)),
+            Vec2::ZERO,
+        );
+        assert!((m.pos - (1.0 - 100.0 / W)).abs() < 1e-4, "{}", m.pos);
+        // Not past fully open, if the finger goes back right.
+        m.update(
+            true,
+            W,
+            FRAME,
+            false,
+            Some(Vec2::new(40.0, 5.0)),
+            Vec2::ZERO,
+        );
+        assert_eq!(m.pos, 1.0);
+    }
+
+    #[test]
+    fn letting_go_past_a_third_shuts_it_from_where_the_finger_left_it() {
+        let mut m = open();
+        assert!(swipe(&mut m, Vec2::new(-150.0, 10.0), 100.0));
+        // It carries on from halfway, not from fully open.
+        assert!(m.pos < 0.5 && m.pos > 0.3, "{}", m.pos);
+        for _ in 0..120 {
+            m.update(false, W, FRAME, false, None, Vec2::ZERO);
+        }
+        assert_eq!(m.pos, 0.0);
+    }
+
+    #[test]
+    fn a_short_slow_drag_springs_back() {
+        let mut m = open();
+        assert!(!swipe(&mut m, Vec2::new(-60.0, 0.0), 100.0));
+        assert!(m.pos > 0.8 && m.pos < 1.0, "{}", m.pos);
+        for _ in 0..120 {
+            m.update(true, W, FRAME, false, None, Vec2::ZERO);
+        }
+        assert_eq!(m.pos, 1.0);
+    }
+
+    #[test]
+    fn a_short_flick_shuts_it() {
+        let mut m = open();
+        assert!(swipe(&mut m, Vec2::new(-60.0, 0.0), 1200.0));
+    }
+
+    #[test]
+    fn taps_and_vertical_or_rightward_drags_dont_move_it() {
+        for d in [
+            Vec2::new(-5.0, 0.0),
+            Vec2::new(-60.0, 120.0),
+            Vec2::new(80.0, 0.0),
+        ] {
+            let mut m = open();
+            assert!(!swipe(&mut m, d, 1200.0), "{d:?}");
+            assert_eq!(m.pos, 1.0, "{d:?}");
+        }
     }
 
     #[test]
