@@ -198,7 +198,7 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         }
     }
     store.save_watch_state(&WatchState {
-        version: Some("0.05".into()),
+        version: Some("0.0.6".into()),
         m: Some(20),
         gps: Some(false),
         p: Some(0),

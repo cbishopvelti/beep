@@ -155,7 +155,7 @@ sync with the watch:
 <img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/result.png" width="240" alt="A result on the phone: the heart rate chart with the levels, and a row per level">
 </p>
 
-It needs Android 8 or later. It syncs with Beep Test 0.05 or later on the watch, which it can
+It needs Android 8 or later. It syncs with Beep Test 0.0.5 or later on the watch, which it can
 install itself (below). It is new: it hasn't
 yet been tried on a real phone, so expect rough edges, and please report them as issues on
 GitHub.
@@ -202,7 +202,7 @@ back as soon as it's free.
 Connect to the watch first (above: through Gadgetbridge, **Allow Intents** must be on, since
 the watch says how the update went that way). Then on the app's **Watch** page, the **Watch
 app** row says which Beep Test the watch has and which the app has, with a button:
-**Install Beep Test 0.05** when the watch has never said (an older Beep Test, or none),
+**Install Beep Test 0.0.6** when the watch has never said (an older Beep Test, or none),
 **Update the watch app** when the app has a newer one, or **Send it again**. Keep the app open
 while it goes (a minute or two): the watch shows "Updating Beep Test", then starts again with
 your results and settings as they were, and the app says "Installed" and syncs. A lost line is

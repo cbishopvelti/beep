@@ -1,6 +1,6 @@
 /* The phone app's update of Beep Test (tools/install.js installJson, which
    `npm run watch-app` writes to android/src/watch-app.json for the phone
-   app to carry): it installs on an empty watch, over 0.03 as released and
+   app to carry): it installs on an empty watch, over 0.03 (0.0.3) as released and
    over the current version, keeps every data file byte for byte, gets
    there when lines are lost or corrupted, never leaves the watch
    half-installed, and refuses while a test runs or when Storage is too
@@ -24,7 +24,7 @@ const { BANGLE_DIR } = require("./emulator");
 const ROOT = path.join(__dirname, "..");
 const meta = JSON.parse(fs.readFileSync(path.join(ROOT, "metadata.json")));
 const UPDATE_WATCH = path.join(__dirname, "fixtures", "update-watch.txt");
-/* Beep Test 0.03, as released (main before the phone app): no sync module,
+/* Beep Test 0.03 (0.0.3 now), as released (main before the phone app): no sync module,
    no GB() in its boot file. git needs the history (actions/checkout with
    fetch-depth 0 in .github/workflows/test.yml). */
 const V003 = "ab5e5808b17e7be0678d07dcb90625b89ff0f655";

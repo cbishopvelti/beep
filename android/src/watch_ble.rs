@@ -561,15 +561,15 @@ mod tests {
             }),
         };
         let mut object = serde_json::Map::new();
-        object.insert("version".into(), "0.05".into());
+        object.insert("version".into(), "0.0.6".into());
         s.write_json(&mut object);
         let v = serde_json::Value::Object(object.clone());
         assert_eq!(Settings::from_json(&v), s);
         // The watch's state in the same file is left alone.
-        assert_eq!(v["version"], "0.05");
+        assert_eq!(v["version"], "0.0.6");
         Settings::default().write_json(&mut object);
         assert!(!object.contains_key("address") && !object.contains_key("name"));
-        assert_eq!(object["version"], "0.05");
+        assert_eq!(object["version"], "0.0.6");
         assert_eq!(
             Settings::from_json(&serde_json::json!({})),
             Settings::default()

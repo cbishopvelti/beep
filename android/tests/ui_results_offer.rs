@@ -37,6 +37,9 @@ fn results_offers_beep_test_only_to_a_watch_that_needs_it() {
     // An older one: update.
     with(Some("0.03"), &mut harness);
     harness.get_by_label("Update the watch app");
+    // The 0.05 this app installed before versions were 0.0.x: older too.
+    with(Some("0.05"), &mut harness);
+    harness.get_by_label("Update the watch app");
     // This one: nothing to send from here.
     with(Some(&ours), &mut harness);
     assert!(harness.query_by_label("Send it again").is_none());
@@ -46,5 +49,5 @@ fn results_offers_beep_test_only_to_a_watch_that_needs_it() {
             .query_by_label(&format!("Install Beep Test {ours}"))
             .is_none()
     );
-    harness.get_by_label(&format!("Beep Test {} or later on the watch", "0.05"));
+    harness.get_by_label(&format!("Beep Test {} or later on the watch", "0.0.5"));
 }

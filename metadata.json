@@ -2,7 +2,7 @@
   "id": "beeptest",
   "name": "Beep Test",
   "shortName": "Beep Test",
-  "version": "0.05",
+  "version": "0.0.6",
   "description": "Multistage fitness (beep / beep) test on a 20m or 15m course, with vibration cues, a clock widget while it runs, and heart rate logging you can export as TCX or CSV, or sync with the Beep Test Android app.",
   "icon": "app.png",
   "screenshots": [

@@ -143,38 +143,69 @@ pub fn carried() -> Option<&'static Payload> {
     PAYLOAD.get_or_init(|| Payload::parse(WATCH_APP)).as_ref()
 }
 
-/// Compares two versions as the App Loader does, a number at a time
-/// (`0.05.3` is after `0.05`, which is `0.5` and `0.05.0`; `0.10` is after
-/// `0.9`). A part that isn't a number counts as 0, and an empty version is
-/// before any other.
-pub fn compare(a: &str, b: &str) -> Ordering {
-    let parts = |v: &str| -> Vec<u64> {
-        if v.trim().is_empty() {
-            return Vec::new();
-        }
-        v.split('.')
-            .map(|p| p.trim().parse().unwrap_or(0))
-            .collect()
-    };
-    let (a, b) = (parts(a), parts(b));
-    if a.is_empty() || b.is_empty() {
-        return (!a.is_empty()).cmp(&!b.is_empty());
+/// A watch app version's numbers, major.minor.patch (and any parts the
+/// App Loader adds after them: `0.0.6.42` is main's build 42), or None
+/// when it isn't a version at all ("", junk). Versions used to be written
+/// with two parts (`0.05`); one of those reads as `0.0.5`, as does one with
+/// the App Loader's build after it (`0.05.42` is `0.0.5.42`): two parts, or
+/// a second part with a leading zero, are the old style.
+pub fn parse(v: &str) -> Option<Vec<u64>> {
+    let text: Vec<&str> = v.split('.').collect();
+    if text
+        .iter()
+        .any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
     }
-    for i in 0..a.len().max(b.len()) {
-        let (x, y) = (
-            a.get(i).copied().unwrap_or(0),
-            b.get(i).copied().unwrap_or(0),
-        );
-        if x != y {
-            return x.cmp(&y);
-        }
+    let mut parts = text
+        .iter()
+        .map(|p| p.parse().ok())
+        .collect::<Option<Vec<u64>>>()?;
+    if parts.len() == 2
+        || text
+            .get(1)
+            .is_some_and(|p| p.len() > 1 && p.starts_with('0'))
+    {
+        parts.insert(1, 0);
     }
-    Ordering::Equal
+    Some(parts)
 }
 
-/// Whether version `a` is after `b` ([`compare`]).
+/// A version as the pages write it, in the new form (`0.05` shows as
+/// `0.0.5`); one that isn't a version, as it is.
+pub fn shown(v: &str) -> String {
+    parse(v).map_or_else(
+        || v.to_string(),
+        |p| p.iter().map(u64::to_string).collect::<Vec<_>>().join("."),
+    )
+}
+
+/// Compares two versions ([`parse`]) a number at a time, a missing one
+/// counting as 0 (`0.0.10` is after `0.0.9`, `0.1.0` after `0.0.9`, and
+/// `0.05` is `0.0.5`). None when either isn't a version.
+pub fn compare(a: &str, b: &str) -> Option<Ordering> {
+    let (a, b) = (parse(a)?, parse(b)?);
+    let at = |v: &[u64], i: usize| v.get(i).copied().unwrap_or(0);
+    Some(
+        (0..a.len().max(b.len()))
+            .map(|i| at(&a, i).cmp(&at(&b, i)))
+            .find(|o| o.is_ne())
+            .unwrap_or(Ordering::Equal),
+    )
+}
+
+/// Whether version `a` is after `b` ([`compare`]). A version is after one
+/// that isn't known ("", junk); one that isn't known is after nothing.
 pub fn newer(a: &str, b: &str) -> bool {
-    compare(a, b) == Ordering::Greater
+    match (parse(a).is_some(), parse(b).is_some()) {
+        (true, false) => true,
+        _ => compare(a, b) == Some(Ordering::Greater),
+    }
+}
+
+/// Whether `a` and `b` are the same version (`0.05` and `0.0.5` are).
+pub fn same(a: &str, b: &str) -> bool {
+    compare(a, b) == Some(Ordering::Equal)
 }
 
 /// Why an update didn't install. The watch kept what it had each time.
@@ -227,8 +258,8 @@ impl Update {
         matches!(self, Update::Sending { .. })
     }
 
-    /// What the pages say: "Sending 0.05 to the watch...", "Sending 3 lines
-    /// again (try 2 of 8)...", "Installed 0.05", or why it didn't install.
+    /// What the pages say: "Sending 0.0.6 to the watch...", "Sending 3 lines
+    /// again (try 2 of 8)...", "Installed 0.0.6", or why it didn't install.
     pub fn words(&self) -> String {
         match self {
             Update::None => String::new(),
@@ -237,7 +268,7 @@ impl Update {
                 tries: 1,
                 missing: 0,
                 ..
-            } => format!("Sending {version} to the watch..."),
+            } => format!("Sending {} to the watch...", shown(version)),
             Update::Sending {
                 tries, missing: 0, ..
             } => format!("Sending it all again (try {tries} of {MAX_TRIES})..."),
@@ -245,11 +276,12 @@ impl Update {
                 "Sending {missing} line{} again (try {tries} of {MAX_TRIES})...",
                 if *missing == 1 { "" } else { "s" }
             ),
-            Update::Installed { version } => format!("Installed {version}"),
+            Update::Installed { version } => format!("Installed {}", shown(version)),
             Update::Failed { version, why, .. } => match why {
                 Failure::TestRunning => {
                     format!(
-                        "Not installed: a test is running on the watch. Send {version} once it ends."
+                        "Not installed: a test is running on the watch. Send {} once it ends.",
+                        shown(version)
                     )
                 }
                 Failure::Storage => {
@@ -262,8 +294,9 @@ impl Update {
                      Is it connected?"
                 ),
                 Failure::NotWhole { tries } => format!(
-                    "{version} didn't reach the watch whole after {tries} tries, so it kept the \
-                     Beep Test it had. Is it close to the phone? Try again."
+                    "{} didn't reach the watch whole after {tries} tries, so it kept the \
+                     Beep Test it had. Is it close to the phone? Try again.",
+                    shown(version)
                 ),
                 Failure::Refused(why) => {
                     format!("The watch didn't take it ({why}), so it kept the Beep Test it had.")
@@ -552,7 +585,7 @@ mod tests {
     /// As tools/install.js lays it out: the set-up, three pieces, the end.
     fn payload() -> Payload {
         Payload::parse(
-            r#"{"id":"beeptest","version":"0.06","code":"\u0010(setup)\n\u0010BU.p=\"0 a QQ==\"\n\u0010BU.p=\"1 b Qg==\"\n\u0010BU.p=\"2 c Qw==\"\n\u0010BU.e=1\n"}"#,
+            r#"{"id":"beeptest","version":"0.0.6","code":"\u0010(setup)\n\u0010BU.p=\"0 a QQ==\"\n\u0010BU.p=\"1 b Qg==\"\n\u0010BU.p=\"2 c Qw==\"\n\u0010BU.e=1\n"}"#,
         )
         .unwrap()
     }
@@ -594,11 +627,11 @@ mod tests {
     #[test]
     fn reads_an_update_and_refuses_a_broken_one() {
         let p = payload();
-        assert_eq!(p.version, "0.06");
+        assert_eq!(p.version, "0.0.6");
         assert_eq!(p.lines.len(), 5);
         assert_eq!(p.text().len(), p.len());
         for bad in [
-            r#"{"version":"0.06"}"#,
+            r#"{"version":"0.0.6"}"#,
             r#"{"version":"","code":"a\nb\n"}"#,
             r#"{"version":"1","code":"a\nb"}"#,
             r#"{"version":"1","code":"a\n"}"#,
@@ -635,21 +668,56 @@ mod tests {
 
     #[test]
     fn compares_versions_part_by_part() {
-        assert!(newer("0.05", "0.03"));
-        assert!(newer("0.05.3", "0.05"));
-        assert!(newer("0.10", "0.9"));
-        assert!(newer("0.05", ""));
-        assert!(newer("1", "0.99.99"));
-        assert!(!newer("0.05", "0.05"));
-        assert!(!newer("0.03", "0.05"));
-        assert!(!newer("0.05", "0.05.3"));
-        assert_eq!(compare("0.05", "0.5"), Ordering::Equal);
-        assert_eq!(compare("0.05", "0.05.0"), Ordering::Equal);
-        assert_eq!(compare("", ""), Ordering::Equal);
-        assert_eq!(compare("", "0"), Ordering::Less);
-        // Not numbers: 0, as the App Loader's parseInt gives NaN, then 0.
-        assert_eq!(compare("0.x", "0.0"), Ordering::Equal);
-        assert!(newer("0.05.10", "0.05.9"));
+        // The old style (two parts) reads as 0.0.x.
+        assert!(newer("0.0.6", "0.05"), "a watch on 0.05 is offered 0.0.6");
+        assert_eq!(compare("0.05", "0.0.6"), Some(Ordering::Less));
+        assert!(same("0.0.5", "0.05"));
+        assert!(same("0.03", "0.0.3"));
+        assert!(same("0.5", "0.0.5"));
+        assert_eq!(compare("0.0.6", "0.0.10"), Some(Ordering::Less));
+        assert_eq!(compare("0.0.9", "0.1.0"), Some(Ordering::Less));
+        assert_eq!(compare("0.10", "0.0.9"), Some(Ordering::Greater));
+        assert!(newer("0.0.5", "0.03"));
+        assert!(!newer("0.0.5", "0.0.5"));
+        assert!(!newer("0.03", "0.0.5"));
+        assert!(newer("1.0.0", "0.99.99"));
+        assert!(same("0.0.6", "0.0.6.0"));
+        // The App Loader's builds: main's 0.0.6.42, a preview's 0.0.6.42.3;
+        // an old one's 0.05.42 is 0.0.5.42.
+        assert!(newer("0.0.6.42", "0.0.6"));
+        assert!(newer("0.0.6.42.3", "0.0.6.42"));
+        assert!(newer("0.0.6", "0.05.42"));
+        assert!(newer("0.0.6", "0.04.40"));
+        assert_eq!(parse("0.05.42"), Some(vec![0, 0, 5, 42]));
+        // Junk and "" are not known: not before, after or the same as any.
+        for junk in [
+            "", "x", "0.x", "0..6", ".0.6", "0.0.6.", " 0.0.6", "0.0.6\n", "-1.0.0",
+        ] {
+            assert_eq!(parse(junk), None, "{junk:?}");
+            assert_eq!(compare(junk, "0.0.6"), None, "{junk:?}");
+            assert_eq!(compare("0.0.6", junk), None, "{junk:?}");
+            assert!(!same(junk, junk), "{junk:?}");
+            assert!(!newer(junk, "0.0.6"), "{junk:?}");
+            assert!(
+                newer("0.0.6", junk),
+                "{junk:?}: a known version is after it"
+            );
+        }
+        assert_eq!(compare("", ""), None);
+        assert!(!newer("", ""));
+        assert!(newer("0.0.6.10", "0.0.6.9"));
+    }
+
+    #[test]
+    fn shows_old_style_versions_in_the_new_form() {
+        assert_eq!(shown("0.05"), "0.0.5");
+        assert_eq!(shown("0.03"), "0.0.3");
+        assert_eq!(shown("0.0.6"), "0.0.6");
+        assert_eq!(shown("0.10"), "0.0.10");
+        assert_eq!(shown("0.05.42"), "0.0.5.42");
+        assert_eq!(shown("0.0.6.42.3"), "0.0.6.42.3");
+        assert_eq!(shown("junk"), "junk");
+        assert_eq!(shown(""), "");
     }
 
     #[test]
@@ -658,7 +726,7 @@ mod tests {
         let o = u.start(1000, None);
         assert_eq!(texts(&o), [CLEAR]);
         assert!(u.in_flight());
-        assert_eq!(u.status().words(), "Sending 0.06 to the watch...");
+        assert_eq!(u.status().words(), "Sending 0.0.6 to the watch...");
         // A second press does nothing.
         assert_eq!(u.start(1100, None), Output::default());
         // Not yet.
@@ -668,7 +736,7 @@ mod tests {
         assert_eq!(
             u.status(),
             &Update::Sending {
-                version: "0.06".into(),
+                version: "0.0.6".into(),
                 tries: 1,
                 missing: 0,
             }
@@ -685,16 +753,16 @@ mod tests {
         let mut u = Updater::new(payload());
         u.start(0, None);
         u.tick(1000);
-        let o = u.answer(&answer(true, "0.06", &[], ""), 5000);
+        let o = u.answer(&answer(true, "0.0.6", &[], ""), 5000);
         assert_eq!(o, Output::default());
         assert!(!u.in_flight());
         assert_eq!(
             u.status(),
             &Update::Installed {
-                version: "0.06".into()
+                version: "0.0.6".into()
             }
         );
-        assert_eq!(u.status().words(), "Installed 0.06");
+        assert_eq!(u.status().words(), "Installed 0.0.6");
         // The sync waits for the watch to reload.
         assert!(!u.tick(5000 + SYNC_MS - 1).sync);
         assert!(u.tick(5000 + SYNC_MS).sync);
@@ -708,17 +776,17 @@ mod tests {
         let mut u = Updater::new(payload());
         u.start(0, None);
         u.tick(1000);
-        let o = u.answer(&answer(false, "0.06", &[1, 3], ""), 5000);
+        let o = u.answer(&answer(false, "0.0.6", &[1, 3], ""), 5000);
         assert_eq!(
             texts(&o),
             ["\u{10}BU.p=\"0 a QQ==\"\n\u{10}BU.p=\"2 c Qw==\"\n\u{10}BU.e=1\n"]
         );
         assert_eq!(u.status().words(), "Sending 2 lines again (try 2 of 8)...");
-        let o = u.answer(&answer(false, "0.06", &[3], ""), 6000);
+        let o = u.answer(&answer(false, "0.0.6", &[3], ""), 6000);
         assert_eq!(texts(&o), ["\u{10}BU.p=\"2 c Qw==\"\n\u{10}BU.e=1\n"]);
         assert_eq!(u.status().words(), "Sending 1 line again (try 3 of 8)...");
-        u.answer(&answer(true, "0.06", &[], ""), 7000);
-        assert_eq!(u.status().words(), "Installed 0.06");
+        u.answer(&answer(true, "0.0.6", &[], ""), 7000);
+        assert_eq!(u.status().words(), "Installed 0.0.6");
     }
 
     #[test]
@@ -735,7 +803,7 @@ mod tests {
         assert_eq!(
             u.status(),
             &Update::Sending {
-                version: "0.06".into(),
+                version: "0.0.6".into(),
                 tries: 2,
                 missing: 0,
             }
@@ -747,11 +815,11 @@ mod tests {
         v.tick(1000);
         v.tick(1000 + wait);
         assert_eq!(
-            v.answer(&answer(false, "0.06", &[2], ""), 1000 + wait),
+            v.answer(&answer(false, "0.0.6", &[2], ""), 1000 + wait),
             Output::default()
         );
-        v.answer(&answer(true, "0.06", &[], ""), 1500 + wait);
-        assert_eq!(v.status().words(), "Installed 0.06");
+        v.answer(&answer(true, "0.0.6", &[], ""), 1500 + wait);
+        assert_eq!(v.status().words(), "Installed 0.0.6");
     }
 
     /// Ticks a second at a time from `now` until it's over; the whole
@@ -782,7 +850,7 @@ mod tests {
         assert_eq!(
             u.status(),
             &Update::Failed {
-                version: "0.06".into(),
+                version: "0.0.6".into(),
                 had: None,
                 why: Failure::NoAnswer { tries: 2 }
             }
@@ -799,7 +867,7 @@ mod tests {
         let mut u = Updater::new(payload());
         u.start(0, None);
         u.tick(1000);
-        u.answer(&answer(false, "0.06", &[2], ""), 2000);
+        u.answer(&answer(false, "0.0.6", &[2], ""), 2000);
         let (sends, _) = run_out(&mut u, 2000);
         assert_eq!(
             sends + 2,
@@ -809,7 +877,7 @@ mod tests {
         assert_eq!(
             u.status(),
             &Update::Failed {
-                version: "0.06".into(),
+                version: "0.0.6".into(),
                 had: None,
                 why: Failure::NoAnswer { tries: MAX_TRIES }
             }
@@ -821,7 +889,7 @@ mod tests {
         u.tick(1000);
         let mut tries = 1;
         loop {
-            let o = u.answer(&answer(false, "0.06", &[2], ""), 2000 + i64::from(tries));
+            let o = u.answer(&answer(false, "0.0.6", &[2], ""), 2000 + i64::from(tries));
             if !u.in_flight() {
                 assert!(o.sync, "a sync once it's over");
                 break;
@@ -833,7 +901,7 @@ mod tests {
         assert_eq!(
             u.status(),
             &Update::Failed {
-                version: "0.06".into(),
+                version: "0.0.6".into(),
                 had: None,
                 why: Failure::NotWhole { tries: MAX_TRIES }
             }
@@ -859,14 +927,14 @@ mod tests {
             let mut u = Updater::new(payload());
             u.start(0, None);
             u.tick(1000);
-            let o = u.answer(&answer(false, "0.06", &[], why), 2000);
+            let o = u.answer(&answer(false, "0.0.6", &[], why), 2000);
             assert_eq!(o.texts, Vec::<String>::new(), "{why}: nothing more sent");
             assert!(o.sync, "{why}: the sync goes on");
             assert!(!u.in_flight());
             assert_eq!(
                 u.status(),
                 &Update::Failed {
-                    version: "0.06".into(),
+                    version: "0.0.6".into(),
                     had: None,
                     why: failure
                 }
@@ -883,7 +951,7 @@ mod tests {
         u.start(0, None);
         u.tick(1000);
         assert_eq!(
-            u.answer(&answer(false, "0.06", &[], ""), 5000),
+            u.answer(&answer(false, "0.0.6", &[], ""), 5000),
             Output::default()
         );
         assert_eq!(u.tick(5000 + AGAIN_MS - 1), Output::default());
@@ -896,7 +964,7 @@ mod tests {
         let mut u = Updater::new(payload());
         u.start(0, None);
         u.tick(1000);
-        u.answer(&answer(false, "0.06", &[40, 41], ""), 5000);
+        u.answer(&answer(false, "0.0.6", &[40, 41], ""), 5000);
         assert_eq!(texts(&u.tick(5000)), [CLEAR]);
     }
 
@@ -905,9 +973,9 @@ mod tests {
         let mut u = Updater::new(payload());
         // None on its way.
         for a in [
-            answer(true, "0.06", &[], ""),
-            answer(false, "0.06", &[1], ""),
-            answer(false, "0.06", &[], "test"),
+            answer(true, "0.0.6", &[], ""),
+            answer(false, "0.0.6", &[1], ""),
+            answer(false, "0.0.6", &[], "test"),
         ] {
             assert_eq!(u.answer(&a, 0), Output::default());
             assert_eq!(u.status(), &Update::None);
@@ -917,19 +985,19 @@ mod tests {
         u.tick(1000);
         for a in [
             answer(true, "0.05", &[], ""),
-            answer(false, "0.07", &[1], ""),
-            answer(false, "0.06.1", &[], "test"),
+            answer(false, "0.0.7", &[1], ""),
+            answer(false, "0.0.6.1", &[], "test"),
         ] {
             assert_eq!(u.answer(&a, 2000), Output::default());
             assert!(u.in_flight());
         }
         // After it's over, a repeat of the answer changes nothing.
-        u.answer(&answer(true, "0.06", &[], ""), 3000);
+        u.answer(&answer(true, "0.0.6", &[], ""), 3000);
         assert_eq!(
-            u.answer(&answer(false, "0.06", &[2], ""), 3100),
+            u.answer(&answer(false, "0.0.6", &[2], ""), 3100),
             Output::default()
         );
-        assert_eq!(u.status().words(), "Installed 0.06");
+        assert_eq!(u.status().words(), "Installed 0.0.6");
     }
 
     #[test]
@@ -944,7 +1012,7 @@ mod tests {
         assert_eq!(
             u.status(),
             &Update::Failed {
-                version: "0.06".into(),
+                version: "0.0.6".into(),
                 had: None,
                 why: Failure::Stopped
             }
@@ -952,7 +1020,7 @@ mod tests {
         assert!(u.status().words().starts_with("Stopped."));
         assert_eq!(u.tick(500_000), Output::default());
         // A late answer changes nothing; it can go again.
-        u.answer(&answer(false, "0.06", &[2], ""), 3000);
+        u.answer(&answer(false, "0.0.6", &[2], ""), 3000);
         assert!(!u.in_flight());
         assert_eq!(texts(&u.start(4000, None)), [CLEAR]);
     }

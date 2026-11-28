@@ -768,7 +768,7 @@ mod tests {
     /// A `state` with `n` as given (`None`: a watch app from before `n`).
     fn echoing(hist: Hist, run: Option<&str>, del: &[&str], n: Option<&str>) -> Input {
         Input::Watch(WatchEvent::State(State {
-            version: "0.05".into(),
+            version: "0.0.6".into(),
             m: 20,
             gps: false,
             p: None,
@@ -899,7 +899,7 @@ mod tests {
         assert!(health::last_seen(&dir, health::Link::Watch).is_some());
         // The same state again: nothing to fetch.
         assert_eq!(t.go(state(hist, None, &[])), Vec::<String>::new());
-        assert_eq!(t.store.watch_state().version.as_deref(), Some("0.05"));
+        assert_eq!(t.store.watch_state().version.as_deref(), Some("0.0.6"));
     }
 
     #[test]

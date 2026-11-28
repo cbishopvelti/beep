@@ -124,7 +124,7 @@ it has, what it checks) is in `android/README.md`.
 ### Updating the watch app
 
 The phone app carries the Beep Test of its own commit and can put it on the
-watch (its Watch page, the Watch app row: "Install Beep Test 0.05" when the
+watch (its Watch page, the Watch app row: "Install Beep Test 0.0.6" when the
 watch has never said which it has, "Update the watch app" when it has an
 older one, "Send it again" when it has the same). It works over either link,
 on a watch with any earlier Beep Test or none, as blink's update does.
@@ -166,7 +166,7 @@ answers arrive through it, and it does the resending. A watch whose update
 the phone stopped hearing cleans up by itself, as above.
 
 To check it on the emulator, `tests/update.test.js` installs from
-`watch-app.json` onto an empty watch, over 0.03 (from its commit, so CI
+`watch-app.json` onto an empty watch, over 0.03 (0.0.3; from its commit, so CI
 checks out the whole history) and over the current app, with lines lost
 and corrupted, the set-up or every piece lost, a byte lost anywhere in the
 set-up (all of it installed, or nothing), nobody finishing, a test
@@ -230,7 +230,7 @@ time it runs the exchange at): change one and change the other.
 adb shell "am broadcast -a com.banglejs.uart.tx --es line 'GB({\"t\":\"beeptest-sync\"})'"
 # Does the phone app hear the watch? (as if the watch said state, with no history)
 adb shell "am broadcast -a com.cbishopvelti.beep.WATCH -p com.cbishopvelti.beep --es event state \
-  --es v 0.05 --es m 20 --es gps false --es run '' --es hist 0:0 --es del ''"
+  --es v 0.0.6 --es m 20 --es gps false --es run '' --es hist 0:0 --es del ''"
 # What the phone app made of it (a refused event says why)
 adb logcat -s beep
 ```
@@ -264,8 +264,8 @@ Settings > Pages, set Source to **GitHub Actions**.
 this repository gets its own install page at
 `cbishopvelti.github.io/beep/pr-<number>/`, with a yellow banner saying
 which PR it is. A bot comment on the PR links to it and is kept up to date.
-The preview's version is main's plus a fourth number (`0.01.12.3` is 3 PR
-commits on top of main's `0.01.12`), so the App Loader offers it as an
+The preview's version is main's plus one more number (`0.0.6.12.3` is 3 PR
+commits on top of main's `0.0.6.12`), so the App Loader offers it as an
 update, and main's next build after the merge as an update again. To go back
 without merging, open the main page and press reinstall on Beep Test.
 Previews rebuild on every push to the PR or to main and disappear when the
@@ -335,14 +335,20 @@ into the [espruino/BangleApps](https://github.com/espruino/BangleApps)
 repository as `apps/beeptest/`. This repository stays the place it is
 developed; a release copies the app's files across.
 
-1. Bump `version` in `metadata.json` (two numbers, such as `0.02`) and add a
-   line for it at the end of `ChangeLog`, in the same `0.02: what changed`
-   form. The App Loader shows that line as the release notes.
+1. Bump `version` in `metadata.json` (three numbers, major.minor.patch with
+   no leading zeros, such as `0.0.7`) and add a line for it at the end of
+   `ChangeLog`, in the same `0.0.7: what changed` form. The App Loader shows
+   that line as the release notes. (Versions up to 0.05 were written with two
+   numbers; the ChangeLog now calls them 0.0.1 to 0.0.5, and the phone app
+   reads a watch's two-number version that way too.)
 2. If the screens changed, `npm run screenshots` retakes the pictures in
    `screenshots/` in the emulator.
 3. `npm run store-check` runs BangleApps' own checks (`bin/sanitycheck.js`
    and its ESLint rules, which allow no warnings) on the app. CI runs it on
-   every pull request too.
+   every pull request too. Its ChangeLog check only reads two-number
+   versions (it takes `0.0.6:` for `0.6`), so its "app version and ChangeLog
+   don't agree" for Beep Test is a known error, passed over as upstream's own
+   are, while `tools/store-check.sh` checks the two do agree itself.
 4. In a fork of BangleApps, on a new branch from its `master`, copy the
    files in: `node tools/app-files.js <fork>/apps/beeptest` (it copies only
    what `metadata.json` uses, plus `ChangeLog`, `README.md`, the screenshots
@@ -359,5 +365,14 @@ Code in BangleApps is MIT licensed: submitting it there means agreeing to
 that for the app.
 
 The install page here (`cbishopvelti.github.io/beep`) keeps publishing
-main as `<version>.<build>` (`0.01.12`), which the App Loader sees as newer
-than the store's `0.01`, so a watch on development builds stays on them.
+main as `<version>.<build>` (`0.0.6.12`), which the App Loader sees as newer
+than the store's `0.0.6`, so a watch on development builds stays on them.
+
+The App Loader orders versions its own way (`versionLess` in BangleApps'
+`core/js/utils.js` adds up each number over 1000 to the power of its place),
+so it reads `0.0.6` (0.000006) as older than `0.05` (0.005), and every 0.0.x
+as older than any two-number one, builds included. A watch that
+got an old-style version from the App Loader (`0.05`, or `0.04.40` from this
+install page) isn't offered the update there: reinstall Beep Test from it
+instead of updating. The phone app's Watch page does offer it, since
+it reads `0.05` as `0.0.5`.

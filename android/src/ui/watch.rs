@@ -14,7 +14,7 @@
 //!
 //! The Watch app row says which Beep Test the watch has (`state`'s `v`)
 //! and which this app carries (`crate::watch_app::carried`), with the
-//! button that sends it ([`update_offer`]: "Install Beep Test 0.05" when
+//! button that sends it ([`update_offer`]: "Install Beep Test 0.0.6" when
 //! the watch has never said, "Update the watch app" when it has an older
 //! one, "Send it again" when it has this one) and how that's going. The
 //! same button is in the words that say the watch didn't answer, and on
@@ -161,7 +161,7 @@ pub(crate) fn connection(direct: bool, link: Status, progress: &Progress) -> (Do
 }
 
 /// What the page says when the watch didn't answer: what to check. A
-/// watch app older than 0.05 has nothing that answers (it only logs the
+/// watch app older than 0.0.5 has nothing that answers (it only logs the
 /// phone's line), so that's said too, with how to get a newer one (the
 /// button, [`update_offer`], follows).
 pub(crate) fn no_answer_words(direct: bool) -> String {
@@ -175,7 +175,7 @@ pub(crate) fn no_answer_words(direct: bool) -> String {
 }
 
 /// The first watch app version that syncs.
-pub(crate) const NEEDS: &str = "0.05";
+pub(crate) const NEEDS: &str = "0.0.5";
 /// What an older watch app does, and where a newer one is.
 pub(crate) const OLDER: &str = "Older versions don't sync: put a newer one on the watch from \
                                 here, or from cbishopvelti.github.io/beep (the Bangle.js App \
@@ -183,7 +183,9 @@ pub(crate) const OLDER: &str = "Older versions don't sync: put a newer one on th
 
 /// The version the watch has, as far as the phone knows: what it last said,
 /// or the one it just said it installed, if that's later.
+/// A version the watch said that isn't one (junk) counts as not known.
 fn on_watch<'a>(have: Option<&'a str>, update: &'a Update) -> Option<&'a str> {
+    let have = have.filter(|h| watch_app::parse(h).is_some());
     match update {
         Update::Installed { version } if have.is_none_or(|h| watch_app::newer(version, h)) => {
             Some(version)
@@ -224,14 +226,15 @@ pub(crate) fn app_summary(have: Option<&str>, ours: &str, update: &Update) -> (D
     match on_watch(have, update) {
         None => (Dot::Off, "Not known yet".into()),
         Some(h) if watch_app::newer(ours, h) => (Dot::Amber, "Update available".into()),
-        Some(h) if watch_app::compare(ours, h).is_eq() => {
-            (Dot::Green, format!("Beep Test {h}, up to date"))
-        }
-        Some(h) => (Dot::Green, format!("Beep Test {h}")),
+        Some(h) if watch_app::same(ours, h) => (
+            Dot::Green,
+            format!("Beep Test {}, up to date", watch_app::shown(h)),
+        ),
+        Some(h) => (Dot::Green, format!("Beep Test {}", watch_app::shown(h))),
     }
 }
 
-/// The button's words: "Install Beep Test 0.05" when the watch has never
+/// The button's words: "Install Beep Test 0.0.6" when the watch has never
 /// said which it has, "Update the watch app" when it has an older one,
 /// "Send it again" when it has this one. None while one is on its way, and
 /// when the watch has a newer one than this app carries (it would go
@@ -241,9 +244,9 @@ pub(crate) fn offer(have: Option<&str>, ours: &str, update: &Update) -> Option<S
         return None;
     }
     match on_watch(have, update) {
-        None => Some(format!("Install Beep Test {ours}")),
+        None => Some(format!("Install Beep Test {}", watch_app::shown(ours))),
         Some(h) if watch_app::newer(ours, h) => Some("Update the watch app".into()),
-        Some(h) if watch_app::compare(ours, h).is_eq() => Some("Send it again".into()),
+        Some(h) if watch_app::same(ours, h) => Some("Send it again".into()),
         Some(_) => None,
     }
 }
@@ -437,9 +440,16 @@ fn watch_app_row(ui: &mut egui::Ui, watch: &WatchState, offered: bool) {
         status::fact(
             ui,
             "On the watch",
-            &have.map_or_else(|| "not known yet".into(), |v| format!("Beep Test {v}")),
+            &have.map_or_else(
+                || "not known yet".into(),
+                |v| format!("Beep Test {}", watch_app::shown(v)),
+            ),
         );
-        status::fact(ui, "In this app", &format!("Beep Test {}", ours.version));
+        status::fact(
+            ui,
+            "In this app",
+            &format!("Beep Test {}", watch_app::shown(&ours.version)),
+        );
         if have.is_none() {
             ui.label(
                 RichText::new(format!(
@@ -771,7 +781,7 @@ mod tests {
     fn no_answer_says_which_watch_app_is_needed_and_where_it_is() {
         for direct in [false, true] {
             let words = no_answer_words(direct);
-            assert!(words.contains("Beep Test 0.05 or later"), "{words}");
+            assert!(words.contains("Beep Test 0.0.5 or later"), "{words}");
             assert!(words.contains("cbishopvelti.github.io/beep"), "{words}");
             assert!(words.contains("Gadgetbridge") != direct, "{words}");
         }
@@ -783,111 +793,111 @@ mod tests {
         let v = |s: &str| Some(s.to_string());
         // Never heard: install.
         assert_eq!(
-            app_summary(None, "0.05", &none),
+            app_summary(None, "0.0.6", &none),
             (Dot::Off, "Not known yet".into())
         );
-        assert_eq!(offer(None, "0.05", &none), v("Install Beep Test 0.05"));
+        assert_eq!(offer(None, "0.0.6", &none), v("Install Beep Test 0.0.6"));
         // Older: update.
         assert_eq!(
-            app_summary(Some("0.04"), "0.05", &none),
+            app_summary(Some("0.05"), "0.0.6", &none),
             (Dot::Amber, "Update available".into())
         );
         assert_eq!(
-            offer(Some("0.04"), "0.05", &none),
+            offer(Some("0.05"), "0.0.6", &none),
             v("Update the watch app")
         );
         assert_eq!(
-            offer(Some("0.05"), "0.05.3", &none),
+            offer(Some("0.0.6"), "0.0.6.3", &none),
             v("Update the watch app")
         );
-        // The same (0.5 is 0.05): send it again.
+        // The same (0.0.6.0 is 0.0.6): send it again.
         assert_eq!(
-            app_summary(Some("0.05"), "0.05", &none),
-            (Dot::Green, "Beep Test 0.05, up to date".into())
+            app_summary(Some("0.0.6"), "0.0.6", &none),
+            (Dot::Green, "Beep Test 0.0.6, up to date".into())
         );
-        assert_eq!(offer(Some("0.5"), "0.05", &none), v("Send it again"));
+        assert_eq!(offer(Some("0.0.6.0"), "0.0.6", &none), v("Send it again"));
         // Newer on the watch: nothing to send (it would go back).
         assert_eq!(
-            app_summary(Some("0.06"), "0.05", &none),
-            (Dot::Green, "Beep Test 0.06".into())
+            app_summary(Some("0.0.7"), "0.0.6", &none),
+            (Dot::Green, "Beep Test 0.0.7".into())
         );
-        assert_eq!(offer(Some("0.06"), "0.05", &none), None);
+        assert_eq!(offer(Some("0.0.7"), "0.0.6", &none), None);
         // On its way: no button, amber.
         let sending = Update::Sending {
-            version: "0.05".into(),
+            version: "0.0.6".into(),
             tries: 1,
             missing: 0,
         };
         assert_eq!(
-            app_summary(None, "0.05", &sending),
+            app_summary(None, "0.0.6", &sending),
             (Dot::Amber, "Updating...".into())
         );
-        assert_eq!(offer(None, "0.05", &sending), None);
+        assert_eq!(offer(None, "0.0.6", &sending), None);
         // Installed, before the watch says so itself: as if it had.
         let installed = Update::Installed {
-            version: "0.05".into(),
+            version: "0.0.6".into(),
         };
         assert_eq!(
-            app_summary(None, "0.05", &installed),
-            (Dot::Green, "Beep Test 0.05, up to date".into())
+            app_summary(None, "0.0.6", &installed),
+            (Dot::Green, "Beep Test 0.0.6, up to date".into())
         );
-        assert_eq!(offer(Some("0.03"), "0.05", &installed), v("Send it again"));
+        assert_eq!(offer(Some("0.03"), "0.0.6", &installed), v("Send it again"));
         // Failed: red, and it can go again.
         let failed = Update::Failed {
-            version: "0.05".into(),
-            had: Some("0.04".into()),
+            version: "0.0.6".into(),
+            had: Some("0.05".into()),
             why: watch_app::Failure::Storage,
         };
         assert_eq!(
-            app_summary(Some("0.04"), "0.05", &failed),
+            app_summary(Some("0.05"), "0.0.6", &failed),
             (Dot::Red, "Update failed".into())
         );
         assert_eq!(
-            offer(Some("0.04"), "0.05", &failed),
+            offer(Some("0.05"), "0.0.6", &failed),
             v("Update the watch app")
         );
         // Stopped from the page: not red, the button again.
         let stopped = Update::Failed {
-            version: "0.05".into(),
-            had: Some("0.04".into()),
+            version: "0.0.6".into(),
+            had: Some("0.05".into()),
             why: watch_app::Failure::Stopped,
         };
         assert_eq!(
-            app_summary(Some("0.04"), "0.05", &stopped),
+            app_summary(Some("0.05"), "0.0.6", &stopped),
             (Dot::Amber, "Update available".into())
         );
     }
 
     #[test]
     fn a_failed_update_is_over_once_the_watch_has_that_version() {
-        for had in [None, Some("0.04".to_string())] {
+        for had in [None, Some("0.05".to_string())] {
             let failed = Update::Failed {
-                version: "0.05".into(),
+                version: "0.0.6".into(),
                 had: had.clone(),
                 why: watch_app::Failure::NoAnswer { tries: 8 },
             };
             // Still the older one: failed.
             if had.is_some() {
-                assert_eq!(shown(&failed, Some("0.04")), failed);
+                assert_eq!(shown(&failed, Some("0.05")), failed);
             }
-            // Then it says 0.05 (from the App Loader, or it got there):
+            // Then it says 0.0.6 (from the App Loader, or it got there):
             // up to date, not red, none of the failure's words.
-            assert_eq!(shown(&failed, Some("0.05")), Update::None, "{had:?}");
+            assert_eq!(shown(&failed, Some("0.0.6")), Update::None, "{had:?}");
             assert_eq!(
-                app_summary(Some("0.05"), "0.05", &failed),
-                (Dot::Green, "Beep Test 0.05, up to date".into())
+                app_summary(Some("0.0.6"), "0.0.6", &failed),
+                (Dot::Green, "Beep Test 0.0.6, up to date".into())
             );
-            assert_eq!(shown(&failed, Some("0.06")), Update::None);
+            assert_eq!(shown(&failed, Some("0.0.7")), Update::None);
         }
         // Sent again to a watch that had it already: the failure stands.
         let again = Update::Failed {
-            version: "0.05".into(),
-            had: Some("0.05".into()),
+            version: "0.0.6".into(),
+            had: Some("0.0.6".into()),
             why: watch_app::Failure::Storage,
         };
-        assert_eq!(shown(&again, Some("0.05")), again);
+        assert_eq!(shown(&again, Some("0.0.6")), again);
         assert_eq!(
-            app_summary(Some("0.05"), "0.05", &again),
+            app_summary(Some("0.0.6"), "0.0.6", &again),
             (Dot::Red, "Update failed".into())
         );
     }
@@ -895,14 +905,57 @@ mod tests {
     #[test]
     fn results_offers_the_button_only_to_a_watch_that_needs_it() {
         let none = Update::None;
-        assert!(needs(None, "0.05", &none), "never said: install");
-        assert!(needs(Some("0.04"), "0.05", &none), "older: update");
-        assert!(!needs(Some("0.05"), "0.05", &none), "the same: no");
-        assert!(!needs(Some("0.06"), "0.05", &none), "newer: no");
+        assert!(needs(None, "0.0.6", &none), "never said: install");
+        assert!(needs(Some("0.05"), "0.0.6", &none), "older: update");
+        assert!(!needs(Some("0.0.6"), "0.0.6", &none), "the same: no");
+        assert!(!needs(Some("0.0.7"), "0.0.6", &none), "newer: no");
         let installed = Update::Installed {
-            version: "0.05".into(),
+            version: "0.0.6".into(),
         };
-        assert!(!needs(Some("0.04"), "0.05", &installed), "just installed");
+        assert!(!needs(Some("0.05"), "0.0.6", &installed), "just installed");
+    }
+
+    #[test]
+    fn old_style_versions_read_as_0_0_x_and_junk_as_not_known() {
+        let none = Update::None;
+        let v = |s: &str| Some(s.to_string());
+        // The 0.05 this app installed before versions were 0.0.x: older.
+        assert_eq!(
+            app_summary(Some("0.05"), "0.0.6", &none),
+            (Dot::Amber, "Update available".into())
+        );
+        assert_eq!(
+            offer(Some("0.05"), "0.0.6", &none),
+            v("Update the watch app")
+        );
+        assert!(needs(Some("0.05"), "0.0.6", &none));
+        // The same in either form, shown in the new one.
+        assert_eq!(
+            app_summary(Some("0.05"), "0.0.5", &none),
+            (Dot::Green, "Beep Test 0.0.5, up to date".into())
+        );
+        assert_eq!(offer(Some("0.0.5"), "0.05", &none), v("Send it again"));
+        assert_eq!(offer(None, "0.05", &none), v("Install Beep Test 0.0.5"));
+        assert_eq!(
+            app_summary(Some("0.07"), "0.0.6", &none),
+            (Dot::Green, "Beep Test 0.0.7".into())
+        );
+        // An App Loader build of an old one (0.05.42 is 0.0.5.42): older.
+        assert!(needs(Some("0.05.42"), "0.0.6", &none));
+        // Junk: not known, as if it had never said.
+        for junk in ["", "junk", "0.0.6x"] {
+            assert_eq!(
+                app_summary(Some(junk), "0.0.6", &none),
+                (Dot::Off, "Not known yet".into()),
+                "{junk:?}"
+            );
+            assert_eq!(
+                offer(Some(junk), "0.0.6", &none),
+                v("Install Beep Test 0.0.6"),
+                "{junk:?}"
+            );
+            assert!(needs(Some(junk), "0.0.6", &none), "{junk:?}");
+        }
     }
 
     #[test]

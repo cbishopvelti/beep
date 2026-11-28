@@ -10,7 +10,7 @@
 # tools/build-previews.sh also uses it to build one loader per open pull
 # request, with these optional settings:
 #   BEEP_SRC      folder to take Beep Test's files from (default: this repo)
-#   BEEP_VERSION  full version to publish (default: <version>.<commit count>, e.g. 1.00.42)
+#   BEEP_VERSION  full version to publish (default: <version>.<commit count>, e.g. 0.0.6.42)
 #   BEEP_PR       PR number: adds a "preview of PR #N" banner and label
 #   BEEP_PR_URL, BEEP_PR_BRANCH  shown in that banner
 #   LOADER_FROM       an already built loader to copy instead of cloning
@@ -46,7 +46,7 @@ else
 fi
 
 # Build number: commits on the checked-out branch, so it goes up every time
-# main changes. It becomes the third part of the version (1.00 -> 1.00.42),
+# main changes. It becomes the last part of the version (0.0.6 -> 0.0.6.42),
 # which the App Loader compares numerically and offers as an update. Needs
 # full history (fetch-depth: 0 in the workflow); without git it's left off.
 BUILD=${BEEP_BUILD:-$(git -C "$REPO_DIR" rev-list --count HEAD 2>/dev/null || true)}

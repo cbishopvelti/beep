@@ -1247,7 +1247,7 @@ mod tests {
         })
         .unwrap();
         let s = WatchState {
-            version: Some("0.05".into()),
+            version: Some("0.0.6".into()),
             m: Some(15),
             gps: Some(true),
             p: Some(2),
@@ -1275,13 +1275,13 @@ mod tests {
         // know) reads, without one.
         std::fs::write(
             dir.path().join("watch.json"),
-            r#"{"version":"0.05","m":20,"gps":false,"heard":5,"direct":true}"#,
+            r#"{"version":"0.0.6","m":20,"gps":false,"heard":5,"direct":true}"#,
         )
         .unwrap();
         assert_eq!(
             store.watch_state(),
             WatchState {
-                version: Some("0.05".into()),
+                version: Some("0.0.6".into()),
                 m: Some(20),
                 gps: Some(false),
                 heard: Some(5),

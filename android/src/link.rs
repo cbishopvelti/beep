@@ -769,7 +769,7 @@ mod tests {
     fn state() -> BTreeMap<String, String> {
         map(&[
             ("event", "state"),
-            ("v", "0.05"),
+            ("v", "0.0.6"),
             ("m", "20"),
             ("gps", "false"),
             ("run", ""),
@@ -783,7 +783,7 @@ mod tests {
         assert_eq!(
             parse_event(&state()),
             Ok(WatchEvent::State(State {
-                version: "0.05".into(),
+                version: "0.0.6".into(),
                 m: 20,
                 gps: false,
                 p: None,
@@ -922,7 +922,7 @@ mod tests {
             with("del", "beeptest.1.csv,"),
             with("del", "beeptest.1.csv,../../x"),
             with("v", &"9".repeat(33)),
-            with("v", "0.05\n"),
+            with("v", "0.0.6\n"),
             with("v", "\u{e9}"),
             with("p", "3"),
             with("p", "-1"),
@@ -983,7 +983,7 @@ mod tests {
     }
 
     fn updated(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        let mut m = map(&[("event", "updated"), ("ok", "false"), ("version", "0.05")]);
+        let mut m = map(&[("event", "updated"), ("ok", "false"), ("version", "0.0.6")]);
         for (k, v) in pairs {
             m.insert(k.to_string(), v.to_string());
         }
@@ -996,7 +996,7 @@ mod tests {
             parse_event(&updated(&[("ok", "true"), ("resend", ""), ("why", "")])),
             Ok(WatchEvent::Updated(Updated {
                 ok: true,
-                version: "0.05".into(),
+                version: "0.0.6".into(),
                 resend: vec![],
                 why: String::new(),
             }))
@@ -1019,8 +1019,9 @@ mod tests {
             .collect::<Vec<_>>()
             .join(",");
         assert!(parse_event(&updated(&[("resend", &many)])).is_ok());
-        // A preview's version.
-        assert!(parse_event(&updated(&[("version", "0.05.3")])).is_ok());
+        // A preview's version, and one in the old style.
+        assert!(parse_event(&updated(&[("version", "0.0.6.42.3")])).is_ok());
+        assert!(parse_event(&updated(&[("version", "0.05")])).is_ok());
     }
 
     #[test]
@@ -1040,7 +1041,7 @@ mod tests {
             updated(&[("ok", "TRUE")]),
             updated(&[("version", "")]),
             updated(&[("version", &"9".repeat(33))]),
-            updated(&[("version", "0.05\n")]),
+            updated(&[("version", "0.0.6\n")]),
             updated(&[("version", "\u{e9}")]),
             updated(&[("resend", "1,")]),
             updated(&[("resend", ",1")]),

@@ -170,7 +170,7 @@ impl FakeWatch {
         };
         let mut extra = vec![
             ("event", "state".into()),
-            ("v", "0.05".into()),
+            ("v", "0.0.6".into()),
             ("m", self.m.to_string()),
             ("gps", self.gps.to_string()),
             ("run", self.run.clone().unwrap_or_default()),

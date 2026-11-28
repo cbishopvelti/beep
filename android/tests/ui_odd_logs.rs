@@ -92,6 +92,6 @@ fn a_log_with_numbers_no_test_has_opens_draws_and_deletes() {
     // None left: how to connect, and which watch app syncs.
     harness.run_steps(2);
     harness.get_by_label("No results yet");
-    harness.get_by_label("Beep Test 0.05 or later on the watch");
+    harness.get_by_label("Beep Test 0.0.5 or later on the watch");
     harness.get_by_label_contains("cbishopvelti.github.io/beep");
 }

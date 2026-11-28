@@ -18,7 +18,7 @@ fn watch_says(m: &str, gps: &str, p: Option<&str>, run: &str) {
     let store = platform::store().unwrap();
     let mut extras: BTreeMap<String, String> = [
         ("event", "state"),
-        ("v", "0.05"),
+        ("v", "0.0.6"),
         ("m", m),
         ("gps", gps),
         ("run", run),
@@ -58,7 +58,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.run_steps(15);
     assert_eq!(harness.state().page(), &Page::Watch);
     // The watch has the Beep Test this app carries: the row is shut.
-    harness.get_by_label("Beep Test 0.05, up to date");
+    harness.get_by_label("Beep Test 0.0.6, up to date");
 
     // 15 m: sent, and waiting for the watch, which still says 20 m.
     assert!(chosen(&harness, "20 m") && !chosen(&harness, "15 m"));

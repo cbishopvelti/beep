@@ -242,16 +242,17 @@ it), any app on the phone can send it an intent: file names must be the watch's
 The APK carries the Beep Test of its own commit (`src/watch-app.json`, made by `npm run watch-app`
 from the watch's files; the watch's tests fail while it's out of date, and so does GitHub). The
 Watch page's **Watch app** row says which the watch has (its `state`'s `v`) and which the app
-carries, and offers the button: **Install Beep Test 0.05** while the watch has never said (one from
-before 0.05, or none: the row is open then), **Update the watch app** when its version is older (compared number by
-number), **Send it again** when it's the same, and nothing when the watch has a newer one. It's off,
+carries, and offers the button: **Install Beep Test 0.0.6** while the watch has never said (one from
+before 0.0.5, or none: the row is open then), **Update the watch app** when its version is older (compared number by
+number; an old-style two-number version reads as 0.0.x, so a watch on 0.05 has 0.0.5 and is shown so, and one that
+isn't a version at all counts as never said), **Send it again** when it's the same, and nothing when the watch has a newer one. It's off,
 with a note, while the watch's last `state` names a running test, and the watch refuses one then
 too. Nothing installs by itself. The same button is on Results while there are no results, and
 under "The watch didn't answer", since a watch without a Beep Test that syncs never answers.
 
 Pressed, the update goes the way every line goes (Gadgetbridge's broadcast, or the direct link):
 Ctrl-C on its own, then a second later all of it (59 lines, about 33 kB) in one send. The row says
-"Updating..." with "Sending 0.05 to the watch..." and "Keep this app open until the watch says
+"Updating..." with "Sending 0.0.6 to the watch..." and "Keep this app open until the watch says
 it's done", and the watch shows "Updating Beep Test". The watch answers `updated`: lines that went
 missing are sent again with the last line ("Sending 2 lines again (try 2 of 8)..."); no answer in
 30 s plus a second per 400 bytes, or an answer asking for nothing, sends Ctrl-C and all of it again
@@ -260,7 +261,7 @@ the watch hasn't answered this update at all (nothing is listening: Allow Intent
 not connected to the watch, the direct link down), rather than holding the sync for a quarter of an
 hour. While it's on its way, **Stop the update** under it stops it (nothing more is sent, and the
 sync goes again; a watch waiting for more cleans up by itself). Installed, the row
-says "Installed 0.05" and the summary "Beep Test 0.05, up to date"; the watch reloads and its new
+says "Installed 0.0.6" and the summary "Beep Test 0.0.6, up to date"; the watch reloads and its new
 boot code says `state`, and the phone syncs 6 s later unless that has started a round already. A refusal says why ("a test is
 running on the watch", "the watch hasn't the room for it") and the sync goes at once. A failure
 stays on the row until the watch says it has that version after all (the App Loader put it on,
@@ -439,7 +440,7 @@ What to check first on a phone, in this order (`adb logcat -s beep` shows what t
    one with the watch out of range and the app then closed: it goes from the watch once the watch
    is back and Gadgetbridge connects to it.
 6. **Updating the watch app** (Watch, the Watch app row), through Gadgetbridge and over the direct
-   link: onto a watch with 0.03, and with the current one (Send it again). The watch shows
+   link: onto a watch with 0.03 (0.0.3) or 0.05 (0.0.5), and with the current one (Send it again). The watch shows
    "Updating Beep Test", then starts again with its results and settings as they were; the row says
    "Installed"; the launcher still lists Beep Test, its widget shows during a test, and the App
    Loader sees the new version. With a test running the button is off. How long it takes, and how
