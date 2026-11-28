@@ -118,6 +118,8 @@ sync with the watch:
 * A result deleted on either side is deleted on both.
 * The watch's course and GPS speed (and its speeds, with a watch app that has the Speeds
   setting) can be changed from the phone (the **Watch** page).
+* It carries Beep Test for the watch, and can put it there or bring it up to date (the
+  **Watch** page), so the App Loader isn't needed for that.
 * Each result has a heart rate chart with the levels marked, a table with a row per level,
   and **Share TCX** and **Share CSV** (to Strava, Garmin Connect, a mail, ...), with the same
   option to leave out low-confidence readings as the download page.
@@ -127,7 +129,8 @@ sync with the watch:
 <img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/result.png" width="240" alt="A result on the phone: the heart rate chart with the levels, and a row per level">
 </p>
 
-It needs Android 8 or later and Beep Test 0.05 or later on the watch. It is new: it hasn't
+It needs Android 8 or later. It syncs with Beep Test 0.05 or later on the watch, which it can
+install itself (below). It is new: it hasn't
 yet been tried on a real phone, so expect rough edges, and please report them as issues on
 GitHub.
 
@@ -167,6 +170,18 @@ The watch takes one connection at a time from a computer too. To connect the App
 the Web IDE to it (to install a new version, or download exports), turn the switch off first,
 or the phone's Bluetooth, and on again afterwards: while it's on, the phone takes the watch
 back as soon as it's free.
+
+### Putting Beep Test on the watch
+
+Connect to the watch first (above: through Gadgetbridge, **Allow Intents** must be on, since
+the watch says how the update went that way). Then on the app's **Watch** page, the **Watch
+app** row says which Beep Test the watch has and which the app has, with a button:
+**Install Beep Test 0.05** when the watch has never said (an older Beep Test, or none),
+**Update the watch app** when the app has a newer one, or **Send it again**. Keep the app open
+while it goes (a minute or two): the watch shows "Updating Beep Test", then starts again with
+your results and settings as they were, and the app says "Installed" and syncs. A lost line is
+sent again by itself. It won't update while a test is running on the watch, and it says so if
+the watch hasn't the room. The App Loader still works as before, and sees the new version.
 
 ### What syncs and when
 

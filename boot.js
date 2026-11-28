@@ -19,10 +19,14 @@ if (require("Storage").read("beeptest.state.json") !== undefined) {
   NRF.on("connect", function () {
     setTimeout(function () { require("beeptest.sync").state(); }, 3000);
   });
-  // A load() cut a transfer to the phone off (sync.js): state, so the
-  // phone asks for the rest
+  // A load() cut a transfer to the phone off (sync.js), or the phone just
+  // updated Beep Test (tools/install.js installJson): state, so the phone
+  // asks for the rest, or hears the new version
   if (require("Storage").read("beeptest.xfer") !== undefined) {
     require("Storage").erase("beeptest.xfer");
     setTimeout(function () { require("beeptest.sync").state(); }, 500);
   }
+  // The spare file of a phone update that a load() cut short (its pieces
+  // were in RAM): the update starts again from the beginning
+  if (require("Storage").read("beeptest.upd") !== undefined) require("Storage").erase("beeptest.upd");
 })();

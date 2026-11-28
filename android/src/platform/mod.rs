@@ -23,6 +23,16 @@
 //!   [`from_console`] for each; once the link is set up (Ctrl-C, then the
 //!   clock) it dispatches [`crate::sync::Input::LinkConnected`].
 //!
+//! **Updating the watch app** ([`crate::watch_app`]): [`update_watch_app`]
+//! starts it (the Watch page's button), and the updater lives beside the
+//! engine, under the same lock (taken after the engine's), so its lines and
+//! the engine's go out one input at a time. [`dispatch`] gives it the ticks
+//! and the watch's `updated` answers; while an update is on its way the
+//! engine's lines aren't sent (the inputs that only ask for a sync, Opened,
+//! Sync now, the direct link connecting and the watch's settings, aren't run
+//! at all), so nothing lands between two of the update's lines, and when it
+//! ends (installed, a little later, once the watch has reloaded) it syncs.
+//!
 //! **How the UI hears of it.** [`generation`] goes up whenever an input
 //! changed what the pages show ([`crate::sync::Output::changed`]), or the
 //! direct link's status changed ([`changed`]): the UI compares it each
@@ -31,9 +41,10 @@
 //! context), so the sync's progress ([`progress`]) shows as it goes, from
 //! whichever thread the input came on.
 
-use crate::link;
+use crate::link::{self, WatchEvent};
 use crate::store::Store;
-use crate::sync::{Engine, Input, Progress};
+use crate::sync::{Engine, Input, Output, Progress};
+use crate::watch_app::{self, Update, Updater};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -44,6 +55,9 @@ pub mod android;
 
 static STORE: Mutex<Option<Arc<Store>>> = Mutex::new(None);
 static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
+/// The update of the watch app; taken only with [`ENGINE`] held first (or
+/// on its own to read).
+static UPDATE: Mutex<Option<Updater>> = Mutex::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static REPAINT: Mutex<Option<egui::Context>> = Mutex::new(None);
 
@@ -79,16 +93,95 @@ pub fn dispatch(input: Input) {
     let changed = {
         let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
         let engine = engine.get_or_insert_with(Engine::new);
-        let output = engine.handle(&store, input, now_ms());
-        for line in &output.lines {
-            send_line(line);
+        let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
+        let now = now_ms();
+        // The update's turn first: its answer, or the waits.
+        let mut sync = false;
+        if let Some(u) = update.as_mut() {
+            let was = u.status().clone();
+            let out = match &input {
+                Input::Tick => u.tick(now),
+                Input::Watch(WatchEvent::Updated(a)) => u.answer(a, now),
+                _ => watch_app::Output::default(),
+            };
+            for text in &out.texts {
+                send_line(text);
+            }
+            sync = out.sync;
+            if *u.status() != was {
+                GENERATION.fetch_add(1, Ordering::Relaxed);
+            }
         }
-        output.changed
+        let updating = update.as_ref().is_some_and(Updater::in_flight);
+        let only_asks = matches!(
+            input,
+            Input::Opened | Input::SyncNow | Input::LinkConnected | Input::SetWatch { .. }
+        );
+        let mut changed = false;
+        if !(updating && only_asks) {
+            let output = engine.handle(&store, input, now);
+            changed = send(&output, updating);
+        }
+        // The update is over: sync (any round started meanwhile had its
+        // lines held back), unless it installed and the watch's own state
+        // after its reload has started a round already.
+        let installed = update
+            .as_ref()
+            .is_some_and(|u| matches!(u.status(), Update::Installed { .. }));
+        if sync && !updating && !(installed && engine.progress().active()) {
+            changed |= send(&engine.handle(&store, Input::SyncNow, now), false);
+        }
+        changed
     };
     if changed {
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
     repaint();
+}
+
+/// Sends the engine's lines, unless an update is on its way (then they're
+/// logged and dropped: the round starts again when it ends). Whether the
+/// pages changed.
+fn send(output: &Output, updating: bool) -> bool {
+    for line in &output.lines {
+        if updating {
+            log::info!(
+                "watch app update on its way: not sending {}",
+                line.trim_end()
+            );
+        } else {
+            send_line(line);
+        }
+    }
+    output.changed
+}
+
+/// Starts sending the watch the Beep Test this app carries
+/// ([`crate::watch_app`]): the Watch page's button. Nothing while one is on
+/// its way, or if the app carries none.
+pub fn update_watch_app() {
+    let Some(payload) = watch_app::carried() else {
+        return log::error!("no watch app to send");
+    };
+    {
+        let _engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
+        let u = update.get_or_insert_with(|| Updater::new(payload.clone()));
+        for text in &u.start(now_ms()).texts {
+            send_line(text);
+        }
+    }
+    changed();
+}
+
+/// How the update of the watch app is going.
+pub fn watch_app_update() -> Update {
+    UPDATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|u| u.status().clone())
+        .unwrap_or_default()
 }
 
 /// A watch event's extras (Gadgetbridge's broadcast, or a line over the
@@ -172,8 +265,37 @@ pub use android::ble::{
 /// link when it's on and up). The desktop has no watch: it logs the line.
 #[cfg(not(target_os = "android"))]
 pub fn send_line(line: &str) {
-    log::info!("watch: {}", line.trim_end());
+    if line.len() > 200 {
+        log::info!(
+            "watch: {} lines, {} bytes",
+            line.lines().count(),
+            line.len()
+        );
+    } else {
+        log::info!("watch: {}", line.trim_end());
+    }
+    #[cfg(debug_assertions)]
+    {
+        let mut sent = SENT.lock().unwrap_or_else(|e| e.into_inner());
+        if sent.len() >= 100 {
+            sent.remove(0);
+        }
+        sent.push(line.to_string());
+    }
 }
+
+/// What [`send_line`] sent the watch since the last call, the last 100 (the
+/// desktop's debug builds only, for the tests).
+#[cfg(not(target_os = "android"))]
+pub fn take_sent() -> Vec<String> {
+    #[cfg(debug_assertions)]
+    return std::mem::take(&mut *SENT.lock().unwrap_or_else(|e| e.into_inner()));
+    #[cfg(not(debug_assertions))]
+    Vec::new()
+}
+
+#[cfg(all(not(target_os = "android"), debug_assertions))]
+static SENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Offers the file at `path` (in the store's `exports/`) to other apps
 /// with the share sheet (Android, through the `FileProvider`). On the

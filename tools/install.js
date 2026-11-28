@@ -1,11 +1,14 @@
 /* The Beep Test files to install on the watch, as metadata.json lists them,
    and the Espruino code that writes them to Storage.
 
-   Used by the test harness (tests/harness.js) and by `npm run bundle`,
-   which writes dist/beeptest-install.js: paste that into the Espruino Web
-   IDE and send it to the watch to install without the App Loader.
+   Used by the test harness (tests/harness.js), by `npm run bundle`, which
+   writes dist/beeptest-install.js: paste that into the Espruino Web IDE and
+   send it to the watch to install without the App Loader, and by
+   `npm run watch-app`, which writes the update the phone app carries
+   (android/src/watch-app.json, installJson below).
 
-   node tools/install.js [out file]   (default dist/beeptest-install.js) */
+   node tools/install.js [out file]   (default dist/beeptest-install.js)
+   node tools/install.js --phone      writes android/src/watch-app.json */
 const fs = require("fs");
 const path = require("path");
 
@@ -46,26 +49,40 @@ function fileCmds(f) {
     : writeFileCmds(f.name, f.content);
 }
 
+/* <id>.info, as the App Loader writes it (createAppJSON in BangleApps'
+   core/js/appinfo.js): the launcher lists apps from it, the App Loader
+   reads the version and the files to remove from it, and the phone app
+   reads the version (sync.js state's v). `names` are the files installed.
+   The data files go as the App Loader makes them: plain ones, then ";" and
+   the StorageFile ones (the logs), so an uninstall removes those too. */
+function appInfo(meta, names) {
+  const info = { id: meta.id, name: meta.shortName || meta.name };
+  if (meta.type && meta.type != "app") info.type = meta.type;
+  if (names.includes(meta.id + ".app.js")) info.src = meta.id + ".app.js";
+  if (names.includes(meta.id + ".img")) info.icon = meta.id + ".img";
+  if (meta.sortorder) info.sortorder = meta.sortorder;
+  if (meta.version) info.version = meta.version;
+  if (meta.tags) info.tags = meta.tags;
+  info.files = [meta.id + ".info"].concat(names).join(",");
+  if (meta.data) {
+    const plain = meta.data.filter(d => !d.storageFile).map(d => d.name || d.wildcard);
+    const storage = meta.data.filter(d => d.storageFile).map(d => d.name || d.wildcard);
+    if (plain.length || storage.length) info.data = storage.length ? plain.join(",") + ";" + storage.join(",") : plain.join(",");
+  }
+  return JSON.stringify(info);
+}
+
 /* Code that writes every file plus the App Loader's record of the app
-   (<id>.info, so the launcher lists it), one statement per line. */
+   (<id>.info, so the launcher lists it), one statement per line. A spare
+   file a phone update left behind (installJson) goes first. */
 function installCode(root) {
   root = root || ROOT;
   const meta = JSON.parse(fs.readFileSync(path.join(root, "metadata.json")));
   const files = appFiles(root);
-  // the same <id>.info the App Loader writes (core/js/appinfo.js), which
-  // the launcher lists apps from
   const infoName = meta.id + ".info";
-  const info = { id: meta.id, name: meta.shortName || meta.name };
-  if (meta.type && meta.type != "app") info.type = meta.type;
-  if (files.some(f => f.name == meta.id + ".app.js")) info.src = meta.id + ".app.js";
-  if (files.some(f => f.name == meta.id + ".img")) info.icon = meta.id + ".img";
-  info.version = meta.version;
-  if (meta.tags) info.tags = meta.tags;
-  info.files = [infoName].concat(files.map(f => f.name)).join(",");
-  if (meta.data) info.data = meta.data.map(d => d.name || d.wildcard).join(",");
-  let out = "";
+  let out = `require("Storage").erase(${JSON.stringify(meta.id + ".upd")});\n`;
   for (const f of files) out += fileCmds(f);
-  out += `require("Storage").writeJSON(${JSON.stringify(infoName)},${JSON.stringify(info)});\n`;
+  out += `require("Storage").write(${JSON.stringify(infoName)},${JSON.stringify(appInfo(meta, files.map(f => f.name)))});\n`;
   return out;
 }
 
@@ -82,11 +99,218 @@ function bundle(root) {
   return out;
 }
 
-module.exports = { appFiles, writeFileCmds, fileCmds, installCode, bundle };
+/* What a file holds once installed, as bytes in a string: the source, or
+   for an evaluated file (the icon) the value of its expression, if Node can
+   work it out (atob only); undefined if not. */
+function installedContent(f) {
+  if (!f.evaluate) return f.content;
+  try {
+    const atob = b => Buffer.from(b, "base64").toString("latin1");
+    const v = new Function("atob", "return (" + f.content.trim() + ");")(atob);
+    return typeof v == "string" ? v : undefined;
+  } catch (e) { return undefined; }
+}
+
+/* CRC32 of a byte string, as Espruino's E.CRC32 gives it. */
+function crc32(bytes) {
+  return require("zlib").crc32(Buffer.from(bytes, "latin1"));
+}
+
+/* The source without its comments, and without the spaces at the ends of
+   its lines, for the phone's update (installJson): less to send over
+   Bluetooth. Every line stays where it was, so an error on the watch still
+   names the source's line. Strings, template literals and regular
+   expressions are kept as they are. (blink's tools/install.js.) */
+function compact(src) {
+  let out = "", i = 0;
+  const n = src.length;
+  // the last character of code before here, to tell a regex from a division
+  let prev = "";
+  const regexAfter = c => c === "" || "(,=:[!&|?{};+-*%<>~^".includes(c);
+  const word = () => { const m = /[A-Za-z_$][\w$]*$/.exec(out); return m ? m[0] : ""; };
+  const trimEnd = () => { out = out.replace(/[ \t]+$/, ""); };
+  while (i < n) {
+    const c = src[i], d = src[i + 1];
+    if (c == "/" && d == "/") {
+      while (i < n && src[i] != "\n") i++;
+    } else if (c == "/" && d == "*") {
+      const e = src.indexOf("*/", i + 2);
+      if (e < 0) throw new Error("unfinished comment");
+      const lines = src.slice(i, e).split("\n").length - 1;
+      i = e + 2;
+      if (lines) { trimEnd(); out += "\n".repeat(lines); prev = ""; while (src[i] == " " || src[i] == "\t") i++; }
+      else if (!/[ \t\n]$/.test(out) && out) out += " ";
+    } else if (c == "\n") {
+      trimEnd(); out += "\n"; i++;
+      while (src[i] == " " || src[i] == "\t") i++;
+    } else if (c == '"' || c == "'" || c == "`") {
+      let j = i + 1, depth = 0;
+      for (; j < n; j++) {
+        if (src[j] == "\\") { j++; continue; }
+        if (c == "`" && src[j] == "$" && src[j + 1] == "{") { depth++; j++; continue; }
+        if (c == "`" && depth && src[j] == "}") { depth--; continue; }
+        if (src[j] == c && !depth) break;
+      }
+      if (j >= n) throw new Error("unfinished string");
+      out += src.slice(i, j + 1); prev = c; i = j + 1;
+    } else if (c == "/" && (regexAfter(prev) || ["return", "typeof", "case", "do", "else", "in", "of", "void"].includes(word()))) {
+      let j = i + 1, cls = false;
+      for (; j < n && src[j] != "\n"; j++) {
+        if (src[j] == "\\") { j++; continue; }
+        if (src[j] == "[") cls = true; else if (src[j] == "]") cls = false;
+        else if (src[j] == "/" && !cls) break;
+      }
+      if (src[j] != "/") throw new Error("unfinished regular expression");
+      j++;
+      while (/[a-z]/.test(src[j] || "")) j++;
+      out += src.slice(i, j); prev = "/"; i = j;
+    } else {
+      out += c; if (c != " " && c != "\t") prev = c; i++;
+    }
+  }
+  trimEnd();
+  return out;
+}
+
+/* What the Beep Test phone app sends the watch to install or update Beep
+   Test (its Watch page, "Update the watch app"): {id, version, code}, where
+   code is console lines, each starting with \x10 (echo off, as for the
+   phone's GB() lines). The phone carries it (`npm run watch-app` writes it
+   to android/src/watch-app.json, which the app embeds), so the watch gets
+   the Beep Test of the same commit as the phone app. It goes the way the
+   phone's other lines go: through Gadgetbridge (com.banglejs.uart.tx, all
+   of it in one broadcast, so Gadgetbridge sends the lines in order with the
+   watch's flow control) or over the direct link. The phone's side is
+   android/src/watch_app.rs; docs/DEVELOPMENT.md, "Updating the watch app",
+   has both. It works on a watch with any earlier Beep Test, or none: it
+   brings its own installer and needs nothing of the app it replaces.
+
+   Bluetooth loses bytes now and then on the way, so, as blink's update:
+   - Line 0 sets it up. It refuses while a test is running (beeptest.state.json
+     is there, or the loaded engine says active()), or when Storage hasn't
+     room for the spare file and the copies (event "updated", ok "false",
+     why "test" or "storage"), and then the rest goes nowhere. Otherwise it
+     shows "Updating Beep Test", and makes the spare file, beeptest.upd. It
+     is kept short: if it doesn't arrive, nothing can.
+   - The files go compacted (above), one after another in beeptest.upd, then
+     beeptest.info as the App Loader writes it, in pieces of PIECE bytes,
+     each a line of its own, `BU.p="<n> <crc> <base64>"` (piece n is line
+     n + 1). Base64 has no quotes, brackets or slashes-stars, so a lost byte
+     can't leave the console waiting for the end of a string, bracket or
+     comment (which would swallow every line after it): the line fails on
+     its own. Each piece carries its CRC32 (base 36), which the watch checks
+     before writing it.
+   - The last line, `BU.e=1`, checks every piece arrived. If not, it tells
+     the phone which lines to send again (ok "false", resend "4,9", line
+     numbers in code, counting from 0), and the phone sends those and the
+     last line again. If so, and no test has started meanwhile, it stops the
+     running app (its code is about to be replaced), copies the files out of
+     beeptest.upd over Beep Test's own (on the watch, no Bluetooth involved),
+     writes beeptest.xfer (so the new boot file says state to the phone once
+     it's up), deletes the spare file, tells the phone (ok "true") and
+     reloads, which rebuilds the boot code and the widget cache (the .js
+     files changed) as after an App Loader install.
+   - A watch that hears nothing more for RESEND_WAIT ms deletes beeptest.upd
+     and reloads, keeping the Beep Test it had.
+   Nothing is written outside beeptest.upd until every piece is there, and
+   nothing it writes is a data file (the history, settings, the running
+   test, the sync's record or a log). */
+const PIECE = 384;
+const RESEND_WAIT = 30000;
+const PACKAGE = "com.cbishopvelti.beep";
+const WATCH_APP = path.join(ROOT, "android/src/watch-app.json");
+function installJson(root, version) {
+  root = root || ROOT;
+  const meta = JSON.parse(fs.readFileSync(path.join(root, "metadata.json")));
+  if (version) meta.version = version;
+  version = meta.version;
+  const J = JSON.stringify;
+  const app = appFiles(root);
+  const files = app.map(f => {
+    const bytes = f.evaluate ? installedContent(f) : compact(f.content);
+    if (bytes === undefined) throw new Error(`can't work out what ${f.name} holds once installed`);
+    return { name: f.name, bytes };
+  });
+  files.push({ name: meta.id + ".info", bytes: appInfo(meta, app.map(f => f.name)) });
+  // beeptest.upd: a byte at 0 makes the file (a write at offset 0 would make
+  // it again, losing what's there), then the files one after another
+  let all = "";
+  const plan = files.map(f => { const off = 1 + all.length; all += f.bytes; return [f.name, off, f.bytes.length, crc32(f.bytes)]; });
+  const spare = meta.id + ".upd", size = 1 + all.length;
+  // Storage room for the copies, with a file header each
+  const need = all.length + 64 * plan.length;
+  const pieces = [];
+  for (let off = 0; off < all.length; off += PIECE) {
+    const bytes = all.substr(off, PIECE);
+    pieces.push(`BU.p="${pieces.length} ${crc32(bytes).toString(36)} ${Buffer.from(bytes, "latin1").toString("base64")}"`);
+  }
+  const intent = { t: "intent", target: "broadcastreceiver", action: PACKAGE + ".WATCH" };
+  // the answer's extras: resend and why are JavaScript expressions
+  const answer = (ok, resend, why) => `{event:"updated",ok:"${ok}",resend:${resend},why:${why}}`;
+  const setup = "(function(){var S=require(\"Storage\"),U=" + J(spare) + ",V=" + J(version) + ",T=" + J(meta.name) +
+    ",F=" + J(plan) + ",N=" + pieces.length + ",o=global.BU;if(o&&o.t)clearTimeout(o.t);" +
+    "function tell(x){x.version=V;var m=" + J(intent) + ";m.extra=x;m[\"package\"]=" + J(PACKAGE) + ";" +
+    "Bluetooth.println(\"\");Bluetooth.println(JSON.stringify(m));}" +
+    "function busy(){return S.read(\"beeptest.state.json\")!==undefined||(Modules.getCached().indexOf(\"beeptest\")>=0&&!!require(\"beeptest\").active());}" +
+    "function st(){return S.getStats?S.getStats():{freeBytes:S.getFree(),trashBytes:0};}" +
+    "function done(){S.erase(U);delete global.BU;}" +
+    "function no(w){done();tell(" + answer("false", '""', "w") + ");}" +
+    // refused: the pieces and the end go to a BU that does nothing
+    "function away(w){no(w);global.BU={};Object.defineProperty(BU,\"e\",{set:function(){delete global.BU;}});}" +
+    "if(busy())return away(\"test\");" +
+    "S.erase(U);var s=st();if(s.freeBytes+s.trashBytes<" + (size + need + 256) + ")return away(\"storage\");" +
+    "try{S.write(U,\"!\",0," + size + ");}catch(e){return away(\"storage\");}" +
+    "E.showMessage(" + J("Updating Beep Test to " + version + "...") + ",T);" +
+    "var B=global.BU={g:{},t:0};" +
+    "function wait(){if(B.t)clearTimeout(B.t);B.t=setTimeout(function(){done();load();}," + RESEND_WAIT + ");}" +
+    "wait();" +
+    // a piece: written once, only if it's whole
+    "Object.defineProperty(B,\"p\",{set:function(v){wait();var a=String(v).split(\" \"),i=parseInt(a[0]),d;" +
+    "if(!(i>=0&&i<N)||B.g[i]||a.length!=3)return;try{d=atob(a[2]);}catch(e){return;}" +
+    "if((E.CRC32(d)>>>0).toString(36)!=a[1])return;try{S.write(U,d,1+i*" + PIECE + ");B.g[i]=1;}catch(e){}}});" +
+    // the end: ask for what's missing, or install
+    "Object.defineProperty(B,\"e\",{set:function(){if(B.t)clearTimeout(B.t);B.t=0;var r=[],i;for(i=0;i<N;i++)if(!B.g[i])r.push(i+1);" +
+    "if(r.length){tell(" + answer("false", 'r.join(",")', '""') + ");E.showMessage(" + J("Some of the update went missing: waiting for it again...") + ",T);return wait();}" +
+    "if(busy())return no(\"test\");" +
+    "if(!F.every(function(f){return (E.CRC32(S.read(U,f[1],f[2]))>>>0)==f[3];})){no(\"\");" +
+    "E.showMessage(" + J("The update didn't arrive whole: Beep Test is unchanged.") + ",T);return setTimeout(load,4000);}" +
+    // Nothing of Beep Test may run once its files are replaced (a function's
+    // code goes with its file), so stop the running app's UI, timers,
+    // watches and listeners, and drop the engine and the sync module (the
+    // widget asks global.beepTest, the boot file's GB() requires the sync
+    // module, which would be the old one from the cache); load() brings
+    // everything back. The "kill" listeners (the engine's and the sync's
+    // among them) run now, while their code is there, rather than in the
+    // load() (called here: E.emit would only queue them, to run after the
+    // copies). Then room for the copies at the end of Storage, so no write
+    // has to move files while they're copied.
+    "var k=E[\"#onkill\"];[].concat(k||[]).forEach(function(f){try{f();}catch(e){}});E.removeAllListeners(\"kill\");" +
+    "Bangle.removeAllListeners(\"lock\");Bangle.removeAllListeners(\"beeptest\");" +
+    "Bangle.setUI();clearInterval();clearTimeout();clearWatch();" +
+    "delete global.beepTest;Modules.getCached().forEach(function(m){if(m==\"beeptest\"||m==\"beeptest.sync\")Modules.removeCached(m);});" +
+    "if(st().freeBytes<" + need + ")S.compact();if(st().freeBytes<" + need + "){no(\"storage\");" +
+    "E.showMessage(" + J("Not enough storage for the update: Beep Test is unchanged.") + ",T);return setTimeout(load,4000);}" +
+    "F.forEach(function(f){S.write(f[0],S.read(U,f[1],f[2]));});S.write(\"beeptest.xfer\",\"update\");done();" +
+    "tell(" + answer("true", '""', '""') + ");E.showMessage(" + J("Beep Test " + version + " installed") + ",T);setTimeout(load,500);}});})();";
+  const lines = [setup].concat(pieces, ["BU.e=1"]);
+  return { id: meta.id, version, code: lines.map(l => "\x10" + l + "\n").join("") };
+}
+
+/* android/src/watch-app.json as `npm run watch-app` writes it: installJson()
+   of this checkout. tests/update.test.js fails when the file isn't this. */
+function watchAppFile(root) {
+  return JSON.stringify(installJson(root), null, 2) + "\n";
+}
+
+module.exports = {
+  appFiles, writeFileCmds, fileCmds, appInfo, installCode, bundle,
+  installedContent, crc32, compact, installJson, watchAppFile, PIECE, RESEND_WAIT, WATCH_APP
+};
 
 if (require.main === module) {
-  const out = path.resolve(process.argv[2] || path.join(ROOT, "dist/beeptest-install.js"));
+  const phone = process.argv[2] == "--phone";
+  const out = phone ? WATCH_APP : path.resolve(process.argv[2] || path.join(ROOT, "dist/beeptest-install.js"));
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  fs.writeFileSync(out, bundle());
+  fs.writeFileSync(out, phone ? watchAppFile() : bundle());
   console.log(`Wrote ${path.relative(process.cwd(), out)} (${fs.statSync(out).size} bytes)`);
 }

@@ -82,6 +82,12 @@
 //!
 //! Each event taken counts as hearing from the watch
 //! ([`crate::health::Link::Watch`], written at most once a second).
+//!
+//! An update of the watch app (`crate::watch_app`) goes beside the engine,
+//! not through it: while one is on its way, `crate::platform::dispatch`
+//! doesn't send the lines the engine returns (and doesn't start a sync), so
+//! no sync line lands between two of the update's, and it syncs once the
+//! update ends.
 
 use crate::health;
 use crate::link::{self, HISTORY, Hist, MAX_HISTORY, MAX_LOG, Piece, State, WatchEvent};
@@ -327,6 +333,11 @@ impl Engine {
                             self.progress = Progress::Busy;
                         }
                     }
+                    // The end of an update of the watch app: that's
+                    // `crate::watch_app`'s (`crate::platform::dispatch`
+                    // hands it there); here it's only hearing from the
+                    // watch.
+                    WatchEvent::Updated(_) => {}
                 }
             }
         }

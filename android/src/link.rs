@@ -19,6 +19,10 @@
 //! ([`extras_from_line`]). Either way it ends up as a map of extras, which
 //! [`parse_event`] checks and turns into a [`WatchEvent`].
 //!
+//! The phone's update of the watch app (`crate::watch_app`) sends console
+//! lines of its own (from `src/watch-app.json`, not built here), and the
+//! watch answers it with an `updated` event ([`Updated`]).
+//!
 //! The receiver is exported (Gadgetbridge has to reach it), so any app on
 //! the phone can send it anything: nothing from the watch is used before
 //! [`parse_event`] has checked it, and the names it lets through can't
@@ -47,8 +51,9 @@ pub const MAX_DEL: usize = 30;
 /// The extras the watch's events can have: what `WatchReceiver` reads off
 /// the broadcast (Android has no way to list a bundle's string extras that
 /// is any simpler) into the map for [`parse_event`].
-pub const EXTRAS: [&str; 14] = [
-    "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len",
+pub const EXTRAS: [&str; 18] = [
+    "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
+    "version", "resend", "why",
 ];
 /// The most digits a log's name may have: the watch names them by the
 /// test's start in Unix seconds (10 digits until 2286). Any more and the
@@ -58,6 +63,12 @@ const MAX_NAME_DIGITS: usize = 20;
 const MAX_VERSION: usize = 32;
 /// The most digits a `beeptest-sync`'s `n` (and `state`'s echo of it) has.
 pub const MAX_NONCE_DIGITS: usize = 20;
+/// The most line numbers an `updated`'s `resend` has: the update is under
+/// 100 lines (`tools/install.js` `installJson`), and anything past this is
+/// another app's.
+pub const MAX_RESEND: usize = 1000;
+/// The longest `why` an `updated` has (`"test"`, `"storage"`).
+const MAX_WHY: usize = 16;
 
 /// A file's length and CRC32, as `state`'s `hist` gives the history's:
 /// `"<length>:<crc>"`, the CRC unsigned decimal. `"0:0"` is no history.
@@ -296,6 +307,24 @@ pub enum WatchEvent {
     Busy {
         f: String,
     },
+    /// The end of an update of the watch app (`crate::watch_app`).
+    Updated(Updated),
+}
+
+/// What the watch said at the end of an update (`event` `updated`, from the
+/// update's own code, `tools/install.js` `installJson`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Updated {
+    /// Installed (`ok` `"true"`).
+    pub ok: bool,
+    /// The version the update was of (the watch says the one it was sent).
+    pub version: String,
+    /// The lines to send again (numbers of the update's lines, from 0),
+    /// in order, each once; empty when none.
+    pub resend: Vec<usize>,
+    /// Why it wasn't installed when it wasn't for want of lines: `"test"`
+    /// (a test is running), `"storage"` (no room), or `""`.
+    pub why: String,
 }
 
 /// Why an event was refused, for the log.
@@ -339,6 +368,11 @@ fn shown(s: &str) -> String {
 /// - `del` with more than [`MAX_DEL`] names;
 /// - `d` longer than [`MAX_PIECE`] bytes, or with a char past U+00FF;
 /// - `v` longer than 32 chars or not printable ASCII.
+///
+/// `updated`: `ok` (`"true"` or `"false"`) and `version` (as `v`), with
+/// `resend` (`""`, or line numbers: unsigned decimals of at most 5 digits,
+/// comma-separated, at most [`MAX_RESEND`]) and `why` (lower-case letters,
+/// at most 16) when there are; anything else in them is refused.
 pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refused> {
     let event = extras
         .get("event")
@@ -454,6 +488,51 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
             Ok(WatchEvent::LogEnd { f, len })
         }
         "busy" => Ok(WatchEvent::Busy { f: file("f")? }),
+        "updated" => {
+            let ok = match get("ok")? {
+                "true" => true,
+                "false" => false,
+                other => return Err(bad("ok", other)),
+            };
+            let version = get("version")?;
+            if version.is_empty()
+                || version.len() > MAX_VERSION
+                || !version.bytes().all(|b| (0x20..0x7f).contains(&b))
+            {
+                return Err(bad("version", version));
+            }
+            let mut resend: Vec<usize> = match extras.get("resend").map(String::as_str) {
+                None | Some("") => Vec::new(),
+                Some(list) if list.split(',').count() > MAX_RESEND => {
+                    return Err(Refused(format!(
+                        "updated: resend has more than {MAX_RESEND} lines"
+                    )));
+                }
+                Some(list) => list
+                    .split(',')
+                    .map(|n| {
+                        if (1..=5).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) {
+                            n.parse().map_err(|_| bad("resend", list))
+                        } else {
+                            Err(bad("resend", list))
+                        }
+                    })
+                    .collect::<Result<_, _>>()?,
+            };
+            resend.sort_unstable();
+            resend.dedup();
+            let why = match extras.get("why").map(String::as_str) {
+                None => "",
+                Some(w) if w.len() <= MAX_WHY && w.bytes().all(|b| b.is_ascii_lowercase()) => w,
+                Some(other) => return Err(bad("why", other)),
+            };
+            Ok(WatchEvent::Updated(Updated {
+                ok,
+                version: version.to_string(),
+                resend,
+                why: why.to_string(),
+            }))
+        }
         other => Err(Refused(format!("event {}", shown(other)))),
     }
 }
@@ -900,6 +979,95 @@ mod tests {
         assert!(parse_event(&piece(f, "0", "0", &"\u{ff}".repeat(MAX_PIECE))).is_ok());
         // What was refused, and not more of it than that.
         let why = parse_event(&with("m", &"x".repeat(5000))).unwrap_err();
+        assert!(why.0.len() < 100, "{why}");
+    }
+
+    fn updated(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        let mut m = map(&[("event", "updated"), ("ok", "false"), ("version", "0.05")]);
+        for (k, v) in pairs {
+            m.insert(k.to_string(), v.to_string());
+        }
+        m
+    }
+
+    #[test]
+    fn reads_the_end_of_an_update() {
+        assert_eq!(
+            parse_event(&updated(&[("ok", "true"), ("resend", ""), ("why", "")])),
+            Ok(WatchEvent::Updated(Updated {
+                ok: true,
+                version: "0.05".into(),
+                resend: vec![],
+                why: String::new(),
+            }))
+        );
+        // The lines to send again, in order and each once, whatever order
+        // they came in; no resend or why at all is none.
+        let Ok(WatchEvent::Updated(u)) = parse_event(&updated(&[("resend", "20,3,10,3")])) else {
+            panic!()
+        };
+        assert_eq!(
+            (u.ok, u.resend, u.why),
+            (false, vec![3, 10, 20], String::new())
+        );
+        let Ok(WatchEvent::Updated(u)) = parse_event(&updated(&[("why", "test")])) else {
+            panic!()
+        };
+        assert_eq!(u.why, "test");
+        let many = (1..=MAX_RESEND)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(parse_event(&updated(&[("resend", &many)])).is_ok());
+        // A preview's version.
+        assert!(parse_event(&updated(&[("version", "0.05.3")])).is_ok());
+    }
+
+    #[test]
+    fn refuses_an_update_answer_that_isnt_right() {
+        let too_many = (0..=MAX_RESEND)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let huge = "1,".repeat(200_000);
+        let mut no_ok = updated(&[]);
+        no_ok.remove("ok");
+        let mut no_version = updated(&[]);
+        no_version.remove("version");
+        for bad in [
+            updated(&[("ok", "yes")]),
+            updated(&[("ok", "")]),
+            updated(&[("ok", "TRUE")]),
+            updated(&[("version", "")]),
+            updated(&[("version", &"9".repeat(33))]),
+            updated(&[("version", "0.05\n")]),
+            updated(&[("version", "\u{e9}")]),
+            updated(&[("resend", "1,")]),
+            updated(&[("resend", ",1")]),
+            updated(&[("resend", "1,,2")]),
+            updated(&[("resend", "-1")]),
+            updated(&[("resend", "+1")]),
+            updated(&[("resend", " 1")]),
+            updated(&[("resend", "1.5")]),
+            updated(&[("resend", "123456")]),
+            updated(&[("resend", "99999999999999999999999")]),
+            updated(&[("resend", "\u{661}")]),
+            updated(&[("resend", &too_many)]),
+            updated(&[("resend", &huge)]),
+            updated(&[("why", "Test")]),
+            updated(&[("why", "no room")]),
+            updated(&[("why", &"x".repeat(17))]),
+            updated(&[("why", "\u{e9}")]),
+            no_ok,
+            no_version,
+        ] {
+            assert!(parse_event(&bad).is_err(), "{:.80?}", bad);
+        }
+        // What was refused, and not more of it than that.
+        let why = parse_event(&updated(&[("resend", &huge)])).unwrap_err();
+        assert!(why.0.len() < 100, "{why}");
+        let why =
+            parse_event(&updated(&[("resend", &format!("1,{}", "2".repeat(5000)))])).unwrap_err();
         assert!(why.0.len() < 100, "{why}");
     }
 

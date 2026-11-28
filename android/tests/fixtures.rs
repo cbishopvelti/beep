@@ -13,10 +13,18 @@
 //!   (before its Speeds setting) prints its states without `p`, and one
 //!   with them with `p`: this test takes either, and checks the phone
 //!   kept what the watch said.
+//! - `update-watch.txt` is what the watch printed for an update from the
+//!   phone that lost lines 3 and 10 and corrupted line 20 (the watch's
+//!   `tests/update.test.js` makes it): fed to the updater, the first
+//!   answer must bring exactly those lines and the end again, the second
+//!   leave it installed. The update's own lines need no fixture: the
+//!   watch's tests send `android/src/watch-app.json`, the file the app
+//!   carries, as it is.
 
 use beep_android::link::{self, HISTORY, Hist};
 use beep_android::store::{Entry, LogState, Store, Tombstone};
 use beep_android::sync::{Engine, Input, Progress};
+use beep_android::watch_app::{self, CLEAR, CLEAR_MS, Update, Updater};
 use std::path::{Path, PathBuf};
 
 fn fixture(name: &str) -> PathBuf {
@@ -261,4 +269,55 @@ fn watch_lines_txt_leaves_the_exchanges_results_stored() {
         })
         .collect();
     assert_eq!(ns, [Some(""), Some(N), Some("")]);
+}
+
+#[test]
+fn update_watch_txt_asks_for_the_lost_lines_then_says_installed() {
+    let text = std::fs::read_to_string(fixture("update-watch.txt"))
+        .expect("tests/fixtures/update-watch.txt");
+    let answers: Vec<link::Updated> = text
+        .lines()
+        .map(|line| {
+            let extras = link::extras_from_line(line)
+                .unwrap_or_else(|| panic!("not a message for the phone: {line:.80}"));
+            match link::parse_event(&extras) {
+                Ok(link::WatchEvent::Updated(u)) => u,
+                other => panic!("not an update's answer ({other:?}): {line:.80}"),
+            }
+        })
+        .collect();
+    assert_eq!(answers.len(), 2);
+    let payload = watch_app::carried().expect("the app carries the watch app");
+    assert_eq!(
+        answers[0].version, payload.version,
+        "the fixture is about the version the app carries: run BEEP_BLESS=1 node tests/run.js \
+         tests/update.test.js"
+    );
+    let mut up = Updater::new(payload.clone());
+    let mut now = 1_781_400_000_000;
+    assert_eq!(up.start(now).texts, [CLEAR]);
+    now += CLEAR_MS;
+    assert_eq!(up.tick(now).texts, [payload.text()]);
+    now += 5000;
+    let out = up.answer(&answers[0], now);
+    assert_eq!(answers[0].resend, [3, 10, 20]);
+    assert_eq!(out.texts, [payload.resend_text(&[3, 10, 20]).unwrap()]);
+    let end = payload.lines.len() - 1;
+    assert_eq!(
+        out.texts[0],
+        [3, 10, 20, end].map(|i| payload.lines[i].as_str()).concat(),
+        "those three lines and the end, nothing else"
+    );
+    assert!(!out.sync);
+    now += 3000;
+    let out = up.answer(&answers[1], now);
+    assert!(answers[1].ok);
+    assert!(out.texts.is_empty());
+    assert_eq!(
+        up.status(),
+        &Update::Installed {
+            version: payload.version.clone()
+        }
+    );
+    assert!(!up.in_flight());
 }

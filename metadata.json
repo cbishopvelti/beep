@@ -34,6 +34,7 @@
     { "name": "beeptest.state.json" },
     { "name": "beeptest.sync.json" },
     { "name": "beeptest.xfer" },
+    { "name": "beeptest.upd" },
     { "wildcard": "beeptest.*.csv", "storageFile": true }
   ]
 }

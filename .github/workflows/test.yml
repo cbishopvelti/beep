@@ -11,6 +11,10 @@ jobs:
       BANGLE_DIR: ${{ github.workspace }}/../bangle
     steps:
       - uses: actions/checkout@v4
+        with:
+          # tests/update.test.js installs 0.03 from its commit (git show)
+          # to update it from the phone.
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -28,6 +32,17 @@ jobs:
           git add -N tests/fixtures/beeplog tests/fixtures/tables.json
           git diff --exit-code --stat tests/fixtures/beeplog tests/fixtures/tables.json || {
             echo "::error::beeplog.js or lib.js's tables changed: run node tests/fixtures/beeplog/make.js, commit what it writes, and port the change (cd android && cargo test --test beeplog --test tables)"
+            exit 1
+          }
+      # The phone app carries the watch app (android/src/watch-app.json,
+      # made from the watch's files) and sends it to the watch: it must be
+      # what they make now, or the phone puts an old Beep Test on the
+      # watch. A changed file runs the phone app's tests (android.yml).
+      - name: The phone app's copy of the watch app is up to date
+        run: |
+          npm run watch-app
+          git diff --exit-code --stat android/src/watch-app.json || {
+            echo "::error::the watch app changed: run npm run watch-app and commit android/src/watch-app.json"
             exit 1
           }
       - run: npm run bundle

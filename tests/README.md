@@ -39,6 +39,7 @@ the same on every pull request (`.github/workflows/test.yml`).
 | `sync.test.js` | The sync with the phone app (`sync.js` and the boot file's `GB()`), message by message, as `docs/DEVELOPMENT.md` "The watch link" lists them. The speeds (`p`) both ways: the tests give the engine module a `PROGS`, or take it away, so they hold with an engine that has speed progressions and one that hasn't. |
 | `console.test.js` | That nothing Beep Test sends or gets makes Android Integration print to the console, where Gadgetbridge would pop up "Malformed JSON". |
 | `fixtures.test.js` | The files shared with the phone app's tests (below). |
+| `update.test.js` | The update the phone app sends (`android/src/watch-app.json`, `npm run watch-app`): onto an empty watch, over 0.03 (from its commit: it needs the whole git history) and over the current app; lines lost and corrupted, the first line or every piece lost, nobody finishing, a test running, a full Storage; the data files byte for byte, `beeptest.info` as the App Loader writes it, the boot code and widget afterwards. It fails when `watch-app.json` is out of date. |
 
 The phone app (`android/`) has its own tests in Rust: `cd android && cargo
 test` (see [android/README.md](../android/README.md)).
@@ -57,6 +58,10 @@ to the watch link on one side that the other doesn't expect fails a test
 - `phone-lines.txt` is lines exactly as the phone app builds them, which
   `fixtures.test.js` checks the watch reads. The phone app's side writes
   it: `cd android && BEEP_BLESS=1 cargo test --test fixtures`.
+- `update-watch.txt` is what the watch prints for an update that lost
+  some lines (`update.test.js`), which the phone app's updater must answer
+  with just those: `BEEP_BLESS=1 node tests/run.js tests/update.test.js`
+  writes it again, then run `cargo test --test fixtures` in `android/`.
 - `beeplog/` is logs and what `beeplog.js` makes of them, for the phone
   app's port of it. `node tests/fixtures/beeplog/make.js` makes them again
   after a change to `beeplog.js`; then run `cargo test --test beeplog` in

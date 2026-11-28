@@ -15,6 +15,9 @@
 //!   ([`platform::dispatch`]) and sends the lines, through Gadgetbridge or
 //!   the direct link ([`watch_ble`]). On Android that is JNI
 //!   (`platform/android.rs`); on the desktop it logs them.
+//! - [`watch_app`] installs or updates Beep Test on the watch: the app
+//!   carries the watch app of the same commit, and sends it beside the sync
+//!   (under the same lock, so their lines never interleave).
 //! - [`ui`] draws the pages from the store and the engine's progress, and
 //!   redraws when [`platform::generation`] goes up.
 //!
@@ -29,6 +32,7 @@ pub mod store;
 pub mod sync;
 pub mod tables;
 pub mod ui;
+pub mod watch_app;
 pub mod watch_ble;
 
 use std::path::Path;

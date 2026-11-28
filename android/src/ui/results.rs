@@ -10,7 +10,8 @@
 //! (`Progress::words`), and a small progress chart of results over time
 //! with a line per course and progression that has results
 //! (`Entry::total_shuttles`, `ui/chart.rs`). With no
-//! results, how to connect the watch. Tapping a card opens it
+//! results, how to connect the watch, with the button that puts Beep Test
+//! on it (`ui::watch::update_offer`). Tapping a card opens it
 //! (`Page::Result`).
 
 use super::{App, Page, card, chart, chip, medium, status};
@@ -234,9 +235,17 @@ fn sync_row(ui: &mut egui::Ui, running: bool) {
     } else {
         words
     };
-    if words_and_sync_now(ui, progress.active(), &words)
+    // An update of the watch app holds the sync back until it ends.
+    let update = platform::watch_app_update();
+    let words = if update.in_flight() {
+        "Updating the watch app...".to_string()
+    } else {
+        words
+    };
+    if words_and_sync_now(ui, progress.active() || update.in_flight(), &words)
         .1
         .clicked()
+        && !update.in_flight()
     {
         platform::dispatch(Input::SyncNow);
     }
@@ -336,6 +345,9 @@ fn how_to_connect(app: &mut App, ui: &mut egui::Ui) {
             .strong(),
         );
         ui.label(super::watch::OLDER);
+        // Install it from here: the watch may never have answered.
+        let watch = app.view.watch.clone();
+        super::watch::update_offer(ui, &watch);
     });
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;

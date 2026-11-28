@@ -57,7 +57,8 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.get_by_label_contains("Watch").click();
     harness.run_steps(15);
     assert_eq!(harness.state().page(), &Page::Watch);
-    harness.get_by_label("Beep Test 0.05");
+    // The watch has the Beep Test this app carries: the row is shut.
+    harness.get_by_label("Beep Test 0.05, up to date");
 
     // 15 m: sent, and waiting for the watch, which still says 20 m.
     assert!(chosen(&harness, "20 m") && !chosen(&harness, "15 m"));

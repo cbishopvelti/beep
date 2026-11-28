@@ -21,7 +21,9 @@
 //! - `BEEP_PAGE`: the page to open: `results`, `result` (the newest with
 //!   its log), `result-gps`, `result-arriving`, `result-nolog`, `delete`
 //!   (a result with Delete's confirm), `menu`, `watch`, `watch-sending`
-//!   (15 m sent to the watch, waiting for its answer) or `settings`.
+//!   (15 m sent to the watch, waiting for its answer), `watch-app` (a
+//!   watch that has never said which Beep Test it has, with the button
+//!   that installs it), `watch-updating` (that, pressed) or `settings`.
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
 //! - `BEEP_SHOT`: a PNG to write a second after it opens, then it quits.
@@ -111,6 +113,19 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         "watch-sending" => {
             app.open(Page::Watch);
             app.set_watch(Some(15), None, None);
+        }
+        // A watch that has never said which Beep Test it has (one from
+        // before 0.05), and the update to it on its way.
+        "watch-app" | "watch-updating" => {
+            let watch = store.watch_state();
+            let _ = store.save_watch_state(&beep_android::store::WatchState {
+                version: None,
+                ..watch
+            });
+            app.open(Page::Watch);
+            if page == "watch-updating" {
+                beep_android::platform::update_watch_app();
+            }
         }
         _ => {}
     }

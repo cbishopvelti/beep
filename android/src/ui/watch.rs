@@ -11,6 +11,16 @@
 //! `beeptest-set` (`Input::SetWatch`). They show what the watch last said
 //! (`WatchState`), so a change shows once the watch answers; until then the
 //! page says it's waiting, and after [`ANSWER_WAIT`] that it didn't answer.
+//!
+//! The Watch app row says which Beep Test the watch has (`state`'s `v`)
+//! and which this app carries (`crate::watch_app::carried`), with the
+//! button that sends it ([`update_offer`]: "Install Beep Test 0.05" when
+//! the watch has never said, "Update the watch app" when it has an older
+//! one, "Send it again" when it has this one) and how that's going. The
+//! same button is in the words that say the watch didn't answer, and on
+//! Results with no results yet. While an update is on its way, Sync now and
+//! the settings wait (`crate::platform::dispatch` holds the sync's lines
+//! back).
 
 use super::status::{self, Dot};
 use super::{App, card, chip, section, toggle};
@@ -19,6 +29,7 @@ use crate::platform;
 use crate::store::WatchState;
 use crate::sync::{Input, Progress};
 use crate::tables;
+use crate::watch_app::{self, Update};
 use crate::watch_ble::{self, Status};
 use egui::RichText;
 use std::time::{Duration, Instant};
@@ -150,7 +161,8 @@ pub(crate) fn connection(direct: bool, link: Status, progress: &Progress) -> (Do
 
 /// What the page says when the watch didn't answer: what to check. A
 /// watch app older than 0.05 has nothing that answers (it only logs the
-/// phone's line), so that's said too, with where to get a newer one.
+/// phone's line), so that's said too, with how to get a newer one (the
+/// button, [`update_offer`], follows).
 pub(crate) fn no_answer_words(direct: bool) -> String {
     let check = if direct {
         "Check it's near"
@@ -164,8 +176,107 @@ pub(crate) fn no_answer_words(direct: bool) -> String {
 /// The first watch app version that syncs.
 pub(crate) const NEEDS: &str = "0.05";
 /// What an older watch app does, and where a newer one is.
-pub(crate) const OLDER: &str = "Older versions don't sync: install a newer one from \
-                                cbishopvelti.github.io/beep (the Bangle.js App Loader).";
+pub(crate) const OLDER: &str = "Older versions don't sync: put a newer one on the watch from \
+                                here, or from cbishopvelti.github.io/beep (the Bangle.js App \
+                                Loader).";
+
+/// The version the watch has, as far as the phone knows: what it last said,
+/// or the one it just said it installed, if that's later.
+fn on_watch<'a>(have: Option<&'a str>, update: &'a Update) -> Option<&'a str> {
+    match update {
+        Update::Installed { version } if have.is_none_or(|h| watch_app::newer(version, h)) => {
+            Some(version)
+        }
+        _ => have,
+    }
+}
+
+/// The Watch app row's dot and words: the watch's Beep Test (`have`) and
+/// this app's (`ours`), and the update.
+pub(crate) fn app_summary(have: Option<&str>, ours: &str, update: &Update) -> (Dot, String) {
+    match update {
+        Update::Sending { .. } => return (Dot::Amber, "Updating...".into()),
+        Update::Failed { .. } => return (Dot::Red, "Update failed".into()),
+        _ => {}
+    }
+    match on_watch(have, update) {
+        None => (Dot::Off, "Not known yet".into()),
+        Some(h) if watch_app::newer(ours, h) => (Dot::Amber, "Update available".into()),
+        Some(h) if watch_app::compare(ours, h).is_eq() => {
+            (Dot::Green, format!("Beep Test {h}, up to date"))
+        }
+        Some(h) => (Dot::Green, format!("Beep Test {h}")),
+    }
+}
+
+/// The button's words: "Install Beep Test 0.05" when the watch has never
+/// said which it has, "Update the watch app" when it has an older one,
+/// "Send it again" when it has this one. None while one is on its way, and
+/// when the watch has a newer one than this app carries (it would go
+/// back).
+pub(crate) fn offer(have: Option<&str>, ours: &str, update: &Update) -> Option<String> {
+    if update.in_flight() {
+        return None;
+    }
+    match on_watch(have, update) {
+        None => Some(format!("Install Beep Test {ours}")),
+        Some(h) if watch_app::newer(ours, h) => Some("Update the watch app".into()),
+        Some(h) if watch_app::compare(ours, h).is_eq() => Some("Send it again".into()),
+        Some(_) => None,
+    }
+}
+
+/// The button that sends the watch the Beep Test this app carries
+/// ([`offer`]), off while a test runs on the watch, and how the update is
+/// going under it. Nothing when there's nothing to offer or say.
+pub(crate) fn update_offer(ui: &mut egui::Ui, watch: &WatchState) {
+    let Some(ours) = watch_app::carried() else {
+        return;
+    };
+    let update = platform::watch_app_update();
+    if let Some(label) = offer(watch.version.as_deref(), &ours.version, &update) {
+        let running = watch.run.is_some();
+        let tapped = ui
+            .add_enabled_ui(!running, |ui| super::secondary(ui, &label, None))
+            .inner;
+        if tapped {
+            platform::update_watch_app();
+        }
+        if running {
+            ui.label(
+                RichText::new("A test is running on the watch: update it once the test ends.")
+                    .small()
+                    .weak(),
+            );
+        }
+    }
+    let words = update.words();
+    if words.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        let text = RichText::new(words).small();
+        let text = match &update {
+            Update::Sending { .. } => {
+                super::spinner(ui);
+                text
+            }
+            Update::Failed { .. } => text.color(Dot::Red.color()),
+            _ => text.color(status::green_text(ui)),
+        };
+        ui.label(text);
+    });
+    if update.in_flight() {
+        ui.label(
+            RichText::new(
+                "Keep this app open until the watch says it's done: it takes a minute or two. \
+                 The watch shows \"Updating Beep Test\", then starts again.",
+            )
+            .small()
+            .weak(),
+        );
+    }
+}
 
 /// Draws the page.
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -202,6 +313,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 if progress == Progress::NoAnswer {
                     ui.label(no_answer_words(direct));
+                    update_offer(ui, &watch);
                 }
             },
         );
@@ -238,20 +350,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         });
         status::line(ui);
-        let summary = watch
-            .version
-            .as_ref()
-            .map_or_else(|| "Not known yet".into(), |v| format!("Beep Test {v}"));
-        status::row(ui, "Watch app", None, &summary, false, |ui| {
-            ui.label(
-                RichText::new(
-                    "The watch says which version it has each time it syncs. Update it \
-                     from cbishopvelti.github.io/beep (the Bangle.js App Loader).",
-                )
-                .small()
-                .weak(),
-            );
-        });
+        watch_app_row(ui, &watch, progress == Progress::NoAnswer);
     });
 
     ui.add_space(8.0);
@@ -264,13 +363,60 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.label(RichText::new(words).weak());
         }
     });
-    if super::primary(ui, "Sync now") {
+    // An update holds the sync back until it ends.
+    let updating = platform::watch_app_update().in_flight();
+    if ui
+        .add_enabled_ui(!updating, |ui| super::primary(ui, "Sync now"))
+        .inner
+    {
         platform::dispatch(Input::SyncNow);
     }
 
     ui.add_space(12.0);
     section(ui, "The watch's settings");
-    settings_card(app, ui, &watch);
+    ui.add_enabled_ui(!updating, |ui| settings_card(app, ui, &watch));
+}
+
+/// The Beep Test on the watch and in this app, and the button that sends
+/// it. Open when there's an update to send, one on its way or one that
+/// failed, and while the watch has never said which it has (it may have
+/// none that syncs). `offered` when the Connection row (open above it, the
+/// watch not answering) has the button already.
+fn watch_app_row(ui: &mut egui::Ui, watch: &WatchState, offered: bool) {
+    let Some(ours) = watch_app::carried() else {
+        return;
+    };
+    let update = platform::watch_app_update();
+    let have = watch.version.as_deref();
+    let (dot, summary) = app_summary(have, &ours.version, &update);
+    let wrong = matches!(dot, Dot::Amber | Dot::Red) || have.is_none();
+    status::row(ui, "Watch app", Some(dot), &summary, wrong, |ui| {
+        status::fact(
+            ui,
+            "On the watch",
+            &have.map_or_else(|| "not known yet".into(), |v| format!("Beep Test {v}")),
+        );
+        status::fact(ui, "In this app", &format!("Beep Test {}", ours.version));
+        if have.is_none() {
+            ui.label(
+                RichText::new(format!(
+                    "The watch says which it has each time it syncs, from Beep Test {NEEDS} on."
+                ))
+                .small()
+                .weak(),
+            );
+        }
+        if have.is_some_and(|h| watch_app::newer(h, &ours.version)) {
+            ui.label(
+                RichText::new("The watch has a newer one than this app: nothing to send.")
+                    .small()
+                    .weak(),
+            );
+        }
+        if !offered {
+            update_offer(ui, watch);
+        }
+    });
 }
 
 /// A chip of a setting's row ([`choices`]).
@@ -586,6 +732,76 @@ mod tests {
             assert!(words.contains("cbishopvelti.github.io/beep"), "{words}");
             assert!(words.contains("Gadgetbridge") != direct, "{words}");
         }
+    }
+
+    #[test]
+    fn the_watch_app_row_says_which_and_offers_the_right_button() {
+        let none = Update::None;
+        let v = |s: &str| Some(s.to_string());
+        // Never heard: install.
+        assert_eq!(
+            app_summary(None, "0.05", &none),
+            (Dot::Off, "Not known yet".into())
+        );
+        assert_eq!(offer(None, "0.05", &none), v("Install Beep Test 0.05"));
+        // Older: update.
+        assert_eq!(
+            app_summary(Some("0.04"), "0.05", &none),
+            (Dot::Amber, "Update available".into())
+        );
+        assert_eq!(
+            offer(Some("0.04"), "0.05", &none),
+            v("Update the watch app")
+        );
+        assert_eq!(
+            offer(Some("0.05"), "0.05.3", &none),
+            v("Update the watch app")
+        );
+        // The same (0.5 is 0.05): send it again.
+        assert_eq!(
+            app_summary(Some("0.05"), "0.05", &none),
+            (Dot::Green, "Beep Test 0.05, up to date".into())
+        );
+        assert_eq!(offer(Some("0.5"), "0.05", &none), v("Send it again"));
+        // Newer on the watch: nothing to send (it would go back).
+        assert_eq!(
+            app_summary(Some("0.06"), "0.05", &none),
+            (Dot::Green, "Beep Test 0.06".into())
+        );
+        assert_eq!(offer(Some("0.06"), "0.05", &none), None);
+        // On its way: no button, amber.
+        let sending = Update::Sending {
+            version: "0.05".into(),
+            tries: 1,
+            missing: 0,
+        };
+        assert_eq!(
+            app_summary(None, "0.05", &sending),
+            (Dot::Amber, "Updating...".into())
+        );
+        assert_eq!(offer(None, "0.05", &sending), None);
+        // Installed, before the watch says so itself: as if it had.
+        let installed = Update::Installed {
+            version: "0.05".into(),
+        };
+        assert_eq!(
+            app_summary(None, "0.05", &installed),
+            (Dot::Green, "Beep Test 0.05, up to date".into())
+        );
+        assert_eq!(offer(Some("0.03"), "0.05", &installed), v("Send it again"));
+        // Failed: red, and it can go again.
+        let failed = Update::Failed {
+            version: "0.05".into(),
+            why: watch_app::Failure::Storage,
+        };
+        assert_eq!(
+            app_summary(Some("0.04"), "0.05", &failed),
+            (Dot::Red, "Update failed".into())
+        );
+        assert_eq!(
+            offer(Some("0.04"), "0.05", &failed),
+            v("Update the watch app")
+        );
     }
 
     #[test]

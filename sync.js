@@ -9,7 +9,11 @@
    and Gadgetbridge passes the line on to the watch (or the phone writes it
    to the UART itself), where Android Integration calls GB(). Watch to phone:
    a Gadgetbridge intent message (needs "Allow Intents" in Gadgetbridge).
-   The protocol is in docs/DEVELOPMENT.md, "The watch link". */
+   The protocol is in docs/DEVELOPMENT.md, "The watch link". The phone app
+   can also update Beep Test itself: that's console lines of their own, not
+   GB() messages, which bring their own code and send the event "updated"
+   (tools/install.js installJson, docs/DEVELOPMENT.md "Updating the watch
+   app"). */
 var S = require("Storage");
 var HISTORY = "beeptest.json";
 var SETTINGS = "beeptest.settings.json";

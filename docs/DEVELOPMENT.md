@@ -68,6 +68,7 @@ is sent when no phone is connected (`NRF.getSecurityStatus().connected`).
 | `log` | `f`, `at` (where this piece starts in the file), `crc` (`E.CRC32` of `d`), `d` (the piece: up to 1000 bytes of the file, as text) | A piece of the file asked for, in order, one per 50 ms timer tick so the watch stays responsive. |
 | `logend` | `f`, `len` (the file's length in bytes, or `-1` if it isn't there) | After the last piece. Also `-1` when the file being sent is deleted (on the watch, or by a sync). A transfer stops with nothing sent when the phone disconnects. |
 | `busy` | `f` | A `beeptest-get` while a test is running: nothing is sent; ask again after the next `state` (which comes when the test ends). |
+| `updated` | `ok` (`"true"` or `"false"`), `version` (the version being installed), `resend` (line numbers of the update to send again, comma-separated, counting from 0; `""` when none), `why` (`"test"`, `"storage"` or `""`) | Sent by the update's own code, not by `sync.js`: the end of an update from the phone (below), or a refusal. |
 
 CRCs are `E.CRC32` as an unsigned decimal, the same number as zlib's
 `crc32` of the same bytes. The history goes as `JSON.stringify` of
@@ -120,6 +121,54 @@ sync as its answer.
 The phone's side (when it syncs, how it resumes a log from the size of what
 it has, what it checks) is in `android/README.md`.
 
+### Updating the watch app
+
+The phone app carries the Beep Test of its own commit and can put it on the
+watch (its Watch page, the Watch app row: "Install Beep Test 0.05" when the
+watch has never said which it has, "Update the watch app" when it has an
+older one, "Send it again" when it has the same). It works over either link,
+on a watch with any earlier Beep Test or none, as blink's update does.
+
+**What it sends.** `npm run watch-app` (`tools/install.js --phone`,
+`installJson`) writes `android/src/watch-app.json`, `{id, version, code}`,
+and the app embeds it (`include_str!`). `code` is console lines, each
+starting with `\x10` (echo off):
+
+| Line | What it does on the watch |
+| --- | --- |
+| 0, the set-up | Refuses (`updated`, `ok` `"false"`, `why` `"test"`) while a test is running (`beeptest.state.json` is there, or the loaded engine's `active()`), and (`why` `"storage"`) when Storage hasn't room for the spare file and the copies. Otherwise shows "Updating Beep Test", makes the spare file `beeptest.upd` (in `metadata.json`'s `data`, so an uninstall removes it) and waits for the rest. |
+| 1 to n, the pieces | `BU.p="<i> <crc> <base64>"`: piece `i` (line `i + 1`) of the files one after another (compacted: no comments), then `beeptest.info` exactly as the App Loader writes it. Each piece is written to `beeptest.upd` only if its CRC32 (base 36) matches. |
+| n + 1, the end | `BU.e=1`: with a piece missing, answers `resend` with those lines and waits. With all there, refuses if a test has started meanwhile; otherwise checks each file's CRC, stops the running app (its code is about to be replaced: kill handlers, timers, watches, listeners and the cached `beeptest` modules), compacts Storage if it must, copies the files over Beep Test's own, writes `beeptest.xfer`, erases the spare, answers `ok` `"true"` and reloads. The reload rebuilds the boot code and the widget cache, as after an App Loader install, and the new boot code says `state` to the phone. |
+
+Base64 has no quotes, brackets or comment marks, so a lost byte spoils its
+own line and nothing after it. Nothing outside `beeptest.upd` is written
+until every piece is there, and no data file (the history, the settings,
+the running test, `beeptest.sync.json`, the logs) is ever written. A watch
+left waiting (30 s with nothing more) erases the spare and reloads, keeping
+the Beep Test it had, and the next boot erases a spare left behind.
+
+**The phone's side** (`android/src/watch_app.rs`, `Updater`): Ctrl-C on its
+own first (a line the console was part way through is dropped), then all of
+the lines in one send a second later. Then it waits for `updated`, for 30 s
+plus a second per 400 bytes: `resend` has it send those lines and the end
+again; no answer, or one asking for nothing, has it send Ctrl-C and all of
+it again; it gives up after 8 tries. `why` ends it with the reason on the
+Watch page. While it's on its way the sync's lines wait (Sync now is off,
+a `state` is taken but its `get` waits); it syncs once it's over. The
+phone's button is off while the watch's last `state` names a running test.
+
+The update needs the phone app open for the minute or two it takes: the
+answers arrive through it, and it does the resending. A watch whose update
+the phone stopped hearing cleans up by itself, as above.
+
+To check it on the emulator, `tests/update.test.js` installs from
+`watch-app.json` onto an empty watch, over 0.03 (from its commit, so CI
+checks out the whole history) and over the current app, with lines lost
+and corrupted, the set-up or every piece lost, nobody finishing, a test
+running and a full Storage; the data files must come through byte for byte.
+It fails, with the command to run, when `watch-app.json` isn't what the
+watch's files make now, and so does GitHub (`test.yml`).
+
 **Shared fixtures.** Both sides' tests read the same files in
 `tests/fixtures/`, so a change to the link on one side that the other
 doesn't expect fails a test:
@@ -130,6 +179,8 @@ doesn't expect fails a test:
 | `watch-lines.txt`: what the watch prints for a scripted exchange, one message a line | `tests/fixtures.test.js`, which fails when the watch prints something else | `android/tests/fixtures.rs`: fed through the phone's link and sync engine, it must leave the results and logs the exchange carried |
 | `beeplog/`: logs (`<name>.log`) and what `beeplog.js` makes of them (TCX, TCX without low-confidence readings, CSV, and `expected.json`) | `node tests/fixtures/beeplog/make.js` | `android/tests/beeplog.rs`: the phone's port of `beeplog.js` must give the same, byte for byte |
 | `tables.json`: `lib.js`'s `position` and `result` at the start of every shuttle of each course and speed progression | `node tests/fixtures/beeplog/make.js` | `android/tests/tables.rs`: the phone's port of the tables (`src/tables.rs`) must give the same numbers |
+| `update-watch.txt`: what the watch prints for an update from the phone that lost lines 3 and 10 and corrupted line 20 | `tests/update.test.js`, which fails when the watch prints something else | `android/tests/fixtures.rs`: the phone's updater must answer the first line with exactly those lines and the end, and take the second as installed |
+| `android/src/watch-app.json` (not in `tests/fixtures/`: the app embeds it): the update the phone sends | `npm run watch-app` | `tests/update.test.js` sends it to the watch, as it is |
 
 After a change that's meant, write the file again on the side that
 changed, then run the other side's tests:
@@ -144,6 +195,12 @@ node tests/run.js tests/fixtures.test.js
 # beeplog.js or lib.js's tables changed
 node tests/fixtures/beeplog/make.js
 (cd android && cargo test --test beeplog --test tables)
+# the watch app changed (any file the update carries)
+npm run watch-app
+node tests/run.js tests/update.test.js
+# the update's answers changed
+BEEP_BLESS=1 node tests/run.js tests/update.test.js
+(cd android && cargo test --test fixtures)
 ```
 
 GitHub runs `make.js` on every pull request and fails if what it writes
