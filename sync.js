@@ -3,7 +3,8 @@
    phone whose t starts with "beeptest-", and lib.js and app.js ask it to
    tell the phone the watch's state when something the phone keeps changes:
    a test starting or ending, a result deleted, the course, speeds or GPS
-   setting.
+   setting. While the phone shows its Test page it also hears how the test
+   is going (the "live" event), and can start and stop one.
 
    Phone to watch: the Beep Test Android app broadcasts com.banglejs.uart.tx
    and Gadgetbridge passes the line on to the watch (or the phone writes it
@@ -67,12 +68,14 @@ function history() {
   return h === undefined ? undefined : JSON.stringify(h);
 }
 
-/* The engine's speed progressions (lib.js PROGS), or undefined when the
-   installed engine has none (before the Speeds setting): then state has
-   no p and beeptest-set ignores one. */
-function progs() {
-  var P = require("beeptest").PROGS;
-  return Array.isArray(P) && P.length ? P : undefined;
+/* The settings as the app reads them: m a course (default 20), p a
+   progression (default 0, the standard speeds), gps; and cm and cp, the
+   last custom course and speeds set, which the app's menu offers again. */
+function settings() {
+  var s = S.readJSON(SETTINGS, 1) || {}, b = require("beeptest");
+  s.m = b.course(s.m) || 20;
+  s.p = b.prog(s.p) || 0;
+  return s;
 }
 
 function tombstones() {
@@ -81,29 +84,28 @@ function tombstones() {
 }
 
 /* Tells the phone how the watch is: the version installed, the settings
-   (with the speed progression when the engine has them, as app.js reads
-   it: 0 unless it's one of them), the running test, the history's length
-   and CRC (so the phone fetches it only when it changed), what was
-   deleted on the watch, and n: the n of the beeptest-sync this answers
-   (digits; "" when it answers none), so the phone can tell its answer
-   from a state sent unasked. */
+   (as app.js reads them; p as text, "0" or "8.5+0.25"), the running test
+   (or the one counting down), the history's length and CRC (so the phone
+   fetches it only when it changed), what was deleted on the watch, n: the
+   n of the beeptest-sync this answers (digits; "" when it answers none),
+   so the phone can tell its answer from a state sent unasked, and live
+   "1": this watch app has the live link (beeptest-live and the rest). */
 function state(n) {
   if (!connected()) return;
-  var s = S.readJSON(SETTINGS, 1) || {}, h = history();
+  var s = settings(), h = history();
   var info = S.readJSON("beeptest.info", 1) || {};
-  var e = {
+  send({
     event: "state",
     v: String(info.version || ""),
-    m: s.m == 15 ? "15" : "20",
+    m: String(s.m),
     gps: s.gps ? "true" : "false",
     run: running(),
     hist: h === undefined ? "0:0" : h.length + ":" + crc(h),
     del: tombstones().join(","),
-    n: typeof n == "string" && n.length <= 20 && /^\d+$/.test(n) ? n : ""
-  };
-  var P = progs();
-  if (P) e.p = String(P[s.p] ? s.p : 0);
-  send(e);
+    n: typeof n == "string" && n.length <= 20 && /^\d+$/.test(n) ? n : "",
+    p: require("beeptest").progText(s.p),
+    live: "1"
+  });
 }
 
 function stop() {
@@ -204,17 +206,145 @@ function sync(del, n) {
   state(n);
 }
 
-/* beeptest-set: the course (20 or 15), GPS speed and speed progression
-   (an index into the engine's PROGS, when it has them) chosen on the
-   phone, shown by the app if it's open (a "beeptest" event "settings"). */
-function set(e) {
-  var s = S.readJSON(SETTINGS, 1) || {}, P = progs();
-  if (e.m == 20 || e.m == 15) s.m = +e.m;
+/* The course (5 to 100 m), GPS speed and speed progression (an index
+   into the engine's PROGS, or a custom [start, inc]) chosen on the phone,
+   saved and shown by the app if it's open (a "beeptest" event
+   "settings"). Each one that isn't valid is left as it was. A custom
+   course or speeds are kept as cm and cp too, for the app's menu. */
+function save(e) {
+  var s = S.readJSON(SETTINGS, 1) || {}, b = require("beeptest");
+  var m = b.course(e.m), p = b.prog(e.p);
+  if (m) {
+    s.m = m;
+    if (m != 15 && m != 20) s.cm = m;
+  }
   if (typeof e.gps == "boolean") s.gps = e.gps;
-  if (P && typeof e.p == "number" && P[e.p]) s.p = e.p;
+  if (p !== undefined) {
+    s.p = p;
+    if (typeof p == "object") s.cp = p;
+  }
   S.writeJSON(SETTINGS, s);
   Bangle.emit("beeptest", { type: "settings" });
+}
+
+// beeptest-set: save them and answer state
+function set(e) {
+  save(e);
   state();
+}
+
+/* The live link, while the phone shows its Test page: it says
+   beeptest-live every 5 s, and the watch sends "live" now, on every change
+   (a test armed, started, stopped, cancelled or ended) and every second
+   while one counts down or runs, until 15 s after the last one, "on":false
+   or a disconnect. Only in RAM: a load() ends it, and the phone's next
+   beeptest-live starts it again. */
+var live; // {at: getTime() the phone last said so, t: the timer, run: when a "run" one was last sent}
+
+function liveOff() {
+  if (!live) return;
+  if (live.t) clearTimeout(live.t);
+  live = undefined;
+  Bangle.removeListener("beeptest", onTest);
+  NRF.removeListener("disconnect", liveOff);
+}
+
+// Whether the phone still wants it
+function fresh() {
+  if (live && getTime() - live.at > 15) liveOff();
+  return !!live;
+}
+
+/* The live event: the test counting down or running, or none ("idle"; with
+   the test that just ended, f, and how: end "saved" or "cancelled") */
+function liveEvent(end, f) {
+  var i = require("beeptest").info();
+  if (!i) return send({ event: "live", st: "idle", f: f || "", end: end || "" });
+  if (live) live.run = getTime();
+  send({
+    event: "live", st: "run", f: i.f, m: String(i.m), p: require("beeptest").progText(i.p),
+    gps: i.gps ? "true" : "false", t: i.t.toFixed(2), bpm: String(Math.round(i.bpm) || 0),
+    gs: i.gps && !isNaN(i.gs) ? i.gs.toFixed(1) : ""
+  });
+}
+
+/* Every second while a test counts down or runs. One due just before a
+   cue waits until just after it, so the cue isn't late. */
+function tick(ms) {
+  if (live.t) return;
+  live.t = setTimeout(function () {
+    live.t = undefined;
+    if (!fresh()) return;
+    var i = require("beeptest").info();
+    if (!i) return; // nothing periodic with no test
+    if (i.next > -0.05 && i.next < 0.06) return tick(Math.max(10, i.next * 1000 + 30));
+    liveEvent();
+    tick();
+  }, ms || 1000);
+}
+
+// The engine's events (lib.js emit), while the link is live
+function onTest(e) {
+  if (!fresh()) return;
+  if (e.type == "start" || e.type == "go") {
+    // (at 0, the second's own may have just gone)
+    if (!(e.type == "go" && getTime() - live.run < 0.1)) liveEvent();
+    // the next a second after this one
+    if (live.t) clearTimeout(live.t);
+    live.t = undefined;
+    tick();
+  } else if (e.type == "done") liveEvent("saved", e.data.f);
+  else if (e.type == "cancel") liveEvent("cancelled", e.data && e.data.f);
+}
+
+function liveOn() {
+  if (!live) {
+    live = {};
+    Bangle.on("beeptest", onTest);
+    NRF.on("disconnect", liveOff);
+  }
+  live.at = getTime();
+}
+
+// beeptest-live: on (answered with live now) or off
+function liveMsg(on) {
+  if (on === false) return liveOff();
+  if (on !== true) return;
+  liveOn();
+  liveEvent();
+  if (require("beeptest").active()) tick();
+}
+
+/* beeptest-start: save the settings it carries (as beeptest-set), then
+   start a test with them cd seconds from now (0 to 10, default 3), unless
+   one is counting down or running already. The engine's "start" sends live
+   (the link is live from now) and state; with nothing started, they're
+   sent here. The app is opened if it isn't on the screen, so the runner
+   sees the countdown (the boot file picks the test up). */
+function start(e) {
+  var b = require("beeptest"), cd = e.cd;
+  save(e);
+  liveOn();
+  if (b.active()) {
+    liveEvent();
+    tick();
+    return state();
+  }
+  if (!(typeof cd == "number" && cd == Math.floor(cd) && cd >= 0 && cd <= 10)) cd = 3;
+  var s = settings();
+  b.start(s.m, { gps: !!s.gps, p: s.p, start: (getTime() + cd) * 1000 });
+  if (global.__FILE__ != "beeptest.app.js") setTimeout(function () { load("beeptest.app.js"); }, 300);
+}
+
+/* beeptest-stop: stop and save the test (in its countdown, cancel it), or
+   with cancel: true cancel it; the engine's "done" or "cancel" sends live
+   (and state). With no test, live says so. */
+function stopTest(e) {
+  var b = require("beeptest");
+  liveOn();
+  if (!b.active()) return liveEvent();
+  if (e.cancel === true) b.cancel();
+  else b.stop(false);
 }
 
 /* A result deleted on the watch (its log file name): remembered in
@@ -233,6 +363,9 @@ function msg(e) {
   if (e.t == "beeptest-sync") sync(e.del, e.n);
   else if (e.t == "beeptest-get") get(e.f, e.at);
   else if (e.t == "beeptest-set") set(e);
+  else if (e.t == "beeptest-live") liveMsg(e.on);
+  else if (e.t == "beeptest-start") start(e);
+  else if (e.t == "beeptest-stop") stopTest(e);
 }
 
 exports.state = state;

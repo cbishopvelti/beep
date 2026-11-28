@@ -7,18 +7,19 @@
 
 | File | On the watch | What it does |
 |---|---|---|
-| `lib.js` | `beeptest` (module) | The test engine: level tables, cues, HR/GPS logging, results. The schedule is a pure function of time since the start, so it never drifts and can be resumed. |
-| `boot.js` | `beeptest.boot.js` | On every app load, resumes a test in progress from `beeptest.state.json`, so it keeps running at the clock, and passes the phone app's messages to `beeptest.sync`. |
-| `sync.js` | `beeptest.sync` (module) | The watch's side of the sync with the Beep Test phone app (The watch link, below). Only loaded when the phone sends something or connects, or there's something to tell it. |
-| `widget.js` | `beeptest.wid.js` | Shows `level.shuttle` and heart rate on the clock while a test runs. |
+| `lib.js` | `beeptest` (module) | The test engine: level tables (for any course and speeds), the countdown, cues, HR/GPS logging, results. The schedule is a pure function of time since the start, so it never drifts and can be resumed. |
+| `boot.js` | `beeptest.boot.js` | On every app load, resumes a test in progress (or counting down) from `beeptest.state.json`, so it keeps running at the clock, and passes the phone app's messages to `beeptest.sync`. |
+| `sync.js` | `beeptest.sync` (module) | The watch's side of the sync with the Beep Test phone app, and of its live view of a test (The watch link, below). Only loaded when the phone sends something or connects, or there's something to tell it. |
+| `widget.js` | `beeptest.wid.js` | Shows `level.shuttle` and heart rate on the clock while a test runs (the seconds to go while one counts down). |
 | `app.js` | `beeptest.app.js` | The screens and menus. |
 | `interface.html`, `beeplog.js` | (App Loader only) | The download page: turns a log into TCX or CSV. |
 | `android/` | (the phone) | The Beep Test phone app: Rust and egui, its own tests, and the Gradle project for the APK. Its files are listed in [android/README.md](../android/README.md). |
 | `tests/` | (not installed) | The emulator tests ([tests/README.md](../tests/README.md)), and in `tests/fixtures/` the files both the watch's and the phone's tests read (below). |
 
 Data on the watch: `beeptest.json` (past results, the last 30),
-`beeptest.settings.json` (course, speeds, GPS), `beeptest.state.json` (the test in
-progress), `beeptest.sync.json` (results deleted on the watch, for the phone),
+`beeptest.settings.json` (`m` course, `p` speeds, `gps`, and `cm` and `cp`, the
+last custom course and speeds the phone set, which the menu offers again),
+`beeptest.state.json` (the test in progress or counting down), `beeptest.sync.json` (results deleted on the watch, for the phone),
 `beeptest.xfer` (only between a `load()` that cut a transfer to the phone off
 and the boot code that follows it) and one `beeptest.<start time>.csv` StorageFile per test with a line a second.
 
@@ -26,9 +27,11 @@ and the boot code that follows it) and one `beeptest.<start time>.csv` StorageFi
 
 The phone app (`android/`) keeps every result and heart rate log, and stays
 in sync with the watch: results and logs come off the watch by themselves,
-a delete on either side deletes on both, and the course and GPS speed (and
-the speeds, once the watch's engine has speed progressions) can be set from
-the phone. It talks to the watch through Bangle.js Gadgetbridge,
+a delete on either side deletes on both, and the course (any length), the
+speeds (a preset or custom) and GPS speed can be set from the phone. Its
+Test page runs a test in step with the watch: started or stopped on either,
+both follow, and the phone hears how it's going once a second (the live
+link, below). It talks to the watch through Bangle.js Gadgetbridge,
 as blink does, or directly over Bluetooth (the same lines both ways).
 
 **Phone to watch.** A line `\x10GB(<json>)\n`, ASCII only (anything outside
@@ -47,7 +50,10 @@ from Bangle.js" for a printed line that starts with `{`
 | --- | --- | --- |
 | `beeptest-sync` | `del`: log file names of results deleted on the phone (may be absent); `n`: a string of digits (at most 20) naming this sync (may be absent) | Deletes each named result (its history entry and its log; never the running test's), then answers `state`, echoing `n`. |
 | `beeptest-get` | `f`: file name, `at`: byte offset to start from (default 0) | Sends that file from `at` as `log` pieces, then `logend`. `f` is a log (`beeptest.<digits>.csv`, a StorageFile) or `beeptest.json` (the history). One transfer at a time: a new `get` replaces one in progress (which ends without a `logend`). While a test is running it answers `busy` instead, since reading storage must not delay the cues, and a test that starts during a transfer stops it with `busy` too. A file that isn't there (or any other name) answers `logend` with `len` `-1`. |
-| `beeptest-set` | `m`: 20 or 15, `gps`: true or false, `p`: the speed progression, a number that indexes the engine's `PROGS` (0, 1 or 2; each optional) | Saves them to `beeptest.settings.json` (a bad `m` is ignored, and so is a `p` that isn't a valid index, or any `p` when the engine has no `PROGS`), emits `Bangle.emit("beeptest", {type: "settings"})` so an open app shows them, then answers `state`. |
+| `beeptest-set` | `m`: the course, a whole number of metres from 5 to 100; `gps`: true or false; `p`: the speeds, in their JSON form (below: a preset's index, or `[start, inc]`); each optional | Saves them to `beeptest.settings.json` (each one that isn't valid is left as it was; a custom course or speeds are kept as `cm` and `cp` too), emits `Bangle.emit("beeptest", {type: "settings"})` so an open app shows them, then answers `state`. |
+| `beeptest-live` | `on`: true or false | True: the phone shows its Test page. Answers `live` now, then sends `live` on every change (a test armed, started, stopped, cancelled, ended) and every second while a test counts down or runs. The phone says it again every 5 s; the watch stops 15 s after the last, on `"on":false` (no answer), or when the phone disconnects. With no test nothing periodic is sent. Anything but true or false is ignored. |
+| `beeptest-start` | `m`, `p`, `gps` as `beeptest-set`; `cd`: seconds to the start, a whole number from 0 to 10 (anything else: 3) | Saves `m`, `p` and `gps` as `beeptest-set` does, then starts a test with the settings `cd` seconds from now (the countdown, below), unless one is counting down or running already (then nothing starts). Either way it turns the live link on (as `beeptest-live`) and answers `live` and `state`, in either order. If Beep Test isn't on the watch's screen, it opens it 0.3 s later (the boot file resumes the test armed in storage), so the runner sees the countdown. |
+| `beeptest-stop` | `cancel`: true (may be absent) | Stops and saves the test, as the watch's own Stop & save does (in its countdown: cancels it). With `cancel` true, cancels it: no result, its log deleted. Turns the live link on and answers `live` (and `state` when it stopped a test). |
 
 **Watch to phone.** A Gadgetbridge intent message, which Gadgetbridge
 broadcasts when Allow Intents is on, sent as blink's watch app does:
@@ -64,7 +70,8 @@ is sent when no phone is connected (`NRF.getSecurityStatus().connected`).
 
 | `event` | Extras | When |
 | --- | --- | --- |
-| `state` | `v` (the version installed, from `beeptest.info`), `m` (`"20"` or `"15"`), `gps` (`"true"` or `"false"`), `run` (the running test's log file name, or `""`), `hist` (`"<length>:<crc>"` of the history as the phone gets it, `"0:0"` when there's none), `del` (log file names of results deleted on the watch, comma-separated, newest last, at most 30; `""` when none), `n` (the `n` of the `beeptest-sync` this answers; `""` in any other `state`, and for an `n` that isn't 1 to 20 digits), and `p` (the speed progression, `"0"`, `"1"` or `"2"`, read as the app reads it: 0 unless the setting is one of `PROGS`) only when the engine has speed progressions (`require("beeptest").PROGS`) | The answer to `beeptest-sync` and `beeptest-set`. Also sent unasked when a test starts, ends or is cancelled, when a result is deleted on the watch, when Course, Speeds or GPS speed is changed on the watch, 3 s after a phone connects (after Android Integration's own hello), and half a second after a `load()` that cut a transfer off (below). |
+| `state` | `v` (the version installed, from `beeptest.info`), `m` (the course, `"20"`, `"15"`, `"18"`...), `gps` (`"true"` or `"false"`), `run` (the log file name of the test running or counting down, or `""`), `hist` (`"<length>:<crc>"` of the history as the phone gets it, `"0:0"` when there's none), `del` (log file names of results deleted on the watch, comma-separated, newest last, at most 30; `""` when none), `n` (the `n` of the `beeptest-sync` this answers; `""` in any other `state`, and for an `n` that isn't 1 to 20 digits), `p` (the speeds in their text form, `"0"` or `"8.5+0.25"`, read as the app reads them: the standard ones, `"0"`, unless the setting is valid) and `live` (`"1"`: this watch app has the live link and takes any course and custom speeds; from 0.0.7) | The answer to `beeptest-sync` and `beeptest-set`. Also sent unasked when a test is armed or starts, ends or is cancelled, when a result is deleted on the watch, when Course, Speeds or GPS speed is changed on the watch, 3 s after a phone connects (after Android Integration's own hello), and half a second after a `load()` that cut a transfer off (below). |
+| `live` | `st` (`"run"`: a test counting down or running; `"idle"`: none), `f` (`run`: the test's log file name, its identity; `idle`: the test that just ended, on the one event sent when it ends, else `""`). `run` only: `m` (`"18"`), `p` (text form), `gps` (`"true"` or `"false"`), `t` (seconds since the test's start when this was sent, 2 decimals, negative in the countdown: `"-2.31"`, `"83.07"`), `bpm` (heart rate now, rounded; `"0"` when there's none), `gs` (GPS speed, km/h with 1 decimal; `""` with no fix or GPS speed off). `idle` only: `end` (`"saved"` or `"cancelled"` on the event sent when a test ends, with its `f`; else `""`) | While the live link is on (`beeptest-live`): the answer to `beeptest-live`, `-start` and `-stop`; when a test is armed, starts (at 0), is stopped, cancelled or ends (from the watch or the phone); and every second while one counts down or runs. |
 | `log` | `f`, `at` (where this piece starts in the file), `crc` (`E.CRC32` of `d`), `d` (the piece: up to 1000 bytes of the file, as text) | A piece of the file asked for, in order, one per 50 ms timer tick so the watch stays responsive. |
 | `logend` | `f`, `len` (the file's length in bytes, or `-1` if it isn't there) | After the last piece. Also `-1` when the file being sent is deleted (on the watch, or by a sync). A transfer stops with nothing sent when the phone disconnects. |
 | `busy` | `f` | A `beeptest-get` while a test is running: nothing is sent; ask again after the next `state` (which comes when the test ends). |
@@ -77,19 +84,62 @@ quotes off keys (`{t:1781344800000,m:20,...}`), which a JSON parser on the
 phone refuses. `hist` is the length and CRC of that same text, so the phone
 compares it with what it fetched last. A history entry is
 `{t (ms), m, p, l, s, d (m), dur (s), max, avg, f}` (see `lib.js` `stop`;
-`p`, the speed progression, only from an engine that has them, and absent
-means 0, the standard speeds), and results are known by their log's file
-name `f`. A log's start line is `start,<ms>,<tz offset>,<course>` and, from
-an engine with speed progressions, `,<p>` after that: the phone reads it,
-and `beeplog.js` (so the TCX and CSV) ignores it.
+`p`, the speeds in their JSON form, only from an engine that has them, and
+absent means 0, the standard speeds), and results are known by their log's
+file name `f`. A log's start line is `start,<ms>,<tz offset>,<course>` and,
+from an engine with speed progressions, `,<p>` after that, in the text
+form: the phone reads it, and `beeplog.js` (so the TCX and CSV) ignores it.
 
-**Speeds.** The engine's speed progressions (the Speeds setting) may or may
-not be installed: an engine without `PROGS` sends no `p` and ignores one,
-and the phone (`WatchState::p`) shows its Speeds choice only when the
-watch's `state` has a `p`. Either side may be the older one: a phone from
-before the speeds ignores the extra `p` in `state` and in history entries
-(it reads results as if on the standard speeds), and an older watch
-ignores the `p` in `beeptest-set`.
+**Courses and speeds.** A test is its course `m`, a whole number of metres
+from 5 to 100, and its speeds `p`: one of `lib.js`'s presets (`PROGS`: 0,
+the standard 8, 9, 9.5... km/h; 1, 8, 8.5, 9...; 2, 8.5, 9.5, 10...), or
+custom, `[start, inc]`: `start` km/h at level 1 (3 to 25) and `inc` more at
+each level (0 to 5), so level `l` is `start + inc * (l - 1)`. Each is
+rounded to 2 decimals (`Math.round(x * 100) / 100`, and -0 is 0) before
+it's checked. There are 21 levels. Shuttles per level are `lib.js`'s
+`TESTS` tables for the standard speeds on 20 and 15 m, and otherwise the
+fewest that make the level last over a minute (`Math.floor(60 /
+shuttleTime) + 1`); the phone's `tables.rs` works them out with the same
+arithmetic in the same order (`tables.json`, below, holds it to that).
+Where `p` travels as text (`state`'s and `live`'s `p`, the log's start
+line) a preset is its index (`"0"`) and custom speeds `<start>+<inc>` with
+the numbers as JavaScript's `String()` writes them (`"8.5+0.25"`,
+`"10+0"`); as JSON (`beeptest-set`, `beeptest-start`, history entries,
+`beeptest.settings.json`) a number or `[start, inc]`. The watch's menu
+offers the presets, 20 m and 15 m, and the last custom ones the phone set:
+custom values are entered on the phone only.
+
+Either side may be the older one. A watch app from before 0.0.7 (no `live`
+in its `state`) takes only 20 or 15 m and a preset, and doesn't know the
+live link: the phone sends it none of that. One from before the Speeds
+setting has no `p` in its `state` and ignores one (the phone shows its
+Speeds choice only when the watch's `state` has a `p`), and a phone from
+before the speeds reads results as if on the standard ones.
+
+**The live link.** The phone's Test page says `beeptest-live` every 5 s.
+The watch keeps that in `sync.js`'s RAM only (no storage writes): a
+`load()` ends it, and the phone's next `beeptest-live` starts it again.
+Each `live` is cheap to make (`lib.js` `info()`, no table work), and one
+due within 60 ms of a cue waits until 30 ms after it, so the buzzes stay on
+time. The phone works out the test's timeline from `t` (received time
+minus `t`, keeping the earliest) and the rest from its own tables; see
+`android/README.md`.
+
+**A start in the future (the countdown).** `require("beeptest").start(m,
+{gps, p, start})` with `start` (ms, as `Date.now()`) ahead writes the state
+and the log's start line at once, turns the heart rate monitor (and GPS)
+on, buzzes briefly on each whole second before the start and gives the
+level cue at 0. `status().t` is negative until then; no samples are logged
+and no heart rate is counted before 0. `cancel()` works at any time, and
+`stop()` before 0 is a cancel. The boot file resumes a test still counting
+down after a `load()` (and one whose start went by during the `load()` is
+cued late, within a second, with a sample at 0), and the clock being set
+moves the start with it as during a test. The app's own Start uses it (3 s
+ahead) and draws its countdown from `status()`, so a test armed from the
+phone shows the same; its button and a swipe right cancel it, a long press
+leaves it counting down at the clock. Everything that asks whether a test
+is running (`active()`, the widget, `state`'s `run`, `busy`) counts one
+counting down.
 
 Deleting a result on the watch (its Results menu, or Delete on the App
 Loader's download page) records the log's file name in `beeptest.sync.json`
@@ -124,7 +174,7 @@ it has, what it checks) is in `android/README.md`.
 ### Updating the watch app
 
 The phone app carries the Beep Test of its own commit and can put it on the
-watch (its Watch page, the Watch app row: "Install Beep Test 0.0.6" when the
+watch (its Watch page, the Watch app row: "Install Beep Test 0.0.7" when the
 watch has never said which it has, "Update the watch app" when it has an
 older one, "Send it again" when it has the same). It works over either link,
 on a watch with any earlier Beep Test or none, as blink's update does.
@@ -213,12 +263,19 @@ isn't what's checked in, so a change to `beeplog.js` or the tables can't
 leave the phone's ports behind.
 
 The version in `watch-lines.txt`'s `state` lines is `metadata.json`'s, so
-a new watch version means writing it again too. So does installing speed
-progressions in the engine: its `state` lines then carry `p` (the exchange
-sets `p` 1, which an engine without them ignores). Both sides' fixture
-tests take either. The exchange's history has one result (B) as an engine
-with speed progressions writes it (`p` 1 in its entry, and on its log's
-start line) and the others as one without them, so the phone reads both.
+a new watch version means writing it again too. The exchange's history has
+one result (B) as an engine with speed progressions writes it (`p` 1 in its
+entry, and on its log's start line) and the others as one without them, so
+the phone reads both. Its second half is the live link with the app open:
+an 18 m course and custom speeds set, the Test page opened, a test started
+from the phone 3 s ahead and cancelled from it 2 s in, another started at
+once and stopped and saved 9 s in (`live` every second), then the new
+history and that test's log fetched. For that half the watch's clock is
+set to a fixed time (`T0`), so its file names and times are the same in
+every run. `phone-lines.txt` has one of each line the phone sends,
+`beeptest-live`, `-start` and `-stop` included; the watch reads numbers in
+any JSON spelling (`8.0`, `0.50`), so the phone's builder may write them
+either way.
 Its `beeptest-sync` carries the `n` the phone gives the sync it sends in
 answer to the first `state` (`android/tests/fixtures.rs` `N`, from the
 time it runs the exchange at): change one and change the other.
@@ -230,7 +287,10 @@ time it runs the exchange at): change one and change the other.
 adb shell "am broadcast -a com.banglejs.uart.tx --es line 'GB({\"t\":\"beeptest-sync\"})'"
 # Does the phone app hear the watch? (as if the watch said state, with no history)
 adb shell "am broadcast -a com.cbishopvelti.beep.WATCH -p com.cbishopvelti.beep --es event state \
-  --es v 0.0.6 --es m 20 --es gps false --es run '' --es hist 0:0 --es del ''"
+  --es v 0.0.7 --es m 20 --es gps false --es run '' --es hist 0:0 --es del '' --es n '' --es p 0 --es live 1"
+# Start a test on the watch from the phone's side, 5 s ahead, and stop it
+adb shell "am broadcast -a com.banglejs.uart.tx --es line 'GB({\"t\":\"beeptest-start\",\"m\":18,\"p\":[8.5,0.25],\"gps\":false,\"cd\":5})'"
+adb shell "am broadcast -a com.banglejs.uart.tx --es line 'GB({\"t\":\"beeptest-stop\"})'"
 # What the phone app made of it (a refused event says why)
 adb logcat -s beep
 ```
@@ -300,6 +360,8 @@ while ago.
 | The end of level 21 (test complete) in 10 s | `require("beeptest").start(20,{start:Date.now()-1311000})` |
 | 15m course, with GPS speed | `require("beeptest").start(15,{gps:true})` |
 | 8.5, 9.5, 10.0... km/h speeds (`p` is 0, 1 or 2, as in the Speeds menu) | `require("beeptest").start(20,{p:2})` |
+| An 18m course, custom speeds 8.5 km/h and 0.25 more a level | `require("beeptest").start(18,{p:[8.5,0.25]})` |
+| A 10 s countdown (a buzz a second), then the start | `require("beeptest").start(20,{start:Date.now()+10000})` |
 
 `require("beeptest").cancel()` throws away a test started this way. Disconnect the Web IDE
 before a check that needs the watch on your wrist.
@@ -325,8 +387,11 @@ before a check that needs the watch on your wrist.
 9. **Phone app.** With the Beep Test phone app installed and Gadgetbridge
    connected (Allow Intents on), finish a test: it shows on the phone, with
    its heart rate, shortly after. Delete it on the watch (Results): it goes
-   from the phone too. Change the course on the phone's Watch page: the
-   watch's start screen shows it.
+   from the phone too. Change the course on the phone's Settings: the
+   watch's start screen shows it. Start a test on the phone's Test page:
+   the watch opens Beep Test and counts down with it, the buzzes and the
+   phone's beeps together, and the phone shows the watch's heart rate.
+   Stop it on the watch: the phone stops too.
 
 ## Releasing to the Bangle.js App Loader
 

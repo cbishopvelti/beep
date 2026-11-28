@@ -25,6 +25,14 @@ function fmtDate(ms) {
   return new Date(ms).toLocaleString();
 }
 
+// A test's speeds when they aren't the standard ones (p in its result, as
+// lib.js writes it): a preset as its first two levels, "8, 8.5 km/h", or
+// custom speeds as the first and the increase a level, "8.5 +0.25 km/h"
+function fmtSpeeds(p) {
+  if (Array.isArray(p)) return p[0] + " +" + p[1] + " km/h";
+  return ["", "8, 8.5 km/h", "8.5, 9.5 km/h"][p] || "";
+}
+
 // running: the log of the test in progress on the watch, if any
 function render(hist, files, running) {
   // Results the watch remembers, plus any logs without a history entry
@@ -43,7 +51,7 @@ function render(hist, files, running) {
   hist.forEach(function(h, i) {
     var live = h.f == running;
     html += "<tr><td>" + fmtDate(h.t) + "</td>" +
-      "<td>" + (h.l !== undefined ? (h.m || 20) + " m" : "") + "</td>" +
+      "<td>" + (h.l !== undefined ? (h.m || 20) + " m" + (fmtSpeeds(h.p) ? "<br><small>" + fmtSpeeds(h.p) + "</small>" : "") : "") + "</td>" +
       "<td>" + (live ? "In progress" : h.l !== undefined ? h.l + "." + h.s : "?") + "</td>" +
       "<td>" + (h.d !== undefined ? h.d + " m" : "") + "</td>" +
       "<td>" + (h.avg !== undefined ? (h.avg || "-") + " / " + (h.max || "-") : "") + "</td>" +

@@ -1,4 +1,5 @@
 // Beep Test widget: shows level.shuttle and heart rate while a test is running
+// (and the seconds to the start while one counts down)
 (function () {
   var timer;
   function active() { return global.beepTest && global.beepTest.active(); }
@@ -7,7 +8,8 @@
     var s = global.beepTest.status(), x = this.x, y = this.y;
     g.reset().clearRect(x, y, x + 29, y + 23);
     g.setFont("6x8").setFontAlign(0, -1);
-    g.drawString(s.level + "." + (s.shuttle + 1), x + 15, y + 3);
+    // in the countdown, the seconds to the start
+    g.drawString(s.t < 0 ? "in " + Math.ceil(-s.t) : s.level + "." + (s.shuttle + 1), x + 15, y + 3);
     // little heart
     g.setColor(g.theme.dark ? "#f44" : "#c00");
     g.fillCircle(x + 3, y + 15, 2).fillCircle(x + 7, y + 15, 2).fillPoly([x + 1, y + 16, x + 9, y + 16, x + 5, y + 20]);

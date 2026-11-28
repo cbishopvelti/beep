@@ -1,6 +1,7 @@
 # Beep Test
 
-The multistage fitness test ("beep test") on a 20 m or 15 m course
+The multistage fitness test ("beep test") on a 20 m or 15 m course (or any length from 5 to
+100 m, with your own speeds, set from the [phone app](#phone-app-android))
 for Bangle.js 2, with heart rate logging you can export to your phone or fitness
 service.
 
@@ -28,7 +29,9 @@ show under **Connect** (disconnect it in Gadgetbridge, or turn off the
 2. Open **Beep Test**. To change the course, press the button and pick **Course**
    (20m or 15m), and **Speeds** for the speed progression (both are remembered; the
    start screen shows them). Tap the screen to start (or choose **Start test**
-   in the menu). You get a 3 second countdown (press the button to cancel).
+   in the menu). You get a 3 second countdown, a short buzz each second (press the button
+   or swipe right to cancel). The [phone app](#phone-app-android) can start a test too: the
+   watch opens Beep Test and counts down with it, and either can stop it.
 3. Run to the other line before each cue:
    * **1 buzz**: end of a shuttle, turn and go.
    * **3 buzzes**: new level, the pace gets faster.
@@ -55,7 +58,8 @@ uses a lot of battery. The target speed for the level is always shown.
 | During a test | Menu (back to test, stop & save, cancel) | Back to the clock, **test keeps running** |
 
 Swipe right works on the app's own screens (start, countdown, running, result), not
-inside a menu.
+inside a menu. During the countdown it cancels the test, as the button does; a long press
+there leaves it counting down at the clock (the widget shows the seconds to go).
 
 While a test is running in the background, cues carry on and a **widget** on the clock
 face shows the current `level.shuttle` and your heart rate. Tap the widget (or open the app
@@ -99,8 +103,15 @@ is the rule the standard 20 m table follows:
 | 20 m, 8.5, 9.5 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 16 | 16 |
 | 15 m, 8.5, 9.5 | 10 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 | 21 | 22 |
 
-A result is `level.shuttle` within its own progression, so compare results run with the
-same speeds. The result screen shows which speeds a test used.
+**Other courses and custom speeds** are set in the phone app's Settings: any course from
+5 to 100 m, and speeds that start at a given km/h and go up by the same amount every level
+(8.5 km/h then 0.25 more a level, say). The watch's **Course** and **Speeds** then offer them
+too, after the standard ones (as `18m` and `8.5 +0.25`). On those, as on any course other
+than 20 m and 15 m with the default speeds, each level has the fewest shuttles that take
+over a minute.
+
+A result is `level.shuttle` within its own course and speeds, so compare results run with
+the same ones. The result screen shows which speeds a test used.
 
 Cue times are worked out from the test start time, so they do not drift, even when you
 switch apps. If the watch goes flat or restarts during a test, the test is saved as it

@@ -32,12 +32,12 @@ the same on every pull request (`.github/workflows/test.yml`).
 
 | File | What it tests |
 | --- | --- |
-| `engine.test.js` | The test engine (`lib.js`): timings, cues, results, resuming after an app change, cancel, heart rate and GPS logging. |
-| `ui.test.js` | The screens and menus (`app.js`): tap to start, the menus before and during a test, stop and cancel, the result screen. |
-| `widget.test.js` | The clock widget (`widget.js`). |
+| `engine.test.js` | The test engine (`lib.js`): timings, cues, results, resuming after an app change, cancel, heart rate and GPS logging; any course and custom speeds (the tables against values worked out in the test, what's valid, the text form); a start in the future (the countdown's buzzes, cancel, stop before 0, an app change during it or across 0, the clock set during it). |
+| `ui.test.js` | The screens and menus (`app.js`): tap to start, the countdown, the menus before and during a test, stop and cancel, the result screen; the menu with a custom course and speeds, and the screens that show them. |
+| `widget.test.js` | The clock widget (`widget.js`), in a test and in its countdown. |
 | `export.test.js` | The App Loader's export (`beeplog.js`): a log the watch wrote, as TCX and CSV. |
 | `install.test.js` | `metadata.json` for the App Loader, and the Web IDE installer (`npm run bundle`). |
-| `sync.test.js` | The sync with the phone app (`sync.js` and the boot file's `GB()`), message by message, as `docs/DEVELOPMENT.md` "The watch link" lists them. The speeds (`p`) both ways: the tests give the engine module a `PROGS`, or take it away, so they hold with an engine that has speed progressions and one that hasn't. |
+| `sync.test.js` | The sync with the phone app (`sync.js` and the boot file's `GB()`), message by message, as `docs/DEVELOPMENT.md` "The watch link" lists them: any course and custom speeds both ways (bad ones ignored field by field), the live link (`beeptest-live` and the `live` event, every second and on each change, ending after 15 s, on `"on":false`, a disconnect or a `load()`, the cues on time while it's sent), `beeptest-start` (with the app closed, open, or a test already going) and `beeptest-stop`; the download page's list. |
 | `console.test.js` | That nothing Beep Test sends or gets makes Android Integration print to the console, where Gadgetbridge would pop up "Malformed JSON". |
 | `fixtures.test.js` | The files shared with the phone app's tests (below). |
 | `update.test.js` | The update the phone app sends (`android/src/watch-app.json`, `npm run watch-app`): onto an empty watch, over 0.03 (0.0.3; from its commit: it needs the whole git history) and over the current app; lines lost and corrupted, the first line or every piece lost, a byte lost anywhere in the first line (it checks its own CRC: all of it installs, or nothing), nobody finishing, a test running, a full Storage; the data files byte for byte, `beeptest.info` as the App Loader writes it, the boot code and widget afterwards. It fails when `watch-app.json` is out of date. |
@@ -64,9 +64,14 @@ to the watch link on one side that the other doesn't expect fails a test
   with just those: `BEEP_BLESS=1 node tests/run.js tests/update.test.js`
   writes it again, then run `cargo test --test fixtures` in `android/`.
 - `beeplog/` is logs and what `beeplog.js` makes of them, for the phone
-  app's port of it. `node tests/fixtures/beeplog/make.js` makes them again
-  after a change to `beeplog.js`; then run `cargo test --test beeplog` in
+  app's port of it (`custom.log` is a test on an 18 m course with custom
+  speeds). `node tests/fixtures/beeplog/make.js` makes them again after a
+  change to `beeplog.js`; then run `cargo test --test beeplog` in
   `android/`.
+- `tables.json` is `lib.js`'s tables over every shuttle of 20 and 15 m on
+  each preset, other courses on the standard speeds, and custom speeds on
+  20, 15 and 18 m; `make.js` writes it too, and `cargo test --test tables`
+  holds the phone's port to it.
 
 ## Writing tests
 
@@ -97,7 +102,9 @@ test("what it checks", async h => {
   press or leaving the app.
 - To test far into a test, start it in the past (`startAgo` in
   `tests/helpers.js`, which passes `start` to `require("beeptest").start`)
-  rather than waiting. Don't use `setTime()` on the watch: the clock is the
+  rather than waiting; a `start` in the future is a countdown. The
+  emulator's timers fire up to 10 ms late, so compare cue times with
+  `assert.near`. Don't use `setTime()` on the watch: the clock is the
   harness's.
 - There's no GPS or heart rate sensor in the emulator. `GPS_USERS` and
   `HRM_USERS` record who asked for power (`GPS_USERS.beeptest == 1` while a
@@ -110,7 +117,8 @@ test("what it checks", async h => {
   connected while Storage has `test.bt`), `await h.gb({t: "beeptest-get",
   f: "beeptest.json"})` sends a message as Gadgetbridge would, and
   `h.sent()` is every message the watch sent the phone since the test
-  started (`h.lines()` as printed). `ours(h)` in `tests/helpers.js` is the
+  started (`h.lines()` as printed; a `load()` on the watch empties the
+  watch's own record of them, so call `h.lines()` before one). `ours(h)` in `tests/helpers.js` is the
   extras of those for the Beep Test phone app, `untilEnd(h, f)` waits for a
   transfer to end, and `makeLog(h, start, m, dur)` writes a past test's log
   the same in every run.
