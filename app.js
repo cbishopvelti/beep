@@ -122,10 +122,9 @@ function showRun() {
   rate();
 }
 
-// An outlined progress bar, filled to f (0..1) in colour c
+// A progress bar inside a box, filled to f (0..1) in colour c
 function bar(x1, y1, x2, y2, f, c) {
-  g.setColor(g.theme.fg).drawRect(x1, y1, x2, y2);
-  if (f > 0) g.setColor(c).fillRect(x1 + 2, y1 + 2, x1 + 2 + (x2 - x1 - 4) * f, y2 - 2);
+  if (f > 0) g.setColor(c).fillRect(x1, y1, x1 + (x2 - x1) * f, y2);
   g.setColor(g.theme.fg);
 }
 
@@ -143,10 +142,11 @@ function drawRun() {
   g.setColor(dark ? cS : "#080").drawString("SHUTTLE", R.x + 3 * R.w / 4, R.y + 2).setColor(g.theme.fg);
   g.setFont("Vector", 44).drawString(s.level, R.x + R.w / 4, R.y + 12);
   g.setFont("Vector", s.shuttles > 9 ? 26 : 30).drawString((s.shuttle + 1) + "/" + s.shuttles, R.x + 3 * R.w / 4, R.y + 18);
-  // two bars: this shuttle (thick, to the next buzz), then this level
+  // one box, two bars the same size: this shuttle (to the next buzz), then this level
   var by = R.y + 58;
-  bar(R.x + 4, by, R.x2 - 4, by + 10, f, cS);
-  bar(R.x + 4, by + 13, R.x2 - 4, by + 19, lf, cL);
+  g.drawRect(R.x + 4, by, R.x2 - 4, by + 19);
+  bar(R.x + 6, by + 2, R.x2 - 6, by + 8, f, cS);
+  bar(R.x + 6, by + 11, R.x2 - 6, by + 17, lf, cL);
   g.setFont("6x8").setFontAlign(0, -1).drawString(s.m + "m  " + Math.max(0, s.left).toFixed(1) + "s", cx, by + 22);
   // heart rate and target speed side by side, the same size
   var ry = by + 32;
