@@ -22,7 +22,8 @@ node tests/run.js --grep=cancel            # tests whose name contains "cancel"
 BEEP_TEST_TIME=2026-06-15T23:58:00Z npm test   # run at another time of day
 ```
 
-The whole suite takes about 15 seconds.
+The whole suite takes about 30 seconds (half of it the sweep of lost bytes
+in `update.test.js`).
 
 Set `BANGLE_DIR` if the emulator isn't in `/opt/bangle`. GitHub Actions runs
 the same on every pull request (`.github/workflows/test.yml`).
@@ -39,7 +40,7 @@ the same on every pull request (`.github/workflows/test.yml`).
 | `sync.test.js` | The sync with the phone app (`sync.js` and the boot file's `GB()`), message by message, as `docs/DEVELOPMENT.md` "The watch link" lists them. The speeds (`p`) both ways: the tests give the engine module a `PROGS`, or take it away, so they hold with an engine that has speed progressions and one that hasn't. |
 | `console.test.js` | That nothing Beep Test sends or gets makes Android Integration print to the console, where Gadgetbridge would pop up "Malformed JSON". |
 | `fixtures.test.js` | The files shared with the phone app's tests (below). |
-| `update.test.js` | The update the phone app sends (`android/src/watch-app.json`, `npm run watch-app`): onto an empty watch, over 0.03 (from its commit: it needs the whole git history) and over the current app; lines lost and corrupted, the first line or every piece lost, nobody finishing, a test running, a full Storage; the data files byte for byte, `beeptest.info` as the App Loader writes it, the boot code and widget afterwards. It fails when `watch-app.json` is out of date. |
+| `update.test.js` | The update the phone app sends (`android/src/watch-app.json`, `npm run watch-app`): onto an empty watch, over 0.03 (from its commit: it needs the whole git history) and over the current app; lines lost and corrupted, the first line or every piece lost, a byte lost anywhere in the first line (it checks its own CRC: all of it installs, or nothing), nobody finishing, a test running, a full Storage; the data files byte for byte, `beeptest.info` as the App Loader writes it, the boot code and widget afterwards. It fails when `watch-app.json` is out of date. |
 
 The phone app (`android/`) has its own tests in Rust: `cd android && cargo
 test` (see [android/README.md](../android/README.md)).

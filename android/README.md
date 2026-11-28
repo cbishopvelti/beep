@@ -51,7 +51,7 @@ The pages, from the menu (from the desktop build with demo data; more in `screen
 | `tests/beeplog.rs` | The log port against the files `beeplog.js` wrote (`tests/fixtures/beeplog/`). |
 | `tests/tables.rs` | The tables port against `lib.js`'s own numbers for every shuttle of each course and speed progression (`tests/fixtures/tables.json`, which `make.js` writes). |
 | `tests/ui_result.rs`, `tests/ui_watch.rs`, `tests/ui_watch_narrow.rs`, `tests/ui_odd_logs.rs` | The pages clicked through headlessly (`egui_kittest`, no pixels) on the demo data: a result, the low-confidence option reaching the TCX, sharing, deleting and the back key, Results keeping its place, the progress chart's legend on a narrow screen, a result on other speeds; the menu, the Watch page's settings waiting for the watch's answer (and changed back before it), Speeds only while the watch has them, the running-test banner, and the theme; the Watch page's Course and Speeds rows on 320 and 360 dp phones with large text (`BEEP_FONT_SCALE`), their chips clear of their labels; and a log with numbers no test has (a sample at 1e12 s, Infinity bpm), which opens and draws at once. |
-| `tests/ui_watch_app.rs`, `tests/ui_watch_app_narrow.rs` | The Watch app row with a watch that has never said which Beep Test it has: Install sends Ctrl-C then the update (read back with `platform::take_sent`), the sync waits meanwhile, the lines the watch asks for go again, then it's installed and the sync goes; Send it again off while a test runs on the watch; a watch without the room says so. And the row, its button and its progress inside the card on 320, 360 and 411 dp phones with large text. |
+| `tests/ui_watch_app.rs`, `tests/ui_watch_app_narrow.rs` | The Watch app row with a watch that has never said which Beep Test it has: Install sends Ctrl-C then the update (read back with `platform::take_sent`), the sync waits meanwhile, the lines the watch asks for go again, then it's installed and the sync goes; Send it again off while a test runs on the watch; a watch without the room says so; Stop the update stops it and lets the sync go; a failure is over once the watch has that version. `tests/ui_results_offer.rs`: Results with no results offers Install or Update, but not Send it again. And the row, its button and its progress inside the card on 320, 360 and 411 dp phones with large text. |
 | `app/src/main/java/com/cbishopvelti/beep/WatchReceiver.java` | Gadgetbridge's broadcast of the watch's events (`com.cbishopvelti.beep.WATCH`), handed to Rust. |
 | `app/src/main/java/com/cbishopvelti/beep/BootReceiver.java` | After a reboot or an update of the app: Rust starts `WatchService` again if the direct link is on. |
 | `app/src/main/java/com/cbishopvelti/beep/WatchGatt.java` | The direct link's GATT callbacks (connection, MTU, services, descriptor, write done, data from the watch), each straight to Rust. |
@@ -255,10 +255,17 @@ Ctrl-C on its own, then a second later all of it (59 lines, about 33 kB) in one 
 it's done", and the watch shows "Updating Beep Test". The watch answers `updated`: lines that went
 missing are sent again with the last line ("Sending 2 lines again (try 2 of 8)..."); no answer in
 30 s plus a second per 400 bytes, or an answer asking for nothing, sends Ctrl-C and all of it again
-("Sending it all again (try 3 of 8)..."); after 8 tries it gives up and says so. Installed, the row
+("Sending it all again (try 3 of 8)..."); after 8 tries it gives up and says so, or after 2 when
+the watch hasn't answered this update at all (nothing is listening: Allow Intents off, Gadgetbridge
+not connected to the watch, the direct link down), rather than holding the sync for a quarter of an
+hour. While it's on its way, **Stop the update** under it stops it (nothing more is sent, and the
+sync goes again; a watch waiting for more cleans up by itself). Installed, the row
 says "Installed 0.05" and the summary "Beep Test 0.05, up to date"; the watch reloads and its new
 boot code says `state`, and the phone syncs 6 s later unless that has started a round already. A refusal says why ("a test is
-running on the watch", "the watch hasn't the room for it") and the sync goes at once.
+running on the watch", "the watch hasn't the room for it") and the sync goes at once. A failure
+stays on the row until the watch says it has that version after all (the App Loader put it on,
+say), if it hadn't before. Results offers the button only when the watch needs it (never said, or
+older); sending the same version again is the Watch page's.
 
 While it's on its way the sync's lines wait (`platform::dispatch` drops them, and Sync now and the
 watch's settings are off), since a line in the middle of the update's would spoil both: a `state`

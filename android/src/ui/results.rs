@@ -11,7 +11,7 @@
 //! with a line per course and progression that has results
 //! (`Entry::total_shuttles`, `ui/chart.rs`). With no
 //! results, how to connect the watch, with the button that puts Beep Test
-//! on it (`ui::watch::update_offer`). Tapping a card opens it
+//! on it when the watch needs it (`ui::watch::update_offer`). Tapping a card opens it
 //! (`Page::Result`).
 
 use super::{App, Page, card, chart, chip, medium, status};
@@ -345,9 +345,10 @@ fn how_to_connect(app: &mut App, ui: &mut egui::Ui) {
             .strong(),
         );
         ui.label(super::watch::OLDER);
-        // Install it from here: the watch may never have answered.
+        // Install it from here, if the watch needs it: it may never have
+        // answered. (Sending the same again is the Watch page's.)
         let watch = app.view.watch.clone();
-        super::watch::update_offer(ui, &watch);
+        super::watch::update_offer(ui, &watch, false);
     });
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;

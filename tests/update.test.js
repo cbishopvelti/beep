@@ -45,6 +45,14 @@ const spare = h => h.eval('require("Storage").list(/^beeptest\\.upd/)');
    the watch's messages to the phone go to SENT, not the console) */
 const jsonish = h => h.log.join("\n").replace(/\x01[^]*?\x02/g, "").split("\n").filter(l => l.startsWith("{"));
 
+/* The set-up code inside line 0 (installJson's checked()), and the CRC32
+   the line carries for it. */
+function setupOf(line0) {
+  const m = /^\x10\(function\(b,c\)\{[^"]*\}\)\("([A-Za-z0-9+/=]+)",(\d+)\)$/.exec(line0);
+  assert(m, "line 0 is the checked set-up: " + JSON.stringify(line0.slice(0, 80)));
+  return { code: Buffer.from(m[1], "base64").toString("latin1"), crc: +m[2] };
+}
+
 /* The phone sends the update as Gadgetbridge does: every line in one go. */
 function send(h, code) {
   h.emu.tx(code);
@@ -131,16 +139,20 @@ test("the update's lines: ASCII, echo off, short pieces a lost byte can't leave 
   assert(lines.slice(1).every(l => /^\x10BU\.(p="\d+ [0-9a-z]+ [A-Za-z0-9+/=]+"|e=1)$/.test(l) && l.length < 600), "short, bracket-free lines");
   assert.eq(lines[lines.length - 1], "\x10BU.e=1");
   lines.slice(1, -1).forEach((l, i) => assert(l.startsWith(`\x10BU.p="${i} `), "piece " + i + " is line " + (i + 1)));
-  assert(lines[0].length < 3000, "set-up line: " + lines[0].length);
+  assert(lines[0].length < 4500, "set-up line: " + lines[0].length);
+  // line 0 carries its own CRC, and runs nothing until it has checked it
+  const setup = setupOf(lines[0]);
+  assert.eq(setup.crc, installer.crc32(setup.code), "line 0's CRC is its code's");
+  assert(setup.code.startsWith("(function(){var S=require(\"Storage\")"), "the set-up code: " + setup.code.slice(0, 40));
   // compacted, then base64 (4/3): about the size of the sources
   assert(json.code.length < 1.1 * installer.appFiles().reduce((n, f) => n + f.content.length, 0), "about the files' size: " + json.code.length);
   // the data files are never written: only the app's files, the info and
   // the marker that has the new boot file say state
-  const plan = JSON.parse(/F=(\[\[.*?\]\]),N=/.exec(lines[0])[1]);
+  const plan = JSON.parse(/F=(\[\[.*?\]\]),N=/.exec(setup.code)[1]);
   assert.eq(plan.map(f => f[0]), APP_FILES);
   for (const d of meta.data) {
     const name = d.name || d.wildcard;
-    assert(!lines[0].includes(JSON.stringify(name)) || name == "beeptest.state.json" || name == "beeptest.xfer" || name == "beeptest.upd", name + " untouched");
+    assert(!setup.code.includes(JSON.stringify(name)) || name == "beeptest.state.json" || name == "beeptest.xfer" || name == "beeptest.upd", name + " untouched");
   }
 });
 
@@ -271,9 +283,14 @@ test("a lost first line: the watch says nothing, and Ctrl-C then all of it again
   assert.eq(answers(h), [], "no answer");
   assert.eq(read(h, "beeptest.info").includes('"version":"' + meta.version + '"'), true, "nothing installed");
   assert.eq(spare(h), []);
-  // a packet lost from the middle of the first line: the console is left
-  // inside a bracket or a string, and swallows the rest
+  // a packet lost from the middle of the first line: it fails its CRC
   send(h, code.slice(0, 700) + code.slice(828));
+  await h.wait(1000);
+  assert.eq(answers(h), [], "still no answer");
+  assert.eq(h.eval("global.BU===undefined"), true, "nothing set up");
+  // one lost from its end: the console is left inside a string and a
+  // bracket, and swallows the rest
+  send(h, code.slice(0, first - 100) + code.slice(first - 1));
   await h.wait(1000);
   assert.eq(answers(h), [], "still no answer");
   // what the phone does then
@@ -284,6 +301,65 @@ test("a lost first line: the watch says nothing, and Ctrl-C then all of it again
   installed(h, "9.99.3");
   h.errors.length = 0; // the cut lines' errors are expected
   assert.eq(jsonish(h), []);
+});
+
+/* A byte lost from line 0 (the set-up). Nothing else checks it, and a
+   line that is still JavaScript would run another installer (a file name
+   in its plan one letter short, the copy loop's f[2] as [2]...): so it
+   checks its own CRC. Every position of the wrapper around the code, every
+   byte of the plan's names and of the code that copies the files, and
+   every 40th byte else: the whole update goes with that line 0, and the
+   watch either installs all of it and says so, or (nearly always) does
+   nothing and says nothing, which the phone answers with Ctrl-C and all
+   of it again. Never anything in between, and no stray files. */
+test("a byte lost anywhere in line 0 installs all of it or nothing, never part", async h => {
+  await h.connect();
+  const code = installer.installJson(ROOT, "9.99.9").code, lines = code.split("\n");
+  const line0 = lines[0], rest = code.slice(line0.length);
+  const setup = setupOf(line0).code;
+  const start = line0.indexOf('("') + 2, end = line0.lastIndexOf('"');
+  // the base64 characters that hold setup bytes [from, to)
+  const b64 = (from, to) => { const out = []; for (let i = 4 * Math.floor(from / 3); i < 4 * Math.ceil(to / 3); i++) out.push(start + i); return out; };
+  const at = [];
+  for (let i = 0; i < start + 4; i++) at.push(i);
+  for (let i = end - 4; i < line0.length; i++) at.push(i);
+  for (const name of APP_FILES) { const i = setup.indexOf(JSON.stringify(name)); at.push(...b64(i, i + name.length + 2)); }
+  const loop = setup.indexOf("F.forEach(function(f){S.write(f[0]");
+  assert(loop > 0, "the copy loop");
+  at.push(...b64(loop, loop + 60));
+  for (let i = start; i < end; i += 40) at.push(i);
+  const positions = [...new Set(at)].sort((a, b) => a - b);
+  const names = APP_FILES;
+  const sig = () => h.eval(`${JSON.stringify(names)}.map(function(f){var s=require("Storage").read(f);return s===undefined?-1:E.CRC32(s)>>>0})` +
+    `.concat([require("Storage").list(/^beep/).sort().join(",")])`);
+  const old = sig();
+  let installs = 0;
+  for (const j of positions) {
+    const from = answers(h).length;
+    send(h, line0.slice(0, j) + line0.slice(j + 1) + rest);
+    // (before the install's reload; with Ctrl-C first if the console is
+    // left waiting for the rest of a string or bracket)
+    const said = (await heard(h)).slice(from);
+    await h.wait(1500);
+    // what the phone does when the watch says nothing
+    send(h, " \x03");
+    await h.wait(200);
+    h.errors.length = 0;
+    const now = sig();
+    const where = `byte ${j} (${JSON.stringify(line0.slice(Math.max(0, j - 8), j))}-${JSON.stringify(line0[j])})`;
+    if (said.length) {
+      assert.eq(said.map(a => [a.ok, a.version]), [["true", "9.99.9"]], where + ": installed and said so");
+      installed(h, "9.99.9");
+      installs++;
+      await h.reset(); await h.connect();
+      assert.eq(sig(), old);
+    } else {
+      assert.eq(now, old, where + ": nothing changed, no stray files");
+      assert.eq(h.eval("global.BU===undefined"), true, where + ": nothing set up");
+    }
+  }
+  assert(positions.length > 200, "positions: " + positions.length);
+  console.log(`       ${positions.length} positions: ${installs} installed it whole, the rest did nothing`);
 });
 
 test("every piece lost: all of them are asked for, and sending them installs", async h => {

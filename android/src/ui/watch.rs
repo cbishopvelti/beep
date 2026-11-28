@@ -18,9 +18,10 @@
 //! the watch has never said, "Update the watch app" when it has an older
 //! one, "Send it again" when it has this one) and how that's going. The
 //! same button is in the words that say the watch didn't answer, and on
-//! Results with no results yet. While an update is on its way, Sync now and
-//! the settings wait (`crate::platform::dispatch` holds the sync's lines
-//! back).
+//! Results with no results yet (there only when the watch needs it). While
+//! an update is on its way, Sync now and the settings wait
+//! (`crate::platform::dispatch` holds the sync's lines back), and Stop the
+//! update stops it.
 
 use super::status::{self, Dot};
 use super::{App, card, chip, section, toggle};
@@ -191,11 +192,32 @@ fn on_watch<'a>(have: Option<&'a str>, update: &'a Update) -> Option<&'a str> {
     }
 }
 
+/// The update as the pages show it: one that failed is over once the
+/// watch says it has the version that was being sent, when it hadn't
+/// before (it got there after all, or came from the App Loader). Sent
+/// again to a watch that had it already, the failure stands.
+fn shown(update: &Update, have: Option<&str>) -> Update {
+    match update {
+        Update::Failed { version, had, .. }
+            if have.is_some_and(|h| !watch_app::newer(version, h))
+                && had.as_deref().is_none_or(|w| watch_app::newer(version, w)) =>
+        {
+            Update::None
+        }
+        other => other.clone(),
+    }
+}
+
 /// The Watch app row's dot and words: the watch's Beep Test (`have`) and
 /// this app's (`ours`), and the update.
 pub(crate) fn app_summary(have: Option<&str>, ours: &str, update: &Update) -> (Dot, String) {
+    let update = &shown(update, have);
     match update {
         Update::Sending { .. } => return (Dot::Amber, "Updating...".into()),
+        Update::Failed {
+            why: watch_app::Failure::Stopped,
+            ..
+        } => {}
         Update::Failed { .. } => return (Dot::Red, "Update failed".into()),
         _ => {}
     }
@@ -226,15 +248,28 @@ pub(crate) fn offer(have: Option<&str>, ours: &str, update: &Update) -> Option<S
     }
 }
 
+/// Whether a watch that has `have` needs the Beep Test this app carries
+/// (`ours`): it has never said which it has, or has an older one. Results
+/// offers the button only then; the Watch app row also offers to send it
+/// again.
+pub(crate) fn needs(have: Option<&str>, ours: &str, update: &Update) -> bool {
+    on_watch(have, update).is_none_or(|h| watch_app::newer(ours, h))
+}
+
 /// The button that sends the watch the Beep Test this app carries
-/// ([`offer`]), off while a test runs on the watch, and how the update is
-/// going under it. Nothing when there's nothing to offer or say.
-pub(crate) fn update_offer(ui: &mut egui::Ui, watch: &WatchState) {
+/// ([`offer`]; with `again` false, only when the watch [`needs`] it), off
+/// while a test runs on the watch, Stop while one is on its way, and how
+/// the update is going under it. Nothing when there's nothing to offer or
+/// say.
+pub(crate) fn update_offer(ui: &mut egui::Ui, watch: &WatchState, again: bool) {
     let Some(ours) = watch_app::carried() else {
         return;
     };
-    let update = platform::watch_app_update();
-    if let Some(label) = offer(watch.version.as_deref(), &ours.version, &update) {
+    let have = watch.version.as_deref();
+    let update = shown(&platform::watch_app_update(), have);
+    let label = offer(have, &ours.version, &update)
+        .filter(|_| again || needs(have, &ours.version, &update));
+    if let Some(label) = label {
         let running = watch.run.is_some();
         let tapped = ui
             .add_enabled_ui(!running, |ui| super::secondary(ui, &label, None))
@@ -261,6 +296,10 @@ pub(crate) fn update_offer(ui: &mut egui::Ui, watch: &WatchState) {
                 super::spinner(ui);
                 text
             }
+            Update::Failed {
+                why: watch_app::Failure::Stopped,
+                ..
+            } => text.weak(),
             Update::Failed { .. } => text.color(Dot::Red.color()),
             _ => text.color(status::green_text(ui)),
         };
@@ -275,6 +314,10 @@ pub(crate) fn update_offer(ui: &mut egui::Ui, watch: &WatchState) {
             .small()
             .weak(),
         );
+        ui.add_space(4.0);
+        if super::secondary(ui, "Stop the update", None) {
+            platform::stop_watch_app_update();
+        }
     }
 }
 
@@ -313,7 +356,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 if progress == Progress::NoAnswer {
                     ui.label(no_answer_words(direct));
-                    update_offer(ui, &watch);
+                    update_offer(ui, &watch, true);
                 }
             },
         );
@@ -414,7 +457,7 @@ fn watch_app_row(ui: &mut egui::Ui, watch: &WatchState, offered: bool) {
             );
         }
         if !offered {
-            update_offer(ui, watch);
+            update_offer(ui, watch, true);
         }
     });
 }
@@ -792,6 +835,7 @@ mod tests {
         // Failed: red, and it can go again.
         let failed = Update::Failed {
             version: "0.05".into(),
+            had: Some("0.04".into()),
             why: watch_app::Failure::Storage,
         };
         assert_eq!(
@@ -802,6 +846,63 @@ mod tests {
             offer(Some("0.04"), "0.05", &failed),
             v("Update the watch app")
         );
+        // Stopped from the page: not red, the button again.
+        let stopped = Update::Failed {
+            version: "0.05".into(),
+            had: Some("0.04".into()),
+            why: watch_app::Failure::Stopped,
+        };
+        assert_eq!(
+            app_summary(Some("0.04"), "0.05", &stopped),
+            (Dot::Amber, "Update available".into())
+        );
+    }
+
+    #[test]
+    fn a_failed_update_is_over_once_the_watch_has_that_version() {
+        for had in [None, Some("0.04".to_string())] {
+            let failed = Update::Failed {
+                version: "0.05".into(),
+                had: had.clone(),
+                why: watch_app::Failure::NoAnswer { tries: 8 },
+            };
+            // Still the older one: failed.
+            if had.is_some() {
+                assert_eq!(shown(&failed, Some("0.04")), failed);
+            }
+            // Then it says 0.05 (from the App Loader, or it got there):
+            // up to date, not red, none of the failure's words.
+            assert_eq!(shown(&failed, Some("0.05")), Update::None, "{had:?}");
+            assert_eq!(
+                app_summary(Some("0.05"), "0.05", &failed),
+                (Dot::Green, "Beep Test 0.05, up to date".into())
+            );
+            assert_eq!(shown(&failed, Some("0.06")), Update::None);
+        }
+        // Sent again to a watch that had it already: the failure stands.
+        let again = Update::Failed {
+            version: "0.05".into(),
+            had: Some("0.05".into()),
+            why: watch_app::Failure::Storage,
+        };
+        assert_eq!(shown(&again, Some("0.05")), again);
+        assert_eq!(
+            app_summary(Some("0.05"), "0.05", &again),
+            (Dot::Red, "Update failed".into())
+        );
+    }
+
+    #[test]
+    fn results_offers_the_button_only_to_a_watch_that_needs_it() {
+        let none = Update::None;
+        assert!(needs(None, "0.05", &none), "never said: install");
+        assert!(needs(Some("0.04"), "0.05", &none), "older: update");
+        assert!(!needs(Some("0.05"), "0.05", &none), "the same: no");
+        assert!(!needs(Some("0.06"), "0.05", &none), "newer: no");
+        let installed = Update::Installed {
+            version: "0.05".into(),
+        };
+        assert!(!needs(Some("0.04"), "0.05", &installed), "just installed");
     }
 
     #[test]

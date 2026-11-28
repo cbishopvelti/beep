@@ -180,8 +180,9 @@ app** row says which Beep Test the watch has and which the app has, with a butto
 **Update the watch app** when the app has a newer one, or **Send it again**. Keep the app open
 while it goes (a minute or two): the watch shows "Updating Beep Test", then starts again with
 your results and settings as they were, and the app says "Installed" and syncs. A lost line is
-sent again by itself. It won't update while a test is running on the watch, and it says so if
-the watch hasn't the room. The App Loader still works as before, and sees the new version.
+sent again by itself, and **Stop the update** stops it. It won't update while a test is running
+on the watch, and it says so if the watch hasn't the room, or if the watch didn't answer at all
+(check Gadgetbridge is connected to the watch, with Allow Intents on). The App Loader still works as before, and sees the new version.
 
 ### What syncs and when
 

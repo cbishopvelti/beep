@@ -186,12 +186,14 @@ function compact(src) {
    brings its own installer and needs nothing of the app it replaces.
 
    Bluetooth loses bytes now and then on the way, so, as blink's update:
-   - Line 0 sets it up. It refuses while a test is running (beeptest.state.json
-     is there, or the loaded engine says active()), or when Storage hasn't
-     room for the spare file and the copies (event "updated", ok "false",
-     why "test" or "storage"), and then the rest goes nowhere. Otherwise it
-     shows "Updating Beep Test", and makes the spare file, beeptest.upd. It
-     is kept short: if it doesn't arrive, nothing can.
+   - Line 0 sets it up, once it has checked its own CRC (checked() below:
+     a damaged line 0 does nothing, and the watch says nothing). It refuses
+     while a test is running (beeptest.state.json is there, or the loaded
+     engine says active()), or when Storage hasn't room for the spare file
+     and the copies (event "updated", ok "false", why "test" or "storage"),
+     and then the rest goes nowhere. Otherwise it shows "Updating Beep
+     Test", and makes the spare file, beeptest.upd. It is kept short: if it
+     doesn't arrive, nothing can.
    - The files go compacted (above), one after another in beeptest.upd, then
      beeptest.info as the App Loader writes it, in pieces of PIECE bytes,
      each a line of its own, `BU.p="<n> <crc> <base64>"` (piece n is line
@@ -216,6 +218,20 @@ function compact(src) {
    nothing it writes is a data file (the history, settings, the running
    test, the sync's record or a log). */
 const PIECE = 384;
+/* Line 0 as it's sent: the set-up code in base64 with its CRC32, run only
+   if it arrived whole. Nothing else checks it (the end line checks the
+   files' bytes, not their names or the code that copies them), and a lost
+   byte that leaves it still JavaScript would run another installer than
+   this one. Damaged, it does nothing and the watch says nothing, which the
+   phone answers with Ctrl-C and all of it again. Base64 has no quotes or
+   brackets, so a lost byte in it can't leave the console waiting either.
+   The code runs as a function of its own (new Function, not eval), so
+   none of the line is kept once it has set up, and nothing in the line
+   runs after it. */
+function checked(code) {
+  const b64 = Buffer.from(code, "latin1").toString("base64");
+  return `(function(b,c){var s=atob(b);if((E.CRC32(s)>>>0)==c)new Function(s)();})("${b64}",${crc32(code)})`;
+}
 const RESEND_WAIT = 30000;
 const PACKAGE = "com.cbishopvelti.beep";
 const WATCH_APP = path.join(ROOT, "android/src/watch-app.json");
@@ -292,7 +308,7 @@ function installJson(root, version) {
     "E.showMessage(" + J("Not enough storage for the update: Beep Test is unchanged.") + ",T);return setTimeout(load,4000);}" +
     "F.forEach(function(f){S.write(f[0],S.read(U,f[1],f[2]));});S.write(\"beeptest.xfer\",\"update\");done();" +
     "tell(" + answer("true", '""', '""') + ");E.showMessage(" + J("Beep Test " + version + " installed") + ",T);setTimeout(load,500);}});})();";
-  const lines = [setup].concat(pieces, ["BU.e=1"]);
+  const lines = [checked(setup)].concat(pieces, ["BU.e=1"]);
   return { id: meta.id, version, code: lines.map(l => "\x10" + l + "\n").join("") };
 }
 
@@ -304,7 +320,7 @@ function watchAppFile(root) {
 
 module.exports = {
   appFiles, writeFileCmds, fileCmds, appInfo, installCode, bundle,
-  installedContent, crc32, compact, installJson, watchAppFile, PIECE, RESEND_WAIT, WATCH_APP
+  installedContent, crc32, compact, checked, installJson, watchAppFile, PIECE, RESEND_WAIT, WATCH_APP
 };
 
 if (require.main === module) {

@@ -136,7 +136,7 @@ starting with `\x10` (echo off):
 
 | Line | What it does on the watch |
 | --- | --- |
-| 0, the set-up | Refuses (`updated`, `ok` `"false"`, `why` `"test"`) while a test is running (`beeptest.state.json` is there, or the loaded engine's `active()`), and (`why` `"storage"`) when Storage hasn't room for the spare file and the copies. Otherwise shows "Updating Beep Test", makes the spare file `beeptest.upd` (in `metadata.json`'s `data`, so an uninstall removes it) and waits for the rest. |
+| 0, the set-up | Its code in base64 with its CRC32, `(function(b,c){...})("<base64>",<crc>)`, run only if the CRC matches: nothing else checks this line (the end checks the files' bytes, not their names or the code that copies them), so a lost byte that left it still JavaScript would run another installer. Damaged, it does nothing and the watch says nothing. Then it refuses (`updated`, `ok` `"false"`, `why` `"test"`) while a test is running (`beeptest.state.json` is there, or the loaded engine's `active()`), and (`why` `"storage"`) when Storage hasn't room for the spare file and the copies. Otherwise shows "Updating Beep Test", makes the spare file `beeptest.upd` (in `metadata.json`'s `data`, so an uninstall removes it) and waits for the rest. |
 | 1 to n, the pieces | `BU.p="<i> <crc> <base64>"`: piece `i` (line `i + 1`) of the files one after another (compacted: no comments), then `beeptest.info` exactly as the App Loader writes it. Each piece is written to `beeptest.upd` only if its CRC32 (base 36) matches. |
 | n + 1, the end | `BU.e=1`: with a piece missing, answers `resend` with those lines and waits. With all there, refuses if a test has started meanwhile; otherwise checks each file's CRC, stops the running app (its code is about to be replaced: kill handlers, timers, watches, listeners and the cached `beeptest` modules), compacts Storage if it must, copies the files over Beep Test's own, writes `beeptest.xfer`, erases the spare, answers `ok` `"true"` and reloads. The reload rebuilds the boot code and the widget cache, as after an App Loader install, and the new boot code says `state` to the phone. |
 
@@ -152,8 +152,12 @@ own first (a line the console was part way through is dropped), then all of
 the lines in one send a second later. Then it waits for `updated`, for 30 s
 plus a second per 400 bytes: `resend` has it send those lines and the end
 again; no answer, or one asking for nothing, has it send Ctrl-C and all of
-it again; it gives up after 8 tries. `why` ends it with the reason on the
-Watch page. While it's on its way the sync's lines wait (Sync now is off,
+it again; it gives up after 8 tries, or after 2 when the watch has said
+nothing at all about this update (nothing is listening: Gadgetbridge with
+Allow Intents off, say, which 8 tries would take a quarter of an hour to
+show). `why` ends it with the reason on the Watch page, and the page can
+stop it (Stop the update). A failure is over, on the page, once the watch
+says it has that version after all, if it hadn't before. While it's on its way the sync's lines wait (Sync now is off,
 a `state` is taken but its `get` waits); it syncs once it's over. The
 phone's button is off while the watch's last `state` names a running test.
 
@@ -164,7 +168,8 @@ the phone stopped hearing cleans up by itself, as above.
 To check it on the emulator, `tests/update.test.js` installs from
 `watch-app.json` onto an empty watch, over 0.03 (from its commit, so CI
 checks out the whole history) and over the current app, with lines lost
-and corrupted, the set-up or every piece lost, nobody finishing, a test
+and corrupted, the set-up or every piece lost, a byte lost anywhere in the
+set-up (all of it installed, or nothing), nobody finishing, a test
 running and a full Storage; the data files must come through byte for byte.
 It fails, with the command to run, when `watch-app.json` isn't what the
 watch's files make now, and so does GitHub (`test.yml`).

@@ -295,7 +295,7 @@ fn update_watch_txt_asks_for_the_lost_lines_then_says_installed() {
     );
     let mut up = Updater::new(payload.clone());
     let mut now = 1_781_400_000_000;
-    assert_eq!(up.start(now).texts, [CLEAR]);
+    assert_eq!(up.start(now, None).texts, [CLEAR]);
     now += CLEAR_MS;
     assert_eq!(up.tick(now).texts, [payload.text()]);
     now += 5000;

@@ -163,12 +163,33 @@ pub fn update_watch_app() {
     let Some(payload) = watch_app::carried() else {
         return log::error!("no watch app to send");
     };
+    // What the watch last said it has, for the page once it's over.
+    let had = store().and_then(|s| s.watch_state().version);
     {
         let _engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
         let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
         let u = update.get_or_insert_with(|| Updater::new(payload.clone()));
-        for text in &u.start(now_ms()).texts {
+        for text in &u.start(now_ms(), had.as_deref()).texts {
             send_line(text);
+        }
+    }
+    changed();
+}
+
+/// Stops the update of the watch app on its way (the page's Stop): nothing
+/// more of it is sent, and the sync goes again.
+pub fn stop_watch_app_update() {
+    let Some(store) = store() else {
+        return;
+    };
+    {
+        let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+        let engine = engine.get_or_insert_with(Engine::new);
+        let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(u) = update.as_mut()
+            && u.stop().sync
+        {
+            send(&engine.handle(&store, Input::SyncNow, now_ms()), false);
         }
     }
     changed();

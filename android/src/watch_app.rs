@@ -21,10 +21,12 @@
 //! (`resend`), which [`Updater`] sends with the last line, up to
 //! [`MAX_TRIES`] sends in all, or why it won't (`why`: a test is running,
 //! or Storage is too full). A watch that says nothing at all (the set-up
-//! line was lost, or a lost byte left the console waiting for a closing
-//! bracket) gets [`CLEAR`] and the whole update again. A watch left
-//! waiting deletes the spare file and keeps what it had: it is never left
-//! half-installed.
+//! line was lost or damaged, which it checks with its own CRC, or a lost
+//! byte left the console waiting for a closing bracket) gets [`CLEAR`] and
+//! the whole update again, up to [`SILENT_TRIES`] sends if it has never
+//! answered (nothing is listening). The page can stop it
+//! ([`Updater::stop`]). A watch left waiting deletes the spare file and
+//! keeps what it had: it is never left half-installed.
 //!
 //! **Where it runs.** [`Updater`] is pure (it takes the time, and returns
 //! what to send), like the sync engine. `crate::platform` holds the
@@ -51,6 +53,13 @@ pub const CLEAR: &str = " \u{3}";
 /// How many times an update is sent (all of it, or the lines the watch asks
 /// for again) before the page says it failed.
 pub const MAX_TRIES: u32 = 8;
+/// How many times all of it goes to a watch that has said nothing about it
+/// at all before the page says it didn't answer: nothing is listening
+/// (Gadgetbridge with "Allow Intents" off, or not connected to it, or the
+/// direct link down), which [`MAX_TRIES`] sends would take a quarter of an
+/// hour to say, with the sync held back. A watch that has answered once
+/// gets them all.
+pub const SILENT_TRIES: u32 = 2;
 /// How long after [`CLEAR`] the update goes, ms.
 pub const CLEAR_MS: i64 = 1000;
 /// How long after the watch says the update didn't arrive whole (it reloads
@@ -180,6 +189,8 @@ pub enum Failure {
     NoAnswer { tries: u32 },
     /// Some of it kept going missing, after this many sends.
     NotWhole { tries: u32 },
+    /// Stopped from the page ([`Updater::stop`]).
+    Stopped,
     /// The watch said no for a reason this app doesn't know.
     Refused(String),
 }
@@ -199,11 +210,13 @@ pub enum Update {
         missing: usize,
     },
     /// The watch says it's installed.
-    Installed {
-        version: String,
-    },
+    Installed { version: String },
     Failed {
         version: String,
+        /// The version the watch had said it had when it started (None:
+        /// not known): the pages say it's over once the watch has this
+        /// version after all, unless it had it already.
+        had: Option<String>,
         why: Failure,
     },
 }
@@ -233,7 +246,7 @@ impl Update {
                 if *missing == 1 { "" } else { "s" }
             ),
             Update::Installed { version } => format!("Installed {version}"),
-            Update::Failed { version, why } => match why {
+            Update::Failed { version, why, .. } => match why {
                 Failure::TestRunning => {
                     format!(
                         "Not installed: a test is running on the watch. Send {version} once it ends."
@@ -255,6 +268,9 @@ impl Update {
                 Failure::Refused(why) => {
                     format!("The watch didn't take it ({why}), so it kept the Beep Test it had.")
                 }
+                Failure::Stopped => "Stopped. Unless the watch had all of it already, it \
+                                     keeps the Beep Test it had."
+                    .into(),
             },
         }
     }
@@ -293,6 +309,10 @@ pub struct Updater {
     phase: Phase,
     /// Sends so far (all of it, or the lines asked for again).
     tries: u32,
+    /// Whether the watch has answered this update at all.
+    heard: bool,
+    /// Which version the watch had said it had when it started.
+    had: Option<String>,
     /// When to sync after it ended, ms.
     sync_at: Option<i64>,
 }
@@ -304,6 +324,8 @@ impl Updater {
             update: Update::None,
             phase: Phase::Idle,
             tries: 0,
+            heard: false,
+            had: None,
             sync_at: None,
         }
     }
@@ -324,12 +346,15 @@ impl Updater {
     }
 
     /// Starts sending the update: [`CLEAR`] now, the rest a moment later
-    /// ([`Updater::tick`]). Nothing while one is on its way.
-    pub fn start(&mut self, now_ms: i64) -> Output {
+    /// ([`Updater::tick`]), to a watch that says it has `had` (None: not
+    /// known). Nothing while one is on its way.
+    pub fn start(&mut self, now_ms: i64, had: Option<&str>) -> Output {
         if self.in_flight() {
             return Output::default();
         }
         self.tries = 0;
+        self.heard = false;
+        self.had = had.map(str::to_string);
         self.sync_at = None;
         self.phase = Phase::Clear {
             since: now_ms,
@@ -380,7 +405,7 @@ impl Updater {
                 out.texts.push(text);
             }
             Phase::Wait { since, ms } if now_ms - since >= ms => {
-                if self.tries >= MAX_TRIES {
+                if self.tries >= MAX_TRIES || (!self.heard && self.tries >= SILENT_TRIES) {
                     log::warn!("watch app: no answer after {} tries", self.tries);
                     self.fail(Failure::NoAnswer { tries: self.tries }, &mut out);
                 } else {
@@ -415,6 +440,7 @@ impl Updater {
             );
             return out;
         }
+        self.heard = true;
         log::info!(
             "watch app: the watch says {} ok={} resend={:?} why={:?}",
             u.version,
@@ -483,6 +509,19 @@ impl Updater {
         out
     }
 
+    /// Stops the update on its way (the page's Stop): nothing more is sent,
+    /// and the sync goes again. A watch that had all of it may still
+    /// install it; one waiting for more deletes the spare file and keeps
+    /// what it had. Nothing when none is on its way.
+    pub fn stop(&mut self) -> Output {
+        let mut out = Output::default();
+        if self.in_flight() {
+            log::info!("watch app: stopped after {} tries", self.tries);
+            self.fail(Failure::Stopped, &mut out);
+        }
+        out
+    }
+
     /// On its way: send `tries` (counting from 1), with `missing` lines.
     fn sending(&mut self, tries: u32, missing: usize) {
         self.update = Update::Sending {
@@ -498,6 +537,7 @@ impl Updater {
         self.phase = Phase::Idle;
         self.update = Update::Failed {
             version: self.payload.version.clone(),
+            had: self.had.clone(),
             why,
         };
         self.sync_at = None;
@@ -615,12 +655,12 @@ mod tests {
     #[test]
     fn the_first_send_clears_the_console_then_sends_it_all() {
         let mut u = Updater::new(payload());
-        let o = u.start(1000);
+        let o = u.start(1000, None);
         assert_eq!(texts(&o), [CLEAR]);
         assert!(u.in_flight());
         assert_eq!(u.status().words(), "Sending 0.06 to the watch...");
         // A second press does nothing.
-        assert_eq!(u.start(1100), Output::default());
+        assert_eq!(u.start(1100, None), Output::default());
         // Not yet.
         assert_eq!(u.tick(1500), Output::default());
         let o = u.tick(2000);
@@ -643,7 +683,7 @@ mod tests {
     #[test]
     fn installed_then_a_sync() {
         let mut u = Updater::new(payload());
-        u.start(0);
+        u.start(0, None);
         u.tick(1000);
         let o = u.answer(&answer(true, "0.06", &[], ""), 5000);
         assert_eq!(o, Output::default());
@@ -660,13 +700,13 @@ mod tests {
         assert!(u.tick(5000 + SYNC_MS).sync);
         assert!(!u.tick(5000 + SYNC_MS + 1000).sync, "once");
         // It can go again.
-        assert_eq!(texts(&u.start(20_000)), [CLEAR]);
+        assert_eq!(texts(&u.start(20_000, None)), [CLEAR]);
     }
 
     #[test]
     fn the_lines_asked_for_go_again_with_the_end() {
         let mut u = Updater::new(payload());
-        u.start(0);
+        u.start(0, None);
         u.tick(1000);
         let o = u.answer(&answer(false, "0.06", &[1, 3], ""), 5000);
         assert_eq!(
@@ -684,7 +724,7 @@ mod tests {
     #[test]
     fn no_answer_clears_and_sends_it_all_again() {
         let mut u = Updater::new(payload());
-        u.start(0);
+        u.start(0, None);
         u.tick(1000);
         let wait = answer_ms(payload().len());
         let o = u.tick(1000 + wait);
@@ -703,7 +743,7 @@ mod tests {
         // A late answer to the first send while it's about to go again:
         // asked-for lines aren't sent (all of it is going), installed is.
         let mut v = Updater::new(payload());
-        v.start(0);
+        v.start(0, None);
         v.tick(1000);
         v.tick(1000 + wait);
         assert_eq!(
@@ -714,31 +754,70 @@ mod tests {
         assert_eq!(v.status().words(), "Installed 0.06");
     }
 
-    #[test]
-    fn gives_up_after_the_tries() {
-        // No answer at all.
-        let mut u = Updater::new(payload());
-        let mut now = 0;
+    /// Ticks a second at a time from `now` until it's over; the whole
+    /// sends, and when it ended.
+    fn run_out(u: &mut Updater, mut now: i64) -> (usize, i64) {
         let mut sends = 0;
-        u.start(now);
         while u.in_flight() {
             now += 1000;
             let o = u.tick(now);
             sends += o.texts.iter().filter(|t| t.as_str() != CLEAR).count();
             assert!(now < 10_000_000);
         }
-        assert_eq!(sends, MAX_TRIES as usize);
+        (sends, now)
+    }
+
+    #[test]
+    fn a_watch_that_never_answers_gets_it_twice_not_eight_times() {
+        // Nothing listening (Allow Intents off, say): two whole sends, then
+        // it says so, in under 4 minutes rather than a quarter of an hour.
+        let mut u = Updater::new(payload());
+        u.start(0, None);
+        let (sends, ended) = run_out(&mut u, 0);
+        assert_eq!(sends, SILENT_TRIES as usize);
+        assert!(
+            ended <= i64::from(SILENT_TRIES) * (answer_ms(payload().len()) + CLEAR_MS) + 1000,
+            "{ended} ms"
+        );
         assert_eq!(
             u.status(),
             &Update::Failed {
                 version: "0.06".into(),
+                had: None,
+                why: Failure::NoAnswer { tries: 2 }
+            }
+        );
+        assert!(u.status().words().contains("didn't answer after 2 tries"));
+        // Started again, it's silent twice again (heard is this update's).
+        u.start(ended, None);
+        assert_eq!(run_out(&mut u, ended).0, SILENT_TRIES as usize);
+    }
+
+    #[test]
+    fn gives_up_after_the_tries() {
+        // A watch that answered once, then nothing: all the tries.
+        let mut u = Updater::new(payload());
+        u.start(0, None);
+        u.tick(1000);
+        u.answer(&answer(false, "0.06", &[2], ""), 2000);
+        let (sends, _) = run_out(&mut u, 2000);
+        assert_eq!(
+            sends + 2,
+            MAX_TRIES as usize,
+            "the first, the resend, then whole ones"
+        );
+        assert_eq!(
+            u.status(),
+            &Update::Failed {
+                version: "0.06".into(),
+                had: None,
                 why: Failure::NoAnswer { tries: MAX_TRIES }
             }
         );
         assert!(u.status().words().contains("didn't answer after 8 tries"));
         // Lines missing every time.
         let mut u = Updater::new(payload());
-        u.start(0);
+        u.start(0, None);
         u.tick(1000);
         let mut tries = 1;
         loop {
@@ -755,6 +834,7 @@ mod tests {
             u.status(),
             &Update::Failed {
                 version: "0.06".into(),
+                had: None,
                 why: Failure::NotWhole { tries: MAX_TRIES }
             }
         );
@@ -777,7 +857,7 @@ mod tests {
             ("later", Failure::Refused("later".into()), "(later)"),
         ] {
             let mut u = Updater::new(payload());
-            u.start(0);
+            u.start(0, None);
             u.tick(1000);
             let o = u.answer(&answer(false, "0.06", &[], why), 2000);
             assert_eq!(o.texts, Vec::<String>::new(), "{why}: nothing more sent");
@@ -787,6 +867,7 @@ mod tests {
                 u.status(),
                 &Update::Failed {
                     version: "0.06".into(),
+                    had: None,
                     why: failure
                 }
             );
@@ -799,7 +880,7 @@ mod tests {
     #[test]
     fn a_whole_that_doesnt_check_out_goes_again_once_the_watch_reloads() {
         let mut u = Updater::new(payload());
-        u.start(0);
+        u.start(0, None);
         u.tick(1000);
         assert_eq!(
             u.answer(&answer(false, "0.06", &[], ""), 5000),
@@ -813,7 +894,7 @@ mod tests {
         );
         // Lines it names that aren't this update's: all of it again, now.
         let mut u = Updater::new(payload());
-        u.start(0);
+        u.start(0, None);
         u.tick(1000);
         u.answer(&answer(false, "0.06", &[40, 41], ""), 5000);
         assert_eq!(texts(&u.tick(5000)), [CLEAR]);
@@ -832,7 +913,7 @@ mod tests {
             assert_eq!(u.status(), &Update::None);
         }
         // Another version's (an older phone's, an earlier update's code).
-        u.start(0);
+        u.start(0, None);
         u.tick(1000);
         for a in [
             answer(true, "0.05", &[], ""),
@@ -852,9 +933,34 @@ mod tests {
     }
 
     #[test]
+    fn stopping_sends_nothing_more_and_lets_the_sync_go() {
+        let mut u = Updater::new(payload());
+        assert_eq!(u.stop(), Output::default(), "none on its way");
+        u.start(0, None);
+        u.tick(1000);
+        let o = u.stop();
+        assert!(o.texts.is_empty() && o.sync);
+        assert!(!u.in_flight());
+        assert_eq!(
+            u.status(),
+            &Update::Failed {
+                version: "0.06".into(),
+                had: None,
+                why: Failure::Stopped
+            }
+        );
+        assert!(u.status().words().starts_with("Stopped."));
+        assert_eq!(u.tick(500_000), Output::default());
+        // A late answer changes nothing; it can go again.
+        u.answer(&answer(false, "0.06", &[2], ""), 3000);
+        assert!(!u.in_flight());
+        assert_eq!(texts(&u.start(4000, None)), [CLEAR]);
+    }
+
+    #[test]
     fn the_clock_set_back_doesnt_stall_it() {
         let mut u = Updater::new(payload());
-        u.start(1_000_000);
+        u.start(1_000_000, None);
         // Set back an hour: the wait starts again from now, not never.
         let back = 1_000_000 - 3_600_000;
         assert_eq!(u.tick(back), Output::default());

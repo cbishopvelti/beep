@@ -2,8 +2,9 @@
 //! (`egui_kittest`, no pixels, on the demo data with a watch that has never
 //! said which Beep Test it has): the button installs, the lines go as the
 //! watch asks for them, the sync waits meanwhile and goes again after, a
-//! test running on the watch turns the button off, and a watch that says
-//! no says why. What's sent is read back with `platform::take_sent`. A file
+//! test running on the watch turns the button off, a watch that says no
+//! says why, Stop stops it, and a failure is over once the watch has the
+//! version after all. What's sent is read back with `platform::take_sent`. A file
 //! of its own: the process has one store and one updater.
 
 use beep_android::link::{self, HISTORY};
@@ -169,4 +170,44 @@ fn installing_beep_test_from_the_watch_page() {
     harness.get_by_label_contains("the watch hasn't the room for it");
     // It can go again.
     harness.get_by_label("Send it again");
+
+    // A watch with an older one: an update that's stopped from the page
+    // sends nothing more, and the sync goes again at once.
+    watch_says("0.03", None, "");
+    platform::take_sent();
+    harness.run_steps(3);
+    harness.get_by_label("Update the watch app").click();
+    harness.run_steps(3);
+    assert_eq!(platform::take_sent(), [CLEAR]);
+    assert!(disabled(&harness, "Sync now"));
+    harness.get_by_label("Stop the update").click();
+    harness.run_steps(3);
+    assert_eq!(platform::take_sent(), [link::sync_line(&[], None)]);
+    std::thread::sleep(std::time::Duration::from_millis(
+        watch_app::CLEAR_MS as u64 + 50,
+    ));
+    platform::dispatch(Input::Tick);
+    assert_eq!(platform::take_sent(), Vec::<String>::new(), "nothing more");
+    assert!(!disabled(&harness, "Sync now"));
+    harness.get_by_label_contains("Stopped.");
+    harness.get_by_label("Update available");
+    assert!(harness.query_by_label("Stop the update").is_none());
+
+    // It fails; then the watch says it has this app's version (the App
+    // Loader put it on): the failure is over, not red, and its words go.
+    harness.get_by_label("Update the watch app").click();
+    harness.run_steps(3);
+    platform::take_sent();
+    updated(false, "", "storage");
+    harness.run_steps(3);
+    harness.get_by_label("Update failed");
+    watch_says(&ours, None, "");
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Update failed").is_none());
+    harness.get_by_label(&format!("Beep Test {ours}, up to date"));
+    assert!(
+        harness
+            .query_by_label_contains("the watch hasn't the room for it")
+            .is_none()
+    );
 }
