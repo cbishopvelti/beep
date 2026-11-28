@@ -17,7 +17,7 @@
 | `tests/` | (not installed) | The emulator tests ([tests/README.md](../tests/README.md)), and in `tests/fixtures/` the files both the watch's and the phone's tests read (below). |
 
 Data on the watch: `beeptest.json` (past results, the last 30),
-`beeptest.settings.json` (course, GPS), `beeptest.state.json` (the test in
+`beeptest.settings.json` (course, speeds, GPS), `beeptest.state.json` (the test in
 progress), `beeptest.sync.json` (results deleted on the watch, for the phone),
 `beeptest.xfer` (only between a `load()` that cut a transfer to the phone off
 and the boot code that follows it) and one `beeptest.<start time>.csv` StorageFile per test with a line a second.
@@ -64,7 +64,7 @@ is sent when no phone is connected (`NRF.getSecurityStatus().connected`).
 
 | `event` | Extras | When |
 | --- | --- | --- |
-| `state` | `v` (the version installed, from `beeptest.info`), `m` (`"20"` or `"15"`), `gps` (`"true"` or `"false"`), `run` (the running test's log file name, or `""`), `hist` (`"<length>:<crc>"` of the history as the phone gets it, `"0:0"` when there's none), `del` (log file names of results deleted on the watch, comma-separated, newest last, at most 30; `""` when none), `n` (the `n` of the `beeptest-sync` this answers; `""` in any other `state`, and for an `n` that isn't 1 to 20 digits), and `p` (the speed progression, `"0"`, `"1"` or `"2"`, read as the app reads it: 0 unless the setting is one of `PROGS`) only when the engine has speed progressions (`require("beeptest").PROGS`) | The answer to `beeptest-sync` and `beeptest-set`. Also sent unasked when a test starts, ends or is cancelled, when a result is deleted on the watch, when Course or GPS speed (or Speeds) is changed on the watch, 3 s after a phone connects (after Android Integration's own hello), and half a second after a `load()` that cut a transfer off (below). |
+| `state` | `v` (the version installed, from `beeptest.info`), `m` (`"20"` or `"15"`), `gps` (`"true"` or `"false"`), `run` (the running test's log file name, or `""`), `hist` (`"<length>:<crc>"` of the history as the phone gets it, `"0:0"` when there's none), `del` (log file names of results deleted on the watch, comma-separated, newest last, at most 30; `""` when none), `n` (the `n` of the `beeptest-sync` this answers; `""` in any other `state`, and for an `n` that isn't 1 to 20 digits), and `p` (the speed progression, `"0"`, `"1"` or `"2"`, read as the app reads it: 0 unless the setting is one of `PROGS`) only when the engine has speed progressions (`require("beeptest").PROGS`) | The answer to `beeptest-sync` and `beeptest-set`. Also sent unasked when a test starts, ends or is cancelled, when a result is deleted on the watch, when Course, Speeds or GPS speed is changed on the watch, 3 s after a phone connects (after Android Integration's own hello), and half a second after a `load()` that cut a transfer off (below). |
 | `log` | `f`, `at` (where this piece starts in the file), `crc` (`E.CRC32` of `d`), `d` (the piece: up to 1000 bytes of the file, as text) | A piece of the file asked for, in order, one per 50 ms timer tick so the watch stays responsive. |
 | `logend` | `f`, `len` (the file's length in bytes, or `-1` if it isn't there) | After the last piece. Also `-1` when the file being sent is deleted (on the watch, or by a sync). A transfer stops with nothing sent when the phone disconnects. |
 | `busy` | `f` | A `beeptest-get` while a test is running: nothing is sent; ask again after the next `state` (which comes when the test ends). |
@@ -295,10 +295,11 @@ while ago.
 
 | To test | Type |
 |---|---|
-| Level 2 starts (2 buzzes) in 10 s | `require("beeptest").start(20,{start:Date.now()-53000})` |
+| Level 2 starts (3 buzzes) in 10 s | `require("beeptest").start(20,{start:Date.now()-53000})` |
 | Level 8 starts in 10 s, 20m | `require("beeptest").start(20,{start:Date.now()-432000})` |
 | The end of level 21 (test complete) in 10 s | `require("beeptest").start(20,{start:Date.now()-1311000})` |
 | 15m course, with GPS speed | `require("beeptest").start(15,{gps:true})` |
+| 8.5, 9.5, 10.0... km/h speeds (`p` is 0, 1 or 2, as in the Speeds menu) | `require("beeptest").start(20,{p:2})` |
 
 `require("beeptest").cancel()` throws away a test started this way. Disconnect the Web IDE
 before a check that needs the watch on your wrist.
@@ -306,13 +307,14 @@ before a check that needs the watch on your wrist.
 1. **Install.** Beep Test is in the launcher with its icon. Opening it shows
    the course and "Tap to start". No widget on the clock while idle.
 2. **Start.** Press the button on the start screen: a menu opens and nothing
-   buzzes. Back out, then tap the screen: a 3 s countdown, two buzzes and the
+   buzzes. Back out, then tap the screen: a 3 s countdown, three buzzes and the
    test starts.
 3. **Cues.** With the watch on your wrist, the single shuttle buzz and the
-   double level buzz are easy to tell apart without looking.
+   triple level buzz are easy to tell apart without looking.
 4. **Long press.** During a test hold the button about 1.5 s: the watch goes
    to the clock, the widget shows `level.shuttle` and heart rate, and the buzzes
    carry on. Unlock the watch and tap the widget: the test screen comes back. A short press (under 1 s) opens the menu instead.
+   A swipe right on the test screen does the same as the long press.
 5. **Stop & save.** Press the button, wait a few seconds, choose Stop & save:
    the result is the last shuttle completed when you pressed the button.
 6. **Cancel test.** Asks first, then goes back to the start screen with no result.

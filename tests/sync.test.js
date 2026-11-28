@@ -443,15 +443,31 @@ test("set: emits a beeptest settings event", async h => {
 
 // ---------- on the watch ----------
 
-test("changing Course or GPS speed in the app sends state", async h => {
+test("changing Course, Speeds or GPS speed in the app sends state", async h => {
   await h.connect();
   await h.load("beeptest.app.js");
   spyMenu(h);
   h.tx("showMenu()");
   h.tx("MENU.Course.onchange(1)");
   assert.eq([last(h).event, last(h).m], ["state", "15"]);
+  h.tx("MENU.Speeds.onchange(2)");
+  assert.eq([last(h).event, last(h).p], ["state", "2"]);
   h.tx('MENU["GPS speed"].onchange(true)');
   assert.eq(last(h).gps, "true");
+});
+
+test("set: the open app shows the new speeds on its start screen, and starts with them", async h => {
+  await h.connect();
+  await h.load("beeptest.app.js");
+  spyDraw(h);
+  await h.gb({ t: "beeptest-set", p: 1 });
+  assert(h.eval("DRAWN").includes("8.0, 8.5, 9.0... km/h"), "redrawn: " + h.eval("DRAWN"));
+  assert.eq(h.eval("settings.p"), 1);
+  h.tx("startCountdown()");
+  await h.wait(3100);
+  assert.eq(h.eval(`[${BT}.status().p,${BT}.status().speed]`), [1, 8]);
+  const st = h.eval('require("Storage").readJSON("beeptest.state.json")');
+  assert(/^start,\d+,-?\d+,20,1$/.test(readFile(h, st.file).split("\n")[0]), "the log's start line says the speeds");
 });
 
 /* Delete the i-th result from the app's Results menu, answering yes */
