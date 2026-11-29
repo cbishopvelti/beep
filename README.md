@@ -277,8 +277,9 @@ the next, turn about, reaching full or empty at each beep. The innermost one is 
 each level: the levels you've run are filled, and the one you're running fills as you run its shuttles. It
 shows 10 levels (or as many as **Levels on the test ring** in Settings says), and when you get past them it
 adds a segment for each new level and shares the circle out again, up to all the test's levels (21, the police
-test's 13). The rings have nothing else written in them while you run, but for the UK police test, which
-names its roles' standards on them (with **Role levels on the rings** on in Settings, as it is at
+test's 13). Each segment has its number in it: the shuttle's on the outer ring, the level's on the
+innermost. The rings have nothing else written in them while you run, but for the UK police test, which
+names its roles' standards on them (a segment's number is left out where a name or its tick is) (with **Role levels on the rings** on in Settings, as it is at
 first): on the innermost ring each standard has a tick where the test reaches it (5.4 for every officer,
 5.7 for dog handlers and the mounted branch, 6.3 for the support units, 7.6 for firearms officers,
 up to 10.5 for dynamic intervention), with its name inside the circle, written along the line from
@@ -290,7 +291,7 @@ shuttle and the seconds to the next beep, then your heart rate, the level's
 speed (and your GPS speed, if the watch records it), the test's average, lowest and highest heart
 rate so far (each in its zone's colour), the distance and the time. Under the box is a graph of
 your heart rate through the test so far, with the levels marked, its line in the zones' colours. **Stop & save**
-ends the test and keeps it; **Cancel** throws it away (once it has started, it asks first). When it's over the page
+ends the test and keeps it; **Cancel** throws it away (once it has started, it asks first). While a test runs the two stay at the foot of the screen, with the page scrolling over them. When it's over the page
 shows your result, with **See the result** and **New test**.
 
 **In step with the watch** means the phone and the watch run the same test: Start on the phone

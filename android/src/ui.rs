@@ -599,6 +599,9 @@ impl App {
             self.open(Page::Results);
             self.reload();
         }
+        if self.page == Page::Test {
+            test::running_buttons(self, ctx, bottom);
+        }
         egui::CentralPanel::default()
             .frame(
                 Frame::new()

@@ -197,6 +197,17 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     harness.get_by_label("♥ 151 bpm");
     harness.get_by_label("9.0 km/h");
     harness.get_by_label("Distance");
+    // Cancel and Stop & save stay at the foot of the screen, side by side,
+    // however long the page is over them.
+    let screen = harness.ctx.content_rect();
+    let cancel = harness.get_by_label("Cancel").rect();
+    let stop = harness.get_by_label("Stop & save").rect();
+    assert!(screen.contains_rect(cancel) && screen.contains_rect(stop));
+    assert!(cancel.right() < stop.left() && cancel.top() == stop.top());
+    assert!(
+        screen.bottom() - stop.bottom() < 40.0,
+        "{stop:?} in {screen:?}"
+    );
     assert!(platform::screen_kept_on());
     harness.step();
     assert!(harness.ctx.has_requested_repaint(), "every frame");

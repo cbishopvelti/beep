@@ -48,8 +48,14 @@
 //!   middle (Start, the countdown, the score: `avoid`), and of the centre
 //!   itself ([`SPOKE_KEEP`]).
 //!
+//! **The numbers** ([`numbers`]), with any test: each segment of the outer
+//! ring has its shuttle's number in its middle, and each of the innermost
+//! its level's, written along the ring as the labels are, in the same
+//! font; none where it would be over a label's text or a label's tick
+//! ([`label_spans`], [`tick_spans`]), or wouldn't fit its segment.
+//!
 //! All of it is pure layout (tested with the app's own fonts) but
-//! [`paint`] and [`paint_spokes`].
+//! [`paint`], [`paint_spokes`] and [`paint_glyphs`].
 
 use crate::police;
 use crate::tables::{self, Prog};
@@ -557,6 +563,90 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
         .collect()
 }
 
+/// A segment's number, written in its middle along the ring.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Number {
+    /// The segment's number, from 1.
+    pub n: u32,
+    /// Where its text starts and ends, in turns.
+    pub from: f32,
+    pub to: f32,
+    pub glyphs: Vec<Glyph>,
+}
+
+/// The room a number keeps from a label's text or tick and from its
+/// segment's ends, as a fraction of the font's size.
+const NUMBER_PAD: f32 = 0.35;
+
+/// The parts of a ring of radius `r` its labels' text and ticks take (from,
+/// to, in turns): a number isn't written over them.
+pub fn label_spans(placed: &[Placed], r: f32) -> Vec<(f32, f32)> {
+    let tick = TICK / 2.0 / (r * TAU);
+    placed
+        .iter()
+        .map(|p| (p.at.min(p.from) - tick, p.at.max(p.to) + tick))
+        .collect()
+}
+
+/// The parts of the innermost ring (radius `r`) its spokes' ticks take.
+pub fn tick_spans(spokes: &[Spoke], r: f32) -> Vec<(f32, f32)> {
+    let tick = TICK / 2.0 / (r * TAU);
+    spokes.iter().map(|s| (s.at - tick, s.at + tick)).collect()
+}
+
+/// The number of each of `ring`'s segments (1 for the first, clockwise
+/// from twelve o'clock), in the segment's middle, along the ring (turned
+/// over on the lower half, as the labels are): none for a segment too short
+/// for its number, or where it would be over one of `taken` (see
+/// [`label_spans`]), or with no font.
+pub fn numbers(ring: Ring, font: &Measure<'_>, taken: &[(f32, f32)]) -> Vec<Number> {
+    let Some(size) = font.size else {
+        return Vec::new();
+    };
+    let per_turn = ring.r * TAU;
+    let pad = NUMBER_PAD * size / per_turn;
+    (0..ring.seg.n)
+        .filter_map(|i| {
+            let text = (i + 1).to_string();
+            let edges = (font.edges)(&text);
+            let width = edges.last().copied().unwrap_or(0.0) / per_turn;
+            let (a0, a1) = ring.seg.bounds(i);
+            let mid = (a0 + a1) / 2.0;
+            let (from, to) = (mid - width / 2.0, mid + width / 2.0);
+            if from - pad < a0 || to + pad > a1 {
+                return None;
+            }
+            if taken
+                .iter()
+                .any(|&(t0, t1)| from - pad < t1 && to + pad > t0)
+            {
+                return None;
+            }
+            let flipped = mid > 0.25 && mid < 0.75;
+            let glyphs = text
+                .chars()
+                .zip(edges.windows(2))
+                .map(|(ch, e)| {
+                    let along = (e[0] + e[1]) / 2.0 / per_turn;
+                    let turn = if flipped { to - along } else { from + along };
+                    Glyph {
+                        ch,
+                        turn,
+                        angle: TAU * turn + if flipped { PI } else { 0.0 },
+                        size: Vec2::new(e[1] - e[0], font.height),
+                    }
+                })
+                .collect();
+            Some(Number {
+                n: i + 1,
+                from,
+                to,
+                glyphs,
+            })
+        })
+        .collect()
+}
+
 /// `text` (roles with ", " between them) as it fits in `room` points
 /// along a spoke: as many of its roles, from the first, as fit whole; when
 /// not even the first does, that one cut as [`fit`] cuts.
@@ -708,13 +798,31 @@ pub fn paint(
             egui::Stroke::new(TICK, ink_on(under(p.at))),
         );
     }
+    let glyphs = placed.iter().flat_map(|p| &p.glyphs);
+    paint_glyphs(painter, c, r, glyphs, size, under, 1.0);
+}
+
+/// Paints `glyphs` on a ring of radius `r` around `c`, at `size` (nothing
+/// with none): each in the ink that reads on `under`'s colour at its middle
+/// and both its sides ([`ink_on_all`]), `strength` of it (1 for the
+/// labels; the numbers are fainter).
+pub fn paint_glyphs<'a>(
+    painter: &egui::Painter,
+    c: Pos2,
+    r: f32,
+    glyphs: impl Iterator<Item = &'a Glyph>,
+    size: Option<f32>,
+    under: &dyn Fn(f32) -> Color32,
+    strength: f32,
+) {
     let Some(size) = size else {
         return;
     };
     let font = FontId::proportional(size);
-    for g in placed.iter().flat_map(|p| &p.glyphs) {
+    for g in glyphs {
         let half = g.size.x / 2.0 / (r * TAU);
-        let ink = ink_on_all(&[under(g.turn - half), under(g.turn), under(g.turn + half)]);
+        let ink = ink_on_all(&[under(g.turn - half), under(g.turn), under(g.turn + half)])
+            .gamma_multiply(strength);
         let galley = painter.layout_no_wrap(g.ch.to_string(), font.clone(), ink);
         let rot = egui::emath::Rot2::from_angle(g.angle);
         let pos = g.centre(c, r) - rot * (galley.size() / 2.0);
@@ -1340,6 +1448,99 @@ mod tests {
         assert_eq!(spoke_font_size(geometry(120.0).room), None);
         assert!(spoke_font_size(geometry(288.0).room).is_some_and(|s| s >= FONT_MIN));
         assert!(spoke_font_size(geometry(340.0).room).is_some_and(|s| s <= SPOKE_FONT_MAX));
+    }
+
+    /// Each segment's number in its middle, along the ring, inside its
+    /// band; none over a label, a tick, or in a segment too short for it.
+    #[test]
+    fn the_segments_are_numbered_where_nothing_else_is() {
+        with_font(font_size(15.0), |font| {
+            let (outer, inner) = rings(340.0, 9, 10);
+            // No labels (any other test): every segment has its number, in
+            // its middle.
+            for ring in [outer, inner] {
+                let numbers = numbers(ring, font, &[]);
+                let n: Vec<u32> = numbers.iter().map(|n| n.n).collect();
+                assert_eq!(n, (1..=ring.seg.n).collect::<Vec<_>>());
+                for num in &numbers {
+                    let (a0, a1) = ring.seg.bounds(num.n - 1);
+                    assert!(close((num.from + num.to) / 2.0, (a0 + a1) / 2.0));
+                    assert!(num.from > a0 && num.to < a1, "{num:?}");
+                    assert_eq!(num.glyphs.len(), num.n.to_string().len());
+                    for g in &num.glyphs {
+                        assert!(g.turn > num.from && g.turn < num.to);
+                        for p in g.corners(Pos2::ZERO, ring.r) {
+                            let from_c = p.to_vec2().length();
+                            assert!(
+                                from_c >= ring.r - ring.w / 2.0 && from_c <= ring.r + ring.w / 2.0
+                            );
+                        }
+                    }
+                    // Turned over on the lower half, as the labels are.
+                    let mid = (num.from + num.to) / 2.0;
+                    let flipped = mid > 0.25 && mid < 0.75;
+                    let turned = if flipped { PI } else { 0.0 };
+                    assert!(
+                        num.glyphs
+                            .iter()
+                            .all(|g| close(g.angle, TAU * g.turn + turned))
+                    );
+                }
+                // "10" reads left to right at the top of the ring.
+                if let Some(ten) = numbers.iter().find(|n| n.n == 10) {
+                    assert_eq!(ten.glyphs.iter().map(|g| g.ch).collect::<String>(), "10");
+                    assert!(ten.glyphs[0].turn < ten.glyphs[1].turn);
+                }
+            }
+            // The police test at level 5: on the level's ring 5.4's label
+            // is written from the end of shuttle 4 over shuttles 5 and 6,
+            // 5.7's over shuttle 8 and 5.8's at the start of shuttle 9.
+            let placed = layout(outer, &outer_marks(5, outer.seg), font);
+            let taken = label_spans(&placed, outer.r);
+            let shown: Vec<u32> = numbers(outer, font, &taken).iter().map(|n| n.n).collect();
+            assert_eq!(shown, [1, 2, 3, 4, 7, 9]);
+            for num in numbers(outer, font, &taken) {
+                for p in &placed {
+                    assert!(
+                        num.to < p.at.min(p.from) || num.from > p.at.max(p.to),
+                        "{} over {:?}",
+                        num.n,
+                        p.text
+                    );
+                }
+            }
+            // On the whole test's ring the standards' ticks are in levels
+            // 5, 6, 7, 9 and 10: a number only where the middle of its
+            // level is clear of them.
+            with_middle(340.0, &[], |middle| {
+                let spokes = spokes(middle.room, &inner_marks(inner.seg), middle.font, &[]);
+                let taken = tick_spans(&spokes, inner.r);
+                assert_eq!(taken.len(), 10);
+                let shown = numbers(inner, font, &taken);
+                let n: Vec<u32> = shown.iter().map(|n| n.n).collect();
+                assert_eq!(&n[..4], [1, 2, 3, 4]);
+                assert!(n.contains(&8));
+                for num in &shown {
+                    for s in &spokes {
+                        assert!(num.to < s.at || num.from > s.at, "{} on a tick", num.n);
+                    }
+                }
+                // 5.4's tick is at four ninths of level 5, by its middle.
+                assert!(!n.contains(&5), "{n:?}");
+            });
+        });
+        // Segments too short for their numbers: none (99 shuttles on a
+        // small ring), and none with no font.
+        with_font(font_size(13.0), |font| {
+            let (ring, _) = rings(288.0, 99, 10);
+            assert!(numbers(ring, font, &[]).is_empty());
+        });
+        with_font(font_size(geometry(120.0).w), |font| {
+            assert_eq!(font.size, None);
+            let (outer, inner) = rings(120.0, 9, 10);
+            assert!(numbers(outer, font, &[]).is_empty());
+            assert!(numbers(inner, font, &[]).is_empty());
+        });
     }
 
     #[test]

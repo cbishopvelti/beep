@@ -77,6 +77,8 @@ const RING_GAP: f32 = 0.01;
 /// The gap between two segments of a ring (a level's shuttles, the test's
 /// levels), points: just enough to tell them apart.
 const SEGMENT_GAP: f32 = 2.0;
+/// How strong the segments' numbers are written, of the labels' ink.
+const NUMBER_INK: f32 = 0.7;
 /// How long a state has to have shown before its buttons take a tap, s
 /// (the page's own time).
 pub const SETTLE_S: f64 = 0.4;
@@ -348,17 +350,44 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             readings(ui, &s, &app.view.heart, stats);
             graph(ui, &s, &app.view.heart, &app.heart.trail.series());
             watch_line(ui, &s);
-            ui.add_space(8.0);
-            if super::primary(ui, "Stop & save") && settled {
-                platform::dispatch(Input::Test(run::Input::Stop { cancel: false }));
-            }
-            ui.add_space(4.0);
-            if super::secondary(ui, "Cancel", None) && settled {
-                app.dialog = Some(Dialog::CancelTest);
-            }
+            // (Stop & save and Cancel are at the foot of the screen:
+            // `running_buttons`.)
         }
         Phase::Done => done(app, ui, &s, settled),
     }
+}
+
+/// While a test runs, Cancel and Stop & save at the foot of the screen,
+/// side by side, under the page as it scrolls: the box and the graph are
+/// longer than a phone, and stopping can't wait for a scroll. `bottom` is
+/// the navigation bar's height. Shown before the page (a panel of `ctx`).
+pub(super) fn running_buttons(app: &mut App, ctx: &egui::Context, bottom: f32) {
+    let s = platform::test_snapshot(&app.view.watch, &app.view.settings);
+    if s.phase != Phase::Running {
+        return;
+    }
+    let now = ctx.input(|i| i.time);
+    app.test.see(s.phase, now);
+    let settled = app.test.settled(now);
+    let fill = ctx.style().visuals.panel_fill;
+    egui::TopBottomPanel::bottom("test_buttons")
+        .frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin {
+            left: super::MARGIN as i8,
+            right: super::MARGIN as i8,
+            top: 8,
+            bottom: (8.0 + bottom).min(f32::from(i8::MAX)) as i8,
+        }))
+        .show_separator_line(false)
+        .show(ctx, |ui| {
+            ui.columns(2, |cols| {
+                if super::secondary(&mut cols[0], "Cancel", None) && settled {
+                    app.dialog = Some(Dialog::CancelTest);
+                }
+                if super::primary(&mut cols[1], "Stop & save") && settled {
+                    platform::dispatch(Input::Test(run::Input::Stop { cancel: false }));
+                }
+            });
+        });
 }
 
 /// Ready: what will run, and the watch.
@@ -824,15 +853,15 @@ fn rings(
         .collect();
     let size = ring_text::font_size(g.w);
     let spoke_size = ring_text::spoke_font_size(g.room);
-    let labels = if roles && s.p.is_police() {
-        let font = FontId::proportional(size.unwrap_or(ring_text::FONT_MIN));
-        let height = painter.fonts_mut(|f| f.row_height(&font));
-        let edges = |t: &str| painter.fonts_mut(|f| ring_text::edges(f, t, font.clone()));
-        let measure = ring_text::Measure {
-            size,
-            height,
-            edges: &edges,
-        };
+    let ring_font = FontId::proportional(size.unwrap_or(ring_text::FONT_MIN));
+    let ring_height = painter.fonts_mut(|f| f.row_height(&ring_font));
+    let ring_edges = |t: &str| painter.fonts_mut(|f| ring_text::edges(f, t, ring_font.clone()));
+    let measure = ring_text::Measure {
+        size,
+        height: ring_height,
+        edges: &ring_edges,
+    };
+    let labels = {
         let font = FontId::proportional(spoke_size.unwrap_or(ring_text::FONT_MIN));
         let height = painter.fonts_mut(|f| f.row_height(&font));
         let edges = |t: &str| painter.fonts_mut(|f| ring_text::edges(f, t, font.clone()));
@@ -854,10 +883,20 @@ fn rings(
             font: &spoke,
             avoid: &avoid,
         };
-        ring_text::place(true, s.p, s.level, outer, inner, &measure, &middle)
-    } else {
-        ring_text::Labels::default()
+        ring_text::place(roles, s.p, s.level, outer, inner, &measure, &middle)
     };
+    // Each segment's number, where no label or label's tick is: the
+    // shuttles' on the outer ring, the levels' on the innermost.
+    let shuttle_numbers = ring_text::numbers(
+        outer,
+        &measure,
+        &ring_text::label_spans(&labels.outer, outer.r),
+    );
+    let level_numbers = ring_text::numbers(
+        inner,
+        &measure,
+        &ring_text::tick_spans(&labels.inner, inner.r),
+    );
     // What is being run fills its segment in the same colour as what was
     // run: no paler shade for it.
     // (`span`: when segment `i` began, seconds into the test, and how long
@@ -929,9 +968,27 @@ fn rings(
     ring_text::paint(&painter, c, (outer.r, outer.w), &labels.outer, size, &|t| {
         under(outer, level_fill, &level_span, &closed, t)
     });
-    // The whole test's ring has nothing written on it: its labels are
+    ring_text::paint_glyphs(
+        &painter,
+        c,
+        outer.r,
+        shuttle_numbers.iter().flat_map(|n| &n.glyphs),
+        size,
+        &|t| under(outer, level_fill, &level_span, &closed, t),
+        NUMBER_INK,
+    );
+    // The whole test's ring has no label written on it: its labels are
     // inside it, so none of its gaps is closed.
     paint(inner, test_fill, &test_span, &[]);
+    ring_text::paint_glyphs(
+        &painter,
+        c,
+        inner.r,
+        level_numbers.iter().flat_map(|n| &n.glyphs),
+        size,
+        &|t| under(inner, test_fill, &test_span, &[], t),
+        NUMBER_INK,
+    );
     ring_text::paint_spokes(
         &painter,
         c,
