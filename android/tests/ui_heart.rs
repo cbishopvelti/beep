@@ -254,6 +254,13 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         harness.run_steps(4);
         harness.get_by_label("♥ 151 bpm");
         assert!(harness.query_by_label_contains("Zone").is_none());
+        // The test's heart rate so far, in the box: its average, lowest
+        // and highest (all 151 yet), and under the box its graph.
+        for name in ["Avg bpm", "Min bpm", "Max bpm"] {
+            harness.get_by_label(name);
+        }
+        assert_eq!(harness.query_all_by_label("151").count(), 3);
+        harness.get_by_label("Heart rate so far, bpm");
         // A maximum the demo's tests went past, set mid-test: the
         // percentage, and no pop-up over a running test.
         set(
@@ -279,6 +286,10 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         live_run(&f, 91.0, 80);
         harness.run_steps(4);
         harness.get_by_label("44%  Below zone 1");
+        // The highest and the lowest heard; the average between them.
+        harness.get_by_label("176");
+        harness.get_by_label("80");
+        assert_eq!(harness.query_all_by_label("151").count(), 0);
         nothing_overlaps(&harness, width, &case("the Test page, below zone 1"));
         // The watch's test ends: back to ready, for the next size.
         platform::from_watch(&extras(&[

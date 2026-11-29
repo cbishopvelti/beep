@@ -287,7 +287,9 @@ for them all); and on the outer ring the standards of the level you're
 running sit at the end of their shuttle, each a tick across the ring and its name written round
 it, cut short where the next one starts. The box under them has the level, the
 shuttle and the seconds to the next beep, then your heart rate, the level's
-speed (and your GPS speed, if the watch records it), the distance and the time. **Stop & save**
+speed (and your GPS speed, if the watch records it), the test's average, lowest and highest heart
+rate so far (each in its zone's colour), the distance and the time. Under the box is a graph of
+your heart rate through the test so far, with the levels marked, its line in the zones' colours. **Stop & save**
 ends the test and keeps it; **Cancel** throws it away (once it has started, it asks first). When it's over the page
 shows your result, with **See the result** and **New test**.
 

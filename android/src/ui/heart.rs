@@ -91,6 +91,14 @@ const NEAR_S: f32 = 4.0;
 /// The least time between two readings kept, s.
 const EVERY_S: f32 = 0.25;
 
+/// The running test's heart rate so far ([`Trail::stats`]), bpm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stats {
+    pub avg: u32,
+    pub min: u32,
+    pub max: u32,
+}
+
 /// The heart rate through the running test: (seconds into the test, bpm),
 /// in order, as the Test page's snapshot gave them.
 #[derive(Debug, Default)]
@@ -134,6 +142,36 @@ impl Trail {
                 .min_by(|x, y| (x.0 - t).abs().total_cmp(&(y.0 - t).abs()))
                 .map(|s| s.1),
         }
+    }
+
+    /// The readings kept, for the Test page's graph: (seconds into the
+    /// test, bpm), in order.
+    pub fn series(&self) -> Vec<(f64, f64)> {
+        self.samples
+            .iter()
+            .map(|s| (f64::from(s.0), f64::from(s.1)))
+            .collect()
+    }
+
+    /// The test's heart rate so far: its average (of the readings kept),
+    /// its lowest and its highest, bpm. `None` until one is heard.
+    pub fn stats(&self) -> Option<Stats> {
+        let n = self.samples.len();
+        if n == 0 {
+            return None;
+        }
+        let sum: f64 = self.samples.iter().map(|s| f64::from(s.1)).sum();
+        let low = self
+            .samples
+            .iter()
+            .map(|s| s.1)
+            .fold(f32::INFINITY, f32::min);
+        let high = self.samples.iter().map(|s| s.1).fold(0.0, f32::max);
+        Some(Stats {
+            avg: (sum / n as f64).round() as u32,
+            min: low.round() as u32,
+            max: high.round() as u32,
+        })
     }
 
     /// The ring's colour for `t` s into the test, with the rates `heart`:
@@ -515,6 +553,38 @@ mod tests {
             assert!(far <= 3, "{p}: {last:?} to {c:?}");
             last = c;
         }
+    }
+
+    #[test]
+    fn the_trail_gives_the_tests_average_lowest_and_highest() {
+        let mut t = Trail::default();
+        assert_eq!(t.stats(), None);
+        assert!(t.series().is_empty());
+        t.record(true, 1.0, Some(100));
+        assert_eq!(
+            t.stats(),
+            Some(Stats {
+                avg: 100,
+                min: 100,
+                max: 100
+            })
+        );
+        t.record(true, 2.0, Some(131));
+        t.record(true, 3.0, None);
+        t.record(true, 4.0, Some(90));
+        // (107 of 321 / 3.)
+        assert_eq!(
+            t.stats(),
+            Some(Stats {
+                avg: 107,
+                min: 90,
+                max: 131
+            })
+        );
+        assert_eq!(t.series(), [(1.0, 100.0), (2.0, 131.0), (4.0, 90.0)]);
+        // A new test: afresh.
+        t.record(false, -3.0, None);
+        assert_eq!(t.stats(), None);
     }
 
     #[test]

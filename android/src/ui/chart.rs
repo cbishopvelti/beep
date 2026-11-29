@@ -408,6 +408,19 @@ pub fn heart_rate(
     end_s: f64,
     height: f32,
 ) {
+    heart_rate_in(ui, hr, rows, end_s, height, &|_| HEART);
+}
+
+/// [`heart_rate`] with its line in `color`'s colour for the heart rate at
+/// each part of it (the Test page's: the zones' colours).
+pub fn heart_rate_in(
+    ui: &mut egui::Ui,
+    hr: &[(f64, f64)],
+    rows: &[LevelRow],
+    end_s: f64,
+    height: f32,
+    color: &dyn Fn(f64) -> Color32,
+) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
     let plot = Rect::from_min_max(
         rect.min + Vec2::new(margins().0, margins().2),
@@ -472,10 +485,24 @@ pub fn heart_rate(
     for run in hr_segments(hr, 5.0) {
         let points: Vec<Pos2> = run.iter().map(|&(t, bpm)| scale.at(plot, t, bpm)).collect();
         if points.len() == 1 {
-            ui.painter().circle_filled(points[0], 1.5, HEART);
-        } else {
-            ui.painter()
-                .add(Shape::line(points, Stroke::new(2.0_f32, HEART)));
+            ui.painter().circle_filled(points[0], 1.5, color(run[0].1));
+            continue;
+        }
+        // One line for each stretch in one colour (all of it, when the
+        // colour is the same throughout), joined at the reading between
+        // them.
+        let mut from = 0;
+        let mut ink = color((run[0].1 + run[1].1) / 2.0);
+        for i in 1..run.len() {
+            let next = (i + 1 < run.len()).then(|| color((run[i].1 + run[i + 1].1) / 2.0));
+            if next != Some(ink) {
+                ui.painter().add(Shape::line(
+                    points[from..=i].to_vec(),
+                    Stroke::new(2.0_f32, ink),
+                ));
+                from = i;
+                ink = next.unwrap_or(ink);
+            }
         }
     }
 }

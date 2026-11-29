@@ -141,12 +141,14 @@ fn main() -> eframe::Result {
             // With the runner's heart set, the rings of the running test
             // get a heart rate for the part before this window opened.
             if running && page != "test-done" && std::env::var_os("BEEP_HEART").is_some() {
-                let t = if page == "test-police" {
-                    past_5_4()
+                // (Up to what the pretend watch says at its level: 5 of
+                // the police test, 8 of the standard one.)
+                let (t, bpm) = if page == "test-police" {
+                    (past_5_4(), 112 + 7 * 5)
                 } else {
-                    mid_level()
+                    (mid_level(), 112 + 7 * 8)
                 };
-                app.demo_heart_trail(t, 150);
+                app.demo_heart_trail(t, bpm);
             }
             // What a page opens a moment after the first (a pop-up on top
             // of another: two shown in the same frame have no order).

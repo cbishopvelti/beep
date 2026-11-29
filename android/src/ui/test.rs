@@ -55,9 +55,11 @@
 //! the buttons of each state, so a double tap on Start (or on Stop) can't
 //! start a second test (or open what comes after).
 
+use super::chart;
 use super::ring_text::{self, Segments};
 use super::status::{self, Dot};
 use super::{AMBER, App, BOLD, Dialog, GREEN, Page, RED, card, dialog, medium, text_scale};
+use crate::beeplog;
 use crate::platform;
 use crate::run::{self, Finished, Phase, Snapshot, WatchLine};
 use crate::store::{Entry, RingLevels};
@@ -342,7 +344,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         Phase::Running => {
-            readings(ui, &s, &app.view.heart);
+            let stats = app.heart.trail.stats();
+            readings(ui, &s, &app.view.heart, stats);
+            graph(ui, &s, &app.view.heart, &app.heart.trail.series());
             watch_line(ui, &s);
             ui.add_space(8.0);
             if super::primary(ui, "Stop & save") && settled {
@@ -431,8 +435,14 @@ pub(crate) fn zone_words(zone: u8) -> String {
 /// The level and the shuttle (with the seconds to the beep), which the
 /// rings draw but don't say, then the heart rate (with its percentage and
 /// zone, once Settings has a maximum) and the speed, all large, then the
-/// distance and the time.
-fn readings(ui: &mut egui::Ui, s: &Snapshot, heart: &crate::heart::Heart) {
+/// test's heart rate so far (`stats`: its average, lowest and highest, each
+/// in its zone's colour), then the distance and the time.
+fn readings(
+    ui: &mut egui::Ui,
+    s: &Snapshot,
+    heart: &crate::heart::Heart,
+    stats: Option<super::heart::Stats>,
+) {
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.columns(2, |cols| {
@@ -484,10 +494,83 @@ fn readings(ui: &mut egui::Ui, s: &Snapshot, heart: &crate::heart::Heart) {
             }
         });
         ui.add_space(6.0);
-        ui.columns(2, |cols| {
-            small_reading(&mut cols[0], "Distance", &format!("{} m", s.dist));
-            small_reading(&mut cols[1], "Time", &super::duration(s.t));
+        ui.columns(3, |cols| {
+            let rates = [
+                ("Avg bpm", stats.map(|s| s.avg)),
+                ("Min bpm", stats.map(|s| s.min)),
+                ("Max bpm", stats.map(|s| s.max)),
+            ];
+            for (col, (name, bpm)) in cols.iter_mut().zip(rates) {
+                // Each in the colour of the zone it's in, as the heart
+                // rate's percentage is (plain with no maximum set).
+                let color = bpm
+                    .and_then(|b| heart.percent(b))
+                    .map(|p| super::heart::zone_color(col, crate::heart::zone(p)));
+                let value = bpm.map_or_else(|| "--".to_string(), |b| b.to_string());
+                small_reading(col, name, &value, color);
+            }
         });
+        ui.add_space(6.0);
+        ui.columns(2, |cols| {
+            small_reading(&mut cols[0], "Distance", &format!("{} m", s.dist), None);
+            small_reading(&mut cols[1], "Time", &super::duration(s.t), None);
+        });
+    });
+}
+
+/// How high the running test's heart rate graph is, points.
+const GRAPH_H: f32 = 130.0;
+/// The least time the graph is across, s: a test's first seconds aren't
+/// stretched over the whole of it.
+const GRAPH_MIN_S: f64 = 60.0;
+
+/// The levels of the test `s` so far, for the graph's bands: each from its
+/// start by the test's table to its end, the one being run to now.
+pub(crate) fn graph_levels(s: &Snapshot) -> Vec<beeplog::LevelRow> {
+    let shuttles = tables::shuttles(s.m, s.p);
+    (1..=s.level.min(shuttles.len() as u32))
+        .map(|level| {
+            let start_s = tables::level_start(s.m, level, s.p);
+            let long =
+                f64::from(shuttles[level as usize - 1]) * tables::shuttle_time(s.m, level, s.p);
+            beeplog::LevelRow {
+                level,
+                start_s,
+                end_s: (start_s + long).min(s.t.max(start_s)),
+                avg_hr: None,
+                max_hr: None,
+                gps_kmh: None,
+            }
+        })
+        .collect()
+}
+
+/// Under the box, once the watch's heart rate has been heard: the heart
+/// rate through the test so far (`hr`: seconds in, bpm), as the result's
+/// chart draws it, the levels as bands, its line in the colour of the zone
+/// each part is in (with a maximum in Settings; the chart's red without).
+fn graph(ui: &mut egui::Ui, s: &Snapshot, heart: &crate::heart::Heart, hr: &[(f64, f64)]) {
+    if hr.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.label(RichText::new("Heart rate so far, bpm").small().weak());
+        let zones: Vec<Color32> = (0..=5).map(|z| super::heart::zone_color(ui, z)).collect();
+        let color = |bpm: f64| {
+            heart
+                .percent(bpm.round().max(0.0) as u32)
+                .map_or(chart::HEART, |p| zones[usize::from(crate::heart::zone(p))])
+        };
+        chart::heart_rate_in(
+            ui,
+            hr,
+            &graph_levels(s),
+            s.t.max(GRAPH_MIN_S),
+            GRAPH_H,
+            &color,
+        );
     });
 }
 
@@ -530,11 +613,16 @@ fn reading(
     });
 }
 
-/// A smaller reading: what it is, its value under it.
-fn small_reading(ui: &mut egui::Ui, name: &str, value: &str) {
+/// A smaller reading: what it is, its value under it (in `color`, or the
+/// page's text colour).
+fn small_reading(ui: &mut egui::Ui, name: &str, value: &str, color: Option<Color32>) {
     ui.vertical_centered(|ui| {
         ui.label(RichText::new(name).small().weak());
-        ui.label(RichText::new(value).font(medium(22.0)));
+        let value = RichText::new(value).font(medium(22.0));
+        ui.label(match color {
+            Some(color) => value.color(color),
+            None => value,
+        });
     });
 }
 
@@ -1066,6 +1154,39 @@ mod tests {
             result: None,
             cancelled_on_watch: false,
         }
+    }
+
+    #[test]
+    fn the_graphs_levels_are_the_tests_so_far() {
+        // 100 s into the standard test on 20 m: level 1 (7 shuttles of 9 s)
+        // whole, and level 2 from 63 s to now.
+        let s = Snapshot {
+            level: 2,
+            t: 100.0,
+            ..snap(Phase::Running)
+        };
+        let rows = graph_levels(&s);
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].level, rows[0].start_s), (1, 0.0));
+        assert!((rows[0].end_s - 63.0).abs() < 1e-6, "{rows:?}");
+        assert!((rows[1].start_s - 63.0).abs() < 1e-6, "{rows:?}");
+        assert_eq!((rows[1].level, rows[1].end_s), (2, 100.0));
+        assert!(
+            rows.iter()
+                .all(|r| r.avg_hr.is_none() && r.max_hr.is_none())
+        );
+        // Never more levels than the test has, whatever the level says.
+        let s = Snapshot {
+            level: 99,
+            t: 5000.0,
+            ..snap(Phase::Running)
+        };
+        assert_eq!(graph_levels(&s).len(), 21);
+        let s = Snapshot {
+            level: 0,
+            ..snap(Phase::Running)
+        };
+        assert!(graph_levels(&s).is_empty());
     }
 
     #[test]
