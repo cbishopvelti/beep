@@ -1,5 +1,5 @@
 //! Clicks through the menu, Watch and Settings headlessly (`egui_kittest`,
-//! no pixels), on the demo data: the menu has the Test page after Results;
+//! no pixels), on the demo data: the menu has the Test page first, then Results;
 //! the Watch page says the watch's settings in a line, with the way to
 //! Settings' "Beep test", where they're changed: a change is the phone's at
 //! once and goes to the watch, saying it isn't there yet until the watch's
@@ -80,11 +80,11 @@ fn the_menu_the_watch_settings_and_the_theme() {
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     harness.run_steps(3);
 
-    // The menu: Results, Test, Watch, Settings, in that order.
+    // The menu: Test, Results, Watch, Settings, in that order.
     harness.get_by_label("Menu").click();
     harness.run_steps(15);
     let row = |h: &Harness<'_, App>, name: &str| h.get_by_label_contains(name).rect().top();
-    let tops: Vec<f32> = ["Results", "Test", "Watch", "Settings"]
+    let tops: Vec<f32> = ["Test", "Results", "Watch", "Settings"]
         .iter()
         .map(|n| row(&harness, &format!("   {n}")))
         .collect();

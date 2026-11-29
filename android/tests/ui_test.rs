@@ -122,7 +122,7 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     );
     platform::take_sent();
 
-    // From the menu, after Results: it tells the watch it's showing.
+    // From the menu, where it is first: it tells the watch it's showing.
     harness.get_by_label("Menu").click();
     wait(&mut harness, 0.5);
     harness.get_by_label_contains("   Test").click();

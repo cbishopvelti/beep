@@ -108,8 +108,9 @@ pub enum Page {
 }
 
 impl Page {
-    /// The pages the menu offers, in order (a result opens from Results).
-    pub const MENU: [Page; 4] = [Page::Results, Page::Test, Page::Watch, Page::Settings];
+    /// The pages the menu offers, in order, Test first (a result opens
+    /// from Results; the app still opens on Results).
+    pub const MENU: [Page; 4] = [Page::Test, Page::Results, Page::Watch, Page::Settings];
 
     /// What the header and the menu call it.
     pub fn title(&self) -> &'static str {

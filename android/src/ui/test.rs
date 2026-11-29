@@ -11,8 +11,9 @@
 //!   instead (the engine follows it).
 //! - **Countdown**: the ring drains over the countdown, the seconds in the
 //!   middle, "Get ready", and Cancel.
-//! - **Running**: the outer ring drains over the shuttle being run, to its
-//!   beep; the inner ring has a segment a shuttle of the level, filled as
+//! - **Running**: the outer ring fills over one shuttle and drains over the
+//!   next, turn about, reaching full or empty at each beep (it never jumps
+//!   back); the inner ring has a segment a shuttle of the level, filled as
 //!   they're run. In the middle the level, large, the shuttle and the
 //!   seconds left. Under the rings the heart rate (from the watch, "--"
 //!   without one), the level's speed (and the watch's GPS speed beside it
@@ -148,13 +149,24 @@ pub(crate) fn seconds_left(left: f64) -> String {
     format!("{:.1} s", left.max(0.0))
 }
 
-/// How much of the outer ring is left, 0 to 1: the countdown or the
-/// shuttle still to run (full when ready or done).
-pub(crate) fn outer_left(s: &Snapshot) -> f32 {
+/// The part of the outer ring that is drawn, as (from, to) fractions of
+/// the circle clockwise from twelve o'clock. The countdown drains it: what
+/// is left of it runs up to twelve. Then the shuttles take turns, so the
+/// ring never jumps back to full at a beep: the first shuttle fills it
+/// from twelve o'clock round, the next drains it the same way round, and
+/// so on through the levels (by the shuttles run in all: an even count
+/// fills, an odd one drains). Full when ready or done.
+pub(crate) fn outer_arc(s: &Snapshot) -> (f32, f32) {
+    let into = if s.dur > 0.0 {
+        (1.0 - s.left / s.dur).clamp(0.0, 1.0) as f32
+    } else {
+        1.0
+    };
     match s.phase {
-        Phase::Ready | Phase::Done => 1.0,
-        Phase::Countdown | Phase::Running if s.dur > 0.0 => (s.left / s.dur).clamp(0.0, 1.0) as f32,
-        _ => 0.0,
+        Phase::Ready | Phase::Done => (0.0, 1.0),
+        Phase::Countdown => (into, 1.0),
+        Phase::Running if s.total.is_multiple_of(2) => (0.0, into),
+        Phase::Running => (into, 1.0),
     }
 }
 
@@ -479,8 +491,8 @@ fn rings(ui: &mut egui::Ui, s: &Snapshot, tappable: bool) -> bool {
         Phase::Running => super::ACCENT,
         Phase::Done => GREEN,
     };
-    // The track, then what's left of the shuttle (or the countdown), from
-    // twelve o'clock clockwise: it drains towards the beep.
+    // The track, then the countdown draining, or the shuttle filling the
+    // ring or draining it in turn (see `outer_arc`).
     if s.phase == Phase::Ready {
         let fill = if response.hovered() { 0.2 } else { 0.1 };
         painter.circle_filled(
@@ -490,8 +502,8 @@ fn rings(ui: &mut egui::Ui, s: &Snapshot, tappable: bool) -> bool {
         );
     }
     arc(&painter, c, r_out, 0.0, 1.0, outer_w, track, false);
-    let left = outer_left(s);
-    arc(&painter, c, r_out, 1.0 - left, 1.0, outer_w, color, true);
+    let (from, to) = outer_arc(s);
+    arc(&painter, c, r_out, from, to, outer_w, color, true);
     // The level's shuttles, a segment each.
     let (n, run, into) = segments(s);
     let gap = (4.0 / (r_in * TAU)).min(0.3 / n as f32);
@@ -506,12 +518,9 @@ fn rings(ui: &mut egui::Ui, s: &Snapshot, tappable: bool) -> bool {
         } else {
             a0
         };
-        let tint = if i < run {
-            color
-        } else {
-            track.lerp_to_gamma(color, 0.5)
-        };
-        arc(&painter, c, r_in, a0, filled, inner_w, tint, false);
+        // The shuttle being run fills its segment in the same colour as
+        // the ones run: no paler shade for it.
+        arc(&painter, c, r_in, a0, filled, inner_w, color, false);
     }
     // In the middle.
     for line in centre(s) {
@@ -722,7 +731,23 @@ mod tests {
     #[test]
     fn the_rings_drain_to_the_beep_and_fill_a_segment_a_shuttle() {
         let s = snap(Phase::Running);
-        assert_eq!(outer_left(&s), 0.25);
+        // 9 shuttles run in all: this one drains the ring, three quarters
+        // of the way to its beep.
+        assert_eq!(outer_arc(&s), (0.75, 1.0));
+        // The next one fills it, from where that one emptied it, so the
+        // ring doesn't jump at the beep; and the one after drains again.
+        let at = |total, left| Snapshot {
+            total,
+            left,
+            ..snap(Phase::Running)
+        };
+        assert_eq!(outer_arc(&at(9, 0.0)), (1.0, 1.0));
+        assert_eq!(outer_arc(&at(10, 8.0)), (0.0, 0.0));
+        assert_eq!(outer_arc(&at(10, 2.0)), (0.0, 0.75));
+        assert_eq!(outer_arc(&at(10, 0.0)), (0.0, 1.0));
+        assert_eq!(outer_arc(&at(11, 8.0)), (0.0, 1.0));
+        // The first shuttle fills: the countdown left the ring empty.
+        assert_eq!(outer_arc(&at(0, 6.0)), (0.0, 0.25));
         assert_eq!(segments(&s), (8, 2, 0.75));
         assert_eq!(shuttle_words(&s), "3/8");
         assert_eq!(ring_label(&s), "Level 2, shuttle 3/8, 2.0 s left");
@@ -734,14 +759,15 @@ mod tests {
             shuttle: 0,
             ..snap(Phase::Countdown)
         };
-        assert!((outer_left(&c) - 2.2 / 3.0).abs() < 1e-6);
+        let (from, to) = outer_arc(&c);
+        assert!((to - from - 2.2 / 3.0).abs() < 1e-6 && to == 1.0);
         assert_eq!(segments(&c).1, 0);
         assert_eq!(ring_label(&c), "Get ready: 3");
         assert_eq!(countdown_number(0.01), 1);
         assert_eq!(countdown_number(2.0), 2);
         assert_eq!(countdown_number(-1.0), 1);
         // Ready: full, and it says Start.
-        assert_eq!(outer_left(&snap(Phase::Ready)), 1.0);
+        assert_eq!(outer_arc(&snap(Phase::Ready)), (0.0, 1.0));
         assert_eq!(ring_label(&snap(Phase::Ready)), "Start");
         // The last shuttle of a level: never past the level's count.
         let last = Snapshot {
