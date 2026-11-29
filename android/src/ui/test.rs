@@ -225,7 +225,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         Phase::Running => {
-            readings(ui, &s);
+            readings(ui, &s, &app.view.heart);
             watch_line(ui, &s);
             ui.add_space(8.0);
             if super::primary(ui, "Stop & save") && settled {
@@ -302,13 +302,52 @@ fn watch_line(ui: &mut egui::Ui, s: &Snapshot) {
     });
 }
 
-/// The heart rate and the speed, large, then the distance and the time.
-fn readings(ui: &mut egui::Ui, s: &Snapshot) {
+/// A zone beside the percentage: "Zone 4 · Hard" ("Below zone 1" under it).
+pub(crate) fn zone_words(zone: u8) -> String {
+    if zone == 0 {
+        "Below zone 1".into()
+    } else {
+        format!("Zone {zone} · {}", crate::heart::zone_name(zone))
+    }
+}
+
+/// The heart rate (with its percentage and zone, once Settings has a
+/// maximum) and the speed, large, then the distance and the time.
+fn readings(ui: &mut egui::Ui, s: &Snapshot, heart: &crate::heart::Heart) {
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.columns(2, |cols| {
             let bpm = s.bpm.map_or_else(|| "--".to_string(), |b| b.to_string());
-            reading(&mut cols[0], "Heart rate", "♥", &bpm, "bpm", Some(RED));
+            // With a maximum in Settings: how hard that is, in its
+            // zone's colour.
+            let percent = s.bpm.and_then(|b| heart.percent(b));
+            let zone = percent.map(crate::heart::zone);
+            let color = zone.map(|z| super::heart::zone_color(&cols[0], z));
+            reading(
+                &mut cols[0],
+                "Heart rate",
+                "♥",
+                &bpm,
+                "bpm",
+                Some(color.unwrap_or(RED)),
+            );
+            if let (Some(percent), Some(zone), Some(color)) = (percent, zone, color) {
+                cols[0].vertical_centered(|ui| {
+                    let mut job = egui::text::LayoutJob::default();
+                    job.append(
+                        &format!("{percent}%"),
+                        0.0,
+                        egui::TextFormat::simple(medium(22.0), color),
+                    );
+                    job.append(
+                        &format!("  {}", zone_words(zone)),
+                        0.0,
+                        egui::TextFormat::simple(FontId::proportional(13.0 * text_scale()), color),
+                    );
+                    job.halign = egui::Align::Center;
+                    ui.add(egui::Label::new(job).wrap());
+                });
+            }
             let speed = tables::speed_text_for(s.speed, s.p);
             reading(&mut cols[1], "Speed", "", &speed, "km/h", None);
             if let Some(g) = s.gps_speed {

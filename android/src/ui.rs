@@ -80,6 +80,7 @@ mod chart;
 mod chip;
 pub mod demo;
 mod dialog;
+mod heart;
 mod levels;
 mod pull;
 mod result;
@@ -159,6 +160,9 @@ pub(crate) enum Dialog {
     /// Every level of the test `p` on `m` m (`ui/levels.rs`), from
     /// Settings' or the Test page's Levels button.
     Levels { m: u32, p: crate::tables::Prog },
+    /// "Update your maximum heart rate?": a test saw a rate past the one in
+    /// Settings (`ui/heart.rs`).
+    Heart(crate::heart::Suggest),
 }
 
 /// What the pages show from the store, read again when
@@ -176,6 +180,10 @@ pub(crate) struct View {
     pub pending: Pending,
     /// The open result's log, read whole, while it's complete.
     pub log: Option<(String, beeplog::Log)>,
+    /// The runner's age and heart rates (Settings' "Heart rate").
+    pub heart: crate::heart::Heart,
+    /// A rate a test saw past those, to ask about.
+    pub suggest: Option<crate::heart::Suggest>,
 }
 
 impl View {
@@ -185,13 +193,17 @@ impl View {
             _ => None,
         };
         let (settings, pending) = store.test_settings_pending();
+        let results = store.results();
+        let suggest = crate::heart::refresh(store, &results);
         View {
-            results: store.results(),
+            results,
             bests: store.bests(),
             watch: store.watch_state(),
             settings,
             pending,
             log,
+            heart: crate::heart::load(store),
+            suggest,
         }
     }
 
@@ -233,6 +245,8 @@ pub struct App {
     pub(crate) test: test::State,
     /// Settings' "Beep test" section's (stepper taps not sent yet).
     pub(crate) test_settings: test_settings::State,
+    /// Settings' "Heart rate" section's (stepper taps not saved yet).
+    pub(crate) heart: heart::State,
     /// What the engine was last told about the Test page showing.
     test_page: bool,
     pub(crate) themer: settings::Themer,
@@ -270,6 +284,7 @@ impl App {
             result: result::State::default(),
             test: test::State::default(),
             test_settings: test_settings::State::default(),
+            heart: heart::State::default(),
             test_page: false,
             themer,
             error: None,
@@ -297,6 +312,7 @@ impl App {
             if self.page == Page::Settings {
                 // The steppers' last taps go now, not after the page.
                 self.test_settings.flush();
+                self.heart.flush(&mut self.error, &self.store);
             }
             self.to_top = page != Page::Results;
             self.page = page;
@@ -544,9 +560,11 @@ impl App {
         test::cancel_dialog(self, ctx);
         settings::picker(self, ctx);
         levels::dialog(self, ctx);
+        heart::dialog(self, ctx);
         self.drawer(ctx, top, bottom);
         // Whatever a page dispatched shows from the next frame.
         self.reload();
+        heart::offer(self);
         self.tell_test_page();
     }
 

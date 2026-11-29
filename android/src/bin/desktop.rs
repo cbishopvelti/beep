@@ -36,6 +36,9 @@
 //!   fixes the distance at 15 m), `levels` (Settings with every level of
 //!   the standard test on 20 m open) or `levels-police` (the police
 //!   test's).
+//! - `BEEP_HEART`: the runner's heart, saved as Settings would: an age
+//!   (`35`: both rates from it), or `min,max` (`60,150`: with the demo's
+//!   results past 150, the question whether to update it opens).
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
 //! - `BEEP_SHOT`: a PNG to write a second after it opens, then it quits.
@@ -134,6 +137,21 @@ fn main() -> eframe::Result {
 
 /// Opens the page `BEEP_PAGE` names.
 fn open(app: &mut App, store: &Arc<Store>, page: &str) {
+    if let Ok(h) = std::env::var("BEEP_HEART") {
+        use beep_android::heart::{self, Heart};
+        let n = |s: &str| s.trim().parse::<u32>().ok();
+        let heart = match h.split_once(',') {
+            Some((min, max)) => Heart {
+                age: None,
+                min: n(min),
+                max: n(max),
+            },
+            None => n(&h).map_or_else(Heart::default, |age| Heart::default().with_age(age)),
+        };
+        if let Err(e) = heart::save(store, heart) {
+            eprintln!("can't save the heart rates: {e}");
+        }
+    }
     let results = store.results();
     let gps = |f: &str| {
         store
