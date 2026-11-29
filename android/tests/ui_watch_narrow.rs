@@ -3,7 +3,7 @@
 //! custom speeds so every row shows): each row's chips, and each stepper's
 //! buttons and value, keep clear of its label and of each other, stacking
 //! under the label when they don't fit beside it, and stay inside the
-//! card. The font scale goes past what the app takes (1.5, kept to 1.3). A
+//! card; so do Say at each new level's three switches, under its title. The font scale goes past what the app takes (1.5, kept to 1.3). A
 //! file of its own: the text size comes from `BEEP_FONT_SCALE`, which is
 //! the process's.
 
@@ -111,6 +111,12 @@ fn the_settings_rows_fit_on_small_phones_with_large_text() {
             &harness,
             "Increase per level",
             &["Smaller increase", "1.75 kmh", "Bigger increase"],
+            &case,
+        );
+        row_fits(
+            &harness,
+            "Say at each new level",
+            &["The level", "Its speed", "Heart rate over the last level"],
             &case,
         );
         // What they give, in a line that wraps inside the card, and the

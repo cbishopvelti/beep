@@ -20,7 +20,9 @@
 //!   min") and, as the two steppers would mean nothing, **Start again from
 //!   a starting speed** takes their place (it asks first: the edited
 //!   levels go, [`start_again`]).
-//! - **Record GPS speed** (the watch's) and **Beep on the phone**.
+//! - **Record GPS speed** (the watch's) and **Beep on the phone**, and
+//!   under it **Say at each new level** (`ui/say.rs`): three switches, the
+//!   phone's alone.
 //! - **Levels on the test ring** ([`ring_row`]): how many levels the Test
 //!   page's innermost ring shows, 1 to 21 (10 at first), or below 1
 //!   **My best**, the highest level reached so far, with the number that
@@ -370,6 +372,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(2.0);
         gps_changed = toggle::show(ui, &mut gps, "Record GPS speed on the watch").changed();
         beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
+        super::say::rows(ui, &mut app.view.settings.say);
         ring = ring_row(ui, stored.ring, best);
         let view = &mut app.view.settings;
         super::roles::row(ui, p, &mut view.roles, &mut view.bell);
