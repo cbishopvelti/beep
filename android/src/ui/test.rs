@@ -36,7 +36,7 @@
 //! Ready and counting down, the whole test's ring is its levels, empty;
 //! done, it is the levels reached.
 //!
-//! The rings are drawn with the painter (thick polylines, round ends), as
+//! The rings are drawn with the painter (thick polylines, straight ends), as
 //! large as the page is wide (up to [`RING_MAX`]; their widths and radii
 //! are [`geometry`]'s, thin enough that the text in the middle keeps its
 //! size inside the third), and redrawn every frame while a test counts
@@ -64,6 +64,9 @@ pub const RING_MAX: f32 = 340.0;
 /// rings' size.
 const RING_W: f32 = 0.045;
 const RING_GAP: f32 = 0.01;
+/// The gap between two segments of a ring (a level's shuttles, the test's
+/// levels), points: just enough to tell them apart.
+const SEGMENT_GAP: f32 = 2.0;
 /// How long a state has to have shown before its buttons take a tap, s
 /// (the page's own time).
 pub const SETTLE_S: f64 = 0.4;
@@ -685,7 +688,7 @@ fn rings(
         began - s.dur
     };
     let (from, to) = shuttle_arc(s);
-    progress(g.r_shuttle, from, to, g.w, true, &|turn| {
+    progress(g.r_shuttle, from, to, g.w, false, &|turn| {
         filled_from + f64::from(turn) * s.dur
     });
     // Around it the level's shuttles, a segment each; inside it the test's
@@ -723,7 +726,7 @@ fn rings(
     paint(
         g.r_level,
         g.w,
-        4.0,
+        SEGMENT_GAP,
         segments(s),
         s.phase == Phase::Running,
         // Shuttle `i` of the level began that many shuttles before the one
@@ -733,7 +736,7 @@ fn rings(
     paint(
         g.r_test,
         g.w,
-        3.0,
+        SEGMENT_GAP,
         levels,
         matches!(s.phase, Phase::Running | Phase::Done),
         // Level `i + 1`, from the test's table.
@@ -1270,9 +1273,9 @@ mod tests {
             assert!(g.w >= 3.0, "{d}: {g:?}");
             assert_eq!(g.room, g.r_test - g.w / 2.0);
             // 21 segments of the whole test's ring: each a good deal longer
-            // than the 3 points between them.
+            // than the gap between them.
             let each = g.r_test * TAU / 21.0;
-            assert!(each >= 3.0 * 3.0, "{d}: {each}");
+            assert!(each >= 4.0 * SEGMENT_GAP, "{d}: {each}");
         }
     }
 
