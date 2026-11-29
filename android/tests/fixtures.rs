@@ -425,7 +425,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     let w = store.watch_state();
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run),
-        (Some("0.0.12"), Some(15), Some(true), None)
+        (Some("0.0.13"), Some(15), Some(true), None)
     );
     // The speeds: the exchange sets p 1, which a watch without the Speeds
     // setting ignores (its states have no p), and one with it says.
