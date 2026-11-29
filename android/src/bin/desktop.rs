@@ -17,7 +17,8 @@
 //! watch has the live link: Start on the Test page runs the phone's test
 //! (alone, as no watch answers here). With `--running` a stand-in for the
 //! watch ([`FakeWatch`]) sends the `live` events of the test it's running,
-//! one a second, mid-level with a heart rate, as a watch in step with the
+//! one a second, half way through level 8 with a heart rate (the whole
+//! test's ring 7 levels and a half of its 10), as a watch in step with the
 //! Test page would.
 //!
 //! **Screenshots**, for checking the pages without looking (under
@@ -249,11 +250,12 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
 }
 
 /// Seconds into a test on 20 m at the standard speeds that are half way
-/// through level 6, a shuttle part run.
+/// through level 8 (of the 10 on the whole test's ring, and its 11
+/// shuttles: the rings fill differently), a shuttle part run.
 fn mid_level() -> f64 {
     let p = Prog::STANDARD;
-    let half = tables::shuttles(20, p)[5] / 2;
-    tables::level_start(20, 6, p) + (f64::from(half) + 0.35) * tables::shuttle_time(20, 6, p)
+    let half = tables::shuttles(20, p)[7] / 2;
+    tables::level_start(20, 8, p) + (f64::from(half) + 0.35) * tables::shuttle_time(20, 8, p)
 }
 
 /// A stand-in for the watch's side of the live link: the `live` events of
