@@ -1692,6 +1692,33 @@ mod tests {
         assert!(t.store.result(done.f.as_deref().unwrap()).is_some());
     }
 
+    /// A custom table, run on the phone alone to its end after its last
+    /// level: a cue a level, the result its last shuttle, kept with the
+    /// table as its progression, in its entry and its log.
+    #[test]
+    fn a_custom_table_runs_to_its_end() {
+        let mut t = T::new(false);
+        t.settings.m = 20;
+        t.settings.p = Prog::parse_text("t8.5x7;9x8;9.5x8").unwrap();
+        t.go(Input::Start);
+        let len = tables::test_length(20, t.settings.p);
+        let cues = t.frames(1003.0 + len + 0.5, 0.05);
+        assert_eq!(cues.iter().filter(|c| c.1 == Cue::Level).count(), 3);
+        assert_eq!(cues.last().unwrap().1, Cue::End);
+        let done = t.snap().result.unwrap();
+        assert!(done.completed);
+        assert_eq!((done.score.level, done.score.shuttle), (3, 8));
+        assert_eq!(done.dist, 23 * 20);
+        let r = t.store.result(done.f.as_deref().unwrap()).unwrap();
+        assert_eq!((r.entry.p, r.entry.l, r.entry.s), (t.settings.p, 3, 8));
+        let log = t.store.log(&r.entry.f).unwrap();
+        assert_eq!(log.progression, t.settings.p);
+        assert_eq!(
+            r.entry.speeds().as_deref(),
+            Some("Custom table, 8.5, 9.0, 9.5 km/h")
+        );
+    }
+
     // ---------- the app in the background ----------
 
     #[test]

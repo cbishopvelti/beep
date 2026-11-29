@@ -2,21 +2,38 @@
 //! Settings' summary of the test ("21 levels, 8.5 to 18.5 km/h, 22 min")
 //! and beside the Test page's test opens it ([`Dialog::Levels`]). A row a
 //! level, in columns: the level, its speed, its shuttles, the seconds each
-//! takes, and the time and the distance run by its end. The rows scroll
-//! inside the pop-up, under headings that stay; for the police test the
-//! standard for officers (5.4) is marked in its level's row and said under
-//! the table, with where the levels past it come from. The back key, a tap
-//! outside and Close shut it (`App::close_dialog`), and while it's open
-//! nothing behind it moves (pull to sync and the menu wait for
+//! takes, the time by its end, how long it **Lasts** (the time between its
+//! row's Time and the one before), and the distance run by its end. The
+//! rows scroll inside the pop-up, under headings that stay; for the police
+//! test the standard for officers (5.4) is marked in its level's row and
+//! said under the table, with where the levels past it come from. The back
+//! key, a tap outside and Close shut it (`App::close_dialog`), and while
+//! it's open nothing behind it moves (pull to sync and the menu wait for
 //! `App::dialog` to be `None`).
+//!
+//! With Speeds on Custom, Settings' button opens it to edit
+//! ([`App::edit_levels`]; the Test page's stays read-only and says where
+//! to): a tap on a row opens a small editor for that level on top
+//! ([`Editing`]: big − and + for its speed, 0.5 km/h a step, and its
+//! shuttles, with the time they give), and **Done** puts it in the table
+//! and saves it as a setting like any other (`Input::SetTest`: the watch
+//! gets it with `beeptest-set`), every later row's Time and Metres
+//! following; Cancel, the back key or a tap outside drop it. **Add a
+//! level** under the last row opens the editor on a new level after it,
+//! **Remove the last level** takes it off. The first edit makes custom
+//! speeds a table ([`Table::of`]: the levels shown, so nothing else moves).
 //!
 //! The columns are as wide as their widest cell, the room left shared out
 //! between them ([`Table::lay_out`]); when they don't fit (a small phone,
 //! large text) the headings go short ("Lvl", "Sh"), and only then the
-//! cells go down to the small text.
+//! cells go down to the small text, the room between the columns to half,
+//! and last of all the text a size smaller again (seven columns at 320 dp
+//! and the phone's text at 1.5).
 
 use super::{App, Dialog, chip, dialog};
 use crate::beeplog::js_number;
+use crate::platform;
+use crate::sync::Input;
 use crate::tables::{self, Prog};
 use egui::{Align, Color32, FontId, Layout, Rect, RichText, Sense, TextStyle, UiBuilder, Vec2};
 
@@ -24,18 +41,41 @@ use egui::{Align, Color32, FontId, Layout, Rect, RichText, Sense, TextStyle, UiB
 pub const BUTTON: &str = "Levels";
 /// The button's height: a touch target.
 const TALL: f32 = 40.0;
+/// How many columns there are.
+const COLS: usize = 7;
 /// The headings, and the short ones for when those don't fit.
-pub const HEADS: [&str; 6] = ["Level", "km/h", "Shuttles", "s each", "Time", "Metres"];
-pub const SHORT_HEADS: [&str; 6] = ["Lvl", "km/h", "Sh", "s", "Time", "m"];
-/// The least room between one column's text and the next's.
+pub const HEADS: [&str; COLS] = [
+    "Level", "km/h", "Shuttles", "s each", "Time", "Lasts", "Metres",
+];
+pub const SHORT_HEADS: [&str; COLS] = ["Lvl", "km/h", "Sh", "s", "Time", "Lasts", "m"];
+/// The least room between one column's text and the next's, and when
+/// there's little room.
 const GAP: f32 = 8.0;
+const TIGHT: f32 = 4.0;
+/// The last size the cells go down to, as a part of the small text's.
+const TINY: f32 = 12.0 / 14.0;
 /// Room either side inside the pop-up, and the most it's ever wide.
 const PAD: i8 = 16;
 const WIDEST: f32 = 440.0;
+/// The level editor's most width.
+const EDITOR_WIDEST: f32 = 380.0;
 /// A row's height, as a part of its text's size.
 const ROW: f32 = 1.6;
 /// The marker of the police test's standard.
 const STAR: &str = "★";
+/// The level editor's speed stepper: from, to and the step, km/h.
+pub const SPEED: (f64, f64, f64) = (tables::TABLE_SPEEDS.0, tables::TABLE_SPEEDS.1, 0.5);
+/// What Add a level and Remove the last level say (the shorter words when
+/// the longer don't fit: a small phone, large text).
+pub const ADD: &str = "Add a level";
+pub const REMOVE: &str = "Remove the last level";
+pub const REMOVE_SHORT: &str = "Remove last level";
+/// What's said under a table that can be edited.
+pub const EDIT_NOTE: &str = "Tap a level to change it. Time and metres are by the end of each \
+                             level.";
+/// What's said under custom speeds or a table opened from the Test page.
+pub const WHERE_NOTE: &str = "Time and metres are by the end of each level. To change a \
+                              level: Settings, then Levels.";
 
 /// A level's row.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +89,8 @@ pub struct Row {
     pub each: String,
     /// The time by the end of the level: "1:08".
     pub time: String,
+    /// How long the level takes: "1:08".
+    pub lasts: String,
     /// The metres run by the end of the level.
     pub metres: u32,
     /// The level of the police test's standard for officers.
@@ -57,7 +99,7 @@ pub struct Row {
 
 impl Row {
     /// Its cells, in the columns' order.
-    pub fn cells(&self) -> [String; 6] {
+    pub fn cells(&self) -> [String; COLS] {
         let level = if self.standard {
             format!("{STAR} {}", self.level)
         } else {
@@ -69,9 +111,16 @@ impl Row {
             self.shuttles.to_string(),
             self.each.clone(),
             self.time.clone(),
+            self.lasts.clone(),
             self.metres.to_string(),
         ]
     }
+}
+
+/// How long `level` of `p` lasts on an `m` metre course, seconds: from its
+/// start to the next's (the end of the test after the last).
+pub fn lasts(m: u32, level: u32, p: Prog) -> f64 {
+    tables::level_start(m, level + 1, p) - tables::level_start(m, level, p)
 }
 
 /// Every level of `p` on an `m` metre course (15 m for the police test,
@@ -94,6 +143,7 @@ pub fn rows(m: u32, p: Prog) -> Vec<Row> {
                     format!("{each:.2}")
                 },
                 time: super::duration(tables::level_start(m, l + 1, p)),
+                lasts: super::duration(lasts(m, l, p)),
                 metres: tables::total_shuttles(m, l, n, p) * m,
                 standard: police && l == tables::POLICE_STANDARD.0,
             }
@@ -102,14 +152,129 @@ pub fn rows(m: u32, p: Prog) -> Vec<Row> {
 }
 
 /// The pop-up's title: the course and the first speeds, "20 m, 8.5, 9,
-/// 9.5...", or "UK police test, 15 m".
+/// 9.5...", "UK police test, 15 m", or "20 m, custom table".
 pub fn title(m: u32, p: Prog) -> String {
     let m = tables::course_for(m, p);
     if p.is_police() {
         return format!("UK police test, {m} m");
     }
+    if p.is_table() {
+        return format!("{m} m, custom table");
+    }
     let s: Vec<String> = (1..=3).map(|l| js_number(tables::speed(l, p))).collect();
     format!("{m} m, {}...", s.join(", "))
+}
+
+/// A level being changed in the level editor: the level (one past the
+/// last while it's being added) and what it's set to there, not yet in
+/// the table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Editing {
+    pub level: u32,
+    /// Its speed, hundredths of a km/h.
+    pub cs: u32,
+    pub shuttles: u32,
+    /// A new level after the last (Add a level).
+    pub adding: bool,
+}
+
+impl Editing {
+    /// The editor on `level` of `p` on an `m` metre course, as it is.
+    pub fn level(m: u32, p: Prog, level: u32) -> Editing {
+        let t = tables::Table::of(m, p);
+        Editing {
+            level,
+            cs: (t.speed(level) * 100.0).round() as u32,
+            shuttles: t.shuttles(level),
+            adding: false,
+        }
+    }
+
+    /// The editor on a new level after the last ([`tables::Table::next_level`]);
+    /// `None` with 21 levels already.
+    pub fn add(m: u32, p: Prog) -> Option<Editing> {
+        let t = tables::Table::of(m, p);
+        let (v, n) = t.next_level(m)?;
+        Some(Editing {
+            level: t.levels() + 1,
+            cs: (v * 100.0).round() as u32,
+            shuttles: n,
+            adding: true,
+        })
+    }
+
+    /// Its speed, km/h.
+    pub fn speed(&self) -> f64 {
+        f64::from(self.cs) / 100.0
+    }
+
+    /// The speed a step slower (`dir` -1) or faster (1), on the 0.5 km/h
+    /// grid and within 3 to 25 km/h.
+    pub fn step_speed(&mut self, dir: i32) {
+        let v = super::test_settings::step(self.speed(), dir, SPEED);
+        self.cs = (v * 100.0).round() as u32;
+    }
+
+    /// A shuttle fewer (`dir` -1) or more (1), within 1 to 99.
+    pub fn step_shuttles(&mut self, dir: i32) {
+        let (lo, hi) = tables::TABLE_SHUTTLES;
+        self.shuttles = self.shuttles.saturating_add_signed(dir).clamp(lo, hi);
+    }
+
+    /// The table with this level in it (added, or in place of the one
+    /// there).
+    pub fn table(&self, m: u32, p: Prog) -> Option<tables::Table> {
+        tables::Table::of(m, p).with_level(self.level, self.speed(), self.shuttles)
+    }
+
+    /// The progression Done saves: the table with this level in it; `None`
+    /// when that's no change (a level left as it was isn't an edit, so
+    /// custom speeds stay custom speeds).
+    pub fn done(&self, m: u32, p: Prog) -> Option<Prog> {
+        let t = self.table(m, p)?;
+        (self.adding || t != tables::Table::of(m, p)).then_some(Prog::Table(t))
+    }
+
+    /// What it gives on an `m` metre course with progression `p` (custom
+    /// speeds or a table), in a line: "8 shuttles, 1:04".
+    pub fn lasts_text(&self, m: u32, p: Prog) -> String {
+        let m = tables::course_for(m, p);
+        let each = f64::from(m) * 3.6 / self.speed();
+        let mut at = 0.0;
+        for _ in 0..self.shuttles {
+            at += each;
+        }
+        let word = if self.shuttles == 1 {
+            "shuttle"
+        } else {
+            "shuttles"
+        };
+        format!("{} {word}, {}", self.shuttles, super::duration(at))
+    }
+
+    /// Where that puts the level, in a line: "8.00 s a shuttle. Level 2
+    /// ends at 2:11, 300 m in."
+    pub fn ends_text(&self, m: u32, p: Prog) -> String {
+        let m = tables::course_for(m, p);
+        let each = f64::from(m) * 3.6 / self.speed();
+        let Some(t) = self.table(m, p) else {
+            return String::new();
+        };
+        let t = Prog::Table(t);
+        let end = tables::level_start(m, self.level + 1, t);
+        let metres = tables::total_shuttles(m, self.level, self.shuttles, t) * m;
+        format!(
+            "{each:.2} s a shuttle. Level {} ends at {}, {metres} m in.",
+            self.level,
+            super::duration(end)
+        )
+    }
+}
+
+/// Settings' Remove the last level: the table without it; `None` with one
+/// level.
+pub fn remove_last(m: u32, p: Prog) -> Option<Prog> {
+    tables::Table::of(m, p).without_last().map(Prog::Table)
 }
 
 /// The test in a line: "21 levels, 8.5 to 18.5 km/h, 22 min" (or "21
@@ -119,10 +284,16 @@ pub fn summary(m: u32, p: Prog) -> String {
     let speed = |l| tables::speed_text_for(tables::speed(l, p), p);
     let (first, top) = (speed(1), speed(last));
     let mins = (tables::test_length(m, p) / 60.0).round();
-    if first == top {
-        format!("{last} levels at {first} km/h, {mins} min")
+    let levels = if last == 1 {
+        "1 level".to_string()
     } else {
-        format!("{last} levels, {first} to {top} km/h, {mins} min")
+        format!("{last} levels")
+    };
+    let own = if p.is_table() { "Your own table: " } else { "" };
+    if first == top {
+        format!("{own}{levels} at {first} km/h, {mins} min")
+    } else {
+        format!("{own}{levels}, {first} to {top} km/h, {mins} min")
     }
 }
 
@@ -187,21 +358,26 @@ pub(super) fn line_with_button(ui: &mut egui::Ui, words: RichText) -> bool {
 }
 
 /// How the table is laid out: each column's width (points), its
-/// headings, and the font of its cells (the headings are Small).
+/// headings and their font, the font of its cells, and the room between
+/// the columns.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
     pub widths: Vec<f32>,
-    pub heads: [&'static str; 6],
+    pub heads: [&'static str; COLS],
+    pub head_font: FontId,
     pub font: FontId,
+    pub gap: f32,
 }
 
 impl Table {
     /// The columns for `rows` in `width` points, the first that fits of:
-    /// the headings in full with the cells in `body`; the short headings;
-    /// the short headings with the cells in `small`. Each column is as wide
-    /// as its widest cell or heading, and what's left over is shared out
-    /// equally. `None` when even the last doesn't fit (it then shares the
-    /// width out as it comes).
+    /// the headings in full (in `small`) with the cells in `body`; the
+    /// short headings; the short headings with the cells in `small`; that
+    /// with half the room between the columns; and that with the headings
+    /// and cells a size smaller than `small` ([`TINY`]). Each column is as
+    /// wide as its widest cell or heading, and what's left over is shared
+    /// out equally. False when even the last doesn't fit (it then shares
+    /// the width out as it comes).
     pub fn lay_out(
         measure: impl Fn(&str, &FontId) -> f32,
         rows: &[Row],
@@ -209,40 +385,57 @@ impl Table {
         body: &FontId,
         small: &FontId,
     ) -> (Table, bool) {
-        let cells: Vec<[String; 6]> = rows.iter().map(Row::cells).collect();
-        let tries = [(HEADS, body), (SHORT_HEADS, body), (SHORT_HEADS, small)];
-        for (heads, font) in tries {
-            let need: Vec<f32> = (0..6)
+        let cells: Vec<[String; COLS]> = rows.iter().map(Row::cells).collect();
+        let tiny = FontId::new(small.size * TINY, small.family.clone());
+        let tries = [
+            (HEADS, small, body, GAP),
+            (SHORT_HEADS, small, body, GAP),
+            (SHORT_HEADS, small, small, GAP),
+            (SHORT_HEADS, small, small, TIGHT),
+            (SHORT_HEADS, &tiny, &tiny, TIGHT),
+        ];
+        for (heads, head_font, font, gap) in tries {
+            let need: Vec<f32> = (0..COLS)
                 .map(|c| {
                     cells
                         .iter()
                         .map(|r| measure(&r[c], font))
-                        .fold(measure(heads[c], small), f32::max)
+                        .fold(measure(heads[c], head_font), f32::max)
                 })
                 .collect();
-            let spare = width - need.iter().sum::<f32>() - GAP * 5.0;
+            let spare = width - need.iter().sum::<f32>() - gap * (COLS - 1) as f32;
             if spare >= 0.0 {
-                let widths = need.iter().map(|n| n + spare / 6.0).collect();
+                let widths = need.iter().map(|n| n + spare / COLS as f32).collect();
                 let table = Table {
                     widths,
                     heads,
+                    head_font: head_font.clone(),
                     font: font.clone(),
+                    gap,
                 };
                 return (table, true);
             }
         }
         let table = Table {
-            widths: vec![(width - GAP * 5.0) / 6.0; 6],
+            widths: vec![(width - TIGHT * (COLS - 1) as f32) / COLS as f32; COLS],
             heads: SHORT_HEADS,
-            font: small.clone(),
+            head_font: tiny.clone(),
+            font: tiny,
+            gap: TIGHT,
         };
         (table, false)
+    }
+
+    /// How wide the whole line is.
+    fn width(&self) -> f32 {
+        self.widths.iter().sum::<f32>() + self.gap * (COLS - 1) as f32
     }
 }
 
 /// A line of the table: `cells` each at the right of its column, in
 /// `font` and `color`, as labels (TalkBack reads them, the tests find
-/// them), on `fill` when there's one.
+/// them), on `fill` when there's one. With `tap`, the line is a button of
+/// that name (the level editor's rows): true when it's tapped.
 fn line(
     ui: &mut egui::Ui,
     table: &Table,
@@ -250,13 +443,25 @@ fn line(
     font: &FontId,
     color: Color32,
     fill: Option<Color32>,
-) {
-    let width: f32 = table.widths.iter().sum::<f32>() + GAP * 5.0;
-    let height = (font.size * ROW).max(24.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    tap: Option<&str>,
+) -> bool {
+    let height = (font.size * ROW).max(if tap.is_some() { 40.0 } else { 24.0 });
+    let sense = if tap.is_some() {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(table.width(), height), sense);
+    if let Some(name) = tap {
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    }
+    let back = rect.expand2(Vec2::new(6.0, 0.0));
     if let Some(fill) = fill {
+        ui.painter().rect_filled(back, 6.0, fill);
+    }
+    if tap.is_some() && (response.hovered() || response.is_pointer_button_down_on()) {
         ui.painter()
-            .rect_filled(rect.expand2(Vec2::new(6.0, 0.0)), 6.0, fill);
+            .rect_filled(back, 6.0, super::ACCENT.gamma_multiply(0.15));
     }
     let mut x = rect.left();
     for (text, w) in cells.iter().zip(&table.widths) {
@@ -273,13 +478,34 @@ fn line(
                 );
             },
         );
-        x += w + GAP;
+        x += w + table.gap;
     }
+    tap.is_some() && response.clicked()
 }
 
-/// The pop-up, while it's open.
+/// The name of a level's row when it can be tapped: "Change level 2".
+pub fn change_name(level: u32) -> String {
+    format!("Change level {level}")
+}
+
+/// What the pop-up asks for this frame.
+enum Act {
+    None,
+    Close,
+    Edit(Editing),
+    Remove,
+}
+
+/// The pop-up, while it's open: the table, and the level editor on top of
+/// it while a level is being changed.
 pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
-    let Some(Dialog::Levels { m, p }) = app.dialog else {
+    let Some(Dialog::Levels {
+        m,
+        p,
+        editable,
+        editing,
+    }) = app.dialog
+    else {
         return;
     };
     let rows = rows(m, p);
@@ -293,7 +519,7 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
         top: 20,
         bottom: 12,
     });
-    let mut close = false;
+    let mut act = Act::None;
     let modal = dialog::modal(ctx, "levels").frame(frame).show(ctx, |ui| {
         ui.set_width(inner);
         ui.spacing_mut().item_spacing.y = 6.0;
@@ -314,12 +540,16 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
         ui.add_space(2.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         let heads: Vec<String> = table.heads.iter().map(|h| h.to_string()).collect();
-        line(ui, &table, &heads, &small, weak, None);
+        line(ui, &table, &heads, &table.head_font, weak, None, None);
         // What the rows may take: the screen above the navigation bar (or
         // the keyboard), less the room around the pop-up, what's above
         // the rows, and the note and Close under them.
         let note = if p.is_police() {
             police_note()
+        } else if editable {
+            EDIT_NOTE.to_string()
+        } else if p.is_own() {
+            WHERE_NOTE.to_string()
         } else {
             NOTE.to_string()
         };
@@ -344,7 +574,53 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
                     } else {
                         (i % 2 == 0).then_some(stripe)
                     };
-                    line(ui, &table, &row.cells(), &table.font, ink, fill);
+                    let name = editable.then(|| change_name(row.level));
+                    if line(
+                        ui,
+                        &table,
+                        &row.cells(),
+                        &table.font,
+                        ink,
+                        fill,
+                        name.as_deref(),
+                    ) {
+                        act = Act::Edit(Editing::level(m, p, row.level));
+                    }
+                }
+                if editable {
+                    ui.add_space(10.0);
+                    let n = tables::levels(p);
+                    let remove = if chip::width(ui, REMOVE, TALL) <= inner {
+                        REMOVE
+                    } else {
+                        REMOVE_SHORT
+                    };
+                    let add = |ui: &mut egui::Ui| {
+                        ui.add_enabled_ui(n < tables::TABLE_LEVELS, |ui| {
+                            chip::button(ui, ADD, TALL).clicked()
+                        })
+                        .inner
+                    };
+                    let take = |ui: &mut egui::Ui| {
+                        ui.add_enabled_ui(n > 1, |ui| chip::button(ui, remove, TALL).clicked())
+                            .inner
+                    };
+                    // Side by side when they fit, else one under the other.
+                    let gap = 8.0;
+                    let both = chip::width(ui, ADD, TALL) + gap + chip::width(ui, remove, TALL);
+                    ui.spacing_mut().item_spacing = Vec2::new(gap, gap);
+                    let (added, removed) = if both <= inner {
+                        ui.horizontal(|ui| (add(ui), take(ui))).inner
+                    } else {
+                        (ui.horizontal(add).inner, ui.horizontal(take).inner)
+                    };
+                    if let Some(e) = Editing::add(m, p).filter(|_| added) {
+                        act = Act::Edit(e);
+                    }
+                    if removed {
+                        act = Act::Remove;
+                    }
+                    ui.add_space(4.0);
                 }
             });
         ui.add_space(8.0);
@@ -354,12 +630,175 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
                 .selectable(false),
         );
         dialog::actions(ui, |ui| {
-            close = dialog::button(ui, "Close", Some(super::ACCENT));
+            if dialog::button(ui, "Close", Some(super::ACCENT)) {
+                act = Act::Close;
+            }
         });
     });
-    if close || modal.should_close() {
-        app.close_dialog();
+    if editing.is_none() && modal.should_close() {
+        act = Act::Close;
     }
+    if let Some(e) = editing {
+        editor(app, ctx, m, p, e);
+        return;
+    }
+    match act {
+        Act::None => {}
+        Act::Close => app.close_dialog(),
+        Act::Edit(e) => set_editing(app, Some(e)),
+        Act::Remove => {
+            if let Some(p) = remove_last(m, p) {
+                save(app, p);
+            }
+        }
+    }
+}
+
+/// Opens (or with `None` shuts) the level editor.
+fn set_editing(app: &mut App, e: Option<Editing>) {
+    if let Some(Dialog::Levels { editing, .. }) = &mut app.dialog {
+        *editing = e;
+    }
+}
+
+/// Saves `p` as the test's speeds (the watch gets it as any other change
+/// of setting), and the pop-up shows it.
+fn save(app: &mut App, new: Prog) {
+    platform::dispatch(Input::SetTest {
+        m: None,
+        p: Some(new),
+        gps: None,
+        beep: None,
+    });
+    if let Some(Dialog::Levels { p, editing, .. }) = &mut app.dialog {
+        *p = new;
+        *editing = None;
+    }
+}
+
+/// The level editor, on top of the table: the level's speed and shuttles,
+/// each with a big − and +, the time they give, and Cancel and Done.
+fn editor(app: &mut App, ctx: &egui::Context, m: u32, p: Prog, mut e: Editing) {
+    let screen = ctx.content_rect();
+    let inner = (screen.width() - 40.0).min(EDITOR_WIDEST) - 2.0 * f32::from(PAD) - 8.0;
+    let frame = dialog::frame(ctx).inner_margin(egui::Margin {
+        left: PAD + 4,
+        right: PAD + 4,
+        top: 20,
+        bottom: 12,
+    });
+    let (mut done, mut cancel) = (false, false);
+    let before = e;
+    let modal = dialog::modal(ctx, "level_edit")
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(inner);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let title = if e.adding {
+                format!("New level {}", e.level)
+            } else {
+                format!("Level {}", e.level)
+            };
+            dialog::title(ui, &title);
+            ui.add_space(4.0);
+            let (lo, hi, _) = SPEED;
+            let v = e.speed();
+            let dir = big_stepper(
+                ui,
+                "Speed",
+                &format!("{} km/h", tables::speed_text(v)),
+                ("Slower", v > lo),
+                ("Faster", v < hi),
+            );
+            if dir != 0 {
+                e.step_speed(dir);
+            }
+            let (lo, hi) = tables::TABLE_SHUTTLES;
+            let dir = big_stepper(
+                ui,
+                "Shuttles",
+                &e.shuttles.to_string(),
+                ("Fewer shuttles", e.shuttles > lo),
+                ("More shuttles", e.shuttles < hi),
+            );
+            if dir != 0 {
+                e.step_shuttles(dir);
+            }
+            ui.add_space(6.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(e.lasts_text(m, p))
+                        .font(dialog::medium(18.0))
+                        .color(ui.visuals().strong_text_color()),
+                )
+                .wrap()
+                .selectable(false),
+            );
+            dialog::text(ui, &e.ends_text(m, p));
+            dialog::actions(ui, |ui| {
+                done = dialog::button(ui, "Done", Some(super::ACCENT));
+                cancel = dialog::button(ui, "Cancel", None);
+            });
+        });
+    if done {
+        match e.done(m, p) {
+            Some(new) => save(app, new),
+            None => set_editing(app, None),
+        }
+    } else if cancel || modal.should_close() {
+        set_editing(app, None);
+    } else if e != before {
+        set_editing(app, Some(e));
+    }
+}
+
+/// A stepper of the level editor, a thumb's size: `label` over a row of a
+/// big "−", the value, and a big "+" (each button named for TalkBack and
+/// the tests, and on only while it can go that way). -1, 0 or 1.
+fn big_stepper(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &str,
+    (less, can_less): (&str, bool),
+    (more, can_more): (&str, bool),
+) -> i32 {
+    const SIZE: f32 = 52.0;
+    ui.label(RichText::new(label).weak());
+    let mut dir = 0;
+    ui.horizontal(|ui| {
+        ui.set_min_height(SIZE);
+        ui.spacing_mut().item_spacing.x = 0.0;
+        if super::test_settings::round_button(ui, "−", less, can_less, SIZE) {
+            dir = -1;
+        }
+        let value_w = (ui.available_width() - SIZE).max(0.0);
+        // As big as fits between the buttons ("25.0 km/h" on a small
+        // phone with large text).
+        let mut font = dialog::medium(22.0);
+        let wide = ui
+            .painter()
+            .layout_no_wrap(value.to_owned(), font.clone(), Color32::PLACEHOLDER)
+            .size()
+            .x;
+        if wide > value_w - 8.0 && wide > 0.0 {
+            font.size *= ((value_w - 8.0) / wide).max(0.5);
+        }
+        ui.allocate_ui_with_layout(
+            Vec2::new(value_w, SIZE),
+            Layout::centered_and_justified(egui::Direction::LeftToRight),
+            |ui| {
+                ui.label(
+                    RichText::new(value)
+                        .font(font)
+                        .color(ui.visuals().strong_text_color()),
+                )
+            },
+        );
+        if super::test_settings::round_button(ui, "+", more, can_more, SIZE) {
+            dir = 1;
+        }
+    });
+    dir
 }
 
 #[cfg(test)]
@@ -372,8 +811,10 @@ mod tests {
         assert_eq!(r.len(), 21);
         assert_eq!(
             r[0].cells(),
-            ["1", "8.0", "7", "9.00", "1:03", "140"].map(String::from)
+            ["1", "8.0", "7", "9.00", "1:03", "1:03", "140"].map(String::from)
         );
+        // Lasts: the time from the row before's Time to its own.
+        assert_eq!(r[1].cells()[4..6], ["2:07", "1:04"].map(String::from));
         let last = r.last().unwrap();
         assert_eq!(last.cells()[..3], ["21", "18.5", "16"].map(String::from));
         assert_eq!(last.metres, 4940);
@@ -385,7 +826,7 @@ mod tests {
         let r = rows(20, Prog::Preset(4));
         assert_eq!(
             r[0].cells(),
-            ["1", "8.5", "8", "8.47", "1:08", "160"].map(String::from)
+            ["1", "8.5", "8", "8.47", "1:08", "1:08", "160"].map(String::from)
         );
         assert_eq!(r[20].cells()[..3], ["21", "18.5", "16"].map(String::from));
         // The police test, on 15 m whatever was asked, its standard marked.
@@ -393,11 +834,131 @@ mod tests {
         assert_eq!(r.len(), 13);
         assert_eq!(
             r[0].cells(),
-            ["1", "7.8", "7", "6.9", "0:48", "105"].map(String::from)
+            ["1", "7.8", "7", "6.9", "0:48", "0:48", "105"].map(String::from)
         );
         assert_eq!(r[4].cells()[0], "★ 5");
         assert_eq!(r.iter().filter(|r| r.standard).count(), 1);
         assert_eq!(r[12].cells()[..2], ["13", "14.0"].map(String::from));
+        // Every level's Lasts is its own time, and they add up to the test.
+        for p in [Prog::STANDARD, Prog::POLICE, Prog::Preset(4)] {
+            let mut sum = 0.0;
+            for l in 1..=tables::levels(p) {
+                let d = lasts(20, l, p);
+                let m = tables::course_for(20, p);
+                let n = tables::shuttles(m, p)[l as usize - 1];
+                assert!((d - f64::from(n) * tables::shuttle_time(m, l, p)).abs() < 1e-9);
+                sum += d;
+            }
+            assert!((sum - tables::test_length(20, p)).abs() < 1e-6, "{p}");
+        }
+    }
+
+    fn table(s: &str) -> Prog {
+        Prog::parse_text(s).unwrap()
+    }
+
+    /// A custom table's rows: its own speeds and shuttles on any course,
+    /// its own number of levels.
+    #[test]
+    fn a_tables_rows_are_its_levels() {
+        let p = table("t8.5x7;9x8;9.5x8");
+        let r = rows(20, p);
+        assert_eq!(r.len(), 3);
+        assert_eq!(
+            r[0].cells(),
+            ["1", "8.5", "7", "8.47", "0:59", "0:59", "140"].map(String::from)
+        );
+        assert_eq!(
+            r[1].cells(),
+            ["2", "9.0", "8", "8.00", "2:03", "1:04", "300"].map(String::from)
+        );
+        assert_eq!(r[2].cells()[..3], ["3", "9.5", "8"].map(String::from));
+        // 15 m: the same shuttles, shorter ones.
+        let r = rows(15, p);
+        assert_eq!(r[0].cells()[2..4], ["7", "6.35"].map(String::from));
+        assert_eq!(r[2].metres, 23 * 15);
+        assert_eq!(title(20, p), "20 m, custom table");
+        assert_eq!(
+            summary(20, p),
+            "Your own table: 3 levels, 8.5 to 9.5 km/h, 3 min"
+        );
+        assert_eq!(
+            summary(20, table("t10x10")),
+            "Your own table: 1 level at 10.0 km/h, 1 min"
+        );
+    }
+
+    /// The level editor: a level's speed and shuttles, what they give, and
+    /// what Done saves.
+    #[test]
+    fn the_level_editor_changes_one_level_and_the_rest_follow() {
+        let custom = Prog::custom(8.5, 0.5).unwrap();
+        let mut e = Editing::level(20, custom, 2);
+        assert_eq!((e.level, e.cs, e.shuttles, e.adding), (2, 900, 8, false));
+        assert_eq!(e.lasts_text(20, custom), "8 shuttles, 1:04");
+        // Left as it was, Done is no edit: the speeds stay custom ones.
+        assert_eq!(e.done(20, custom), None);
+        // 4 more shuttles: 32 s more, so every later level 32 s later.
+        for _ in 0..4 {
+            e.step_shuttles(1);
+        }
+        assert_eq!(e.lasts_text(20, custom), "12 shuttles, 1:36");
+        assert_eq!(
+            e.ends_text(20, custom),
+            "8.00 s a shuttle. Level 2 ends at 2:44, 400 m in."
+        );
+        let p = e.done(20, custom).unwrap();
+        assert!(p.is_table());
+        let (was, now) = (rows(20, custom), rows(20, p));
+        assert_eq!(now.len(), 21);
+        assert_eq!(now[0], was[0], "level 1 as it was");
+        assert_eq!(now[1].shuttles, 12);
+        assert_eq!(now[1].lasts, "1:36");
+        assert_eq!(
+            tables::level_start(20, 2, p),
+            tables::level_start(20, 2, custom)
+        );
+        for l in 3..=22 {
+            let moved = tables::level_start(20, l, p) - tables::level_start(20, l, custom);
+            assert!((moved - 32.0).abs() < 1e-9, "level {l}: {moved}");
+        }
+        for l in 2..=21 {
+            if l > 2 {
+                assert_eq!(now[l - 1].lasts, was[l - 1].lasts, "level {l}");
+            }
+            assert_eq!(now[l - 1].metres, was[l - 1].metres + 80, "level {l}");
+        }
+        // Speed: 0.5 km/h a step, from 3 to 25; shuttles 1 to 99.
+        let mut e = Editing::level(20, p, 1);
+        e.step_speed(1);
+        assert_eq!(e.cs, 900);
+        e.cs = 2475;
+        e.step_speed(1);
+        assert_eq!(e.cs, 2500);
+        e.step_speed(1);
+        assert_eq!(e.cs, 2500);
+        e.cs = 310;
+        e.step_speed(-1);
+        assert_eq!(e.cs, 300);
+        e.step_speed(-1);
+        assert_eq!(e.cs, 300);
+        e.shuttles = 1;
+        e.step_shuttles(-1);
+        assert_eq!(e.shuttles, 1);
+        e.shuttles = 99;
+        e.step_shuttles(1);
+        assert_eq!(e.shuttles, 99);
+        // Add a level: after the last, from it; Done adds it.
+        let t = table("t8.5x7;9x8;9.5x8");
+        let add = Editing::add(20, t).unwrap();
+        assert_eq!((add.level, add.cs, add.adding), (4, 1000, true));
+        assert_eq!(add.shuttles, tables::minute_rule(20, 10.0));
+        assert_eq!(add.done(20, t).unwrap().text(), "t8.5x7;9x8;9.5x8;10x9");
+        // Remove the last level, down to one.
+        assert_eq!(remove_last(20, t).unwrap().text(), "t8.5x7;9x8");
+        assert_eq!(remove_last(20, table("t8.5x7")), None);
+        // 21 levels: no more.
+        assert_eq!(Editing::add(20, p), None);
     }
 
     #[test]
@@ -439,15 +1000,27 @@ mod tests {
         let (t, fits) = Table::lay_out(measure, &rows, 400.0, &body, &small);
         assert!(fits);
         assert_eq!((t.heads, t.font.size), (HEADS, 20.0));
-        let sum = |t: &Table| t.widths.iter().sum::<f32>() + GAP * 5.0;
+        let sum = |t: &Table| t.width();
         assert!((sum(&t) - 400.0).abs() < 0.01);
-        let (t, fits) = Table::lay_out(measure, &rows, 260.0, &body, &small);
+        assert_eq!((t.gap, t.head_font.size), (GAP, 15.0));
+        let (t, fits) = Table::lay_out(measure, &rows, 320.0, &body, &small);
         assert!(fits);
         assert_eq!((t.heads, t.font.size), (SHORT_HEADS, 20.0));
-        let (t, fits) = Table::lay_out(measure, &rows, 210.0, &body, &small);
+        let (t, fits) = Table::lay_out(measure, &rows, 260.0, &body, &small);
         assert!(fits);
-        assert_eq!((t.heads, t.font.size), (SHORT_HEADS, 15.0));
-        assert!(sum(&t) <= 210.01);
+        assert_eq!((t.heads, t.font.size, t.gap), (SHORT_HEADS, 15.0, GAP));
+        assert!(sum(&t) <= 260.01);
+        // Then the room between the columns halves, then the text goes a
+        // size smaller, headings too.
+        let (t, fits) = Table::lay_out(measure, &rows, 230.0, &body, &small);
+        assert!(fits);
+        assert_eq!((t.font.size, t.gap), (15.0, TIGHT));
+        assert!(sum(&t) <= 230.01);
+        let (t, fits) = Table::lay_out(measure, &rows, 205.0, &body, &small);
+        assert!(fits);
+        let tiny = 15.0 * TINY;
+        assert_eq!((t.font.size, t.head_font.size, t.gap), (tiny, tiny, TIGHT));
+        assert!(sum(&t) <= 205.01);
         let (_, fits) = Table::lay_out(measure, &rows, 100.0, &body, &small);
         assert!(!fits);
     }

@@ -150,8 +150,8 @@ impl Entry {
             // Absent in a results.json from before the speeds: the standard.
             p: match v.get("p") {
                 None => Prog::STANDARD,
-                // A whole number (not 1.0) or custom speeds.
-                Some(p) if p.is_u64() || p.is_array() => Prog::from_json(p)?,
+                // A whole number (not 1.0), custom speeds or a table.
+                Some(p) if p.is_u64() || p.is_array() || p.is_string() => Prog::from_json(p)?,
                 Some(_) => return None,
             },
             l: small("l")?,
@@ -232,8 +232,8 @@ impl Merged {
 }
 
 /// What the watch last said in a `state` event, kept in `watch.json`
-/// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `run`,
-/// `heard`). All `None` (`live` false, `presets` 0) until it has said
+/// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`,
+/// `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
 /// anything; `p` stays `None` while
 /// the watch's app has no Speeds setting (its `state` has no `p`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -256,6 +256,9 @@ pub struct WatchState {
     /// send it a preset below this. 0 until a `state` (the first three,
     /// which every watch app with the Speeds setting has, need none).
     pub presets: u32,
+    /// Its last `state` said it runs custom tables (`table` `"1"`, 0.0.10
+    /// on): the phone may send it one.
+    pub table: bool,
     /// The running test's log file name, while one runs.
     pub run: Option<String>,
     /// When the phone got that `state`, Unix seconds. (`crate::health`'s
@@ -267,9 +270,18 @@ impl WatchState {
     /// Whether the watch's app can run a test on an `m` metre course with
     /// progression `p` ([`crate::tables::watch_takes`]): a course other
     /// than 20 or 15 m and custom speeds need the live link, a preset past
-    /// the first three needs `presets` to have it.
+    /// the first three needs `presets` to have it, a custom table `table`.
     pub fn takes(&self, m: u32, p: Prog) -> bool {
-        crate::tables::watch_takes(m, p, self.live, self.presets)
+        crate::tables::watch_takes(m, p, self.can())
+    }
+
+    /// What its app can run ([`crate::tables::Can`]).
+    pub fn can(&self) -> crate::tables::Can {
+        crate::tables::Can {
+            live: self.live,
+            presets: self.presets,
+            table: self.table,
+        }
     }
 }
 
@@ -1005,6 +1017,7 @@ impl Store {
                 } else {
                     0
                 }),
+            table: v.get("table").and_then(Value::as_bool).unwrap_or(false),
             run: v
                 .get("run")
                 .and_then(Value::as_str)
@@ -1039,6 +1052,7 @@ impl Store {
                 "police",
                 (state.presets > crate::tables::POLICE).then_some(Value::from(true)),
             );
+            put("table", state.table.then_some(Value::from(true)));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
         })
@@ -1527,6 +1541,7 @@ mod tests {
             p: Some(Prog::Preset(2)),
             live: false,
             presets: 0,
+            table: false,
             run: Some(A.into()),
             heard: Some(1_781_344_800),
         };

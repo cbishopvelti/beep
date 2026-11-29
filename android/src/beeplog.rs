@@ -16,8 +16,8 @@
 //!
 //! - `start,<ms>,<tz offset min>,<course m>,<progression>`: first. The
 //!   progression (its text form, [`crate::tables::Prog::text`]: a preset's
-//!   index, or custom speeds as `8.5+0.25`) came with the Speeds setting: a
-//!   log from before it has four fields.
+//!   index, custom speeds as `8.5+0.25`, a custom table as `t8.5x7;9x8`)
+//!   came with the Speeds setting: a log from before it has four fields.
 //!   `beeplog.js` ignores it (so the TCX and CSV do too); [`parse`] reads it
 //!   into [`Log::progression`].
 //! - `<t s>,<bpm>,<confidence>,<level>,<shuttle>,<distance m>` and, with GPS,
@@ -997,6 +997,13 @@ mod tests {
             (log.course, log.progression),
             (18.0, Prog::custom(8.5, 0.25).unwrap())
         );
+        // A custom table on any course; one that isn't canonical is the
+        // standard speeds, as any progression the phone doesn't know.
+        let log = parse("start,1781344800000,-60,18,t8.5x7;9x8;9.5x8\n0.0,0,0,1,0,0.0\n");
+        assert_eq!(log.course, 18.0);
+        assert_eq!(log.progression.text(), "t8.5x7;9x8;9.5x8");
+        let log = parse("start,1781344800000,-60,18,t8.50x7\n0.0,0,0,1,0,0.0\n");
+        assert_eq!(log.progression, Prog::STANDARD);
         // A start a Date can't hold.
         let bad = parse("start,abc\n0,1,2,3,4,5\n");
         assert_eq!(to_tcx(&bad, 0.0), Err("Invalid time value".into()));

@@ -57,6 +57,10 @@ pub fn series_color(m: u32, p: Prog) -> Color32 {
             let k = match p {
                 Prog::Preset(i) => u64::from(i),
                 Prog::Custom { start, inc } => (start * 100.0 + inc * 7.0) as u64,
+                Prog::Table(t) => t
+                    .iter()
+                    .map(|(v, n)| (v * 100.0) as u64 + u64::from(n))
+                    .sum(),
             };
             OTHER[((u64::from(m) + k) % OTHER.len() as u64) as usize]
         }

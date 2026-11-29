@@ -66,6 +66,13 @@ fn custom() -> Prog {
     Prog::custom(8.5, 0.25).unwrap()
 }
 
+/// The custom table the phone's lines carry (the contract's example).
+const TABLE: &str = "t8.5x7;9x8;9.5x8;10x9";
+
+fn table() -> Prog {
+    Prog::parse_text(TABLE).unwrap()
+}
+
 /// One of each line, with the names the watch's fixture test has on the
 /// watch (A, B and C; D deleted there).
 fn phone_lines() -> String {
@@ -87,6 +94,7 @@ fn phone_lines() -> String {
         link::set_line(Some(40), None, Some(Prog::custom(10.0, 0.0).unwrap())),
         link::set_line(Some(15), Some(false), Some(Prog::POLICE)),
         link::set_line(Some(20), None, Some(Prog::Preset(4))),
+        link::set_line(Some(20), None, Some(table())),
         // In an order the watch's test can follow: each stop ends the
         // test started just before (the first after its start, so it's
         // saved; the second in its countdown, cancelled).
@@ -100,6 +108,9 @@ fn phone_lines() -> String {
         link::start_line(15, Prog::POLICE, false, link::COUNTDOWN),
         link::stop_line(false),
         link::start_line(18, Prog::Preset(4), false, link::COUNTDOWN),
+        link::stop_line(true),
+        // A custom table on 20 m, cancelled in its countdown.
+        link::start_line(20, table(), false, link::COUNTDOWN),
         link::stop_line(true),
         link::live_line(false),
     ]
@@ -141,10 +152,17 @@ fn phone_lines_txt_is_what_the_phone_sends() {
 
 /// The watch's lines, as the phone would get them: each read off the
 /// console ([`link::extras_from_line`]) and checked ([`link::parse_event`]).
-/// The sync exchange (the first [`EXCHANGE`]), the live part after it, and
-/// the police part ([`police_part`]).
+/// The sync exchange (the first [`EXCHANGE`]), the live part after it, the
+/// police part ([`police_part`]) and the table part ([`table_part`]).
 fn watch_events() -> (Vec<Input>, Vec<Input>, Vec<Input>) {
-    let all: Vec<Input> = watch_extras()
+    let (exchange, live, police, _) = watch_parts();
+    (exchange, live, police)
+}
+
+/// [`watch_events`], with the table part last.
+fn watch_parts() -> (Vec<Input>, Vec<Input>, Vec<Input>, Vec<Input>) {
+    let extras = watch_extras();
+    let all: Vec<Input> = extras
         .iter()
         .map(|extras| {
             let event = link::parse_event(extras)
@@ -154,8 +172,14 @@ fn watch_events() -> (Vec<Input>, Vec<Input>, Vec<Input>) {
         .collect();
     assert!(all.len() > EXCHANGE, "a live part after the exchange");
     let (exchange, rest) = all.split_at(EXCHANGE);
-    let (live, police) = rest.split_at(police_part(&watch_extras()) - EXCHANGE);
-    (exchange.to_vec(), live.to_vec(), police.to_vec())
+    let (live, rest) = rest.split_at(police_part(&extras) - EXCHANGE);
+    let (police, table) = rest.split_at(table_part(&extras) - police_part(&extras));
+    (
+        exchange.to_vec(),
+        live.to_vec(),
+        police.to_vec(),
+        table.to_vec(),
+    )
 }
 
 /// Where the police part of the watch's lines starts: the UK police 15 m
@@ -170,6 +194,20 @@ fn police_part(extras: &[std::collections::BTreeMap<String, String>]) -> usize {
                 && e.get("p").map(String::as_str) == Some("3")
         })
         .expect("a police part")
+}
+
+/// Where the table part of the watch's lines starts, after the police
+/// part: a custom table set from the phone (the first `state` whose `p` is
+/// one, `"t..."`), a test on it started from the phone and cancelled in its
+/// countdown (`tests/fixtures.test.js` `exchange`).
+fn table_part(extras: &[std::collections::BTreeMap<String, String>]) -> usize {
+    extras
+        .iter()
+        .position(|e| {
+            e.get("event").map(String::as_str) == Some("state")
+                && e.get("p").is_some_and(|p| p.starts_with('t'))
+        })
+        .expect("a table part")
 }
 
 /// The extras of each of the watch's lines, as Gadgetbridge would give them.
@@ -895,4 +933,120 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
     );
     let w = store.watch_state();
     assert_eq!((w.m, w.p, w.live, w.presets), (Some(15), pol, true, 5));
+}
+
+/// The table part of the watch's lines (after the police part): a watch
+/// that says `table` set to a custom table from the phone (the table the
+/// phone's lines carry, [`TABLE`]), a test on it started and cancelled.
+/// Every event reads back as the watch meant it: the table in its one
+/// form in `state` and `live`, the same string the phone sent; through the
+/// phone's sync engine as they come, the watch's settings are the phone's
+/// (the table, nothing pending), the phone knows the watch runs tables,
+/// and nothing is asked for (no result).
+#[test]
+fn watch_lines_txt_has_a_table_test() {
+    let (exchange, live, police, table_events) = watch_parts();
+    let extras = watch_extras();
+    // As the watch writes them: p the table's text, as the phone sent it.
+    for e in &extras[table_part(&extras)..] {
+        let x = |k: &str| e.get(k).map(String::as_str).unwrap_or("?");
+        match x("event") {
+            "state" => assert_eq!(
+                (x("live"), x("presets"), x("table"), x("p")),
+                ("1", "5", "1", TABLE)
+            ),
+            "live" if x("st") == "run" => assert_eq!((x("m"), x("p")), ("20", TABLE)),
+            _ => {}
+        }
+    }
+    assert_eq!(table().text(), TABLE);
+    let watch: Vec<&WatchEvent> = table_events
+        .iter()
+        .map(|e| match e {
+            Input::Watch(w) => w,
+            _ => unreachable!(),
+        })
+        .collect();
+    let states: Vec<&State> = watch
+        .iter()
+        .filter_map(|w| match w {
+            WatchEvent::State(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    assert!(states.len() >= 2, "{states:?}");
+    assert!(
+        states
+            .iter()
+            .all(|s| s.table && s.live && s.p == Some(table()))
+    );
+    let runs: Vec<&LiveRun> = watch
+        .iter()
+        .filter_map(|w| match w {
+            WatchEvent::Live(Live::Run(r)) => Some(r),
+            _ => None,
+        })
+        .collect();
+    assert!(!runs.is_empty());
+    for r in &runs {
+        assert_eq!((r.m, r.p, r.gps), (20, table(), false));
+        assert!(r.t < 0.0, "in its countdown: {}", r.t);
+    }
+    assert!(watch.iter().any(|w| matches!(
+        w,
+        WatchEvent::Live(Live::Idle {
+            end: Some(Ended::Cancelled),
+            ..
+        })
+    )));
+
+    // Through the phone's sync engine as they come, after everything
+    // before: the phone takes the watch's table as its own (none pending),
+    // knows the watch runs tables, and asks for nothing.
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let mut engine = Engine::new();
+    let (mut now, _) = run_exchange(&store, &mut engine, &exchange);
+    for e in live.into_iter().chain(police) {
+        now += 50;
+        engine.handle(&store, e, now);
+    }
+    let results = store.results().len();
+    let mut sent = Vec::new();
+    for e in table_events {
+        now += 50;
+        sent.extend(engine.handle(&store, e, now).lines);
+    }
+    assert!(sent.is_empty(), "{sent:?}");
+    let w = store.watch_state();
+    assert!(w.table && w.takes(20, table()));
+    assert_eq!((w.m, w.p), (Some(20), Some(table())));
+    let (set, pending) = store.test_settings_pending();
+    assert_eq!((set.m, set.p), (20, table()));
+    assert!(!pending.any());
+    assert_eq!(
+        store.results().len(),
+        results,
+        "a cancelled test: no result"
+    );
+}
+
+/// What the phone's `WatchReceiver` reads off Gadgetbridge's broadcast is
+/// only the extras in [`link::EXTRAS`]: every line of the watch's reads the
+/// same through it as whole (a `state`'s `police`, `presets` and `table`
+/// too, or the phone would think the watch app can't run what it can).
+#[test]
+fn watch_lines_txt_reads_the_same_through_the_receivers_extras() {
+    for extras in watch_extras() {
+        let read: std::collections::BTreeMap<String, String> = extras
+            .iter()
+            .filter(|(k, _)| link::EXTRAS.contains(&k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        assert_eq!(
+            link::parse_event(&read),
+            link::parse_event(&extras),
+            "{extras:?}"
+        );
+    }
 }

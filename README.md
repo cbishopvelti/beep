@@ -139,7 +139,9 @@ level 5 is a guide rather than an official one. The table is in one place on eac
 (8.5 km/h then 0.25 more a level, say). The watch's **Course** and **Speeds** then offer them
 too, after the standard ones (as `18m` and `8.5 +0.25`). On those, as on any course other
 than 20 m and 15 m with the default speeds, each level has the fewest shuttles that take
-over a minute.
+over a minute. With custom speeds the phone's Levels table can be changed level by level
+too (a level's speed and its shuttles, a level added or the last taken off, 1 to 21 levels):
+that makes a table of your own, and every later level starts that much later.
 
 **Custom tables** are made in the phone app too, from its Levels with Speeds on Custom: each
 level's own speed and number of shuttles, from 1 to 21 levels (1 to 99 shuttles a level, 3 to
@@ -309,8 +311,14 @@ next beep on. Pressing Back leaves the test running: Results says so, with the w
   for the first two levels), **UK police (15 m)** ([the police test](#the-uk-police-15-m-test)), or **Custom**: the
   starting speed (4 to 14 km/h) and how much faster each level gets (0 to 2 km/h). Under them,
   what these give in a line ("21 levels, 8.5 to 18.5 km/h, 22 min"), and **Levels**, which
-  opens every level in a pop-up: its speed, shuttles, seconds a shuttle, and the time and
-  metres by its end. The police test fixes Distance at 15 m (shown, not a choice, with why);
+  opens every level in a pop-up: its speed, shuttles, seconds a shuttle, the time and
+  metres by its end, and how long it lasts. On **Custom** the levels can be changed: tap one
+  for its speed and shuttles, with big **-** and **+** and the time it lasts and ends at
+  following as you go, then **Done** (or **Cancel**); **Add a level** and **Remove the last
+  level** are under the rows. Every level after a changed one follows: give level 2 four more
+  shuttles (32 s) and every later level ends 32 s later. Settings then says "Your own table"
+  in place of the steppers, with **Start again from a starting speed** (it asks first) to
+  go back to a start and an increase. The police test fixes Distance at 15 m (shown, not a choice, with why);
   its line says the 5.4 standard too, and its Levels marks it, with a word on where levels 6
   and up come from. Other Speeds free Distance again. The Test page has the same Levels button
   beside the test it's about to run.
@@ -325,7 +333,7 @@ Distance, Speeds and GPS speed are the watch's settings too (Beep on the phone a
 the test ring are the phone's alone): a change goes to the watch straight away, and the section
 says "not on the watch yet" until the watch has it. A change made on the watch shows on the
 phone. A watch app too old for another distance, custom speeds, the police test (one before
-0.0.8) or 8.5, 9 (one before 0.0.9) says so, with the button to update it; until then such a
+0.0.8), 8.5, 9 (one before 0.0.9) or a table of your own (one before 0.0.10) says so, with the button to update it; until then such a
 test is the phone's alone. The other way round, a phone app from before the police test sees a
 watch set to it as on the standard speeds (15 m), and one from before 8.5, 9 a watch set to that
 as on the standard speeds too; neither can follow or list such a test until it's updated. The **Watch** page shows the watch's settings in a line.

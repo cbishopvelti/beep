@@ -5,8 +5,9 @@
 //! (`tests/fixtures/beeplog/make.js`, which GitHub checks is up to date):
 //! the presets on 20 and 15 m, other courses, custom speeds (`p` as
 //! `[start, inc]`, its JSON form), 8.5, 9.0, 9.5... (`p` 4) on 20, 15 and
-//! 18 m, and the UK police 15 m test (`p` 3, its own table, always on 15
-//! m).
+//! 18 m, the UK police 15 m test (`p` 3, its own table, always on 15
+//! m), and custom tables (`p` its text, `"t8.5x7;9x8;9.5x8"`): one of 3
+//! levels and one of 21 with uneven shuttles, on 20 m and another course.
 
 use beep_android::tables::{self, Prog};
 use std::path::Path;
@@ -67,6 +68,28 @@ fn position_and_result_are_lib_jss_for_every_shuttle() {
     }
     let seen: Vec<(u32, Prog)> = seen.iter().map(|(m, p, _)| (*m, *p)).collect();
     let custom = |a, b| Prog::custom(a, b).unwrap();
+    // Custom tables: one of 3 levels and one of 21 with uneven shuttles,
+    // on 20 m and on another course.
+    let tables: Vec<(u32, tables::Table)> = seen
+        .iter()
+        .filter_map(|&(m, p)| match p {
+            Prog::Table(t) => Some((m, t)),
+            _ => None,
+        })
+        .collect();
+    let has = |levels: u32, m20: bool| {
+        tables.iter().any(|(m, t)| {
+            let n: Vec<u32> = t.iter().map(|(_, n)| n).collect();
+            let uneven = levels < 21 || n.windows(2).any(|w| w[1] < w[0]);
+            t.levels() == levels && (*m == 20) == m20 && uneven
+        })
+    };
+    for (levels, m20) in [(3, true), (21, true), (21, false)] {
+        assert!(
+            has(levels, m20),
+            "a {levels}-level table, on 20 m {m20}: {tables:?}"
+        );
+    }
     for want in [
         (20, Prog::STANDARD),
         (15, Prog::STANDARD),
