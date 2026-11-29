@@ -84,6 +84,17 @@ pub(crate) fn ring_color(percent: f32) -> Color32 {
     last.1
 }
 
+/// SPIKE: one colour a zone, and the zones' lines (`BEEP_RING_ZONES`).
+pub(crate) fn spike_zones() -> bool {
+    std::env::var_os("BEEP_RING_ZONES").is_some()
+}
+
+/// SPIKE: how much of a band's width the fill for `percent` of the
+/// maximum takes ([`area`]).
+pub(crate) fn band_share(percent: f32) -> f32 {
+    0.2 + 0.8 * ((percent - 50.0) / 50.0).clamp(0.0, 1.0)
+}
+
 /// How far apart two readings can be and still be joined, and how far from
 /// one a time can be and still take it, s.
 const JOIN_S: f32 = 8.0;
@@ -178,6 +189,9 @@ impl Trail {
     /// 0 (its inner edge) to 1: 45% of the maximum to 100%.
     pub fn height_at(&self, heart: &Heart, t: f64) -> Option<f32> {
         let percent = heart.percent_of(f64::from(self.bpm_at(t)?))? as f32;
+        if spike_zones() {
+            return Some(((percent - 50.0) / 50.0).clamp(0.0, 1.0));
+        }
         Some(((percent - 45.0) / 55.0).clamp(0.0, 1.0))
     }
 
@@ -185,6 +199,11 @@ impl Trail {
     /// `None` with no maximum set or no heart rate heard about then.
     pub fn color_at(&self, heart: &Heart, t: f64) -> Option<Color32> {
         let percent = heart.percent_of(f64::from(self.bpm_at(t)?))?;
+        if spike_zones() {
+            // One colour a zone: the zone's own.
+            let zone = ((percent / 10.0).floor() as i32 - 4).clamp(0, 5) as usize;
+            return Some(RING_STOPS[zone].1);
+        }
         Some(ring_color(percent as f32))
     }
 }

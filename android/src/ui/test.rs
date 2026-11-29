@@ -1042,6 +1042,21 @@ fn rings(
     // The whole test's ring has no label written on it: its labels are
     // inside it, so none of its gaps is closed.
     paint(inner, test_fill, &test_span, &[]);
+    // SPIKE: the zones' boundaries across the whole test's ring, dotted.
+    if running && super::heart::spike_zones() && inner.w >= 22.0 {
+        let dots = text.gamma_multiply(spike_f32("BEEP_RING_DOT_INK", 0.4));
+        for percent in [60.0, 70.0, 80.0, 90.0] {
+            let radius = inner.r - inner.w / 2.0 + inner.w * super::heart::band_share(percent);
+            let mut points = arc_points(c, radius, 0.0, 1.0);
+            points.pop();
+            painter.extend(Shape::dotted_line(
+                &points,
+                dots,
+                spike_f32("BEEP_RING_DOT_GAP", 3.5),
+                spike_f32("BEEP_RING_DOT_R", 0.6),
+            ));
+        }
+    }
     let inner_numbers_r = if trace != Trace::None && trace != Trace::Centre && inner.w >= 22.0 {
         inner.r - inner.w / 2.0 + number_lane / 2.0 + 1.0
     } else {
