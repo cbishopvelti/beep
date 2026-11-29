@@ -1,16 +1,23 @@
 package com.cbishopvelti.beep;
 
 import android.app.Activity;
+import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.speech.tts.TextToSpeech;
 import android.util.Log;
 import android.view.WindowManager;
+import java.util.Locale;
 
 /**
  * The phone's test, for src/platform/android.rs: the cues it plays
- * ({@link #play}) and the screen kept on while it runs ({@link #screen}).
+ * ({@link #play}), what it says at each new level ({@link #say}) and the
+ * screen kept on while it runs ({@link #screen}).
  *
  * Each cue's tone is made once, the first time it's played, into a static
  * AudioTrack on the media volume (no permission needed), and kept until the
@@ -19,6 +26,14 @@ import android.view.WindowManager;
  * comes with a shuttle's or a level's beeps, rings over them, and its
  * samples start with silence so it's heard after them.
  * The Rust side decides when: a cue that's late is never played.
+ *
+ * The voice is Android's text to speech, made as a test starts
+ * ({@link #voice}) so it's ready by the first new level, and let go with
+ * the tones. A line is said on the media volume once the cues just played
+ * are over (the level's two beeps, and the bell when it comes with them),
+ * a new one cutting one still being said short. Without a voice ready
+ * (none installed, none for any language, still starting) nothing is
+ * said, and that's logged once.
  */
 public final class Beeper {
     private Beeper() {}
@@ -49,11 +64,24 @@ public final class Beeper {
 
     /** How long after the test the tones are let go: the end's has played. */
     private static final long RELEASE_MS = 3000;
+    /** The pause between the cues just played and what's said after them. */
+    private static final long SAY_AFTER_MS = 150;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     /** By cue: 0 a countdown tick, 1 a shuttle, 2 a level, 3 the end, 4 a role's bell. */
     private static final AudioTrack[] TRACKS = new AudioTrack[5];
+    /** How long each cue's sound is, ms (once it's made). */
+    private static final long[] LENGTHS = new long[TRACKS.length];
     /** What {@link #screen} was last told. */
     private static boolean kept;
+    /** When the cues played so far are over, {@link SystemClock#uptimeMillis}. */
+    private static long quietAt;
+    /** The text to speech engine, from {@link #voice} until {@link #release}. */
+    private static TextToSpeech voice;
+    /** It started, with a voice to speak in. */
+    private static boolean voiceReady;
+    /** Why there's no voice has been logged, for this engine. */
+    private static boolean told;
 
     /** Plays cue {@code cue} (as {@code crate::run::Cue}, in that order). */
     public static synchronized void play(int cue) {
@@ -63,16 +91,19 @@ public final class Beeper {
         try {
             AudioTrack track = TRACKS[cue];
             if (track == null) {
-                track = make(tone(cue));
+                short[] samples = tone(cue);
+                track = make(samples);
                 if (track == null) {
                     return;
                 }
                 TRACKS[cue] = track;
+                LENGTHS[cue] = samples.length * 1000L / RATE;
             } else {
                 track.stop();
                 track.reloadStaticData();
             }
             track.play();
+            quietAt = Math.max(quietAt, SystemClock.uptimeMillis() + LENGTHS[cue]);
         } catch (RuntimeException e) {
             Log.w(TAG, "beep " + cue + ": " + e);
             AudioTrack track = TRACKS[cue];
@@ -84,9 +115,96 @@ public final class Beeper {
     }
 
     /**
+     * Makes the text to speech engine, if there isn't one, on the main
+     * thread: a test is starting, and a new level will be said. It takes a
+     * moment to start ({@link #ready}).
+     */
+    public static void voice(final Context context) {
+        final Context app = context.getApplicationContext();
+        MAIN.post(() -> {
+            synchronized (Beeper.class) {
+                if (voice != null) {
+                    return;
+                }
+                told = false;
+                voiceReady = false;
+                try {
+                    voice = new TextToSpeech(app, Beeper::ready);
+                } catch (RuntimeException e) {
+                    voice = null;
+                    once("voice: " + e);
+                }
+            }
+        });
+    }
+
+    /**
+     * The engine started (or didn't): it speaks English, the UK's if it has
+     * it, else in its own default voice, on the media volume as the tones
+     * do. No engine, or no voice at all, leaves it not ready.
+     */
+    private static synchronized void ready(int status) {
+        if (status != TextToSpeech.SUCCESS || voice == null) {
+            once("voice: the text to speech engine didn't start (" + status + ")");
+            return;
+        }
+        try {
+            voice.setAudioAttributes(attributes(AudioAttributes.CONTENT_TYPE_SPEECH));
+            boolean uk = voice.isLanguageAvailable(Locale.UK) >= TextToSpeech.LANG_AVAILABLE
+                    && voice.setLanguage(Locale.UK) >= TextToSpeech.LANG_AVAILABLE;
+            if (!uk && voice.getDefaultVoice() == null && voice.getVoice() == null) {
+                once("voice: the text to speech engine has no voice");
+                return;
+            }
+            voiceReady = true;
+        } catch (RuntimeException e) {
+            once("voice: " + e);
+        }
+    }
+
+    /**
+     * Says {@code text} once the cues just played are over (the Rust side
+     * plays them first), cutting short whatever is still being said. Never
+     * waits on the engine: without a voice ready it says nothing (and
+     * starts one, should there be none, for the next).
+     */
+    public static synchronized void say(Context context, final String text) {
+        if (voice == null) {
+            once("voice: not started");
+            voice(context);
+            return;
+        }
+        long wait = Math.max(0, quietAt - SystemClock.uptimeMillis()) + SAY_AFTER_MS;
+        MAIN.postDelayed(() -> speak(text), wait);
+    }
+
+    /** Says {@code text} now, if the voice is ready. */
+    private static synchronized void speak(String text) {
+        if (voice == null || !voiceReady) {
+            once("voice: not ready: nothing said");
+            return;
+        }
+        try {
+            if (voice.speak(text, TextToSpeech.QUEUE_FLUSH, null, "level") != TextToSpeech.SUCCESS) {
+                once("voice: couldn't say it");
+            }
+        } catch (RuntimeException e) {
+            once("voice: " + e);
+        }
+    }
+
+    /** Logs why the voice says nothing, the first time only for this engine. */
+    private static void once(String why) {
+        if (!told) {
+            told = true;
+            Log.w(TAG, why);
+        }
+    }
+
+    /**
      * Keeps the screen on (a test is counting down or running), or lets it
      * go off again and, a little later (the end's tone has played), lets the
-     * tones go. While on, the volume keys set the media volume, which the
+     * tones and the voice go. While on, the volume keys set the media volume, which the
      * cues play on.
      */
     public static void screen(final Activity activity, final boolean on) {
@@ -105,7 +223,7 @@ public final class Beeper {
         });
     }
 
-    /** Lets the tones go, unless a test has started again since. */
+    /** Lets the tones and the voice go, unless a test has started again since. */
     private static synchronized void release() {
         if (kept) {
             return;
@@ -116,6 +234,15 @@ public final class Beeper {
                 TRACKS[i] = null;
             }
         }
+        if (voice != null) {
+            try {
+                voice.shutdown();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "voice: " + e);
+            }
+            voice = null;
+        }
+        voiceReady = false;
     }
 
     /** The cue's sound, 16-bit mono samples. */
@@ -186,13 +313,18 @@ public final class Beeper {
         return out;
     }
 
+    /** The tones' and the voice's: the media volume, as {@code content}. */
+    private static AudioAttributes attributes(int content) {
+        return new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(content)
+                .build();
+    }
+
     /** A static track holding {@code samples}, or null if it can't be had. */
     private static AudioTrack make(short[] samples) {
         AudioTrack track = new AudioTrack.Builder()
-                .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build())
+                .setAudioAttributes(attributes(AudioAttributes.CONTENT_TYPE_SONIFICATION))
                 .setAudioFormat(new AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                         .setSampleRate(RATE)

@@ -20,9 +20,12 @@
 //!   `Key::BrowserBack` (the manifest keeps predictive back off for that);
 //!   on Test, [`leave`] moves the app to the background.
 //! - The phone's test: [`beep`] plays a cue (`Beeper.play`, tones made
-//!   once and kept, on the media volume) and [`keep_screen_on`] sets the
-//!   window's `FLAG_KEEP_SCREEN_ON` (`Beeper.screen`, on the UI thread;
-//!   it also points the volume keys at the media volume while it's on).
+//!   once and kept, on the media volume), [`say`] says a new level
+//!   (`Beeper.say`, text to speech on the media volume once the cues just
+//!   played are over; [`ready_voice`], `Beeper.voice`, starts the engine as
+//!   the test starts) and [`keep_screen_on`] sets the window's
+//!   `FLAG_KEEP_SCREEN_ON` (`Beeper.screen`, on the UI thread; it also
+//!   points the volume keys at the media volume while it's on).
 //! - `WatchReceiver`'s broadcast:
 //!   [`Java_com_cbishopvelti_beep_WatchReceiver_nativeWatch`] reads the
 //!   extras named in [`crate::link::EXTRAS`] and passes them to
@@ -457,9 +460,48 @@ pub fn beep(cue: crate::run::Cue) {
     );
 }
 
+/// Says `text` (a new level, `crate::run::NewLevel::words`): `Beeper.say`,
+/// which waits for the cues just played to finish, and says nothing
+/// without a voice ready (logged once).
+pub fn say(text: &str) {
+    with_env(
+        |env, ctx| {
+            let beeper = app_class(env, ctx, &format!("{PKG}.Beeper"))?;
+            let text = env.new_string(text)?;
+            env.call_static_method(
+                &beeper,
+                "say",
+                "(Landroid/content/Context;Ljava/lang/String;)V",
+                &[JValue::Object(ctx), JValue::Object(&text)],
+            )?;
+            Ok(())
+        },
+        "say",
+    );
+}
+
+/// Starts the text to speech engine as a test starts, so the first new
+/// level isn't late: `Beeper.voice` (made on Android's main thread, let go
+/// with the tones after the test).
+pub fn ready_voice() {
+    with_env(
+        |env, ctx| {
+            let beeper = app_class(env, ctx, &format!("{PKG}.Beeper"))?;
+            env.call_static_method(
+                &beeper,
+                "voice",
+                "(Landroid/content/Context;)V",
+                &[JValue::Object(ctx)],
+            )?;
+            Ok(())
+        },
+        "ready the voice",
+    );
+}
+
 /// Keeps the screen on while a test counts down or runs, or lets it go off
 /// again: `Beeper.screen` (the window's `FLAG_KEEP_SCREEN_ON`, on the UI
-/// thread). Off also lets the tones go.
+/// thread). Off also lets the tones and the voice go.
 pub fn keep_screen_on(on: bool) {
     let Some(activity) = activity() else {
         return;
