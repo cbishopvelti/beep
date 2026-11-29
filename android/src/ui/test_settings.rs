@@ -11,9 +11,10 @@
 //!   UK police 15 m test ([`POLICE_CHIP`]: it fixes Distance at 15 m,
 //!   shown with why, until another Speeds frees it), or Custom with two
 //!   steppers, **Starting speed** ([`START`]) and **Increase per level**
-//!   ([`INC`]). Under them, what that gives: the first levels' speeds and
-//!   shuttles on the course, and how long the whole test is (for the police
-//!   test, that 5.4 is the standard for officers).
+//!   ([`INC`]). Under them, what that gives in a line ("21 levels, 8.5 to
+//!   18.5 km/h, 22 min"; for the police test, that 5.4 is the standard for
+//!   officers too), with the **Levels** button, which opens every level in
+//!   a pop-up (`ui/levels.rs`).
 //! - **Record GPS speed** (the watch's) and **Beep on the phone**.
 //!
 //! A stepper's taps are gathered for [`HOLD_S`] after the last before
@@ -26,8 +27,8 @@
 //! before 0.0.9: its `state`'s presets).
 
 use super::chip::{self, Choice};
-use super::status;
 use super::{App, card, toggle};
+use super::{levels, status};
 use crate::platform;
 use crate::store::{Pending, TestSettings, WatchState};
 use crate::sync::Input;
@@ -88,49 +89,6 @@ pub(crate) fn step(v: f64, dir: i32, (lo, hi, step): (f64, f64, f64)) -> f64 {
         (k - 1e-9).ceil() - 1.0
     };
     (k * step).clamp(lo, hi)
-}
-
-/// The first levels of `p` on an `m` m course: "Level 1: 8.5 km/h, 8
-/// shuttles", the next two, and the whole test's length; for the police
-/// test (on 15 m) its shuttles' times too, and the standard for officers.
-pub(crate) fn preview(m: u32, p: Prog) -> Vec<String> {
-    let m = tables::course_for(m, p);
-    let tab = tables::shuttles(m, p);
-    let police = p.is_police();
-    let mut lines: Vec<String> = (1..=3)
-        .map(|l| {
-            let each = if police {
-                format!(
-                    " of {} s",
-                    crate::beeplog::js_number(tables::shuttle_time(m, l, p))
-                )
-            } else {
-                String::new()
-            };
-            format!(
-                "Level {l}: {} km/h, {} shuttles{each}",
-                tables::speed_text_for(tables::speed(l, p), p),
-                tab[l as usize - 1]
-            )
-        })
-        .collect();
-    let last = tables::levels(p);
-    lines.push(format!(
-        "... Level {last}: {} km/h. All {last} levels: {} min.",
-        tables::speed_text_for(tables::speed(last, p), p),
-        (tables::test_length(m, p) / 60.0).round()
-    ));
-    if police {
-        let (l, s) = tables::POLICE_STANDARD;
-        let n = tables::total_shuttles(m, l, s, p);
-        let at = tables::level_start(m, l, p) + f64::from(s) * tables::shuttle_time(m, l, p);
-        lines.push(format!(
-            "{l}.{s} ({n} shuttles, {} m, {}) is the standard for officers.",
-            n * m,
-            super::duration(at)
-        ));
-    }
-    lines
 }
 
 /// The Speeds chips' words for the presets, in the order they're shown
@@ -200,6 +158,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut beep = stored.beep;
     let (mut gps_changed, mut beep_changed) = (false, false);
     let watch = app.view.watch.clone();
+    let mut show_levels = false;
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         // Distance: fixed with the police test.
@@ -288,10 +247,16 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 st.at = now;
             }
         }
+        // What that gives, in a line, and every level behind the button.
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            for line in preview(m, p) {
-                ui.label(RichText::new(line).small().weak());
+            let words = RichText::new(levels::summary(m, p)).small().weak();
+            show_levels = levels::line_with_button(ui, words);
+            if p.is_police() {
+                ui.add(
+                    egui::Label::new(RichText::new(levels::police_standard()).small().weak())
+                        .wrap(),
+                );
             }
         });
         ui.add_space(2.0);
@@ -356,6 +321,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             gps,
             beep,
         });
+    }
+    if show_levels {
+        app.show_levels(m, p);
     }
 }
 
@@ -498,33 +466,6 @@ mod tests {
         assert_eq!(step(2.0, 1, INC), 2.0);
         // A value from outside the range comes back into it.
         assert_eq!(step(25.0, -1, START), 14.0);
-    }
-
-    #[test]
-    fn the_preview_says_the_first_levels_and_the_length() {
-        let p = Prog::custom(8.5, 0.25).unwrap();
-        let lines = preview(20, p);
-        assert_eq!(lines[0], "Level 1: 8.5 km/h, 8 shuttles");
-        assert_eq!(lines[1], "Level 2: 8.75 km/h, 8 shuttles");
-        assert!(lines[3].starts_with("... Level 21: 13.5 km/h. All 21 levels: "));
-        // The standard test on 20 m: the published table.
-        assert_eq!(
-            preview(20, Prog::STANDARD)[0],
-            "Level 1: 8.0 km/h, 7 shuttles"
-        );
-        // The police test: its table, on 15 m whatever the distance was,
-        // and the standard for officers.
-        let police = preview(20, Prog::POLICE);
-        assert_eq!(
-            police,
-            [
-                "Level 1: 7.8 km/h, 7 shuttles of 6.9 s",
-                "Level 2: 8.4 km/h, 8 shuttles of 6.4 s",
-                "Level 3: 8.9 km/h, 8 shuttles of 6.1 s",
-                "... Level 13: 14.0 km/h. All 13 levels: 10 min.",
-                "5.4 (35 shuttles, 525 m, 3:35) is the standard for officers.",
-            ]
-        );
     }
 
     #[test]

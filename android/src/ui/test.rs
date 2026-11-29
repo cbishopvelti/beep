@@ -3,7 +3,8 @@
 //! [`platform::test_snapshot`]). Four states:
 //!
 //! - **Ready**: a large ring that is the Start button, the test that will
-//!   run (course and speeds, with a link to Settings, where they're set),
+//!   run (course and speeds, with a link to Settings, where they're set,
+//!   and the Levels button, which opens its every level: `ui/levels.rs`),
 //!   and a line on the watch: in step with it, not connected (the phone
 //!   runs alone, with no heart rate), or its app needs updating (with the
 //!   Watch page's update button). A test the watch is running shows here
@@ -253,7 +254,9 @@ fn ready(app: &mut App, ui: &mut egui::Ui, s: &Snapshot) {
         if change {
             app.open(Page::Settings);
         }
-        test_line(ui, s);
+        if super::levels::line_with_button(ui, RichText::new(test_words(s.m, s.p, s.gps))) {
+            app.show_levels(s.m, s.p);
+        }
         status::line(ui);
         watch_line(ui, s);
         if s.watch == WatchLine::NeedsUpdate {

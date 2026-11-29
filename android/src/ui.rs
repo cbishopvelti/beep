@@ -80,6 +80,7 @@ mod chart;
 mod chip;
 pub mod demo;
 mod dialog;
+mod levels;
 mod pull;
 mod result;
 mod results;
@@ -138,7 +139,7 @@ pub enum Back {
     /// Shuts the menu.
     Menu,
     /// Closes the pop-up showing (Delete's confirm, Cancel's on the Test
-    /// page, the watch picker).
+    /// page, the watch picker, the levels).
     Dialog,
     /// Goes back to Results.
     ToResults,
@@ -154,6 +155,9 @@ pub(crate) enum Dialog {
     /// Settings' watch picker, looking since then (and whether the scan was
     /// started).
     Picker { since: Instant, scanning: bool },
+    /// Every level of the test `p` on `m` m (`ui/levels.rs`), from
+    /// Settings' or the Test page's Levels button.
+    Levels { m: u32, p: crate::tables::Prog },
 }
 
 /// What the pages show from the store, read again when
@@ -313,6 +317,12 @@ impl App {
         if let Page::Result(f) = &self.page {
             self.dialog = Some(Dialog::Delete(f.clone()));
         }
+    }
+
+    /// Opens every level of `p` on `m` m (the desktop's screenshots use
+    /// it; the Levels buttons do the same).
+    pub fn show_levels(&mut self, m: u32, p: crate::tables::Prog) {
+        self.dialog = Some(Dialog::Levels { m, p });
     }
 
     /// What the back key would do now; `None` on Results with nothing open,
@@ -532,6 +542,7 @@ impl App {
         result::delete_dialog(self, ctx);
         test::cancel_dialog(self, ctx);
         settings::picker(self, ctx);
+        levels::dialog(self, ctx);
         self.drawer(ctx, top, bottom);
         // Whatever a page dispatched shows from the next frame.
         self.reload();

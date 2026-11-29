@@ -2,8 +2,8 @@
 //! the phone's font at 1.5, past the 1.3 the app keeps to; and at 411 dp
 //! and 1.0), headlessly (`egui_kittest`, no pixels), on the demo data:
 //! Settings' Speeds offers it; choosing it fixes Distance at 15 m, shown
-//! with why and not a choice, and the preview under it gives its first
-//! levels and the standard for officers (5.4); it goes to a watch app that
+//! with why and not a choice, and the line under it gives its levels and
+//! the standard for officers (5.4), with the Levels button; it goes to a watch app that
 //! has it (0.0.8's `police`), and not to one without it (0.0.7), which the
 //! section says, with the update button; another Speeds frees Distance
 //! again. The Test page names it, and a test of it on the watch is shown
@@ -156,20 +156,20 @@ fn the_police_test_in_settings_and_on_the_test_page() {
         let fixed = harness.get_by_label("15 m");
         assert_eq!(fixed.accesskit_node().toggled(), None, "not a choice");
         harness.get_by_label_contains(WHY);
-        // The preview: its first levels and the standard for officers,
-        // inside the card.
+        // What it gives in a line, the standard for officers and the Levels
+        // button, inside the card.
         let right = harness.get_by_label("Beep on the phone").rect().right();
         for line in [
-            "Level 1: 7.8 km/h, 7 shuttles of 6.9 s",
-            "... Level 13: 14.0 km/h. All 13 levels: 10 min.",
+            "13 levels, 7.8 to 14.0 km/h, 10 min",
             STANDARD,
+            "Levels",
             WHY,
         ] {
             let r = harness.get_by_label_contains(line).rect();
             assert!(
                 r.right() <= right + 0.5,
                 "{}: {line} {r:?}",
-                case("preview")
+                case("summary")
             );
         }
         nothing_overlaps(&harness, width, &case("Settings, the police test"));

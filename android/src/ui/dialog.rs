@@ -36,11 +36,15 @@ pub fn set_bottom(ctx: &egui::Context, bottom: f32) {
 
 const BOTTOM: &str = "dialog_bottom";
 
+/// What covers the bottom of the screen this frame ([`set_bottom`]).
+pub fn bottom(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp(egui::Id::new(BOTTOM)))
+        .unwrap_or_default()
+}
+
 /// A pop-up named `id`, its frame and where it sits set.
 pub fn modal(ctx: &egui::Context, id: &str) -> egui::Modal {
-    let bottom: f32 = ctx
-        .data(|d| d.get_temp(egui::Id::new(BOTTOM)))
-        .unwrap_or_default();
+    let bottom = bottom(ctx);
     let frame = frame(ctx);
     let area = egui::Modal::default_area(egui::Id::new(id))
         .anchor(Align2::CENTER_CENTER, Vec2::new(0.0, -bottom / 2.0));

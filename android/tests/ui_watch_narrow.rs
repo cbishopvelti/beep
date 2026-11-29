@@ -113,14 +113,15 @@ fn the_settings_rows_fit_on_small_phones_with_large_text() {
             &["Smaller increase", "1.75 km/h", "Bigger increase"],
             &case,
         );
-        // The preview's lines and the notes wrap inside the card.
+        // What they give, in a line that wraps inside the card, and the
+        // Levels button beside it or under it, inside the card too.
         let right = harness.get_by_label("Beep on the phone").rect().right();
-        for line in [
-            "Level 1: 12.5 km/h, 12 shuttles",
-            "... Level 21: 47.5 km/h.",
-        ] {
-            let r = harness.get_by_label_contains(line).rect();
-            assert!(r.right() <= right + 0.5, "{case}: {line} {r:?}");
-        }
+        let line = harness
+            .get_by_label_contains("21 levels, 12.5 to 47.5 km/h, ")
+            .rect();
+        let levels = harness.get_by_label("Levels").rect();
+        assert!(line.right() <= right + 0.5, "{case}: {line:?}");
+        assert!(levels.right() <= right + 0.5, "{case}: Levels {levels:?}");
+        assert!(!line.intersects(levels), "{case}: {line:?} {levels:?}");
     }
 }

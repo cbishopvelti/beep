@@ -293,10 +293,13 @@ next beep on. Pressing Back leaves the test running: Results says so, with the w
 * **Distance**: 20 m, 15 m, or **Other**, any length from 5 to 50 m with **-** and **+**.
 * **Speeds**: the four on the watch, in order of speed (8, 9; 8, 8.5; 8.5, 9; 8.5, 9.5 km/h
   for the first two levels), **UK police (15 m)** ([the police test](#the-uk-police-15-m-test)), or **Custom**: the
-  starting speed (4 to 14 km/h) and how much faster each level gets (0 to 2 km/h). Under them
-  are the first levels these give, and how long all 21 take. The police test fixes Distance at
-  15 m (shown, not a choice, with why), and its preview gives its first levels, all 13, and
-  the 5.4 standard; other Speeds free Distance again.
+  starting speed (4 to 14 km/h) and how much faster each level gets (0 to 2 km/h). Under them,
+  what these give in a line ("21 levels, 8.5 to 18.5 km/h, 22 min"), and **Levels**, which
+  opens every level in a pop-up: its speed, shuttles, seconds a shuttle, and the time and
+  metres by its end. The police test fixes Distance at 15 m (shown, not a choice, with why);
+  its line says the 5.4 standard too, and its Levels marks it, with a word on where levels 6
+  and up come from. Other Speeds free Distance again. The Test page has the same Levels button
+  beside the test it's about to run.
 * **Record GPS speed on the watch**, and **Beep on the phone**.
 
 They're the watch's settings too: a change goes to the watch straight away, and the section

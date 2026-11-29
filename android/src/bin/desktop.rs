@@ -32,8 +32,10 @@
 //!   (Start pressed, the watch answering), `test-done` (the watch's test
 //!   just saved), `settings`, `settings-custom` (an 18 m course and
 //!   custom speeds, 8.5 km/h and 0.25 more a level), `settings-preset4`
-//!   (8.5, 9.0, 9.5...) or `settings-police` (the UK police test, which
-//!   fixes the distance at 15 m).
+//!   (8.5, 9.0, 9.5...), `settings-police` (the UK police test, which
+//!   fixes the distance at 15 m), `levels` (Settings with every level of
+//!   the standard test on 20 m open) or `levels-police` (the police
+//!   test's).
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
 //! - `BEEP_SHOT`: a PNG to write a second after it opens, then it quits.
@@ -177,6 +179,23 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                 beep: None,
             });
             app.open(Page::Settings);
+        }
+        // Settings with every level open: the standard test on 20 m, or the
+        // UK police test.
+        "levels" | "levels-police" => {
+            let p = if page == "levels" {
+                Prog::STANDARD
+            } else {
+                Prog::POLICE
+            };
+            platform::dispatch(Input::SetTest {
+                m: Some(20),
+                p: Some(p),
+                gps: None,
+                beep: None,
+            });
+            app.open(Page::Settings);
+            app.show_levels(20, p);
         }
         "menu" => app.open_menu(),
         "test" | "test-countdown" => app.open(Page::Test),

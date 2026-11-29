@@ -2,7 +2,8 @@
 //! (320 dp wide, the phone's font at 1.5, past the 1.3 the app keeps to;
 //! and at 411 dp and 1.0), headlessly (`egui_kittest`, no pixels), on the
 //! demo data: Speeds shows its chips in order of speed, "8.5, 9" third,
-//! wrapping inside the card; choosing it gives its first levels under them
+//! wrapping inside the card; choosing it gives its levels in a line under
+//! them
 //! and sends it to a watch app that has it (0.0.9, five presets), on any
 //! distance; to the police build's watch app (0.0.8, which says only
 //! `police`) it isn't sent, the section says the watch app is too old,
@@ -179,7 +180,8 @@ fn preset_4_in_settings_on_a_small_phone_with_large_text() {
         assert!(chosen(&harness, "20 m"));
         harness.get_by_label("Other");
         speeds_in_order(&harness, &case("8.5, 9 chosen"));
-        harness.get_by_label_contains("Level 1: 8.5 km/h, 8 shuttles");
+        harness.get_by_label_contains("21 levels, 8.5 to 18.5 km/h, ");
+        harness.get_by_label("Levels");
         nothing_overlaps(&harness, width, &case("Settings, 8.5, 9"));
         watch_says(&carried, "20", "4", Some("5"));
         harness.run_steps(3);

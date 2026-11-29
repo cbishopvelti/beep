@@ -139,11 +139,11 @@ fn the_menu_the_watch_settings_and_the_theme() {
     assert!(harness.query_by_label_contains(NOT_YET).is_none());
     assert!(store.test_settings().gps);
 
-    // A preset's speeds, with what they give on the course.
+    // A preset's speeds, with what they give on the course in a line.
     harness.get_by_label("8.5, 9.5").click();
     harness.run_steps(3);
     assert!(chosen(&harness, "8.5, 9.5") && !chosen(&harness, "8, 9"));
-    harness.get_by_label("Level 1: 8.5 km/h, 8 shuttles");
+    harness.get_by_label_contains("21 levels, 8.5 to 19.0 km/h, ");
     watch_says(&[("gps", "true"), ("p", "2")]);
     harness.run_steps(3);
     assert!(harness.query_by_label_contains(NOT_YET).is_none());
@@ -169,7 +169,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
         sets(),
         ["\x10GB({\"t\":\"beeptest-set\",\"p\":[9.5,0.25]})\n"]
     );
-    harness.get_by_label("Level 1: 9.5 km/h, 8 shuttles");
+    harness.get_by_label_contains("21 levels, 9.5 to 14.5 km/h, ");
     // Another distance, from the last one or 25 m.
     harness.get_by_label("Other").click();
     harness.run_steps(3);
