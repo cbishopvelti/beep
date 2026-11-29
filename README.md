@@ -1,12 +1,14 @@
 # Beep Test
 
-The multistage fitness test ("beep test") on a 20 m or 15 m course
+The multistage fitness test ("beep test") on a 20 m or 15 m course (or any length from 5 to
+50 m, with your own speeds, set from the [phone app](#phone-app-android))
 for Bangle.js 2, with heart rate logging you can export to your phone or fitness
 service.
 
 Tap the screen to start (the button never starts a test). The watch buzzes once at
 the end of each shuttle and three times at each new level, and shows your level,
-shuttle, a green bar for the shuttle (to the next buzz) and a blue one for the level, your heart rate and the target speed in
+shuttle, a green bar for the shuttle (it fills over one shuttle and empties over the next, full or
+empty at each buzz) and a blue one for the level, your heart rate and the target speed in
 km/h side by side, and the distance so far.
 Press the button for a menu: before a test it has the course, speeds, GPS speed and past
 results; during a test **Back to test**, **Stop & save** and **Cancel test**.
@@ -18,6 +20,9 @@ or Edge, press **Connect**, pick the watch and press the install button on Beep 
 It's the normal Bangle.js App Loader with only Beep Test on it, rebuilt from main on
 every push. Other ways to install (including trying a pull request before it's
 merged) are in [docs/DEVELOPMENT.md](https://github.com/cbishopvelti/beep/blob/main/docs/DEVELOPMENT.md).
+The watch takes one connection at a time: if a phone is connected to it, the watch doesn't
+show under **Connect** (disconnect it in Gadgetbridge, or turn off the
+[phone app](#phone-app-android)'s direct link, first).
 
 ## Usage
 
@@ -25,7 +30,9 @@ merged) are in [docs/DEVELOPMENT.md](https://github.com/cbishopvelti/beep/blob/m
 2. Open **Beep Test**. To change the course, press the button and pick **Course**
    (20m or 15m), and **Speeds** for the speed progression (both are remembered; the
    start screen shows them). Tap the screen to start (or choose **Start test**
-   in the menu). You get a 3 second countdown (press the button to cancel).
+   in the menu). You get a 3 second countdown, a short buzz each second (press the button
+   or swipe right to cancel). The [phone app](#phone-app-android) can start a test too: the
+   watch opens Beep Test and counts down with it, and either can stop it.
 3. Run to the other line before each cue:
    * **1 buzz**: end of a shuttle, turn and go.
    * **3 buzzes**: new level, the pace gets faster.
@@ -52,7 +59,8 @@ uses a lot of battery. The target speed for the level is always shown.
 | During a test | Menu (back to test, stop & save, cancel) | Back to the clock, **test keeps running** |
 
 Swipe right works on the app's own screens (start, countdown, running, result), not
-inside a menu.
+inside a menu. During the countdown it cancels the test, as the button does; a long press
+there leaves it counting down at the clock (the widget shows the seconds to go).
 
 While a test is running in the background, cues carry on and a **widget** on the clock
 face shows the current `level.shuttle` and your heart rate. Tap the widget (or open the app
@@ -66,13 +74,15 @@ button press may only wake it: press again for the menu.
 
 ## Courses and timings
 
-**Speeds** in the menu picks one of three progressions. Each has 21 levels, and after
+**Speeds** in the menu picks one of four progressions, or the UK police test
+([below](#the-uk-police-15-m-test)), in this order. Each progression has 21 levels, and after
 level 2 every level adds 0.5 km/h:
 
 | Speeds | Levels 1, 2, 3... | Level 21 | |
 |---|---|---|---|
 | **8, 9** (default) | 8.0, 9.0, 9.5... km/h | 18.5 km/h | The standard beep test |
 | **8, 8.5** | 8.0, 8.5, 9.0... km/h | 18.0 km/h | Léger & Lambert's original 1982 test |
+| **8.5, 9** | 8.5, 9.0, 9.5... km/h | 18.5 km/h | From watch app 0.0.9 |
 | **8.5, 9.5** | 8.5, 9.5, 10.0... km/h | 19.0 km/h | |
 
 With the default speeds, both courses use the standard tables below. Each level lasts
@@ -93,11 +103,60 @@ is the rule the standard 20 m table follows:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 20 m, 8, 8.5 | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 |
 | 15 m, 8, 8.5 | 9 | 10 | 11 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 |
+| 20 m, 8.5, 9 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 16 |
+| 15 m, 8.5, 9 | 10 | 11 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 | 21 |
 | 20 m, 8.5, 9.5 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 16 | 16 |
 | 15 m, 8.5, 9.5 | 10 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 | 21 | 22 |
 
-A result is `level.shuttle` within its own progression, so compare results run with the
-same speeds. The result screen shows which speeds a test used.
+### The UK police 15 m test
+
+**Speeds** also offers **Police 15m**: the 15 m bleep test UK police forces use for fitness
+(the job-related fitness test). It has its own table, not a progression: 13 levels, each with
+its own number of shuttles and its own time for a shuttle, and it is always run on 15 m.
+Choosing it sets **Course** to 15m; stepping **Course** to another length puts **Speeds** back
+to 8, 9. The start screen says "UK police test", and a result is shown and listed as a police
+one.
+
+| Level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Shuttles | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 10 | 11 | 11 | 12 | 12 |
+| Seconds a shuttle | 6.9 | 6.4 | 6.1 | 5.6 | 5.5 | 5.13 | 4.97 | 4.78 | 4.59 | 4.39 | 4.16 | 3.92 | 3.85 |
+| km/h | 7.8 | 8.4 | 8.9 | 9.6 | 9.8 | 10.5 | 10.9 | 11.3 | 11.8 | 12.3 | 13.0 | 13.8 | 14.0 |
+
+The speed is 15 m over the shuttle's time (15 × 3.6 / seconds, in km/h, to one decimal).
+All 13 levels take 619.5 s (10:19), 125 shuttles, 1875 m.
+
+Where the numbers come from: levels 1 to 5 are the College of Policing's timings, and
+**5.4** (level 5, shuttle 4: 35 shuttles, 525 m, 3:35, 215.1 s in) is its standard for
+officers. Levels 6 to 13 are the table commonly published beyond that, which the College
+doesn't give and which hasn't been checked against an official source, so a result past
+level 5 is a guide rather than an official one. The table is in one place on each side:
+`POLICE_T` in `lib.js` and `POLICE_TABLE` in `android/src/tables.rs` (and
+`tests/fixtures/tables.json`, which checks they agree).
+
+**Other courses and custom speeds** are set in the phone app's Settings: any course from
+5 to 50 m, and speeds that start at a given km/h and go up by the same amount every level
+(8.5 km/h then 0.25 more a level, say). The watch's **Course** and **Speeds** then offer them
+too, after the standard ones (as `18m` and `8.5 +0.25`). On those, as on any course other
+than 20 m and 15 m with the default speeds, each level has the fewest shuttles that take
+over a minute. With custom speeds the phone's Levels table can be changed level by level
+too (a level's speed and its shuttles, a level added or the last taken off, 1 to 21 levels):
+that makes a table of your own, and every later level starts that much later. A table goes
+up to 25 km/h, so with custom speeds that pass it the levels past it are dimmed and a change
+keeps only the levels before them.
+
+**Custom tables** are made in the phone app too, from its Levels with Speeds on Custom: each
+level's own speed and number of shuttles, from 1 to 21 levels (1 to 99 shuttles a level, 3 to
+25 km/h), on any course. The watch runs the table as it is, level by level, and the test ends
+after its last level. **Speeds** offers the last table the phone set as **Table**, after the
+others; the start, countdown and result screens say "Custom table" (the running screen shows
+each level's km/h), and Results lists such a
+result as `table` (where it would give the course), as short as a police one. Tables are made
+on the phone only (from watch app 0.0.10).
+
+A result is `level.shuttle` within its own course and speeds, so compare results run with
+the same ones (a police result only with other police results, a table's only with results on
+the same table and course). The result screen shows which speeds a test used.
 
 Cue times are worked out from the test start time, so they do not drift, even when you
 switch apps. If the watch goes flat or restarts during a test, the test is saved as it
@@ -110,7 +169,8 @@ with elapsed time, heart rate, HRM confidence, level, shuttle and distance (plus
 speed and position when that's on). It keeps
 logging while you're on the clock face.
 
-To get it off the watch, connect in the App Loader you installed from,
+The [phone app](#phone-app-android) copies it to your phone by itself. Without it, to get
+it off the watch, connect in the App Loader you installed from,
 find **Beep Test** under *My Apps* and click its **download (interface) icon**. Each test
 can be downloaded as:
 
@@ -120,7 +180,8 @@ can be downloaded as:
   most phone fitness apps. Without GPS speed it shows as an indoor run.
 * **CSV** for spreadsheets.
 
-Both end at the moment you pressed the button to stop. A test that is still running on
+A score corrected on the phone (below) is listed there as corrected, with the recorded one,
+and a TCX's summary says it. Both end at the moment you pressed the button to stop. A test that is still running on
 the watch shows as *In progress*: you can download it so far, but not delete it.
 
 There is an option to drop low-confidence HR readings. The wrist HRM struggles with the
@@ -129,6 +190,206 @@ arm movement of hard running; for better data pair a chest strap with the
 
 Make sure the watch's clock is set (the App Loader sets it when you connect) so the
 exported activity has the right date.
+
+## Phone app (Android)
+
+The Beep Test phone app keeps every result and heart rate log on your phone, and stays in
+sync with the watch:
+
+* Results and their heart rate logs come off the watch by themselves. The phone keeps them
+  all (the watch only keeps its last 30).
+* A result deleted on either side is deleted on both.
+* It runs a test too, on its **Test** page, in step with the watch or on its own (below).
+* The test's course, speeds and GPS speed are set in its **Settings**, and kept the same on the
+  watch.
+* It carries Beep Test for the watch, and can put it there or bring it up to date (the
+  **Watch** page), so the App Loader isn't needed for that.
+* Each result has a heart rate chart with the levels marked, a table with a row per level,
+  and **Share TCX** and **Share CSV** (to Strava, Garmin Connect, a mail, ...), with the same
+  option to leave out low-confidence readings as the download page.
+* A result's score can be corrected (below).
+
+<p>
+<img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/results.png" width="240" alt="Results on the phone: a progress chart and a card per result">
+<img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/result.png" width="240" alt="A result on the phone: the heart rate chart with the levels, and a row per level">
+<img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/test-running.png" width="240" alt="The Test page during a test: the three rings, and under them the level and shuttle, the heart rate and speed">
+</p>
+
+It needs Android 8 or later. It syncs with Beep Test 0.0.5 or later on the watch, which it can
+install itself (below). It is new: it hasn't
+yet been tried on a real phone, so expect rough edges, and please report them as issues on
+GitHub.
+
+### Getting it
+
+The app isn't in an app store. Download `beep-android.apk` from the
+[android-latest](https://github.com/cbishopvelti/beep/releases/tag/android-latest) release on
+the phone (it's rebuilt from main whenever the app changes) and open it. Android asks you to
+allow installing apps from your browser or file manager the first time. A newer APK installs
+over an older one and keeps your results.
+
+To try a pull request before it's merged, open its **Android app** check on GitHub, then
+**Summary**, and download `beep-android-apk` under *Artifacts* (you need to be signed in to
+GitHub). It's a zip with `beep-android.apk` in it.
+
+### Connecting to the watch
+
+**Through Gadgetbridge** (the usual way, if the watch is already paired with
+[Gadgetbridge](https://gadgetbridge.org/)):
+
+1. In Gadgetbridge, open the Bangle.js's settings (the gear on its card) and turn on
+   **Allow Intents**. Beep Test's messages go through Gadgetbridge as intents, both ways.
+2. Open the Beep Test app once. Android doesn't pass messages to an app that has never been
+   opened; after that the watch can reach it even when it's closed.
+
+**Directly, without Gadgetbridge**: in the app's **Settings**, turn on **Connect to the watch
+directly, without Gadgetbridge**, allow "Nearby devices" (location on Android 11 and earlier,
+which also need the phone's Location switched on to find the watch), and pick the watch from
+the list. The watch takes one phone connection at a time, so disconnect it in Gadgetbridge
+first. While the switch is on the app shows a quiet notification, which keeps the watch
+connected when the app is closed, and after the phone restarts. On Android 10 and 11, open the
+app once after the phone restarts (or Bluetooth is turned off and on): until then it can't look
+for the watch, and the app's Watch page says "Turn on Location to find it" while the phone's
+Location is off.
+
+The watch takes one connection at a time from a computer too. To connect the App Loader or
+the Web IDE to it (to install a new version, or download exports), turn the switch off first,
+or the phone's Bluetooth, and on again afterwards: while it's on, the phone takes the watch
+back as soon as it's free.
+
+### Putting Beep Test on the watch
+
+Connect to the watch first (above: through Gadgetbridge, **Allow Intents** must be on, since
+the watch says how the update went that way). Then on the app's **Watch** page, the **Watch
+app** row says which Beep Test the watch has and which the app has, with a button:
+**Install Beep Test** and the version the app carries (say **Install Beep Test 0.0.13**) when
+the watch has never said (an older Beep Test, or none),
+**Update the watch app** when the app has a newer one, or **Send it again**. Keep the app open
+while it goes (a minute or two): the watch shows "Updating Beep Test", then starts again with
+your results and settings as they were, and the app says "Installed" and syncs. A lost line is
+sent again by itself, and **Stop the update** stops it. It won't update while a test is running
+on the watch, and it says so if the watch hasn't the room, or if the watch didn't answer at all
+(check Gadgetbridge is connected to the watch, with Allow Intents on). The App Loader still works as before, and sees the new version.
+
+### Running a test from the phone
+
+Open **Test** from the menu. The big ring is **Start**; under it are the test it will run
+(**Change** goes to Settings) and how it stands with the watch. Tap Start, put the phone
+down where you can see it, and run. There are three rings, all as thick. The outer one is the level, with a segment for each of its
+shuttles. The middle one is the shuttle you're running: it fills over one shuttle and drains over
+the next, turn about, reaching full or empty at each beep; the first shuttle of every level fills it. The innermost one is the whole test, a segment for
+each level: the levels you've run are filled, and the one you're running fills as you run its shuttles. It
+shows 10 levels (or as many as **Levels on the test ring** in Settings says), and when you get past them it
+adds a segment for each new level and shares the circle out again, up to all the test's levels (21, the police
+test's 13). Each segment has its number in it: the shuttle's on the outer ring, the level's on the
+innermost. The rings have nothing else written in them while you run, but for the UK police test, which
+names its roles' standards on them (a segment's number is left out where a name or its tick is) (with **Role levels on the rings** on in Settings, as it is at
+first): on the innermost ring each standard has a tick where the test reaches it (5.4 for every officer,
+5.7 for dog handlers and the mounted branch, 6.3 for the support units, 7.6 for firearms officers,
+up to 10.5 for dynamic intervention), with its name inside the circle, written along the line from
+the centre out to its tick (the first of the roles that share a standard, where there isn't room
+for them all, and only the tick where Start, the countdown or the score leaves no room for a
+whole name); and on the outer ring the standards of the level you're
+running sit at the end of their shuttle, each a tick across the ring and its name written round
+it, cut short where the next one starts. The box under them has the level, the
+shuttle and the seconds to the next beep, then your heart rate, the level's
+speed (and your GPS speed, if the watch records it), the test's average, lowest and highest heart
+rate so far (each in its zone's colour), the distance and the time. Under the box is a graph of
+your heart rate through the test so far, with the levels marked, its line in the zones' colours. **Stop & save**
+ends the test and keeps it; **Cancel** throws it away (once it has started, it asks first). While a test runs the two stay at the foot of the screen, with the page scrolling over them. When it's over the page
+shows your result, with **See the result** and **New test**.
+
+**In step with the watch** means the phone and the watch run the same test: Start on the phone
+opens Beep Test on the watch and starts its countdown with the phone's, a test started on the
+watch shows on the phone, and Stop & save or Cancel on either ends it on both. The watch keeps
+the result and its heart rate log as usual, and they come over with the next sync. If the test
+ends on the watch while the phone isn't listening (the app in the background, or the watch out
+of range), the phone shows it as ended on the watch, and its score once the result has come
+over (or that it was cancelled, if none does). This needs
+Beep Test 0.0.7 or later on the watch (the page offers the update otherwise) and the watch
+connected (through Gadgetbridge or directly).
+
+**Without the watch** (it's off, out of range, or its Beep Test is older), the phone runs the
+test by itself and says so. If the watch doesn't join within 3 s of Start, the phone carries on
+alone and tells the watch to cancel, so a start that reaches it late doesn't leave a second test
+running there. Its result is saved on the phone only, with no heart rate, and
+marked "Run on the phone" on Results.
+
+**Beeps.** With **Beep on the phone** on (Settings), the phone beeps as the watch buzzes: a
+tick each second of the countdown, a beep at the end of each shuttle, two at a new level, and a
+long one at the end. It beeps only while the app is on the screen, so the screen stays on while
+a test counts down or runs. Switch the app away or lock the phone and it goes quiet (the watch,
+if it's in step, carries on); come back and it's where the test has got to, beeping from the
+next beep on. Pressing Back leaves the test running: Results says so, with the way back to it.
+
+**Correcting a score.** If the watch's score isn't the level you really reached (you stopped
+it late, say, or a shuttle was missed), tap **Edit** by the score on the result's page: **Level**
+and **Shuttle** with big **-** and **+**, only as far as that test goes (21.16 on the standard
+test, 13.12 on the police test, a table's last level's last shuttle), with what the score gives
+("7.3: 1080 m") and the recorded score under it. **Done** keeps it; **Cancel**, Back or a tap
+outside drop it. The recorded score is kept for good: the page says "Edited. Recorded: 8.1",
+with **Back to the recorded score**. The edited score is the one everywhere a score, level or
+distance is shown or compared: the result's summary, its card on Results ("Edited · recorded
+8.1"), Best, the progress chart and the summary in a shared TCX. The heart rate log, and the
+chart and levels drawn from it, are as recorded. It goes to the watch at the next sync (from
+watch app 0.0.11; an older watch shows the recorded score until it's updated), where Results,
+the result screen and "Last:" show it with a `*` (`7.3*`), and the result screen the recorded
+score under it. A test run on the phone alone is corrected on the phone only. Scores are
+corrected on the phone only; the watch shows them.
+
+**Settings**, under **Beep test**:
+
+* **Distance**: 20 m, 15 m, or **Other**, any length from 5 to 50 m with **-** and **+**.
+* **Speeds**: the four on the watch, in order of speed (8, 9; 8, 8.5; 8.5, 9; 8.5, 9.5 km/h
+  for the first two levels), **UK police (15 m)** ([the police test](#the-uk-police-15-m-test)), or **Custom**: the
+  starting speed (4 to 14 km/h) and how much faster each level gets (0 to 2 km/h). Under them,
+  what these give in a line ("21 levels, 8.5 to 18.5 km/h, 22 min"), and **Levels**, which
+  opens every level in a pop-up: its speed, shuttles, seconds a shuttle, the time and
+  metres by its end, and how long it lasts. On **Custom** the levels can be changed: tap one
+  for its speed and shuttles, with big **-** and **+** and the time it lasts and ends at
+  following as you go, then **Done** (or **Cancel**); **Add a level** and **Remove the last
+  level** are under the rows. Every level after a changed one follows: give level 2 four more
+  shuttles (32 s) and every later level ends 32 s later. Settings then says "Your own table"
+  in place of the steppers, with **Start again from a starting speed** (it asks first) to
+  go back to a start and an increase. The police test fixes Distance at 15 m (shown, not a choice, with why);
+  its line says the 5.4 standard too, and its Levels marks it, with a word on where levels 6
+  and up come from. Other Speeds free Distance again. The Test page has the same Levels button
+  beside the test it's about to run.
+* **Record GPS speed on the watch**, and **Beep on the phone**.
+* **Levels on the test ring**: how many levels the Test page's innermost ring shows, 1 to 21
+  with **-** and **+** (10 at first). One below 1 is **My best**: the highest level you've
+  reached so far on the distance and speeds you're running (on any test if you've none on
+  those, and 10 if you've no results yet), shown beside it ("My best (7)"). Either way the ring
+  grows when you go past it.
+* **Role levels on the rings** (with the UK police test only, on at first): whether the Test
+  page's rings name the level each police role needs, where it's reached. These are the College
+  of Policing's recommended job-related fitness standards as best they could be gathered (some
+  are still to be checked against its page: `android/src/police.rs` says which).
+
+Distance, Speeds and GPS speed are the watch's settings too (Beep on the phone, Levels on
+the test ring and Role levels on the rings are the phone's alone): a change goes to the watch straight away, and the section
+says "not on the watch yet" until the watch has it. A change made on the watch shows on the
+phone. A watch app too old for another distance, custom speeds, the police test (one before
+0.0.8), 8.5, 9 (one before 0.0.9) or a table of your own (one before 0.0.10) says so, with the button to update it; until then such a
+test is the phone's alone. The other way round, a phone app from before the police test sees a
+watch set to it as on the standard speeds (15 m), and one from before 8.5, 9 a watch set to that
+as on the standard speeds too; neither can follow or list such a test until it's updated. The **Watch** page shows the watch's settings in a line.
+
+### What syncs and when
+
+The app syncs when you open it, when you press **Sync watch**, and whenever the watch has
+something new for it: a test starting or ending, a result deleted, the course or GPS speed
+changed on the watch, or the phone connecting. So with the phone connected, a test's result
+shows on the phone a few seconds after it ends, and its heart rate log follows (the card says
+"Heart rate log still on the watch" until it has arrived). While a test is running on the
+watch nothing is copied, so the cues are never delayed: the sync carries on when the test
+ends.
+
+A result deleted on the phone (it asks first; there's no undo) is deleted on the watch
+straight away if it's connected, or else at the next sync, which is as soon as the watch is
+back in touch (even with the app closed). A result deleted on the watch (its **Results**
+menu, or the App Loader's download page) is deleted on the phone the next time they sync. A result the watch drops to make room
+for newer ones stays on the phone.
 
 ## More
 

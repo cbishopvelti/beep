@@ -1,0 +1,716 @@
+//! Settings' "Beep test" section: the one place the test's settings are
+//! set, for the phone's tests and the watch's alike
+//! (`crate::store::TestSettings`, changed with `Input::SetTest`; the sync
+//! engine sends the watch's part with `beeptest-set` and keeps it pending
+//! until the watch's `state` says it has it).
+//!
+//! - **Distance**: 20 m, 15 m, or Other, with a stepper ([`OTHER_COURSE`],
+//!   1 m a step).
+//! - **Speeds**: the watch's presets in order of speed ("8, 9" is the
+//!   standard test, then "8, 8.5", "8.5, 9", "8.5, 9.5"), the
+//!   UK police 15 m test ([`POLICE_CHIP`]: it fixes Distance at 15 m,
+//!   shown with why, until another Speeds frees it), or Custom with two
+//!   steppers, **Starting speed** ([`START`]) and **Increase per level**
+//!   ([`INC`]). Under them, what that gives in a line ("21 levels, 8.5 to
+//!   18.5 km/h, 22 min"; for the police test, that 5.4 is the standard for
+//!   officers too), with the **Levels** button, which opens every level in
+//!   a pop-up (`ui/levels.rs`). With Custom, the pop-up edits the levels:
+//!   the first edit makes the speeds a table of the user's own, and then
+//!   the line says so ("Your own table: 21 levels, 8.5 to 18.5 km/h, 23
+//!   min") and, as the two steppers would mean nothing, **Start again from
+//!   a starting speed** takes their place (it asks first: the edited
+//!   levels go, [`start_again`]).
+//! - **Record GPS speed** (the watch's) and **Beep on the phone**, and
+//!   under it **Say at each new level** (`ui/say.rs`): three switches, the
+//!   phone's alone.
+//! - **Levels on the test ring** ([`ring_row`]): how many levels the Test
+//!   page's innermost ring shows, 1 to 21 (10 at first), or below 1
+//!   **My best**, the highest level reached so far, with the number that
+//!   gives beside it ("My best (7)"). The phone's alone, like Beep on the
+//!   phone: saved at once with `Input::SetRing`, never sent to the watch.
+//! - **Role levels on the rings** (`ui/roles.rs`), with the UK police test
+//!   only, and under it, while it's on, **Bell at each role's level**.
+//!
+//! A stepper's taps are gathered for [`HOLD_S`] after the last before
+//! they're dispatched (or when the page is left), so ten taps send the
+//! watch one `beeptest-set`, not ten. What isn't on the watch yet says so;
+//! a course other than 20 or 15 m, or custom speeds, with a watch whose app
+//! is too old for them (its `state` has no `live`) says that, with the
+//! update button, and the engine doesn't send them; so does a preset the
+//! watch's app hasn't got (the police test before 0.0.8, 8.5, 9.0, 9.5...
+//! before 0.0.9: its `state`'s presets), and a table of the user's own
+//! one that hasn't got them (before 0.0.10: its `state` has no `table`).
+
+use super::chip::{self, Choice};
+use super::{App, Dialog, card, dialog, toggle};
+use super::{levels, status};
+use crate::platform;
+use crate::store::{Pending, RingLevels, TestSettings, WatchState};
+use crate::sync::Input;
+use crate::tables::{self, Prog};
+use egui::{RichText, Sense, Vec2};
+
+/// The Other distance's stepper, metres.
+pub const OTHER_COURSE: (u32, u32) = (5, 50);
+/// Custom speeds' steppers: from, to and the step, km/h.
+pub const START: (f64, f64, f64) = (4.0, 14.0, 0.5);
+pub const INC: (f64, f64, f64) = (0.0, 2.0, 0.25);
+/// How long after a stepper's last tap the change goes, s.
+pub const HOLD_S: f64 = 0.7;
+/// The police test's chip.
+pub const POLICE_CHIP: &str = "UK police (15 m)";
+/// Other's course, and Custom's speeds, when none was chosen before.
+const OTHER_FIRST: u32 = 25;
+const CUSTOM_FIRST: (f64, f64) = (8.5, 0.25);
+/// The action that takes the steppers' place with a table of the user's
+/// own.
+pub const START_AGAIN: &str = "Start again from a starting speed";
+
+/// The section's own state: stepper taps not yet dispatched, and the last
+/// other course and custom speeds, offered again by Other and Custom.
+#[derive(Debug, Default)]
+pub(crate) struct State {
+    draft_m: Option<u32>,
+    draft_p: Option<Prog>,
+    /// When the last stepper tap was (egui's time).
+    at: f64,
+    other_m: Option<u32>,
+    custom: Option<Prog>,
+}
+
+impl State {
+    /// Dispatches what the steppers gathered, if anything.
+    pub fn flush(&mut self) {
+        let (m, p) = (self.draft_m.take(), self.draft_p.take());
+        if m.is_some() || p.is_some() {
+            platform::dispatch(Input::SetTest {
+                m,
+                p,
+                gps: None,
+                beep: None,
+            });
+        }
+    }
+
+    fn held(&self) -> bool {
+        self.draft_m.is_some() || self.draft_p.is_some()
+    }
+}
+
+/// `v` moved one `step` along (`dir` -1 or 1) to the next whole step, kept
+/// within `lo..=hi`.
+pub(crate) fn step(v: f64, dir: i32, (lo, hi, step): (f64, f64, f64)) -> f64 {
+    let k = v / step;
+    let k = if dir > 0 {
+        (k + 1e-9).floor() + 1.0
+    } else {
+        (k - 1e-9).ceil() - 1.0
+    };
+    (k * step).clamp(lo, hi)
+}
+
+/// The Speeds chips' words for the presets, in the order they're shown
+/// ([`tables::SHOWN`], by speed): "8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5",
+/// [`POLICE_CHIP`]. Custom comes after them.
+pub fn speeds_chips() -> Vec<String> {
+    tables::SHOWN
+        .iter()
+        .map(|&i| match Prog::Preset(i) {
+            p if p.is_police() => POLICE_CHIP.to_string(),
+            p => p.short(),
+        })
+        .collect()
+}
+
+/// What isn't on the watch yet, for the line that says so: "The distance
+/// and speeds", or `None` when everything is.
+pub(crate) fn pending_words(p: Pending) -> Option<String> {
+    let names: Vec<&str> = [(p.m, "distance"), (p.p, "speeds"), (p.gps, "GPS setting")]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect();
+    let list = match names.as_slice() {
+        [] => return None,
+        [a] => (*a).to_string(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, c] => format!("{a}, {b} and {c}"),
+        _ => unreachable!(),
+    };
+    Some(format!("The {list}"))
+}
+
+/// The custom speeds Start again goes back to from table `t`: its level
+/// 1's speed, and the step from level 1 to 2 (none with one level), each
+/// kept to its stepper's range ([`START`], [`INC`]).
+pub fn start_again(t: &tables::Table) -> Prog {
+    let first = t.speed(1);
+    let inc = if t.levels() > 1 {
+        t.speed(2) - first
+    } else {
+        0.0
+    };
+    Prog::custom(first.clamp(START.0, START.1), inc.clamp(INC.0, INC.1)).unwrap_or(Prog::Custom {
+        start: CUSTOM_FIRST.0,
+        inc: CUSTOM_FIRST.1,
+    })
+}
+
+/// "Start again from a starting speed?", while it's asked: Start again
+/// makes the speeds custom ones again ([`start_again`]), the edited levels
+/// gone.
+pub(super) fn start_again_dialog(app: &mut App, ctx: &egui::Context) {
+    let Some(Dialog::StartAgain(t)) = app.dialog else {
+        return;
+    };
+    let back = start_again(&t);
+    let (mut yes, mut no) = (false, false);
+    let modal = dialog::modal(ctx, "start_again").show(ctx, |ui| {
+        dialog::begin(ui);
+        dialog::title(ui, &format!("{START_AGAIN}?"));
+        ui.add_space(4.0);
+        let Prog::Custom { start, inc } = back else {
+            return;
+        };
+        dialog::text(
+            ui,
+            &format!(
+                "The levels you changed go, and the speeds start again from {} kmh at level 1, \
+                 {} kmh more each level after: set them with Starting speed and Increase per \
+                 level. There's no undo.",
+                tables::speed_text(start),
+                tables::speed_text(inc)
+            ),
+        );
+        dialog::actions(ui, |ui| {
+            yes = dialog::button(ui, "Start again", Some(super::RED));
+            no = dialog::button(ui, "Cancel", None);
+        });
+    });
+    if yes {
+        platform::dispatch(Input::SetTest {
+            m: None,
+            p: Some(back),
+            gps: None,
+            beep: None,
+        });
+        app.test_settings.custom = Some(back);
+        app.dialog = None;
+    } else if no || modal.should_close() {
+        app.dialog = None;
+    }
+}
+
+/// Whether the watch's app is too old for `set` (a course other than 20 or
+/// 15 m, or custom speeds, before the live link; the police test before
+/// 0.0.8; a table before 0.0.10), so they stay on the phone.
+pub(crate) fn too_old(watch: &WatchState, set: &TestSettings) -> bool {
+    watch.version.is_some() && !watch.takes(set.m, set.p)
+}
+
+/// Draws the section (its heading is the page's).
+pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
+    let now = ui.input(|i| i.time);
+    if app.test_settings.held() {
+        if now - app.test_settings.at >= HOLD_S {
+            app.test_settings.flush();
+            // What it saved, now, rather than the last frame's.
+            (app.view.settings, app.view.pending) = app.store.test_settings_pending();
+        } else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+    let stored = app.view.settings;
+    let pending = app.view.pending;
+    let st = &mut app.test_settings;
+    let m = st.draft_m.unwrap_or(stored.m);
+    let p = st.draft_p.unwrap_or(stored.p);
+    if !tables::COURSES.contains(&m) {
+        st.other_m = Some(m);
+    }
+    if p.is_own() {
+        st.custom = Some(p);
+    }
+    let mut set_m = None;
+    let mut set_p = None;
+    let mut gps = stored.gps;
+    let mut beep = stored.beep;
+    let (mut gps_changed, mut beep_changed) = (false, false);
+    let watch = app.view.watch.clone();
+    let mut show_levels = false;
+    // My best's levels, as the ring shows them (no more than the test has).
+    let best = super::test::ring_levels(
+        RingLevels::Best,
+        app.view.results.iter().map(|r| &r.entry),
+        m,
+        p,
+    )
+    .min(tables::levels(p));
+    let mut ring = None;
+    let mut ask_start_again = None;
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        // Distance: fixed with the police test.
+        let other = !tables::COURSES.contains(&m) && !p.is_police();
+        let mut chips: Vec<Choice> = tables::COURSES
+            .iter()
+            .map(|&c| Choice {
+                text: format!("{c} m"),
+                on: m == c,
+            })
+            .collect();
+        chips.push(Choice {
+            text: "Other".into(),
+            on: other,
+        });
+        if p.is_police() {
+            fixed_distance(ui);
+        } else {
+            match chip::choices(ui, "Distance", &chips) {
+                Some(i) if i < tables::COURSES.len() => set_m = Some(tables::COURSES[i]),
+                Some(_) if !other => set_m = Some(st.other_m.unwrap_or(OTHER_FIRST)),
+                _ => {}
+            }
+        }
+        if other {
+            let (lo, hi) = OTHER_COURSE;
+            let dir = stepper(
+                ui,
+                "Other distance",
+                &format!("{m} m"),
+                ("Shorter", m > lo),
+                ("Longer", m < hi),
+            );
+            // A course past the stepper's range (set before) only comes
+            // back into it.
+            let next = (i64::from(m) + i64::from(dir)).clamp(i64::from(lo), i64::from(hi)) as u32;
+            if dir != 0 && next != m {
+                st.draft_m = Some(next);
+                st.at = now;
+            }
+        }
+        ui.add_space(2.0);
+        // Speeds: the presets in order of speed, then Custom.
+        let mut chips: Vec<Choice> = speeds_chips()
+            .into_iter()
+            .zip(tables::SHOWN)
+            .map(|(text, i)| Choice {
+                text,
+                on: p == Prog::Preset(i),
+            })
+            .collect();
+        chips.push(Choice {
+            text: "Custom".into(),
+            on: p.is_own(),
+        });
+        match chip::choices(ui, "Speeds", &chips) {
+            Some(i) if i < tables::SHOWN.len() => set_p = Prog::preset(tables::SHOWN[i]),
+            Some(_) if !p.is_own() => {
+                set_p = st
+                    .custom
+                    .or_else(|| Prog::custom(CUSTOM_FIRST.0, CUSTOM_FIRST.1));
+            }
+            _ => {}
+        }
+        if let Prog::Custom { start, inc } = p {
+            let dir = stepper(
+                ui,
+                "Starting speed",
+                &format!("{} kmh", tables::speed_text(start)),
+                ("Slower start", start > START.0),
+                ("Faster start", start < START.1),
+            );
+            if dir != 0 {
+                st.draft_p = Prog::custom(step(start, dir, START), inc).or(st.draft_p);
+                st.at = now;
+            }
+            let dir = stepper(
+                ui,
+                "Increase per level",
+                &format!("{} kmh", tables::speed_text(inc)),
+                ("Smaller increase", inc > INC.0),
+                ("Bigger increase", inc < INC.1),
+            );
+            if dir != 0 {
+                st.draft_p = Prog::custom(start, step(inc, dir, INC)).or(st.draft_p);
+                st.at = now;
+            }
+        }
+        // A table of the user's own: the steppers would mean nothing.
+        if let Prog::Table(t) = p {
+            // Outlined as a chip, its words wrapping on a small phone with
+            // large text.
+            let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+            let button = egui::Button::new(RichText::new(START_AGAIN).color(super::ACCENT))
+                .wrap_mode(egui::TextWrapMode::Wrap)
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(egui::Stroke::new(1.0_f32, stroke.color))
+                .corner_radius(20)
+                .min_size(Vec2::new(0.0, 40.0));
+            let clicked = ui
+                .scope(|ui| {
+                    ui.spacing_mut().button_padding = Vec2::new(16.0, 8.0);
+                    ui.add(button).clicked()
+                })
+                .inner;
+            if clicked {
+                ask_start_again = Some(t);
+            }
+        }
+        // What that gives, in a line, and every level behind the button.
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let words = RichText::new(levels::summary(m, p)).small().weak();
+            show_levels = levels::line_with_button(ui, words);
+            if p.is_police() {
+                ui.add(
+                    egui::Label::new(RichText::new(levels::police_standard()).small().weak())
+                        .wrap(),
+                );
+            }
+        });
+        ui.add_space(2.0);
+        gps_changed = toggle::show(ui, &mut gps, "Record GPS speed on the watch").changed();
+        beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
+        super::say::rows(ui, &mut app.view.settings.say);
+        ring = ring_row(ui, stored.ring, best);
+        let view = &mut app.view.settings;
+        super::roles::row(ui, p, &mut view.roles, &mut view.bell);
+        // How it stands with the watch.
+        let set = TestSettings { m, p, ..stored };
+        if too_old(&watch, &set) {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(if p.is_police() {
+                        "The watch's Beep Test is too old for the UK police test: update it to \
+                         run it there. Until then it's the phone's alone."
+                    } else if p.is_table() && watch.takes(m, Prog::STANDARD) {
+                        "The watch's Beep Test is too old for a table of your own: update it to \
+                         run it there. Until then it's the phone's alone."
+                    } else {
+                        "The watch's Beep Test is too old for this distance or these speeds: \
+                         update it to run them there. Until then they're the phone's alone."
+                    })
+                    .small()
+                    .color(status::amber_text(ui)),
+                )
+                .wrap(),
+            );
+            super::watch::update_offer(ui, &watch, false);
+        } else if let Some(what) = pending_words(pending) {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "{what}: not on the watch yet. They go to it when it's connected."
+                    ))
+                    .small()
+                    .color(status::amber_text(ui)),
+                )
+                .wrap(),
+            );
+        }
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "The phone's tests and the watch's run on these. A change made on the \
+                     watch shows here too.",
+                )
+                .small()
+                .weak(),
+            )
+            .wrap(),
+        );
+    });
+    if set_m.is_some() || set_p.is_some() {
+        // A chip replaces what the steppers gathered for its own setting;
+        // the other's goes with it, now.
+        set_m = set_m.or(st.draft_m.take());
+        set_p = set_p.or(st.draft_p.take());
+        st.draft_m = None;
+        st.draft_p = None;
+    }
+    let gps = gps_changed.then_some(gps);
+    let beep = beep_changed.then_some(beep);
+    if set_m.is_some() || set_p.is_some() || gps.is_some() || beep.is_some() {
+        platform::dispatch(Input::SetTest {
+            m: set_m,
+            p: set_p,
+            gps,
+            beep,
+        });
+    }
+    if let Some(ring) = ring {
+        platform::dispatch(Input::SetRing(ring));
+        // Shown now, so a quick second tap steps on from it.
+        app.view.settings.ring = ring;
+    }
+    if show_levels {
+        if p.is_own() {
+            // What the steppers gathered goes first: the levels are of it.
+            app.test_settings.flush();
+            app.edit_levels(m, p);
+        } else {
+            app.show_levels(m, p);
+        }
+    }
+    if let Some(t) = ask_start_again {
+        app.dialog = Some(Dialog::StartAgain(t));
+    }
+}
+
+/// Levels on the test ring: a stepper from My best (`best` levels) up to
+/// 21, and a word on what it is. The new setting, when it was stepped.
+fn ring_row(ui: &mut egui::Ui, ring: RingLevels, best: u32) -> Option<RingLevels> {
+    let value = match ring {
+        RingLevels::Best => format!("My best ({best})"),
+        RingLevels::Levels(n) => n.to_string(),
+    };
+    let dir = stepper(
+        ui,
+        "Levels on the test ring",
+        &value,
+        ("Fewer levels", ring != RingLevels::Best),
+        ("More levels", ring != RingLevels::Levels(RingLevels::MAX)),
+    );
+    ui.add(
+        egui::Label::new(
+            RichText::new(
+                "How many levels the Test page's innermost ring shows: it adds one for each \
+                 level you get past them. My best: your highest level so far.",
+            )
+            .small()
+            .weak(),
+        )
+        .wrap(),
+    );
+    (dir != 0).then(|| ring.step(dir)).filter(|&r| r != ring)
+}
+
+/// Distance while the police test is chosen: 15 m, not a choice, and why.
+fn fixed_distance(ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(44.0);
+        ui.label("Distance");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            chip::tinted(
+                ui,
+                &format!("{} m", tables::POLICE_COURSE),
+                chip::Kind::Label,
+                super::ACCENT,
+            );
+        });
+    });
+    ui.add(
+        egui::Label::new(
+            RichText::new(
+                "The UK police test is always run on 15 m. Choose other Speeds to change it.",
+            )
+            .small()
+            .weak(),
+        )
+        .wrap(),
+    );
+}
+
+/// A stepper's row: `label` on the left, then "−", the value and "+" (each
+/// button named for TalkBack and the tests, and on only while it can go
+/// that way). Under the label when they don't fit beside it. -1, 0 or 1.
+fn stepper(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &str,
+    (less, can_less): (&str, bool),
+    (more, can_more): (&str, bool),
+) -> i32 {
+    const TALL: f32 = 40.0;
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let width = |t: &str| {
+        ui.painter()
+            .layout_no_wrap(t.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
+            .size()
+            .x
+    };
+    // The value's room: its longest ("100 m", "14.0 km/h"), so the
+    // buttons don't move as it changes.
+    let value_w = width("00.00 kmh").max(width(value)) + 8.0;
+    let controls = TALL + value_w + TALL + 2.0 * 6.0;
+    let beside = width(label) + ui.spacing().item_spacing.x + controls <= ui.available_width();
+    let mut dir = 0;
+    let mut add = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if round_button(ui, "−", less, can_less, TALL) {
+            dir = -1;
+        }
+        ui.allocate_ui_with_layout(
+            Vec2::new(value_w, TALL),
+            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+            |ui| ui.label(RichText::new(value).strong()),
+        );
+        if round_button(ui, "+", more, can_more, TALL) {
+            dir = 1;
+        }
+    };
+    if beside {
+        ui.horizontal(|ui| {
+            ui.set_min_height(TALL);
+            ui.label(label);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Right to left: drawn from the "+" back.
+                ui.allocate_ui_with_layout(
+                    Vec2::new(controls, TALL),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    &mut add,
+                );
+            });
+        });
+    } else {
+        ui.label(label);
+        ui.horizontal(|ui| {
+            ui.set_min_height(TALL);
+            add(ui);
+        });
+    }
+    dir
+}
+
+/// A round outlined button `size` across with `text` ("−", "+") in it,
+/// named `name`.
+pub(super) fn round_button(
+    ui: &mut egui::Ui,
+    text: &str,
+    name: &str,
+    enabled: bool,
+    size: f32,
+) -> bool {
+    const SIZE: f32 = 40.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
+    let visuals = ui.visuals();
+    let color = if enabled {
+        super::ACCENT
+    } else {
+        visuals.weak_text_color().gamma_multiply(0.5)
+    };
+    let painter = ui.painter();
+    if enabled && (response.hovered() || response.is_pointer_button_down_on()) {
+        painter.circle_filled(
+            rect.center(),
+            size / 2.0,
+            super::ACCENT.gamma_multiply(0.15),
+        );
+    }
+    painter.circle_stroke(
+        rect.center(),
+        size / 2.0 - 1.0,
+        egui::Stroke::new(1.5_f32 * size / SIZE, color),
+    );
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(24.0 * size / SIZE),
+        color,
+    );
+    enabled && response.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_steppers_go_a_whole_step_and_stay_in_range() {
+        assert_eq!(step(8.5, 1, START), 9.0);
+        assert_eq!(step(8.5, -1, START), 8.0);
+        // Off the grid (set on the watch, or by a preset): to the next step.
+        assert_eq!(step(8.25, 1, START), 8.5);
+        assert_eq!(step(8.25, -1, START), 8.0);
+        assert_eq!(step(14.0, 1, START), 14.0);
+        assert_eq!(step(4.0, -1, START), 4.0);
+        assert_eq!(step(0.0, 1, INC), 0.25);
+        assert_eq!(step(0.25, -1, INC), 0.0);
+        assert_eq!(step(2.0, 1, INC), 2.0);
+        // A value from outside the range comes back into it.
+        assert_eq!(step(25.0, -1, START), 14.0);
+    }
+
+    #[test]
+    fn the_speeds_chips_are_in_order_of_speed() {
+        assert_eq!(
+            speeds_chips(),
+            ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", POLICE_CHIP]
+        );
+    }
+
+    #[test]
+    fn what_isnt_on_the_watch_yet_is_named() {
+        let none = Pending::default();
+        assert_eq!(pending_words(none), None);
+        let m = Pending { m: true, ..none };
+        assert_eq!(pending_words(m).unwrap(), "The distance");
+        let all = Pending {
+            m: true,
+            p: true,
+            gps: true,
+        };
+        assert_eq!(
+            pending_words(all).unwrap(),
+            "The distance, speeds and GPS setting"
+        );
+    }
+
+    #[test]
+    fn only_an_old_watch_app_is_too_old() {
+        let old = WatchState {
+            version: Some("0.0.6".into()),
+            live: false,
+            ..WatchState::default()
+        };
+        let other = TestSettings {
+            m: 18,
+            ..TestSettings::default()
+        };
+        assert!(too_old(&old, &other));
+        assert!(!too_old(&old, &TestSettings::default()));
+        let custom = TestSettings {
+            p: Prog::custom(9.0, 0.5).unwrap(),
+            ..TestSettings::default()
+        };
+        assert!(too_old(&old, &custom));
+        let new = WatchState {
+            live: true,
+            ..old.clone()
+        };
+        assert!(!too_old(&new, &other));
+        // A watch never heard from: not known to be too old.
+        assert!(!too_old(&WatchState::default(), &other));
+        // The police test: 0.0.8's (police), not 0.0.7's.
+        let police = TestSettings {
+            m: 15,
+            p: Prog::POLICE,
+            ..TestSettings::default()
+        };
+        assert!(too_old(&old, &police));
+        assert!(
+            too_old(&new, &police),
+            "0.0.7 has the live link, not the police test"
+        );
+        let newer = WatchState {
+            presets: 4,
+            ..new.clone()
+        };
+        assert!(!too_old(&newer, &police));
+        assert!(!too_old(&newer, &other));
+        // 8.5, 9.0, 9.5...: 0.0.9's (presets 5), not the police build's.
+        let p4 = TestSettings {
+            p: Prog::Preset(4),
+            ..TestSettings::default()
+        };
+        assert!(too_old(&old, &p4) && too_old(&new, &p4) && too_old(&newer, &p4));
+        let newest = WatchState {
+            presets: 5,
+            ..newer.clone()
+        };
+        assert!(!too_old(&newest, &p4) && !too_old(&newest, &police));
+    }
+}

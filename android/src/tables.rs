@@ -1,0 +1,1935 @@
+//! The level tables, as the watch's `lib.js` has them (between its
+//! `TABLES_START` and `TABLES_END` marks): the speed of each level, how long
+//! a shuttle takes, how many shuttles each level has on an `m` metre
+//! course, where a test is at a time since its start, and the result it
+//! scores there, for each speed progression ([`Prog`]: one of the watch's
+//! presets, `PROGS`, custom speeds set on the phone, or a table of levels
+//! made on the phone, [`Table`]).
+//!
+//! The phone uses them to run its own tests (`crate::run`), to compare
+//! results ("best", the progress chart) and for the demo data. They must
+//! give what `lib.js` gives for the same numbers: the same double
+//! arithmetic in the same order, so a boundary falls on the same side. The
+//! tests check them against values worked out with node from it (here, and
+//! every shuttle in `tests/tables.rs`, from `tests/fixtures/tables.json`,
+//! which `make.js` writes from `lib.js` and GitHub checks is up to date).
+//!
+//! A test is described by its course `m` (5 to 100 m, [`is_course`]) and its
+//! progression. Only the standard progression (preset 0) on 15 or 20 m has
+//! the published tables ([`SHUTTLES_20`], [`SHUTTLES_15`]); every other
+//! course and progression gets the fewest shuttles a level that make the
+//! level last over a minute (`Math.floor(60 / shuttleTime(m, l, p)) + 1`,
+//! the rule the standard 20 m table follows), over [`LEVELS`] levels. The
+//! UK police 15 m test (preset [`POLICE`]) is the exception: its shuttles
+//! and the time of each come straight from its own table ([`POLICE_TABLE`],
+//! 13 levels), and it is always on 15 m whatever `m` says. So is a custom
+//! table ([`Prog::Table`]): 1 to 21 levels, each its own speed and
+//! shuttles, on any course.
+
+use serde_json::Value;
+use std::cmp::Ordering;
+use std::fmt;
+
+/// The courses the watch has always offered, in metres, in the order the
+/// phone shows them. A watch app without the live link (before 0.0.7) has
+/// only these.
+pub const COURSES: [u32; 2] = [20, 15];
+
+/// The shortest and longest course a test can have, metres.
+pub const MIN_COURSE: u32 = 5;
+pub const MAX_COURSE: u32 = 100;
+
+/// Whether `m` is a course a test can have: 5 to 100 m.
+pub fn is_course(m: u32) -> bool {
+    (MIN_COURSE..=MAX_COURSE).contains(&m)
+}
+
+/// The presets, by index (`lib.js` `PROGS`): the speed of level 1, then of
+/// level 2, km/h, every level after adding 0.5; or `None` for the UK police
+/// test ([`POLICE`]), which isn't speeds but a table.
+///
+/// - 0: 8.0, 9.0, 9.5... the standard 20 m beep test (the default, and all
+///   a watch from before the Speeds setting has);
+/// - 1: 8.0, 8.5, 9.0... Leger & Lambert's original (1982);
+/// - 2: 8.5, 9.5, 10.0...;
+/// - 3: the UK police test;
+/// - 4: 8.5, 9.0, 9.5... (a watch app has it from 0.0.9).
+///
+/// A preset keeps its index for good (results, logs and the watch's
+/// settings have it): a new one goes on the end, and the phone says how
+/// many it knows ([`PRESETS`]) in every `beeptest-sync`.
+pub const PROGRESSIONS: [Option<[f64; 2]>; 5] = [
+    Some([8.0, 9.0]),
+    Some([8.0, 8.5]),
+    Some([8.5, 9.5]),
+    None,
+    Some([8.5, 9.0]),
+];
+
+/// The standard speeds: preset 0's.
+const STANDARD_PAIR: [f64; 2] = [8.0, 9.0];
+
+/// How many presets there are (0 to 4): what the phone's `beeptest-sync`
+/// says it knows (`presets`), and what a watch app from 0.0.9 says it has.
+pub const PRESETS: u32 = PROGRESSIONS.len() as u32;
+
+/// The presets a watch app had before it said how many it has: 0 to 2 (and
+/// with `police` `"1"`, 0.0.8's, the police test too: [`watch_presets`]).
+pub const CLASSIC_PRESETS: u32 = 3;
+
+/// The presets in the order the phone's Settings and the watch's Speeds
+/// menu show them: by their speeds, not their index. 8, 9 / 8, 8.5 /
+/// 8.5, 9 / 8.5, 9.5, then the police test (then, on the phone, Custom).
+pub const SHOWN: [u32; 5] = [0, 1, 4, 2, POLICE];
+
+/// The speeds of preset `i`, if it is one of speeds.
+fn pair(i: u32) -> Option<[f64; 2]> {
+    PROGRESSIONS.get(i as usize).copied().flatten()
+}
+
+/// The levels in every table but the police test's.
+pub const LEVELS: u32 = 21;
+
+/// The UK police 15 m multi-stage fitness test (the "police bleep test"):
+/// preset 3 (`lib.js` `POLICE`), `"3"` as text, `3` as JSON. A watch app
+/// has it from 0.0.8 (its `state` says `police` `"1"`).
+pub const POLICE: u32 = 3;
+
+/// The police test's course, metres: it's always run on 15 m.
+pub const POLICE_COURSE: u32 = 15;
+
+/// The police test, levels 1 to 13: the shuttles in each, and the seconds
+/// each of them takes (`lib.js` `POLICE_T`). Levels 1 to 5 are the College
+/// of Policing's published timings (5.4, 35 shuttles, 525 m in 3:35, is
+/// the standard for officers); it publishes nothing past 5.4, and levels 6
+/// to 13 are the commonly published 15 m table, unconfirmed. The one place
+/// on the phone they are: a change goes in `lib.js` too, then
+/// `node tests/fixtures/beeplog/make.js` makes the fixtures the tests hold
+/// this to.
+pub const POLICE_TABLE: [(u32, f64); 13] = [
+    (7, 6.9),
+    (8, 6.4),
+    (8, 6.1),
+    (8, 5.6),
+    (9, 5.5),
+    (9, 5.13),
+    (10, 4.97),
+    (10, 4.78),
+    (10, 4.59),
+    (11, 4.39),
+    (11, 4.16),
+    (12, 3.92),
+    (12, 3.85),
+];
+
+/// The police test's standard for officers: 5.4.
+pub const POLICE_STANDARD: (u32, u32) = (5, 4);
+
+/// The range of a custom progression's starting speed (km/h at level 1)
+/// and its increase per level (km/h), as the watch takes them.
+pub const START_RANGE: (f64, f64) = (3.0, 25.0);
+pub const INC_RANGE: (f64, f64) = (0.0, 5.0);
+
+/// Whether `p` is a preset: an index into [`PROGRESSIONS`].
+pub fn is_progression(p: u32) -> bool {
+    p < PRESETS
+}
+
+/// A speed progression: one of the watch's presets ([`PROGRESSIONS`], by
+/// index, or the police test, [`POLICE`]), custom speeds: `start` km/h
+/// at level 1 and `inc` km/h more each level after (`start + inc * (l -
+/// 1)`), each rounded to 2 decimals, or a custom table ([`Table`]: each
+/// level its own speed and shuttles, made in the Levels pop-up).
+///
+/// It travels in two forms:
+///
+/// - as text ([`Prog::text`], [`Prog::parse_text`]) in the watch's `state`
+///   and `live` events and the fifth field of a log's `start` line: a
+///   preset is its index (`"0"`), a custom one `<start>+<inc>` with
+///   JavaScript's `String(n)` numbers (`"8.5+0.25"`, `"10+0"`), a table
+///   `t` and its levels (`"t8.5x7;9x8"`, [`Table::text`]);
+/// - as JSON ([`Prog::json`], [`Prog::from_json`]) in the phone's
+///   `beeptest-set` and `beeptest-start` lines, history entries and the
+///   store: a number, `[start, inc]`, or a table's text as a string.
+///
+/// Made through [`Prog::preset`], [`Prog::custom`], [`Table::new`] or one
+/// of the parsers, a `Prog` is always valid (a preset that exists, finite
+/// custom speeds in range, a table in range), so it is `Eq` and `Ord`
+/// (presets first, in the order they're shown, [`SHOWN`], then custom ones
+/// by start and increase, then tables), and can key a map. It is `Copy`: a
+/// table is kept in place, at most 21 levels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Prog {
+    /// An index into [`PROGRESSIONS`], or [`POLICE`].
+    Preset(u32),
+    /// Custom speeds, km/h.
+    Custom { start: f64, inc: f64 },
+    /// A custom table.
+    Table(Table),
+}
+
+impl Eq for Prog {}
+
+impl Ord for Prog {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // A preset by where it's shown (one that isn't, after), then its
+        // index.
+        let rank = |i: u32| SHOWN.iter().position(|&s| s == i).unwrap_or(usize::MAX);
+        let kind = |p: &Prog| match p {
+            Prog::Preset(_) => 0,
+            Prog::Custom { .. } => 1,
+            Prog::Table(_) => 2,
+        };
+        match (self, other) {
+            (Prog::Preset(a), Prog::Preset(b)) => rank(*a).cmp(&rank(*b)).then(a.cmp(b)),
+            (Prog::Custom { start: a, inc: b }, Prog::Custom { start: c, inc: d }) => {
+                a.total_cmp(c).then(b.total_cmp(d))
+            }
+            (Prog::Table(a), Prog::Table(b)) => a.cmp(b),
+            (a, b) => kind(a).cmp(&kind(b)),
+        }
+    }
+}
+
+impl PartialOrd for Prog {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Default for Prog {
+    fn default() -> Prog {
+        Prog::STANDARD
+    }
+}
+
+/// `n` rounded to 2 decimals as JavaScript's `Math.round(n * 100) / 100`
+/// does for the positive numbers a progression has.
+fn round2(n: f64) -> f64 {
+    (n * 100.0 + 0.5).floor() / 100.0
+}
+
+/// A plain decimal as the watch writes one: digits, then maybe a point and
+/// digits (no sign, exponent or space).
+fn decimal(s: &str) -> Option<f64> {
+    let (whole, part) = s.split_once('.').unwrap_or((s, "0"));
+    let digits = |d: &str| !d.is_empty() && d.len() <= 10 && d.bytes().all(|b| b.is_ascii_digit());
+    if !digits(whole) || !digits(part) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+impl Prog {
+    /// The standard speeds, 8.0, 9.0, 9.5...: preset 0.
+    pub const STANDARD: Prog = Prog::Preset(0);
+
+    /// The UK police 15 m test: preset [`POLICE`].
+    pub const POLICE: Prog = Prog::Preset(POLICE);
+
+    /// Preset `i`, if there is one.
+    pub fn preset(i: u32) -> Option<Prog> {
+        is_progression(i).then_some(Prog::Preset(i))
+    }
+
+    /// Custom speeds: `start` km/h at level 1 (3 to 25) and `inc` km/h more
+    /// a level (0 to 5), each rounded to 2 decimals first. `None` out of
+    /// range, or for a number that isn't finite.
+    pub fn custom(start: f64, inc: f64) -> Option<Prog> {
+        if !start.is_finite() || !inc.is_finite() {
+            return None;
+        }
+        let (start, inc) = (round2(start), round2(inc));
+        let ok = (START_RANGE.0..=START_RANGE.1).contains(&start)
+            && (INC_RANGE.0..=INC_RANGE.1).contains(&inc);
+        // -0.0 rounds to 0.0, which writes as "0".
+        ok.then_some(Prog::Custom {
+            start,
+            inc: inc + 0.0,
+        })
+    }
+
+    /// Whether it is one the watch can run: a preset that exists, or custom
+    /// speeds in range, rounded to 2 decimals.
+    pub fn is_valid(self) -> bool {
+        match self {
+            Prog::Preset(i) => is_progression(i),
+            Prog::Custom { start, inc } => Prog::custom(start, inc) == Some(self),
+            Prog::Table(t) => Table::parse(&t.text()) == Some(t),
+        }
+    }
+
+    /// Whether it is custom speeds, `[start, inc]` (a watch app without the
+    /// live link, from before 0.0.7, has only the presets). Not a table.
+    pub fn is_custom(self) -> bool {
+        matches!(self, Prog::Custom { .. })
+    }
+
+    /// Whether it is a custom table (a watch app has them from 0.0.10: its
+    /// `state` says `table` `"1"`).
+    pub fn is_table(self) -> bool {
+        matches!(self, Prog::Table(_))
+    }
+
+    /// Whether it is one set on the phone, custom speeds or a table:
+    /// Settings' Custom.
+    pub fn is_own(self) -> bool {
+        self.is_custom() || self.is_table()
+    }
+
+    /// Whether it is the UK police test (a watch app has it from 0.0.8).
+    pub fn is_police(self) -> bool {
+        self == Prog::POLICE
+    }
+
+    /// The text form: `"0"`, `"8.5+0.25"`, `"t8.5x7;9x8"`.
+    pub fn text(self) -> String {
+        match self {
+            Prog::Preset(i) => i.to_string(),
+            Prog::Custom { start, inc } => format!(
+                "{}+{}",
+                crate::beeplog::js_number(start),
+                crate::beeplog::js_number(inc)
+            ),
+            Prog::Table(t) => t.text(),
+        }
+    }
+
+    /// Reads the text form: exactly a preset's index (`"0"` to `"4"`, one
+    /// digit), `<start>+<inc>` with plain decimals (digits, maybe a
+    /// point and digits) in range, or a table in its canonical form
+    /// ([`Table::parse`]). Anything else is `None`.
+    pub fn parse_text(s: &str) -> Option<Prog> {
+        match s.as_bytes() {
+            [d] if d.is_ascii_digit() => Prog::preset(u32::from(d - b'0')),
+            [b't', ..] => Table::parse(s).map(Prog::Table),
+            _ => {
+                let (a, b) = s.split_once('+')?;
+                Prog::custom(decimal(a)?, decimal(b)?)
+            }
+        }
+    }
+
+    /// The JSON form, as the phone writes it in a line: `0`, `[8.5,0.25]`
+    /// (JavaScript's `JSON.stringify`, so `8`, not `8.0`), `"t8.5x7;9x8"`
+    /// (a table's text has nothing a JSON string escapes).
+    pub fn json_text(self) -> String {
+        match self {
+            Prog::Preset(i) => i.to_string(),
+            Prog::Custom { start, inc } => format!(
+                "[{},{}]",
+                crate::beeplog::js_number(start),
+                crate::beeplog::js_number(inc)
+            ),
+            Prog::Table(t) => format!("\"{}\"", t.text()),
+        }
+    }
+
+    /// The JSON form as a value, for the phone's own files.
+    pub fn json(self) -> Value {
+        match self {
+            Prog::Preset(i) => Value::from(i),
+            Prog::Custom { start, inc } => Value::from(vec![start, inc]),
+            Prog::Table(t) => Value::from(t.text()),
+        }
+    }
+
+    /// Reads the JSON form: a whole number that is a preset's index (`1`,
+    /// `1.0`; not `1.5`, `"1"` or `-1`), `[start, inc]`, two numbers in
+    /// range, or a string that is a table's canonical text. Anything else
+    /// is `None`.
+    pub fn from_json(v: &Value) -> Option<Prog> {
+        match v {
+            Value::Number(n) => {
+                let n = n.as_f64()?;
+                (n.fract() == 0.0 && (0.0..1e9).contains(&n))
+                    .then(|| Prog::preset(n as u32))
+                    .flatten()
+            }
+            Value::Array(a) if a.len() == 2 => Prog::custom(a[0].as_f64()?, a[1].as_f64()?),
+            Value::String(s) if s.starts_with('t') => Table::parse(s).map(Prog::Table),
+            _ => None,
+        }
+    }
+
+    /// How the watch's Speeds menu says it: a preset's first two speeds,
+    /// "8, 8.5"; the police test, "Police 15m"; custom speeds as their
+    /// start and increase, "8.5 +0.25"; a table, "Table".
+    pub fn short(self) -> String {
+        match self {
+            Prog::Preset(POLICE) => "Police 15m".into(),
+            Prog::Preset(i) => {
+                let [a, b] = pair(i).unwrap_or(STANDARD_PAIR);
+                format!("{a}, {b}")
+            }
+            Prog::Custom { start, inc } => format!(
+                "{} +{}",
+                crate::beeplog::js_number(start),
+                crate::beeplog::js_number(inc)
+            ),
+            Prog::Table(_) => "Table".into(),
+        }
+    }
+}
+
+impl fmt::Display for Prog {
+    /// The text form ([`Prog::text`]).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text())
+    }
+}
+
+/// The most levels a custom table has.
+pub const TABLE_LEVELS: u32 = 21;
+/// A custom table level's speed, km/h (at most 2 decimals), and shuttles.
+pub const TABLE_SPEEDS: (f64, f64) = (3.0, 25.0);
+pub const TABLE_SHUTTLES: (u32, u32) = (1, 99);
+
+/// A level of a table: its speed in hundredths of a km/h, and shuttles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+struct Step {
+    cs: u16,
+    n: u8,
+}
+
+/// A custom table: 1 to [`TABLE_LEVELS`] levels, each a speed in km/h
+/// ([`TABLE_SPEEDS`], at most 2 decimals) and a number of shuttles
+/// ([`TABLE_SHUTTLES`]). A shuttle of a level takes `m * 3.6 / speed`
+/// seconds on an `m` metre course, as every other progression's; the
+/// table's shuttles are the same on every course.
+///
+/// Its text ([`Table::text`]) is `t` and the levels joined with `;`, each
+/// `<speed>x<shuttles>`, the speed as JavaScript's `String(n)`:
+/// `"t8.5x7;9x8;9.5x8"`. The same string everywhere a progression goes:
+/// the watch's `state` and `live`, a log's `start` line, and as a JSON
+/// string in the phone's lines, history entries and files.
+///
+/// Kept in place (no allocation) so a [`Prog`] stays `Copy`; the levels
+/// past its length are always zero, so `Eq` is the levels'.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Table {
+    len: u8,
+    steps: [Step; TABLE_LEVELS as usize],
+}
+
+impl fmt::Debug for Table {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Table({})", self.text())
+    }
+}
+
+impl Ord for Table {
+    /// By the levels, level 1 first: speed, then shuttles.
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.steps().cmp(other.steps())
+    }
+}
+
+impl PartialOrd for Table {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Table {
+    /// A table of `levels`, level 1 first: (speed km/h, shuttles). Each
+    /// speed is rounded to 2 decimals first. `None` for no levels, more
+    /// than [`TABLE_LEVELS`], or a speed or shuttles out of range.
+    pub fn new(levels: &[(f64, u32)]) -> Option<Table> {
+        if levels.is_empty() || levels.len() > TABLE_LEVELS as usize {
+            return None;
+        }
+        let mut t = Table {
+            len: levels.len() as u8,
+            steps: [Step::default(); TABLE_LEVELS as usize],
+        };
+        for (step, &(speed, n)) in t.steps.iter_mut().zip(levels) {
+            if !speed.is_finite() {
+                return None;
+            }
+            let v = round2(speed);
+            let ok = (TABLE_SPEEDS.0..=TABLE_SPEEDS.1).contains(&v)
+                && (TABLE_SHUTTLES.0..=TABLE_SHUTTLES.1).contains(&n);
+            if !ok {
+                return None;
+            }
+            *step = Step {
+                cs: (v * 100.0).round() as u16,
+                n: n as u8,
+            };
+        }
+        Some(t)
+    }
+
+    fn steps(&self) -> &[Step] {
+        &self.steps[..usize::from(self.len)]
+    }
+
+    /// How many levels it has (1 to 21).
+    pub fn levels(&self) -> u32 {
+        u32::from(self.len)
+    }
+
+    /// Its levels, level 1 first: (speed km/h, shuttles).
+    pub fn iter(&self) -> impl Iterator<Item = (f64, u32)> + '_ {
+        self.steps()
+            .iter()
+            .map(|s| (f64::from(s.cs) / 100.0, u32::from(s.n)))
+    }
+
+    /// The speed of `level` (1 up), km/h: the same double as JavaScript's
+    /// for its text (the hundredths over 100, correctly rounded either
+    /// way). NaN for a level it hasn't got.
+    pub fn speed(&self, level: u32) -> f64 {
+        self.step(level)
+            .map_or(f64::NAN, |s| f64::from(s.cs) / 100.0)
+    }
+
+    /// The shuttles in `level` (1 up); 0 for one it hasn't got.
+    pub fn shuttles(&self, level: u32) -> u32 {
+        self.step(level).map_or(0, |s| u32::from(s.n))
+    }
+
+    fn step(&self, level: u32) -> Option<&Step> {
+        (level as usize)
+            .checked_sub(1)
+            .and_then(|i| self.steps().get(i))
+    }
+
+    /// The text form: `"t8.5x7;9x8;9.5x8"`.
+    pub fn text(&self) -> String {
+        let levels: Vec<String> = self
+            .iter()
+            .map(|(v, n)| format!("{}x{n}", crate::beeplog::js_number(v)))
+            .collect();
+        format!("t{}", levels.join(";"))
+    }
+
+    /// Reads the text form, only as [`Table::text`] writes it (canonical):
+    /// anything that doesn't print back to itself (`"t8.50x7"`, `"t8.5x07"`,
+    /// a trailing `;`, a speed or shuttles out of range, more than 21
+    /// levels) is `None`.
+    pub fn parse(s: &str) -> Option<Table> {
+        let body = s.strip_prefix('t')?;
+        if body.is_empty() || s.len() > 256 {
+            return None;
+        }
+        let mut levels = Vec::new();
+        for part in body.split(';') {
+            let (v, n) = part.split_once('x')?;
+            let v = decimal(v)?;
+            if n.is_empty() || n.len() > 2 || !n.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            levels.push((v, n.parse().ok()?));
+        }
+        Table::new(&levels).filter(|t| t.text() == s)
+    }
+
+    /// Level `level` (1 up) set to `speed` and `shuttles`, or with
+    /// `level` one past the last, them added after it. `None` when that
+    /// isn't a table (out of range, or past 21 levels).
+    pub fn with_level(&self, level: u32, speed: f64, shuttles: u32) -> Option<Table> {
+        let mut levels: Vec<(f64, u32)> = self.iter().collect();
+        match (level as usize).checked_sub(1) {
+            Some(i) if i < levels.len() => levels[i] = (speed, shuttles),
+            Some(i) if i == levels.len() => levels.push((speed, shuttles)),
+            _ => return None,
+        }
+        Table::new(&levels)
+    }
+
+    /// The table without its last level; `None` when it has only one.
+    pub fn without_last(&self) -> Option<Table> {
+        let levels: Vec<(f64, u32)> = self.iter().collect();
+        Table::new(&levels[..levels.len() - 1])
+    }
+
+    /// The level that Add a level puts after the last on an `m` metre
+    /// course: the last's speed plus the last step (the last speed less
+    /// the one before; 0.5 km/h with one level), kept to
+    /// [`TABLE_SPEEDS`], and the shuttles by the one-minute rule (the
+    /// fewest that last over a minute, as every table but the published
+    /// ones). `None` with 21 levels already.
+    pub fn next_level(&self, m: u32) -> Option<(f64, u32)> {
+        if self.levels() >= TABLE_LEVELS {
+            return None;
+        }
+        let last = self.speed(self.levels());
+        let step = if self.levels() > 1 {
+            last - self.speed(self.levels() - 1)
+        } else {
+            0.5
+        };
+        let v = round2(last + step).clamp(TABLE_SPEEDS.0, TABLE_SPEEDS.1);
+        Some((v, minute_rule(course(m), v)))
+    }
+
+    /// The table that starts as exactly the levels progression `p` has on
+    /// an `m` metre course (the same speeds, to their 2 decimals, and the
+    /// same shuttles), so nothing moves when an edit makes custom speeds a
+    /// table; `p` itself when it's one. A level faster than a table can
+    /// be (25 km/h, which custom speeds can pass by level 21) is left out,
+    /// and so is every one after it.
+    pub fn of(m: u32, p: Prog) -> Table {
+        if let Prog::Table(t) = p {
+            return t;
+        }
+        let m = course_for(m, p);
+        let tab = shuttles(m, p);
+        let levels: Vec<(f64, u32)> = (1..)
+            .zip(&tab)
+            .map(|(l, &n)| (round2(speed(l, p)), n.min(TABLE_SHUTTLES.1)))
+            .take_while(|&(v, _)| (TABLE_SPEEDS.0..=TABLE_SPEEDS.1).contains(&v))
+            .collect();
+        // (Level 1 of every progression is in range: custom speeds start
+        // at 3 to 25 km/h.)
+        Table::new(&levels).unwrap_or_else(|| Table::new(&[(8.5, 8)]).expect("a table"))
+    }
+}
+
+/// The fewest shuttles at `speed` km/h on an `m` metre course that last
+/// over a minute (`Math.floor(60 / shuttleTime) + 1`), kept to
+/// [`TABLE_SHUTTLES`].
+pub fn minute_rule(m: u32, speed: f64) -> u32 {
+    let each = f64::from(m) * 3.6 / speed;
+    ((60.0 / each).floor() as u32 + 1).clamp(TABLE_SHUTTLES.0, TABLE_SHUTTLES.1)
+}
+
+/// Whether a watch app from before the live link (0.0.7) can run a test on
+/// an `m` metre course with progression `p`: 15 or 20 m, on one of the
+/// first three presets (not the police test, which came with 0.0.8, or 8.5,
+/// 9.0, 9.5..., with 0.0.9).
+pub fn is_classic(m: u32, p: Prog) -> bool {
+    COURSES.contains(&m) && matches!(p, Prog::Preset(i) if i < CLASSIC_PRESETS)
+}
+
+/// How many presets a watch app has, from its `state`: its `presets` (from
+/// 0.0.9), else 4 with `police` `"1"` (0.0.8), else [`CLASSIC_PRESETS`].
+pub fn watch_presets(presets: Option<u32>, police: bool) -> u32 {
+    presets.unwrap_or(if police { POLICE + 1 } else { CLASSIC_PRESETS })
+}
+
+/// What a watch app can run, from its last `state`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Can {
+    /// The live link (`live` `"1"`, 0.0.7 on): any course, custom speeds.
+    pub live: bool,
+    /// How many presets it has ([`watch_presets`]: the police test from
+    /// 0.0.8, 8.5, 9.0, 9.5... from 0.0.9).
+    pub presets: u32,
+    /// Custom tables (`table` `"1"`, 0.0.10 on).
+    pub table: bool,
+}
+
+/// Whether a watch app that can do `can` can run a test on an `m` metre
+/// course with progression `p`. Every preset past the first three came
+/// after the live link, and tables after them.
+pub fn watch_takes(m: u32, p: Prog, can: Can) -> bool {
+    match p {
+        Prog::Preset(i) if i >= CLASSIC_PRESETS => i < can.presets,
+        Prog::Table(_) => can.table,
+        _ => can.live || is_classic(m, p),
+    }
+}
+
+/// Shuttles per level on the standard 20 m test (Leger / UK beep test),
+/// levels 1 to 21: `lib.js` `TESTS[20]`.
+pub const SHUTTLES_20: [u32; 21] = [
+    7, 8, 8, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16, 16,
+];
+
+/// Shuttles per level on the 15 m version (FitnessGram 15 m PACER lap
+/// counts): `lib.js` `TESTS[15]`.
+pub const SHUTTLES_15: [u32; 21] = [
+    9, 10, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 17, 17, 18, 18, 19, 19, 20, 20, 21,
+];
+
+/// A course the tables can take: `m`, or 20 for one that isn't a course
+/// (a hand-edited file, say).
+fn course(m: u32) -> u32 {
+    if is_course(m) { m } else { 20 }
+}
+
+/// The course a test set to `m` metres with progression `p` runs on, as
+/// `lib.js` `courseFor(m, p)`: 15 m for the police test, else `m` (20 for
+/// one that isn't a course).
+pub fn course_for(m: u32, p: Prog) -> u32 {
+    if p.is_police() {
+        POLICE_COURSE
+    } else {
+        course(m)
+    }
+}
+
+/// How many levels a test with progression `p` has: 13 for the police
+/// test, a table's own, [`LEVELS`] for every other.
+pub fn levels(p: Prog) -> u32 {
+    match p {
+        Prog::Table(t) => t.levels(),
+        _ if p.is_police() => POLICE_TABLE.len() as u32,
+        _ => LEVELS,
+    }
+}
+
+/// The shuttles in each level for an `m` metre course and progression `p`,
+/// level 1 first, as `lib.js` `shuttles(m, p)`: the police test's table,
+/// the published tables for the standard progression on 20 or 15 m, a
+/// custom table's own (on any course), and for everything else the fewest
+/// shuttles that make a level last over a minute. A preset `lib.js`
+/// hasn't got is the standard one.
+pub fn shuttles(m: u32, p: Prog) -> Vec<u32> {
+    if p.is_police() {
+        return POLICE_TABLE.iter().map(|&(n, _)| n).collect();
+    }
+    if let Prog::Table(t) = p {
+        return t.iter().map(|(_, n)| n).collect();
+    }
+    let m = course(m);
+    // (A preset lib.js hasn't got is the standard one.)
+    let standard = matches!(p, Prog::Preset(i) if i == 0 || pair(i).is_none());
+    match m {
+        20 if standard => SHUTTLES_20.to_vec(),
+        15 if standard => SHUTTLES_15.to_vec(),
+        _ => (1..=LEVELS)
+            .map(|l| (60.0 / shuttle_time(m, l, p)).floor() as u32 + 1)
+            .collect(),
+    }
+}
+
+/// The running speed of `level` in progression `p`, km/h, as `lib.js`
+/// `speed(l, p)`: for a preset the first speed at level 1, the second at
+/// level 2, then 0.5 more a level (a preset it hasn't got is the standard
+/// one: 8.0, 9.0, 9.5...); for custom speeds `start + inc * (level - 1)`;
+/// for the police test 15 m in its table's time, `15 * 3.6 / seconds`;
+/// for a custom table its level's (NaN for a level either hasn't got).
+pub fn speed(level: u32, p: Prog) -> f64 {
+    match p {
+        Prog::Preset(POLICE) => 15.0 * 3.6 / police_time(level),
+        Prog::Preset(i) => {
+            let s = pair(i).unwrap_or(STANDARD_PAIR);
+            if level == 1 {
+                s[0]
+            } else {
+                s[1] + 0.5 * (f64::from(level) - 2.0)
+            }
+        }
+        Prog::Custom { start, inc } => start + inc * (f64::from(level) - 1.0),
+        Prog::Table(t) => t.speed(level),
+    }
+}
+
+/// A speed as the phone shows it: one decimal ("8.0"), or two when it has
+/// them ("8.75").
+pub fn speed_text(v: f64) -> String {
+    let v = round2(v);
+    if ((v * 10.0).round() - v * 10.0).abs() < 1e-9 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.2}")
+    }
+}
+
+/// A speed `v` of progression `p` as the phone and the watch show it:
+/// [`speed_text`], but one decimal for the police test's, which come from
+/// its times ("7.8", as the watch's `toFixed(1)`).
+pub fn speed_text_for(v: f64, p: Prog) -> String {
+    if p.is_police() {
+        format!("{v:.1}")
+    } else {
+        speed_text(v)
+    }
+}
+
+/// The first speeds of progression `p`: "8.0, 8.5, 9.0... km/h" (as the
+/// watch's `fmtSpeeds` for the presets; custom speeds with two decimals
+/// where they have them, "8.5, 8.75, 9.0... km/h"), "UK police test"
+/// (as the watch says it), or for a custom table "Custom table, 8.5, 9.0,
+/// 9.5... km/h" (as the watch names it; all its speeds when it has three
+/// or fewer, "Custom table, 10.0 km/h"). What a result's card and page say
+/// when it ran on speeds other than the standard ones, and the Test page's
+/// test.
+pub fn speeds_text(p: Prog) -> String {
+    if p.is_police() {
+        return "UK police test".into();
+    }
+    let n = levels(p);
+    let s: Vec<String> = (1..=n.min(3)).map(|l| speed_text(speed(l, p))).collect();
+    let more = if n > 3 { "..." } else { "" };
+    match p {
+        Prog::Table(_) => format!("Custom table, {}{more} kmh", s.join(", ")),
+        _ => format!("{}{more} kmh", s.join(", ")),
+    }
+}
+
+/// The seconds a shuttle of the police test's `level` takes, from its
+/// table; NaN for a level it hasn't got.
+fn police_time(level: u32) -> f64 {
+    (level as usize)
+        .checked_sub(1)
+        .and_then(|i| POLICE_TABLE.get(i))
+        .map_or(f64::NAN, |&(_, s)| s)
+}
+
+/// How long one shuttle of `level` takes on an `m` metre course in
+/// progression `p`, seconds: `m * 3.6 / speed(level, p)`, or for the
+/// police test its table's time, as `lib.js` `shuttleTime(m, l, p)`.
+pub fn shuttle_time(m: u32, level: u32, p: Prog) -> f64 {
+    if p.is_police() {
+        return police_time(level);
+    }
+    f64::from(m) * 3.6 / speed(level, p)
+}
+
+/// When `level` starts, seconds after the start of the test on an `m` metre
+/// course in progression `p`: 0 for level 1, the end of the last level for
+/// one past the table.
+pub fn level_start(m: u32, level: u32, p: Prog) -> f64 {
+    // The same sums as `position`, a shuttle at a time.
+    let m = course_for(m, p);
+    let tab = shuttles(m, p);
+    let mut at = 0.0;
+    for l in 1..level.min(tab.len() as u32 + 1) {
+        let d = shuttle_time(m, l, p);
+        for _ in 0..tab[l as usize - 1] {
+            at += d;
+        }
+    }
+    at
+}
+
+/// Where a test is `t` seconds after its start: `lib.js` `position(m, t, p)`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Position {
+    /// The level being run (1 up; the last level once `done`).
+    pub level: u32,
+    /// Shuttles completed in that level.
+    pub shuttle: u32,
+    /// Shuttles completed in the whole test.
+    pub total: u32,
+    /// When the shuttle being run now started (s).
+    pub shuttle_start: f64,
+    /// When it ends (s).
+    pub next_at: f64,
+    /// Past the end of the last level.
+    pub done: bool,
+}
+
+/// Where an `m` metre test in progression `p` is `t` seconds after its
+/// start, exactly as `lib.js` `position(m, t, p)` (the same floating point
+/// sums, so a boundary falls on the same side). Before the start is the
+/// start.
+pub fn position(m: u32, t: f64, p: Prog) -> Position {
+    let m = course_for(m, p);
+    let tab = shuttles(m, p);
+    let mut at = 0.0;
+    let mut total = 0;
+    for (l, &n) in (1..).zip(&tab) {
+        let d = shuttle_time(m, l, p);
+        for s in 0..n {
+            if at + d > t {
+                return Position {
+                    level: l,
+                    shuttle: s,
+                    total,
+                    shuttle_start: at,
+                    next_at: at + d,
+                    done: false,
+                };
+            }
+            at += d;
+            total += 1;
+        }
+    }
+    Position {
+        level: tab.len() as u32,
+        shuttle: tab[tab.len() - 1],
+        total,
+        shuttle_start: at,
+        next_at: at,
+        done: true,
+    }
+}
+
+/// When each shuttle of an `m` metre test in progression `p` starts, in
+/// order, with the end of the test last: the times the cues go (`level` is
+/// the level that shuttle is in, `first` whether it is the level's first;
+/// the end has `level` 0). The same sums as [`position`].
+pub fn boundaries(m: u32, p: Prog) -> Vec<Boundary> {
+    let m = course_for(m, p);
+    let tab = shuttles(m, p);
+    let mut out = Vec::with_capacity(tab.iter().sum::<u32>() as usize + 1);
+    let mut at = 0.0;
+    for (l, &n) in (1..).zip(&tab) {
+        let d = shuttle_time(m, l, p);
+        for s in 0..n {
+            out.push(Boundary {
+                t: at,
+                level: l,
+                first: s == 0,
+            });
+            at += d;
+        }
+    }
+    out.push(Boundary {
+        t: at,
+        level: 0,
+        first: false,
+    });
+    out
+}
+
+/// A shuttle's start (or the test's end), from [`boundaries`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Boundary {
+    /// Seconds after the start.
+    pub t: f64,
+    /// The level the shuttle is in; 0 for the end of the test.
+    pub level: u32,
+    /// The first shuttle of its level.
+    pub first: bool,
+}
+
+/// How long a whole test lasts, seconds: when the last level ends.
+pub fn test_length(m: u32, p: Prog) -> f64 {
+    level_start(m, levels(p) + 1, p)
+}
+
+/// A result: the last fully completed shuttle, as `level.shuttle` (`l` and
+/// `s` in a history entry). `0.0` when not even one shuttle was completed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Score {
+    pub level: u32,
+    pub shuttle: u32,
+}
+
+impl Score {
+    /// "9.4".
+    pub fn text(self) -> String {
+        format!("{}.{}", self.level, self.shuttle)
+    }
+}
+
+/// The result scored at position `pos` on an `m` metre course in
+/// progression `p`, as `lib.js` `result(m, pos, p)`: the last fully
+/// completed shuttle (the end of the last level once `done`; the end of the
+/// level before when none of this one is done yet).
+pub fn result(m: u32, pos: &Position, p: Prog) -> Score {
+    let tab = shuttles(m, p);
+    if pos.done {
+        Score {
+            level: tab.len() as u32,
+            shuttle: tab[tab.len() - 1],
+        }
+    } else if pos.shuttle > 0 {
+        Score {
+            level: pos.level,
+            shuttle: pos.shuttle,
+        }
+    } else if pos.level > 1 {
+        Score {
+            level: pos.level - 1,
+            shuttle: tab.get(pos.level as usize - 2).copied().unwrap_or(0),
+        }
+    } else {
+        Score::default()
+    }
+}
+
+/// Shuttles completed in all, for a result of `level.shuttle` on an `m`
+/// metre course in progression `p`: every shuttle of the levels before,
+/// plus `shuttle`. What the progress chart plots, for results on the same
+/// course and progression.
+pub fn total_shuttles(m: u32, level: u32, shuttle: u32, p: Prog) -> u32 {
+    let tab = shuttles(m, p);
+    let before = (level.saturating_sub(1) as usize).min(tab.len());
+    tab[..before].iter().sum::<u32>().saturating_add(shuttle)
+}
+
+/// Whether a test on an `m` metre course with progression `p` can score
+/// `score` ([`result`] gives it at some time): `0.0`, or a level from 1 to
+/// its last with 1 to that level's shuttles. A level run to its end scores
+/// that level's last shuttle (`8.11` on the standard 20 m test), never the
+/// next one's 0, so `9.0` is no score; the highest is the last level's last
+/// shuttle. What an edited score must be: the watch's `sync.js` `edit`
+/// takes the same, against the result's own test.
+pub fn is_score(m: u32, score: Score, p: Prog) -> bool {
+    let tab = shuttles(m, p);
+    match score.level {
+        0 => score.shuttle == 0,
+        l => tab
+            .get(l as usize - 1)
+            .is_some_and(|&n| (1..=n).contains(&score.shuttle)),
+    }
+}
+
+/// The highest score a test on an `m` metre course with progression `p`
+/// can have: its last level's last shuttle (what one run to its end
+/// scores).
+pub fn top_score(m: u32, p: Prog) -> Score {
+    let tab = shuttles(m, p);
+    Score {
+        level: tab.len() as u32,
+        shuttle: tab.last().copied().unwrap_or(0),
+    }
+}
+
+/// `score` as one that test can have ([`is_score`]): its level at most the
+/// last, and its shuttle brought into that level's (1 to its shuttles;
+/// 0 at level 0). What a change of level does to the shuttle.
+pub fn clamp_score(m: u32, score: Score, p: Prog) -> Score {
+    let tab = shuttles(m, p);
+    let level = score.level.min(tab.len() as u32);
+    let shuttle = match level {
+        0 => 0,
+        l => score.shuttle.clamp(1, tab[l as usize - 1]),
+    };
+    Score { level, shuttle }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pos(level: u32, shuttle: u32, total: u32, start: f64, next: f64, done: bool) -> Position {
+        Position {
+            level,
+            shuttle,
+            total,
+            shuttle_start: start,
+            next_at: next,
+            done,
+        }
+    }
+
+    fn pr(i: u32) -> Prog {
+        Prog::Preset(i)
+    }
+
+    fn custom(start: f64, inc: f64) -> Prog {
+        Prog::custom(start, inc).unwrap()
+    }
+
+    /// A watch app with (or without) the live link and `presets` presets,
+    /// without tables.
+    fn can(live: bool, presets: u32) -> Can {
+        Can {
+            live,
+            presets,
+            table: false,
+        }
+    }
+
+    /// What `lib.js` gives, worked out with node from its tables
+    /// (`position` and `result` at these times; the other progressions
+    /// from the Speeds setting's `lib.js`, PR #6).
+    #[test]
+    fn position_and_result_are_lib_js() {
+        /// (course, progression, time, where, result).
+        type Case = (u32, u32, f64, Position, (u32, u32));
+        #[rustfmt::skip]
+        let cases: [Case; 22] = [
+            (20, 0, 0.0, pos(1, 0, 0, 0.0, 9.0, false), (0, 0)),
+            (20, 0, 8.9, pos(1, 0, 0, 0.0, 9.0, false), (0, 0)),
+            (20, 0, 9.0, pos(1, 1, 1, 9.0, 18.0, false), (1, 1)),
+            (20, 0, 62.9, pos(1, 6, 6, 54.0, 63.0, false), (1, 6)),
+            (20, 0, 63.0, pos(2, 0, 7, 63.0, 71.0, false), (1, 7)),
+            (20, 0, 200.5, pos(4, 1, 24, 194.8315789473683, 202.0315789473683, false), (4, 1)),
+            (20, 0, 1e9, pos(21, 16, 247, 1321.1501661580282, 1321.1501661580282, true), (21, 16)),
+            (15, 0, 6.75, pos(1, 1, 1, 6.75, 13.5, false), (1, 1)),
+            (15, 0, 1234.5, pos(21, 0, 302, 1234.373306924307, 1237.2922258432259, false), (20, 20)),
+            (15, 0, 1e9, pos(21, 21, 323, 1295.6706042216051, 1295.6706042216051, true), (21, 21)),
+            // 8.0, 8.5, 9.0...
+            (20, 1, 63.0, pos(2, 0, 7, 63.0, 71.47058823529412, false), (1, 7)),
+            (20, 1, 200.5, pos(4, 0, 23, 194.76470588235293, 202.34365325077397, false), (3, 8)),
+            (20, 1, 600.0, pos(10, 4, 84, 599.013811650726, 604.773811650726, false), (10, 4)),
+            (20, 1, 1e9, pos(21, 16, 239, 1326.6446017701107, 1326.6446017701107, true), (21, 16)),
+            (15, 1, 200.5, pos(4, 1, 31, 195.96362229102172, 201.6478328173375, false), (4, 1)),
+            (15, 1, 1234.5, pos(20, 15, 289, 1232.474147260442, 1235.559861546156, false), (20, 15)),
+            (15, 1, 1e9, pos(21, 21, 315, 1310.9027186890128, 1310.9027186890128, true), (21, 21)),
+            // 8.5, 9.5, 10.0...
+            (20, 2, 9.0, pos(1, 1, 1, 8.470588235294118, 16.941176470588236, false), (1, 1)),
+            (20, 2, 63.0, pos(1, 7, 7, 59.29411764705882, 67.76470588235294, false), (1, 7)),
+            (20, 2, 1234.5, pos(20, 8, 232, 1230.7797369052475, 1234.6716287971394, false), (20, 8)),
+            (15, 2, 600.0, pos(10, 9, 123, 599.2193656552099, 603.2193656552099, false), (10, 9)),
+            (15, 2, 1e9, pos(21, 22, 338, 1307.9763317757834, 1307.9763317757834, true), (21, 22)),
+        ];
+        for (m, p, t, want, (l, s)) in cases {
+            let at = position(m, t, pr(p));
+            assert_eq!(at, want, "{m} m, progression {p}, at {t} s");
+            assert_eq!(
+                result(m, &at, pr(p)),
+                Score {
+                    level: l,
+                    shuttle: s
+                },
+                "{m} m, progression {p}, at {t} s"
+            );
+        }
+        // Before the start is the start.
+        assert_eq!(position(20, -1.0, pr(0)), position(20, 0.0, pr(0)));
+        // A progression lib.js hasn't got is the standard one.
+        assert_eq!(position(20, 200.5, pr(7)), position(20, 200.5, pr(0)));
+    }
+
+    /// Any course, and custom speeds: what node gave for the contract's
+    /// `lib.js` (`speed`: `start + inc * (l - 1)`; the shuttles by the
+    /// rule for everything but the standard speeds on 15 or 20 m).
+    #[test]
+    fn any_course_and_custom_speeds_are_lib_js() {
+        assert_eq!(
+            shuttles(18, pr(0)),
+            [
+                8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16, 16, 17, 17, 18
+            ]
+        );
+        assert_eq!(
+            shuttles(40, pr(0)),
+            [
+                4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 6, 7, 7, 7, 7, 7, 8, 8, 8, 8
+            ]
+        );
+        assert_eq!(
+            shuttles(20, custom(8.5, 0.25)),
+            [
+                8, 8, 8, 8, 8, 9, 9, 9, 9, 9, 10, 10, 10, 10, 11, 11, 11, 11, 11, 12, 12
+            ]
+        );
+        assert_eq!(
+            shuttles(15, custom(6.0, 1.0)),
+            [
+                7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29
+            ]
+        );
+        assert_eq!(shuttles(18, custom(10.0, 0.0)), [10; 21]);
+        // 8 + 0.5 a level is preset 1 (8.0, 8.5, 9.0...), to the bit.
+        assert_eq!(shuttles(20, custom(8.0, 0.5)), shuttles(20, pr(1)));
+        for l in 1..=LEVELS {
+            assert_eq!(speed(l, custom(8.0, 0.5)), speed(l, pr(1)));
+        }
+        assert_eq!(speed(3, custom(8.5, 0.25)), 9.0);
+        assert_eq!(speed(21, custom(6.0, 1.0)), 26.0);
+        // The rule, and a level over a minute, for each.
+        for p in [pr(0), pr(1), pr(2), custom(8.5, 0.25), custom(6.0, 1.0)] {
+            for m in [5, 10, 18, 25, 40, 100] {
+                let tab = shuttles(m, p);
+                for (l, &n) in (1..).zip(&tab) {
+                    assert_eq!(n, (60.0 / shuttle_time(m, l, p)).floor() as u32 + 1);
+                    let lasts = level_start(m, l + 1, p) - level_start(m, l, p);
+                    assert!(lasts > 60.0, "{m} m {p} level {l}: {lasts}");
+                }
+            }
+        }
+        // node: position(18, 200.5, [8.5, 0.25]) and the end of the test.
+        let p = custom(8.5, 0.25);
+        let at = position(18, 200.5, p);
+        assert_eq!((at.level, at.shuttle, at.total), (4, 1, 27));
+        assert_eq!(position(18, 1e9, p).total, 225);
+        assert_eq!(test_length(18, p), position(18, 1e9, p).next_at);
+    }
+
+    #[test]
+    fn speeds_and_times() {
+        let speeds = |p| [1, 2, 3, 4, 21, 22].map(|l| speed(l, pr(p)));
+        assert_eq!(speeds(0), [8.0, 9.0, 9.5, 10.0, 18.5, 19.0]);
+        assert_eq!(speeds(1), [8.0, 8.5, 9.0, 9.5, 18.0, 18.5]);
+        assert_eq!(speeds(2), [8.5, 9.5, 10.0, 10.5, 19.0, 19.5]);
+        assert_eq!(speeds(7), speeds(0));
+        // As lib.js before the Speeds setting: 8.0 + 0.5 a level after 1.
+        for l in 2..=22 {
+            assert_eq!(speed(l, pr(0)), 8.0 + 0.5 * f64::from(l), "level {l}");
+        }
+        assert_eq!(shuttle_time(20, 1, pr(0)), 9.0);
+        assert_eq!(shuttle_time(20, 2, pr(0)), 8.0);
+        assert_eq!(shuttle_time(15, 21, pr(0)), 2.918918918918919);
+        assert_eq!(shuttle_time(20, 2, pr(1)), 8.470588235294118);
+        assert_eq!(shuttle_time(20, 21, pr(1)), 4.0);
+        assert_eq!(shuttle_time(15, 2, pr(2)), 5.684210526315789);
+        assert_eq!(shuttle_time(15, 3, pr(2)), 5.4);
+        assert_eq!(shuttle_time(15, 21, pr(2)), 2.8421052631578947);
+        assert_eq!(shuttles(15, pr(0)), SHUTTLES_15);
+        assert_eq!(shuttles(20, pr(0)), SHUTTLES_20);
+        // Not a course: 20 m.
+        assert_eq!(shuttles(0, pr(0)), SHUTTLES_20);
+        assert_eq!(shuttles(101, pr(1)), shuttles(20, pr(1)));
+        assert_eq!(shuttles(20, pr(9)), SHUTTLES_20);
+        // Any other course has its own shuttles, by the rule.
+        assert_ne!(shuttles(17, pr(1)), shuttles(20, pr(1)));
+        assert_ne!(shuttles(17, pr(0)), SHUTTLES_20);
+        assert!(is_progression(2) && is_progression(3) && is_progression(4) && !is_progression(5));
+        assert_eq!(speeds_text(pr(0)), "8.0, 9.0, 9.5... kmh");
+        assert_eq!(speeds_text(pr(1)), "8.0, 8.5, 9.0... kmh");
+        assert_eq!(speeds_text(pr(2)), "8.5, 9.5, 10.0... kmh");
+        assert_eq!(speeds_text(custom(8.5, 0.25)), "8.5, 8.75, 9.0... kmh");
+        assert_eq!(speeds_text(custom(10.0, 0.0)), "10.0, 10.0, 10.0... kmh");
+        assert_eq!(speed_text(9.25), "9.25");
+        assert_eq!(speed_text(12.0), "12.0");
+    }
+
+    #[test]
+    fn progressions_as_text_and_json() {
+        assert_eq!(Prog::default(), Prog::STANDARD);
+        assert_eq!(Prog::preset(2), Some(pr(2)));
+        assert_eq!(Prog::preset(3), Some(Prog::POLICE));
+        assert_eq!(Prog::preset(4), Some(pr(4)));
+        assert_eq!(Prog::preset(5), None);
+        for (p, text, json) in [
+            (pr(0), "0", "0"),
+            (pr(2), "2", "2"),
+            (Prog::POLICE, "3", "3"),
+            (pr(4), "4", "4"),
+            (custom(8.5, 0.25), "8.5+0.25", "[8.5,0.25]"),
+            (custom(10.0, 0.0), "10+0", "[10,0]"),
+            (custom(8.0, 0.5), "8+0.5", "[8,0.5]"),
+            (custom(25.0, 5.0), "25+5", "[25,5]"),
+            (custom(3.0, 0.01), "3+0.01", "[3,0.01]"),
+        ] {
+            assert_eq!(p.text(), text);
+            assert_eq!(p.to_string(), text);
+            assert_eq!(p.json_text(), json);
+            assert_eq!(Prog::parse_text(text), Some(p), "{text}");
+            let v: Value = serde_json::from_str(json).unwrap();
+            assert_eq!(Prog::from_json(&v), Some(p), "{json}");
+            assert_eq!(Prog::from_json(&p.json()), Some(p), "{json}");
+            assert!(p.is_valid());
+        }
+        // Rounded to 2 decimals on the way in.
+        assert_eq!(Prog::custom(8.504, 0.2549), Some(custom(8.5, 0.25)));
+        assert_eq!(Prog::parse_text("8.125+0.5"), Some(custom(8.13, 0.5)));
+        assert_eq!(Prog::custom(8.0, -0.0).unwrap().text(), "8+0");
+        // Out of range, or malformed: none.
+        for bad in [
+            "",
+            "5",
+            "9",
+            "-1",
+            "01",
+            "1.0",
+            " 1",
+            "x",
+            "8.5+",
+            "+0.25",
+            "8.5 +0.25",
+            "8.5+-0.25",
+            "8.5+0.25+1",
+            "2.99+1",
+            "25.01+0",
+            "8+5.01",
+            "1e1+0",
+            "8.+0",
+            ".5+0",
+            "NaN+0",
+            "Infinity+0",
+            "8,5+0",
+        ] {
+            assert_eq!(Prog::parse_text(bad), None, "{bad:?}");
+        }
+        for bad in [
+            "5",
+            "-1",
+            "1.5",
+            "\"1\"",
+            "null",
+            "[8]",
+            "[8,0.5,1]",
+            "[\"8\",0.5]",
+            "[2,0]",
+            "[8,6]",
+            "[8,-1]",
+            "{}",
+            "1e9",
+        ] {
+            let v: Value = serde_json::from_str(bad).unwrap();
+            assert_eq!(Prog::from_json(&v), None, "{bad}");
+        }
+        let one: Value = serde_json::from_str("1.0").unwrap();
+        assert_eq!(Prog::from_json(&one), Some(pr(1)));
+        assert!(!pr(5).is_valid() && pr(3).is_valid() && pr(4).is_valid());
+        assert!(
+            !Prog::Custom {
+                start: 8.123,
+                inc: 0.0
+            }
+            .is_valid()
+        );
+        assert!(
+            !Prog::Custom {
+                start: f64::NAN,
+                inc: 0.0
+            }
+            .is_valid()
+        );
+        assert_eq!(pr(1).short(), "8, 8.5");
+        assert_eq!(pr(4).short(), "8.5, 9");
+        assert_eq!(custom(8.5, 0.25).short(), "8.5 +0.25");
+        // Presets first, as they're shown (by speed), then custom ones in
+        // order.
+        let mut all = vec![
+            custom(9.0, 0.5),
+            pr(2),
+            custom(8.5, 1.0),
+            pr(3),
+            pr(0),
+            pr(4),
+            custom(8.5, 0.25),
+        ];
+        all.sort();
+        assert_eq!(
+            all,
+            [
+                pr(0),
+                pr(4),
+                pr(2),
+                pr(3),
+                custom(8.5, 0.25),
+                custom(8.5, 1.0),
+                custom(9.0, 0.5)
+            ]
+        );
+        // What a watch without the live link can run.
+        assert!(is_classic(20, pr(2)) && is_classic(15, pr(0)));
+        assert!(!is_classic(18, pr(0)) && !is_classic(20, custom(8.0, 0.5)));
+        assert!(!is_classic(20, pr(4)) && !is_classic(15, Prog::POLICE));
+        assert!(is_course(5) && is_course(100) && !is_course(4) && !is_course(101));
+    }
+
+    /// The other progressions' tables are what lib.js works out (node gave
+    /// these), and follow its rule: the fewest shuttles that take over a
+    /// minute.
+    #[test]
+    fn the_other_progressions_tables_are_lib_js() {
+        assert_eq!(
+            shuttles(20, pr(1)),
+            [
+                7, 8, 8, 8, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16
+            ]
+        );
+        assert_eq!(
+            shuttles(15, pr(1)),
+            [
+                9, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 16, 16, 17, 17, 18, 18, 19, 19, 20, 21
+            ]
+        );
+        assert_eq!(
+            shuttles(20, pr(2)),
+            [
+                8, 8, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16, 16, 16
+            ]
+        );
+        assert_eq!(
+            shuttles(15, pr(2)),
+            [
+                10, 11, 12, 12, 13, 13, 14, 14, 15, 16, 16, 17, 17, 18, 18, 19, 19, 20, 21, 21, 22
+            ]
+        );
+        for p in [1, 2] {
+            for m in COURSES {
+                let tab = shuttles(m, pr(p));
+                assert_eq!(tab.len(), LEVELS as usize);
+                for (l, &n) in (1..).zip(&tab) {
+                    let rule = (60.0 / shuttle_time(m, l, pr(p))).floor() as u32 + 1;
+                    assert_eq!(n, rule, "{m} m, progression {p}, level {l}");
+                    let lasts = level_start(m, l + 1, pr(p)) - level_start(m, l, pr(p));
+                    assert!(lasts > 60.0 && lasts < 68.0, "{m} m {p} level {l}: {lasts}");
+                }
+            }
+        }
+    }
+
+    /// 8.5, 9.0, 9.5... (preset 4): its speeds, and its shuttles by the
+    /// rule on any course, worked out here (and every shuttle against
+    /// lib.js in `tests/tables.rs`).
+    #[test]
+    fn preset_4_is_8_5_then_9_then_half_a_km_h_a_level() {
+        let p = pr(4);
+        assert_eq!(PROGRESSIONS[4], Some([8.5, 9.0]));
+        assert_eq!(
+            [1, 2, 3, 4, 20, 21].map(|l| speed(l, p)),
+            [8.5, 9.0, 9.5, 10.0, 18.0, 18.5]
+        );
+        // 20 m at 8.5 km/h is 8.47 s a shuttle: 7 is 59.3 s, so 8; at
+        // 18.5, 3.89 s: 15 is 58.4 s, so 16. 15 m at 8.5: 6.35 s, 9 is
+        // 57.2 s, so 10; at 9, 6 s, where 10 is a minute exactly (11); at
+        // 18.5, 2.92 s (21).
+        let (n20, n15) = (shuttles(20, p), shuttles(15, p));
+        assert_eq!((n20.len(), &n20[..3], n20[20]), (21, &[8, 8, 8][..], 16));
+        assert_eq!((n15.len(), &n15[..3], n15[20]), (21, &[10, 11, 11][..], 21));
+        assert_ne!(n20, SHUTTLES_20, "not the standard speeds' table");
+        for m in [20, 15, 18, 5, 100] {
+            for (l, &n) in (1..).zip(&shuttles(m, p)) {
+                let secs = f64::from(m) * 3.6 / speed(l, p);
+                assert_eq!(shuttle_time(m, l, p), secs);
+                assert_eq!(n, (60.0 / secs).floor() as u32 + 1, "{m} m level {l}");
+            }
+            assert_eq!(course_for(m, p), m);
+        }
+        assert_eq!(levels(p), 21);
+        assert_eq!(position(20, 1e9, p).total, 248);
+        assert_eq!(position(15, 1e9, p).total, 327);
+        assert_eq!(speeds_text(p), "8.5, 9.0, 9.5... kmh");
+        // Which watch app can run it: one that says it has 5 presets (0.0.9).
+        assert_eq!(watch_presets(Some(5), true), 5);
+        assert_eq!(watch_presets(None, true), 4);
+        assert_eq!(watch_presets(None, false), 3);
+        assert!(watch_takes(20, p, can(true, 5)) && watch_takes(18, p, can(true, 9)));
+        assert!(!watch_takes(20, p, can(true, 4)) && !watch_takes(20, p, can(false, 3)));
+        assert!(watch_takes(15, Prog::POLICE, can(true, 5)));
+        // Shown in order of speed, every preset once.
+        assert_eq!(
+            SHOWN.map(|i| pr(i).short()),
+            ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", "Police 15m"]
+        );
+        let mut all = SHOWN;
+        all.sort();
+        assert_eq!(all, [0, 1, 2, 3, 4]);
+        assert_eq!(SHOWN.len() as u32, PRESETS);
+    }
+
+    #[test]
+    fn level_starts_are_positions_sums() {
+        assert_eq!(level_start(20, 1, pr(0)), 0.0);
+        assert_eq!(level_start(20, 2, pr(0)), 63.0);
+        assert_eq!(level_start(20, 4, pr(0)), 187.63157894736833);
+        assert_eq!(level_start(15, 2, pr(0)), 60.75);
+        assert_eq!(level_start(15, 4, pr(0)), 183.2763157894736);
+        assert_eq!(level_start(20, 22, pr(0)), 1321.1501661580282);
+        assert_eq!(level_start(20, 99, pr(0)), 1321.1501661580282);
+        assert_eq!(level_start(15, 22, pr(0)), 1295.6706042216051);
+        assert_eq!(level_start(20, 0, pr(0)), 0.0);
+        assert_eq!(level_start(20, 4, pr(1)), 194.76470588235293);
+        assert_eq!(level_start(15, 4, pr(1)), 190.27941176470594);
+        assert_eq!(level_start(15, 22, pr(1)), 1310.9027186890128);
+        assert_eq!(level_start(20, 2, pr(2)), 67.76470588235294);
+        assert_eq!(level_start(20, 4, pr(2)), 193.19628482972126);
+        assert_eq!(level_start(15, 22, pr(2)), 1307.9763317757834);
+        // A level starts where position says its first shuttle does, and
+        // the boundaries are position's sums too.
+        for p in [pr(0), pr(1), pr(2), custom(8.5, 0.25)] {
+            for m in [20, 15, 18] {
+                for l in 1..=LEVELS {
+                    let at = position(m, level_start(m, l, p) + 1e-9, p);
+                    assert_eq!((at.level, at.shuttle), (l, 0), "{m} m {p} level {l}");
+                }
+                let b = boundaries(m, p);
+                assert_eq!(b.len() as u32, position(m, 1e9, p).total + 1);
+                for w in b.windows(2) {
+                    let at = position(m, w[0].t, p);
+                    assert_eq!(at.shuttle_start, w[0].t);
+                    assert_eq!(at.next_at, w[1].t);
+                    assert_eq!((at.level, at.shuttle == 0), (w[0].level, w[0].first));
+                }
+                let end = b.last().unwrap();
+                assert_eq!((end.t, end.level), (test_length(m, p), 0));
+            }
+        }
+    }
+
+    /// The UK police 15 m test: its table (the College of Policing's for
+    /// levels 1 to 5, the commonly published one after), worked out here
+    /// rather than read from the constant, and lib.js's numbers.
+    #[test]
+    fn the_police_test_is_its_table_on_15_m() {
+        let p = Prog::POLICE;
+        let table: [(u32, f64); 13] = [
+            (7, 6.9),
+            (8, 6.4),
+            (8, 6.1),
+            (8, 5.6),
+            (9, 5.5),
+            (9, 5.13),
+            (10, 4.97),
+            (10, 4.78),
+            (10, 4.59),
+            (11, 4.39),
+            (11, 4.16),
+            (12, 3.92),
+            (12, 3.85),
+        ];
+        assert_eq!(POLICE_TABLE, table);
+        assert_eq!(levels(p), 13);
+        assert_eq!(levels(Prog::STANDARD), 21);
+        assert_eq!(shuttles(15, p), table.map(|(n, _)| n));
+        for (l, (_, secs)) in (1..).zip(table) {
+            assert_eq!(shuttle_time(15, l, p), secs, "level {l}");
+            assert_eq!(speed(l, p), 15.0 * 3.6 / secs, "level {l}");
+        }
+        // Always 15 m, whatever the course says.
+        for m in [20, 18, 5, 100, 0] {
+            assert_eq!(shuttles(m, p), shuttles(15, p));
+            assert_eq!(position(m, 300.5, p), position(15, 300.5, p));
+            assert_eq!(course_for(m, p), 15);
+        }
+        assert_eq!(
+            (
+                course_for(18, Prog::STANDARD),
+                course_for(0, Prog::STANDARD)
+            ),
+            (18, 20)
+        );
+        // 5.4, the standard for officers: 35 shuttles, 525 m, at 215.1 s
+        // (lib.js: 215.09999999999994, the sums a shuttle at a time).
+        let at = position(15, 215.1, p);
+        assert_eq!((at.level, at.shuttle, at.total), (5, 4, 35));
+        assert_eq!(at.total * POLICE_COURSE, 525);
+        assert_eq!(at.shuttle_start, 215.09999999999994);
+        assert!((at.shuttle_start - 215.1).abs() < 1e-9);
+        let before = position(15, 215.09, p);
+        assert_eq!(
+            result(15, &before, p),
+            Score {
+                level: 5,
+                shuttle: 3
+            }
+        );
+        assert_eq!(
+            result(15, &at, p),
+            Score {
+                level: 5,
+                shuttle: 4
+            }
+        );
+        assert_eq!(POLICE_STANDARD, (5, 4));
+        assert_eq!(total_shuttles(15, 5, 4, p), 35);
+        // The end, after level 13: 13.12, 125 shuttles, 1875 m, 10:19.
+        let end = test_length(15, p);
+        assert_eq!(end, 619.4599999999994);
+        let done = position(15, end, p);
+        assert!(done.done);
+        assert_eq!((done.level, done.shuttle, done.total), (13, 12, 125));
+        assert_eq!(
+            result(15, &done, p),
+            Score {
+                level: 13,
+                shuttle: 12
+            }
+        );
+        let last = position(15, end - 0.01, p);
+        assert_eq!((last.level, last.shuttle, last.done), (13, 11, false));
+        assert_eq!(total_shuttles(15, 13, 12, p), 125);
+        assert_eq!(boundaries(15, p).len(), 126);
+        // The levels start where position says, and nothing past 13.
+        for l in 1..=13 {
+            let at = position(15, level_start(15, l, p) + 1e-9, p);
+            assert_eq!((at.level, at.shuttle), (l, 0), "level {l}");
+        }
+        assert!(speed(14, p).is_nan() && shuttle_time(15, 0, p).is_nan());
+        // As the screens show it.
+        assert_eq!(speeds_text(p), "UK police test");
+        assert_eq!(p.short(), "Police 15m");
+        assert_eq!(speed_text_for(speed(1, p), p), "7.8");
+        assert_eq!(speed_text_for(speed(2, p), p), "8.4");
+        assert_eq!(speed_text_for(speed(5, p), p), "9.8");
+        assert_eq!(speed_text_for(speed(13, p), p), "14.0");
+        assert_eq!(speed_text_for(8.75, Prog::STANDARD), "8.75");
+        // Which watch can run it: one that says police (0.0.8).
+        assert!(p.is_police() && !p.is_custom() && !Prog::STANDARD.is_police());
+        assert!(!is_classic(15, p));
+        let (old, live, police) = (
+            watch_presets(None, false),
+            watch_presets(None, false),
+            watch_presets(None, true),
+        );
+        assert!(watch_takes(15, p, can(true, police)));
+        assert!(!watch_takes(15, p, can(true, live)) && !watch_takes(15, p, can(false, old)));
+        assert!(watch_takes(18, Prog::STANDARD, can(true, live)));
+        assert!(watch_takes(20, Prog::STANDARD, can(false, old)));
+        assert!(!watch_takes(18, Prog::STANDARD, can(false, old)));
+    }
+
+    fn table(s: &str) -> Prog {
+        Prog::parse_text(s).unwrap_or_else(|| panic!("{s:?}"))
+    }
+
+    /// A custom table in its one form: parsed and printed back, as text,
+    /// as JSON and as a JSON string in a line; only canonical strings.
+    #[test]
+    fn a_custom_table_is_one_string_everywhere() {
+        for s in [
+            "t8.5x7;9x8;9.5x8;10x9",
+            "t10x10",
+            "t3x1",
+            "t25x99",
+            "t8.25x7;8.75x12;9.01x8",
+            "t12x5;11.5x6",
+        ] {
+            let p = table(s);
+            assert!(p.is_table() && p.is_own() && !p.is_custom() && p.is_valid());
+            assert_eq!(p.text(), s);
+            assert_eq!(p.to_string(), s);
+            assert_eq!(p.json_text(), format!("\"{s}\""));
+            assert_eq!(p.json(), Value::from(s));
+            assert_eq!(Prog::from_json(&p.json()), Some(p));
+            let v: Value = serde_json::from_str(&p.json_text()).unwrap();
+            assert_eq!(Prog::from_json(&v), Some(p));
+            assert_eq!(p.short(), "Table");
+        }
+        // 21 levels, each a different number of shuttles: about 190
+        // characters, no comma, quote or space.
+        let levels: Vec<(f64, u32)> = (0..21)
+            .map(|i| (8.25 + 0.75 * f64::from(i), 7 + (i * 5) % 11))
+            .collect();
+        let t = Table::new(&levels).unwrap();
+        let s = t.text();
+        assert!(s.len() < 200 && !s.contains([',', '"', ' ']), "{s}");
+        assert_eq!(Table::parse(&s), Some(t));
+        assert_eq!(t.levels(), 21);
+        assert_eq!(t.iter().collect::<Vec<_>>(), levels);
+        // Every bad string is refused, one by one.
+        let mut too_many = s.clone();
+        too_many.push_str(";9x8");
+        for bad in [
+            too_many.as_str(),
+            "t",
+            "t;",
+            "t8.5x7;",
+            "t;8.5x7",
+            "t8.5x7;;9x8",
+            "t2.99x7",
+            "t25.01x7",
+            "t8.5x0",
+            "t8.5x100",
+            "t8.50x7",
+            "t08.5x7",
+            "t8.5x07",
+            "t8.5X7",
+            "t8.5x7.0",
+            "t8.5",
+            "tx7",
+            "t8.5x",
+            "t8.5x-1",
+            "t8.123x7",
+            "t1e1x7",
+            "t8.5x7 ",
+            " t8.5x7",
+            "T8.5x7",
+            "t8,5x7",
+            "t8.x7",
+            "t.5x7",
+        ] {
+            assert_eq!(Prog::parse_text(bad), None, "{bad:?}");
+            assert_eq!(Prog::from_json(&Value::from(bad)), None, "{bad:?}");
+        }
+        // A string that isn't a table is no progression in JSON either.
+        for bad in ["0", "8.5+0.25", ""] {
+            assert_eq!(Prog::from_json(&Value::from(bad)), None, "{bad:?}");
+        }
+        // Rounded to 2 decimals on the way in; out of range is none.
+        assert_eq!(Table::new(&[(8.504, 7)]).unwrap().text(), "t8.5x7");
+        assert_eq!(Table::new(&[]), None);
+        assert_eq!(Table::new(&[(f64::NAN, 7)]), None);
+        assert_eq!(Table::new(&[(2.994, 7)]), None);
+        assert_eq!(Table::new(&vec![(9.0, 8); 22]), None);
+        // After the presets and custom speeds, in order.
+        let mut all = vec![
+            table("t9x8"),
+            custom(8.5, 0.25),
+            table("t8.5x9"),
+            pr(0),
+            table("t8.5x7"),
+        ];
+        all.sort();
+        assert_eq!(
+            all,
+            [
+                pr(0),
+                custom(8.5, 0.25),
+                table("t8.5x7"),
+                table("t8.5x9"),
+                table("t9x8")
+            ]
+        );
+        assert_eq!(format!("{:?}", table("t9x8")), "Table(Table(t9x8))");
+    }
+
+    /// The engine on a table: every level's shuttles and seconds worked out
+    /// here, on 20 m and another course, its end after the last level, and
+    /// the results at the boundaries.
+    #[test]
+    fn the_tables_on_a_custom_table() {
+        let p = table("t8.5x7;9x8;9.5x8");
+        assert_eq!(levels(p), 3);
+        for m in [20, 15, 18, 0] {
+            assert_eq!(shuttles(m, p), [7, 8, 8], "the same on every course");
+        }
+        assert_eq!(course_for(18, p), 18);
+        assert_eq!([1, 2, 3].map(|l| speed(l, p)), [8.5, 9.0, 9.5]);
+        assert!(speed(4, p).is_nan() && speed(0, p).is_nan());
+        assert_eq!(shuttle_time(20, 2, p), 8.0);
+        assert_eq!(shuttle_time(18, 1, p), 18.0 * 3.6 / 8.5);
+        // 20 m: level 1 is 7 shuttles at 8.47 s, level 2 8 at 8 s, level 3
+        // 8 at 7.58 s, the same sums a shuttle at a time.
+        let sum = |m: u32, l: u32, n: u32| {
+            let mut at = 0.0;
+            for _ in 0..n {
+                at += f64::from(m) * 3.6 / speed(l, p);
+            }
+            at
+        };
+        for m in [20, 18] {
+            let mut at = 0.0;
+            for (l, n) in [(1, 7), (2, 8), (3, 8)] {
+                assert_eq!(level_start(m, l, p), at, "{m} m level {l}");
+                let mut t = at;
+                for _ in 0..n {
+                    t += f64::from(m) * 3.6 / speed(l, p);
+                }
+                at = t;
+            }
+            assert_eq!(test_length(m, p), at);
+            assert!((test_length(m, p) - sum(m, 1, 7) - sum(m, 2, 8) - sum(m, 3, 8)).abs() < 1e-9);
+            // The end after level 3: 3.8, 23 shuttles.
+            let end = position(m, at, p);
+            assert!(end.done);
+            assert_eq!((end.level, end.shuttle, end.total), (3, 8, 23));
+            assert_eq!(
+                result(m, &end, p),
+                Score {
+                    level: 3,
+                    shuttle: 8
+                }
+            );
+            let last = position(m, at - 0.01, p);
+            assert_eq!((last.level, last.shuttle, last.done), (3, 7, false));
+            assert_eq!(
+                result(m, &last, p),
+                Score {
+                    level: 3,
+                    shuttle: 7
+                }
+            );
+            // Level 2's start: 1.7 done, none of 2 yet.
+            let two = level_start(m, 2, p);
+            let at2 = position(m, two, p);
+            assert_eq!((at2.level, at2.shuttle, at2.total), (2, 0, 7));
+            assert_eq!(
+                result(m, &at2, p),
+                Score {
+                    level: 1,
+                    shuttle: 7
+                }
+            );
+            let before = position(m, two - 1e-6, p);
+            assert_eq!(
+                result(m, &before, p),
+                Score {
+                    level: 1,
+                    shuttle: 6
+                }
+            );
+            assert_eq!(total_shuttles(m, 3, 8, p), 23);
+            assert_eq!(boundaries(m, p).len(), 24);
+        }
+        // One level, and 21 with uneven shuttles.
+        let one = table("t10x10");
+        assert_eq!((levels(one), shuttles(20, one)), (1, vec![10]));
+        assert_eq!(position(20, 1e9, one).total, 10);
+        assert_eq!(
+            result(20, &position(20, 1e9, one), one),
+            Score {
+                level: 1,
+                shuttle: 10
+            }
+        );
+        let uneven: Vec<(f64, u32)> = (0..21)
+            .map(|i| (8.0 + 0.5 * f64::from(i), 3 + (i * 7) % 13))
+            .collect();
+        let big = Prog::Table(Table::new(&uneven).unwrap());
+        assert_eq!(levels(big), 21);
+        let n: Vec<u32> = uneven.iter().map(|&(_, n)| n).collect();
+        assert_eq!(shuttles(25, big), n);
+        assert_eq!(position(25, 1e9, big).total, n.iter().sum::<u32>());
+        for l in 1..=21 {
+            let at = position(25, level_start(25, l, big) + 1e-9, big);
+            assert_eq!((at.level, at.shuttle), (l, 0), "level {l}");
+        }
+        // What the screens say.
+        assert_eq!(speeds_text(p), "Custom table, 8.5, 9.0, 9.5 kmh");
+        assert_eq!(speeds_text(big), "Custom table, 8.0, 8.5, 9.0... kmh");
+        assert_eq!(speeds_text(one), "Custom table, 10.0 kmh");
+        assert!(!is_classic(20, p));
+        // Only a watch that says table takes one.
+        let can = |table| Can {
+            live: true,
+            presets: 5,
+            table,
+        };
+        assert!(watch_takes(20, p, can(true)) && watch_takes(18, p, can(true)));
+        assert!(!watch_takes(20, p, can(false)));
+        assert!(watch_takes(20, Prog::STANDARD, can(false)));
+    }
+
+    /// Edits: a table made from custom speeds is exactly the levels they
+    /// showed; a level changed moves only what comes after it; a level
+    /// added continues from the last, and the last can go, down to one.
+    #[test]
+    fn a_table_made_from_custom_speeds_and_edited() {
+        for (m, p) in [
+            (20, custom(8.5, 0.25)),
+            (15, custom(6.0, 0.75)),
+            (18, custom(10.0, 0.0)),
+            (20, custom(8.5, 0.5)),
+            (25, pr(4)),
+        ] {
+            let t = Prog::Table(Table::of(m, p));
+            assert_eq!(shuttles(m, t), shuttles(m, p), "{m} m {p}");
+            for l in 1..=LEVELS {
+                assert_eq!(speed_text(speed(l, t)), speed_text(speed(l, p)));
+                assert!((level_start(m, l, t) - level_start(m, l, p)).abs() < 1e-6);
+            }
+            assert_eq!(Table::of(m, t), Table::of(m, p), "a table is itself");
+        }
+        // Custom speeds past 25 km/h: those levels can't be a table's.
+        let fast = custom(14.0, 2.0);
+        let t = Table::of(20, fast);
+        assert_eq!(t.levels(), 6, "14 to 24 kmh");
+        assert_eq!(t.speed(6), 24.0);
+        // A level changed: those after it start later by what it gained.
+        let t = Table::of(20, custom(8.5, 0.5));
+        let n2 = t.shuttles(2);
+        let edited = Prog::Table(t.with_level(2, 9.0, n2 + 4).unwrap());
+        let was = Prog::Table(t);
+        assert_eq!(level_start(20, 2, edited), level_start(20, 2, was));
+        for l in 3..=22 {
+            let d = level_start(20, l, edited) - level_start(20, l, was);
+            assert!((d - 32.0).abs() < 1e-9, "level {l}: {d}");
+        }
+        assert_eq!(t.with_level(2, 9.0, 0), None);
+        assert_eq!(t.with_level(2, 25.5, 8), None);
+        assert_eq!(t.with_level(23, 9.0, 8), None, "past one after the last");
+        assert_eq!(t.with_level(22, 9.0, 8), None, "past 21 levels");
+        // Add a level: the last's speed and step, the one-minute rule.
+        let three = Table::parse("t8.5x7;9x8;9.5x8").unwrap();
+        assert_eq!(three.next_level(20), Some((10.0, 9)));
+        assert_eq!(three.next_level(15), Some((10.0, minute_rule(15, 10.0))));
+        let down = Table::parse("t10x9;9.5x8").unwrap();
+        assert_eq!(down.next_level(20), Some((9.0, 8)));
+        assert_eq!(Table::parse("t9x8").unwrap().next_level(20), Some((9.5, 8)));
+        assert_eq!(
+            Table::parse("t25x16;24.5x16").unwrap().next_level(20),
+            Some((24.0, 21))
+        );
+        assert_eq!(
+            Table::parse("t3x2;3.5x2").unwrap().next_level(100),
+            Some((4.0, 1))
+        );
+        assert_eq!(
+            Table::parse("t24.5x16;25x16").unwrap().next_level(20),
+            Some((25.0, 21))
+        );
+        assert_eq!(t.next_level(20), None, "21 levels");
+        let four = three.with_level(4, 10.0, 9).unwrap();
+        assert_eq!(four.text(), "t8.5x7;9x8;9.5x8;10x9");
+        assert_eq!(four.without_last(), Some(three));
+        assert_eq!(Table::parse("t9x8").unwrap().without_last(), None);
+        // The rule: the fewest shuttles over a minute.
+        for v in [3.0, 8.5, 12.25, 25.0] {
+            for m in [5, 20, 100] {
+                let n = minute_rule(m, v);
+                let each = f64::from(m) * 3.6 / v;
+                assert!(f64::from(n) * each > 60.0 || n == 99);
+                assert!(f64::from(n - 1) * each <= 60.0 || n == 1);
+            }
+        }
+    }
+
+    #[test]
+    fn scores_and_totals() {
+        let s = Score {
+            level: 9,
+            shuttle: 4,
+        };
+        assert_eq!(s.text(), "9.4");
+        assert_eq!(Score::default().text(), "0.0");
+        assert_eq!(total_shuttles(20, 1, 3, pr(0)), 3);
+        assert_eq!(total_shuttles(20, 2, 0, pr(0)), 7);
+        assert_eq!(
+            total_shuttles(20, 9, 4, pr(0)),
+            7 + 8 + 8 + 9 + 9 + 10 + 10 + 11 + 4
+        );
+        assert_eq!(total_shuttles(15, 3, 5, pr(0)), 9 + 10 + 5);
+        assert_eq!(total_shuttles(20, 0, 0, pr(0)), 0);
+        // The other progressions count their own tables (node: 73, 95, 80, 103).
+        assert_eq!(total_shuttles(20, 9, 4, pr(1)), 73);
+        assert_eq!(total_shuttles(15, 9, 4, pr(1)), 95);
+        assert_eq!(total_shuttles(20, 9, 4, pr(2)), 80);
+        assert_eq!(total_shuttles(15, 9, 4, pr(2)), 103);
+        // A whole test is every shuttle: what position counts at the end.
+        for p in [pr(0), pr(1), pr(2), custom(6.0, 1.0)] {
+            for m in [20, 15, 25] {
+                let last = *shuttles(m, p).last().unwrap();
+                assert_eq!(
+                    total_shuttles(m, LEVELS, last, p),
+                    position(m, 1e9, p).total,
+                    "{m} m {p}"
+                );
+            }
+        }
+        assert_eq!(total_shuttles(20, 99, 0, pr(0)), 247);
+        assert_eq!(total_shuttles(20, 99, 0, pr(2)), 256);
+        // Results on the same course rank by it.
+        assert!(total_shuttles(20, 9, 1, pr(0)) > total_shuttles(20, 8, 11, pr(0)));
+    }
+
+    /// The scores an edit may give are exactly those a test scores at some
+    /// time: 0.0, then each shuttle's end (a level's last is that level's,
+    /// not the next one's 0), up to the end; one each, a shuttle apart.
+    #[test]
+    fn the_scores_a_test_can_have() {
+        let table = Prog::parse_text("t12x2;14.4x1;18x2").unwrap();
+        for (m, p) in [
+            (20, pr(0)),
+            (15, pr(0)),
+            (20, pr(4)),
+            (18, custom(8.5, 0.25)),
+            (15, Prog::POLICE),
+            (10, table),
+        ] {
+            let mut scored = vec![Score::default()];
+            for b in boundaries(m, p) {
+                let s = result(m, &position(m, b.t + 1e-6, p), p);
+                if scored.last() != Some(&s) {
+                    scored.push(s);
+                }
+            }
+            let end = result(m, &position(m, 1e9, p), p);
+            assert_eq!(scored.last(), Some(&end), "{m} m {p}");
+            assert_eq!(end, top_score(m, p), "{m} m {p}");
+            let tab = shuttles(m, p);
+            assert_eq!(
+                scored.len() as u32,
+                1 + tab.iter().sum::<u32>(),
+                "{m} m {p}"
+            );
+            for (i, s) in scored.iter().enumerate() {
+                assert!(is_score(m, *s, p), "{m} m {p}: {}", s.text());
+                assert_eq!(
+                    total_shuttles(m, s.level, s.shuttle, p),
+                    i as u32,
+                    "{m} m {p}: {}",
+                    s.text()
+                );
+            }
+            let at = |level, shuttle| Score { level, shuttle };
+            let last = tab.len() as u32;
+            for s in [
+                at(0, 1),
+                at(1, 0),
+                at(2, 0),
+                at(last, tab[tab.len() - 1] + 1),
+                at(last + 1, 1),
+                at(1, tab[0] + 1),
+            ] {
+                assert!(!is_score(m, s, p), "{m} m {p}: {} isn't one", s.text());
+            }
+            // The shuttle brought into the level a change of level gives.
+            assert_eq!(clamp_score(m, at(0, 5), p), at(0, 0));
+            assert_eq!(clamp_score(m, at(1, 0), p), at(1, 1));
+            assert_eq!(clamp_score(m, at(1, 99), p), at(1, tab[0]));
+            assert_eq!(clamp_score(m, at(last + 3, 1), p), at(last, 1));
+        }
+        // The police test's top is 13.12 on any course it's asked for on.
+        assert_eq!(top_score(20, Prog::POLICE).text(), "13.12");
+        assert_eq!(top_score(20, pr(0)).text(), "21.16");
+        assert_eq!(top_score(10, table).text(), "3.2");
+    }
+}

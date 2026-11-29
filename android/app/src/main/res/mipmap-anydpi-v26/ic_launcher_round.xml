@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon, the Rings logo: the mark
+     (drawable/ic_launcher_foreground.xml) on near-black, as the watch app's
+     icon. Android 13 themed icons use the mark in one colour
+     (drawable/ic_launcher_monochrome.xml). All drawn by tools/icon.js. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+</adaptive-icon>

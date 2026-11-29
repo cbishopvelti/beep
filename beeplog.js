@@ -39,13 +39,18 @@
 
   function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 
-  function resultText(log) {
+  // res: {l, s, d}, a score edited on the phone (the history entry's el,
+  // es and ed), said in place of the one the log's end line recorded
+  function resultText(log, res) {
     var name = log.course + "m beep test";
+    if (res) return name + " result " + res.l + "." + res.s + ", " + res.d + " m";
     if (!log.end) return name + " (incomplete log)";
     return name + " result " + log.end.level + "." + log.end.shuttle + ", " + log.end.dist + " m";
   }
 
-  // opts.minConfidence: drop HR samples below this confidence (0-100)
+  // opts.minConfidence: drop HR samples below this confidence (0-100);
+  // opts.result: an edited score, {l, s, d}, for the activity's notes
+  // (resultText; the laps and samples stay as the log has them)
   function toTCX(log, opts) {
     opts = opts || {};
     var minConf = opts.minConfidence || 0;
@@ -111,7 +116,7 @@
       x.push('    <Notes>Level ' + lap.level + '</Notes>');
       x.push('   </Lap>');
     });
-    x.push('   <Notes>' + esc(resultText(log)) + '</Notes>');
+    x.push('   <Notes>' + esc(resultText(log, opts.result)) + '</Notes>');
     x.push('   <Creator xsi:type="Device_t"><Name>Bangle.js Beep Test</Name><UnitId>0</UnitId><ProductID>0</ProductID>' +
       '<Version><VersionMajor>0</VersionMajor><VersionMinor>1</VersionMinor></Version></Creator>');
     x.push('  </Activity>');

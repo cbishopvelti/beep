@@ -1,0 +1,554 @@
+//! The Android app's UI and store in a desktop window, for development:
+//! `cargo run`, with the data in `./beep-data` (or `$BEEP_DATA`). There's
+//! no watch on the desktop: the lines for it are logged (`RUST_LOG=info`),
+//! so a sync asks and then says the watch isn't answering.
+//!
+//! **Demo data**, to look at the pages without a watch:
+//!
+//! ```sh
+//! BEEP_DATA=/tmp/beep-demo cargo run -- --demo            # fills it, then runs
+//! BEEP_DATA=/tmp/beep-demo cargo run -- --demo --running  # with a test running on the watch
+//! ```
+//!
+//! `--demo` adds a dozen results over the last five months on both courses
+//! to the data directory (`beep_android::ui::demo::fill`: heart rate logs
+//! as the watch writes them, one with GPS speed, the newest one's log still
+//! arriving, an old one with none), so use a directory of its own. Its
+//! watch has the live link: Start on the Test page runs the phone's test
+//! (alone, as no watch answers here). With `--running` a stand-in for the
+//! watch ([`FakeWatch`]) sends the `live` events of the test it's running,
+//! one a second, half way through level 8 with a heart rate (the whole
+//! test's ring 7 levels and a half of its 10), as a watch in step with the
+//! Test page would.
+//!
+//! **Screenshots**, for checking the pages without looking (under
+//! `xvfb-run` on a machine with no display):
+//!
+//! - `BEEP_PAGE`: the page to open: `results`, `result` (the newest with
+//!   its log), `result-gps`, `result-arriving`, `result-nolog`, `delete`
+//!   (a result with Delete's confirm), `menu`, `watch`, `watch-app` (a
+//!   watch that has never said which Beep Test it has, with the button
+//!   that installs it), `watch-updating` (that, pressed), `test` (the Test
+//!   page: ready, or with `--running` the watch's test), `test-countdown`
+//!   (Start pressed, the watch answering), `test-done` (the watch's test
+//!   just saved), `settings`, `settings-custom` (an 18 m course and
+//!   custom speeds, 8.5 km/h and 0.25 more a level), `settings-preset4`
+//!   (8.5, 9.0, 9.5...), `settings-police` (the UK police test, which
+//!   fixes the distance at 15 m), `levels` (Settings with every level of
+//!   the standard test on 20 m open), `levels-police` (the police
+//!   test's), `settings-table` (Settings with a table of the user's own: 8.5
+//!   km/h and 0.5 more a level on 20 m, level 2 given 4 more shuttles, on
+//!   a watch with tables, 0.0.10), `levels-table` (that, with its levels
+//!   open to edit), `level-edit` (custom speeds 8.5 +0.5 with their
+//!   levels open to edit and the level editor on level 2, 4 more shuttles
+//!   given and not yet Done), `test-police` (the Test page with the UK
+//!   police test set, the roles' standards on its rings: ready, or with
+//!   `--running` the watch running it, part way through level 5, just
+//!   past 5.4), `result-edit` (`result` with the score editor open, a
+//!   level down and two shuttles up from the recorded score, not yet
+//!   Done) or `result-edited` (`result` with that score saved, on a watch
+//!   that keeps edits, 0.0.11, not synced yet).
+//! - `BEEP_HEART`: the runner's heart, saved as Settings would: an age
+//!   (`35`: both rates from it), or `min,max` (`60,150`: with the demo's
+//!   results past 150, the question whether to update it opens).
+//! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
+//! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
+//! - `BEEP_SHOT`: a PNG to write a second after it opens, then it quits.
+//!
+//! ```sh
+//! BEEP_DATA=/tmp/beep-demo BEEP_PAGE=watch BEEP_THEME=dark BEEP_SHOT=watch-dark.png \
+//!   xvfb-run -a cargo run -- --demo
+//! ```
+
+use beep_android::link::{Ended, Live, LiveRun, WatchEvent};
+use beep_android::platform;
+use beep_android::run;
+use beep_android::store::{LogState, Store, Theme};
+use beep_android::sync::Input;
+use beep_android::tables::{self, Prog};
+use beep_android::ui::{App, Page};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+fn main() -> eframe::Result {
+    env_logger::init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let dir = PathBuf::from(std::env::var_os("BEEP_DATA").unwrap_or_else(|| "beep-data".into()));
+    if args.iter().any(|a| a == "--demo") {
+        let running = args.iter().any(|a| a == "--running");
+        if let Err(e) = beep_android::ui::demo::fill(&dir, beep_android::health::now_s(), running) {
+            eprintln!("can't fill {}: {e}", dir.display());
+            std::process::exit(1);
+        }
+    }
+    let size = std::env::var("BEEP_SIZE")
+        .ok()
+        .and_then(|s| {
+            let (w, h) = s.split_once('x')?;
+            Some([w.parse().ok()?, h.parse().ok()?])
+        })
+        .unwrap_or([411.0, 891.0]);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size(size),
+        ..Default::default()
+    };
+    let running = args.iter().any(|a| a == "--running");
+    eframe::run_native(
+        "Beep Test",
+        options,
+        Box::new(move |_cc| {
+            let store = beep_android::platform::open(&dir)?;
+            match std::env::var("BEEP_THEME").as_deref() {
+                Ok("light") => store.set_theme(Theme::Light)?,
+                Ok("dark") => store.set_theme(Theme::Dark)?,
+                _ => {}
+            }
+            let mut app = beep_android::app(&dir)?;
+            // As android_main: the direct link if that's on (which the
+            // desktop says it can't do).
+            beep_android::platform::keep_watch();
+            let page = std::env::var("BEEP_PAGE").unwrap_or_default();
+            open(&mut app, &store, &page);
+            // The watch's side of the live link, for the Test page.
+            let fake = if page == "test-countdown" {
+                platform::dispatch(Input::Test(run::Input::Start));
+                let s = store.test_settings();
+                // The watch heard the start 0.1 s after it was sent.
+                Some(FakeWatch::new(
+                    &store,
+                    s.m,
+                    s.p,
+                    s.gps,
+                    -(run::COUNTDOWN_S - 0.1),
+                ))
+            } else if running && page == "test-police" {
+                Some(FakeWatch::new(&store, 15, Prog::POLICE, false, past_5_4()))
+            } else if running && page != "test-done" {
+                Some(FakeWatch::new(
+                    &store,
+                    20,
+                    Prog::STANDARD,
+                    false,
+                    mid_level(),
+                ))
+            } else if page == "test" || page == "test-police" {
+                // There, with no test.
+                Some(FakeWatch::idle())
+            } else {
+                None
+            };
+            // With the runner's heart set, the rings of the running test
+            // get a heart rate for the part before this window opened.
+            if running && page != "test-done" && std::env::var_os("BEEP_HEART").is_some() {
+                // (Up to what the pretend watch says at its level: 5 of
+                // the police test, 8 of the standard one.)
+                let (t, bpm) = if page == "test-police" {
+                    (past_5_4(), 112 + 7 * 5)
+                } else {
+                    (mid_level(), 112 + 7 * 8)
+                };
+                app.demo_heart_trail(t, bpm);
+            }
+            // What a page opens a moment after the first (a pop-up on top
+            // of another: two shown in the same frame have no order).
+            let later: Option<Later> = match page.as_str() {
+                "level-edit" => Some(Box::new(|app: &mut App| app.edit_level(2, 4))),
+                "result-edit" => Some(Box::new(|app: &mut App| app.edit_score(-1, 2))),
+                _ => None,
+            };
+            Ok(Box::new(Desktop {
+                app,
+                later,
+                fake,
+                shot: std::env::var_os("BEEP_SHOT").map(PathBuf::from),
+                started: Instant::now(),
+                asked: false,
+            }))
+        }),
+    )
+}
+
+/// Opens the page `BEEP_PAGE` names.
+fn open(app: &mut App, store: &Arc<Store>, page: &str) {
+    if let Ok(h) = std::env::var("BEEP_HEART") {
+        use beep_android::heart::{self, Heart};
+        let n = |s: &str| s.trim().parse::<u32>().ok();
+        let heart = match h.split_once(',') {
+            Some((min, max)) => Heart {
+                age: None,
+                min: n(min),
+                max: n(max),
+            },
+            None => n(&h).map_or_else(Heart::default, |age| Heart::default().with_age(age)),
+        };
+        if let Err(e) = heart::save(store, heart) {
+            eprintln!("can't save the heart rates: {e}");
+        }
+    }
+    let results = store.results();
+    let gps = |f: &str| {
+        store
+            .log(f)
+            .is_some_and(|l| l.samples.iter().any(|s| !s.gps_speed.is_nan()))
+    };
+    let find = |want: &dyn Fn(&beep_android::store::TestResult) -> bool| {
+        results.iter().find(|r| want(r)).map(|r| r.entry.f.clone())
+    };
+    let result = match page {
+        "result" | "delete" | "result-edit" | "result-edited" => {
+            find(&|r| r.log == LogState::Complete)
+        }
+        "result-gps" => find(&|r| gps(&r.entry.f)),
+        "result-arriving" => find(&|r| matches!(r.log, LogState::Missing | LogState::Partial(_))),
+        "result-nolog" => find(&|r| r.log == LogState::NoLog),
+        _ => None,
+    };
+    match page {
+        "watch" => app.open(Page::Watch),
+        "settings" => app.open(Page::Settings),
+        "settings-custom" => {
+            platform::dispatch(Input::SetTest {
+                m: Some(18),
+                p: Prog::custom(8.5, 0.25),
+                gps: None,
+                beep: None,
+            });
+            app.open(Page::Settings);
+        }
+        "settings-preset4" => {
+            platform::dispatch(Input::SetTest {
+                m: None,
+                p: Some(Prog::Preset(4)),
+                gps: None,
+                beep: None,
+            });
+            app.open(Page::Settings);
+        }
+        "settings-police" => {
+            platform::dispatch(Input::SetTest {
+                m: None,
+                p: Some(Prog::POLICE),
+                gps: None,
+                beep: None,
+            });
+            app.open(Page::Settings);
+        }
+        // Settings with every level open: the standard test on 20 m, or the
+        // UK police test.
+        "levels" | "levels-police" => {
+            let p = if page == "levels" {
+                Prog::STANDARD
+            } else {
+                Prog::POLICE
+            };
+            platform::dispatch(Input::SetTest {
+                m: Some(20),
+                p: Some(p),
+                gps: None,
+                beep: None,
+            });
+            app.open(Page::Settings);
+            app.show_levels(20, p);
+        }
+        "results" => app.open(Page::Results),
+        "menu" => {
+            app.open(Page::Results);
+            app.open_menu();
+        }
+        // A table of the user's own (and a watch that runs them), or
+        // custom speeds with their levels open to edit.
+        "settings-table" | "levels-table" | "level-edit" => {
+            let custom = Prog::custom(8.5, 0.5).unwrap_or_default();
+            let p = if page == "level-edit" {
+                custom
+            } else {
+                let t = tables::Table::of(20, custom);
+                let n = t.shuttles(2) + 4;
+                t.with_level(2, t.speed(2), n).map_or(custom, Prog::Table)
+            };
+            let watch = store.watch_state();
+            let _ = store.save_watch_state(&beep_android::store::WatchState {
+                version: Some("0.0.10".into()),
+                table: true,
+                ..watch
+            });
+            platform::dispatch(Input::SetTest {
+                m: Some(20),
+                p: Some(p),
+                gps: None,
+                beep: None,
+            });
+            app.open(Page::Settings);
+            if page != "settings-table" {
+                app.edit_levels(20, p);
+            }
+        }
+        "test" | "test-countdown" => app.open(Page::Test),
+        // The UK police test, its roles' standards on the rings.
+        "test-police" => {
+            platform::dispatch(Input::SetTest {
+                m: None,
+                p: Some(Prog::POLICE),
+                gps: None,
+                beep: None,
+            });
+            app.open(Page::Test);
+        }
+        // The newest result with its log, as if the watch had just run it
+        // with the page open.
+        "test-done" => {
+            if let Some(r) = results.iter().find(|r| r.log == LogState::Complete) {
+                let e = &r.entry;
+                let live = |live| platform::dispatch(Input::Watch(WatchEvent::Live(live)));
+                live(Live::Run(LiveRun {
+                    f: e.f.clone(),
+                    m: e.m,
+                    p: e.p,
+                    gps: false,
+                    t: f64::from(e.dur) - 0.5,
+                    bpm: e.max,
+                    gs: None,
+                }));
+                live(Live::Idle {
+                    f: Some(e.f.clone()),
+                    end: Some(Ended::Saved),
+                });
+            }
+            app.open(Page::Test);
+        }
+        // A watch that has never said which Beep Test it has (one from
+        // before 0.0.5), and the update to it on its way.
+        "watch-app" | "watch-updating" => {
+            let watch = store.watch_state();
+            let _ = store.save_watch_state(&beep_android::store::WatchState {
+                version: None,
+                ..watch
+            });
+            app.open(Page::Watch);
+            if page == "watch-updating" {
+                beep_android::platform::update_watch_app();
+            }
+        }
+        _ => {}
+    }
+    if page.starts_with("result-edit") {
+        // A watch that keeps edits.
+        let watch = store.watch_state();
+        let _ = store.save_watch_state(&beep_android::store::WatchState {
+            version: Some("0.0.11".into()),
+            edit: true,
+            ..watch
+        });
+    }
+    if page == "result-edited"
+        && let Some(r) = result
+            .as_ref()
+            .and_then(|f| results.iter().find(|r| &r.entry.f == f))
+    {
+        // As the editor's steppers have it on `result-edit`.
+        let (m, p) = (r.entry.m, r.entry.p);
+        let s = r.score();
+        let down = tables::clamp_score(
+            m,
+            tables::Score {
+                level: s.level.saturating_sub(1),
+                ..s
+            },
+            p,
+        );
+        let up = tables::clamp_score(
+            m,
+            tables::Score {
+                shuttle: down.shuttle + 2,
+                ..down
+            },
+            p,
+        );
+        platform::dispatch(Input::Edit {
+            f: r.entry.f.clone(),
+            score: Some(up),
+        });
+    }
+    if let Some(f) = result {
+        app.open(Page::Result(f));
+        if page == "delete" {
+            app.ask_delete();
+        }
+    }
+}
+
+/// Seconds into a test on 20 m at the standard speeds that are half way
+/// through level 8 (of the 10 on the whole test's ring, and its 11
+/// shuttles: the rings fill differently), a shuttle part run.
+fn mid_level() -> f64 {
+    let p = Prog::STANDARD;
+    let half = tables::shuttles(20, p)[7] / 2;
+    tables::level_start(20, 8, p) + (f64::from(half) + 0.35) * tables::shuttle_time(20, 8, p)
+}
+
+/// Seconds into the UK police test that are just past 5.4 (the standard
+/// for officers): half way through level 5's 5th shuttle, of 9.
+fn past_5_4() -> f64 {
+    let p = Prog::POLICE;
+    let m = tables::POLICE_COURSE;
+    tables::level_start(m, 5, p) + 4.5 * tables::shuttle_time(m, 5, p)
+}
+
+/// A stand-in for the watch's side of the live link: the `live` events of
+/// the test it runs, one a second, with a heart rate that climbs with the
+/// levels.
+struct FakeWatch {
+    /// Its test; none: it says so every few seconds.
+    run: Option<LiveRun>,
+    /// When its test's `t` is 0, on the phone's monotonic clock.
+    origin: f64,
+    next: f64,
+}
+
+impl FakeWatch {
+    /// Its test (`m`, `p`, `gps`) is at `t` now: the one the demo's
+    /// watch is running, or a new one.
+    fn new(store: &Store, m: u32, p: Prog, gps: bool, t: f64) -> FakeWatch {
+        let f = store
+            .watch_state()
+            .run
+            .unwrap_or_else(|| format!("beeptest.{}.csv", beep_android::health::now_s()));
+        FakeWatch {
+            run: Some(LiveRun {
+                f,
+                m,
+                p,
+                gps,
+                t,
+                bpm: 0,
+                gs: None,
+            }),
+            origin: platform::mono_s() - t,
+            next: 0.0,
+        }
+    }
+
+    /// A watch with no test.
+    fn idle() -> FakeWatch {
+        FakeWatch {
+            run: None,
+            origin: 0.0,
+            next: 0.0,
+        }
+    }
+
+    /// Sends the next `live` when it's due.
+    fn tick(&mut self) {
+        let now = platform::mono_s();
+        if now < self.next {
+            return;
+        }
+        let Some(mut run) = self.run.clone() else {
+            self.next = now + 5.0;
+            let idle = Live::Idle { f: None, end: None };
+            return platform::dispatch(Input::Watch(WatchEvent::Live(idle)));
+        };
+        self.next = now + 1.0;
+        let t = now - self.origin;
+        let level = tables::position(run.m, t, run.p).level;
+        let bpm = 112.0 + 7.0 * f64::from(level) + 3.0 * (t / 7.0).sin();
+        run.t = (t * 100.0).round() / 100.0;
+        run.bpm = bpm.round() as u32;
+        if run.gps {
+            run.gs = Some(tables::speed(level, run.p) * 0.95);
+        }
+        platform::dispatch(Input::Watch(WatchEvent::Live(Live::Run(run))));
+    }
+}
+
+/// What a page does a moment after it opens.
+type Later = Box<dyn FnOnce(&mut App)>;
+
+/// The app, and the screenshot it was asked to take.
+struct Desktop {
+    app: App,
+    later: Option<Later>,
+    fake: Option<FakeWatch>,
+    shot: Option<PathBuf>,
+    started: Instant,
+    asked: bool,
+}
+
+impl eframe::App for Desktop {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if let Some(fake) = &mut self.fake {
+            fake.tick();
+        }
+        if self.started.elapsed() >= Duration::from_millis(300)
+            && let Some(later) = self.later.take()
+        {
+            later(&mut self.app);
+        }
+        self.app.update(ctx, frame);
+        let Some(path) = self.shot.clone() else {
+            return;
+        };
+        let image = ctx.input(|i| {
+            i.raw.events.iter().find_map(|e| match e {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(image) = image {
+            if let Err(e) = write_png(&path, &image) {
+                eprintln!("can't write {}: {e}", path.display());
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if !self.asked && self.started.elapsed() >= Duration::from_secs(1) {
+            self.asked = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        }
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
+}
+
+/// Writes `image` as an RGBA PNG: zlib with stored blocks, which every
+/// reader takes, so no image crate is needed.
+fn write_png(path: &Path, image: &egui::ColorImage) -> std::io::Result<()> {
+    let [w, h] = image.size;
+    let mut raw = Vec::with_capacity(h * (1 + 4 * w));
+    for row in image.pixels.chunks(w) {
+        raw.push(0); // no filter
+        for p in row {
+            raw.extend_from_slice(&p.to_srgba_unmultiplied());
+        }
+    }
+    let mut z = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
+    for (i, block) in blocks.iter().enumerate() {
+        z.push(u8::from(i + 1 == blocks.len()));
+        let len = block.len() as u16;
+        z.extend_from_slice(&len.to_le_bytes());
+        z.extend_from_slice(&(!len).to_le_bytes());
+        z.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |kind: &[u8], data: &[u8]| {
+        png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let mut body = kind.to_vec();
+        body.extend_from_slice(data);
+        png.extend_from_slice(&body);
+        png.extend_from_slice(&beep_android::link::crc32(&body).to_be_bytes());
+    };
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&(w as u32).to_be_bytes());
+    ihdr.extend_from_slice(&(h as u32).to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(b"IHDR", &ihdr);
+    chunk(b"IDAT", &z);
+    chunk(b"IEND", &[]);
+    std::fs::write(path, png)
+}

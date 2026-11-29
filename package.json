@@ -6,6 +6,7 @@
     "test": "node tests/run.js",
     "setup-emulator": "sh tests/setup-emulator.sh",
     "bundle": "node tools/install.js",
+    "watch-app": "node tools/install.js --phone",
     "screenshots": "node tools/screenshots.js",
     "store-check": "sh tools/store-check.sh"
   }

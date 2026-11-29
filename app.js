@@ -1,4 +1,4 @@
-// Beep Test - multistage shuttle run (20m or 15m) for Bangle.js 2
+// Beep Test - multistage shuttle run (20m, 15m or any course) for Bangle.js 2
 // The test itself runs in the "beeptest" module (lib.js), which the boot file
 // resumes on every app load, so it carries on if you go back to the clock.
 //
@@ -11,11 +11,32 @@ bt.resume(); // in case the boot file didn't run (it usually has already)
 var SETTINGS = "beeptest.settings.json";
 var HISTORY = "beeptest.json";
 var COUNTDOWN = 3;
-var COURSES = [20, 15];
 
-var settings = storage.readJSON(SETTINGS, 1) || {};
-if (COURSES.indexOf(settings.m) < 0) settings.m = 20;
-if (!bt.PROGS[settings.p]) settings.p = 0;
+/* The settings: m the course, p the speeds (an index into bt.PROGS,
+   bt.POLICE, the UK police test, always on 15m, custom [start, inc] or a
+   custom table, "t8.5x7;9x8", kept as its string), gps; cm and cp the
+   last custom course and speeds the phone set, which
+   Course and Speeds offer after the standard ones. Speeds lists the presets
+   by their speeds, not their index (a new one has the next index): 8, 9 /
+   8, 8.5 / 8.5, 9 / 8.5, 9.5, then the police test */
+var settings, courses, speeds;
+function readSettings() {
+  var s = settings = storage.readJSON(SETTINGS, 1) || {};
+  s.m = bt.course(s.m) || 20;
+  s.p = bt.prog(s.p) || 0;
+  s.m = bt.courseFor(s.m, s.p);
+  if (s.m != 20 && s.m != 15) s.cm = s.m;
+  if (typeof s.p != "number") s.cp = s.p;
+  if (!bt.course(s.cm) || s.cm == 20 || s.cm == 15) delete s.cm;
+  var c = bt.prog(s.cp);
+  if (c === undefined || typeof c == "number") delete s.cp;
+  else s.cp = c;
+  courses = [20, 15];
+  if (s.cm) courses.push(s.cm);
+  speeds = [0, 1, 4, 2, bt.POLICE];
+  if (s.cp) speeds.push(s.cp);
+}
+readSettings();
 
 var view;      // "ready", "countdown", "run", "result", "menu"
 var timers = {};
@@ -25,9 +46,48 @@ function clearTimers() {
   timers = {};
 }
 
-// A speed progression as its first speeds, e.g. "8.0, 9.0, 9.5..."
+// A speed in km/h with one decimal, or two if it has them: 8.0, 8.75
+function kmh(v) {
+  v = Math.round(v * 100);
+  return (v / 100).toFixed(v % 10 ? 2 : 1);
+}
+
+// A level's speed as the screens show it: the police test's (from its
+// table's times) with one decimal, 7.8
+function levelKmh(l, p) {
+  var v = bt.speed(l, p);
+  return p === bt.POLICE ? v.toFixed(1) : kmh(v);
+}
+
+// A speed progression as its first speeds, "8.0, 9.0, 9.5... km/h", or
+// "UK police test", or "Custom table" (not parsed: a result's or the
+// setting's is valid already)
 function fmtSpeeds(p) {
-  return [1, 2, 3].map(function (l) { return bt.speed(l, p).toFixed(1); }).join(", ") + "...";
+  if (typeof p == "string") return "Custom table";
+  p = bt.prog(p) || 0;
+  if (p === bt.POLICE) return "UK police test";
+  return [1, 2, 3].map(function (l) { return levelKmh(l, p); }).join(", ") + "... km/h";
+}
+
+// A progression in the menu: "8, 9" (the first two levels), custom
+// "8.5 +0.25", "Police 15m", or a custom table, "Table"
+function fmtProg(p) {
+  if (p === bt.POLICE) return "Police 15m";
+  if (typeof p == "string") return "Table";
+  return typeof p == "object" ? p[0] + " +" + p[1] : bt.PROGS[p].join(", ");
+}
+
+// A result's course, "15m", "police" for the police test, or "table" for
+// a custom table (as short: the Results list has little room)
+function fmtCourse(res) {
+  return res.p === bt.POLICE ? "police" : typeof res.p == "string" ? "table" : (res.m || 20) + "m";
+}
+
+/* A result's score, "8.1", the one the phone edited when it has one
+   ("7.3*": the star marks it; the recorded l and s stay on the entry, and
+   the result screen says them) */
+function fmtScore(res) {
+  return res.el !== undefined ? res.el + "." + res.es + "*" : res.l + "." + res.s;
 }
 
 function fmtTime(s) {
@@ -63,7 +123,12 @@ function setScreen(name, opts) {
   Bangle.setUI({
     mode: "custom",
     touch: opts.touch,
-    swipe: function (lr) { if (lr > 0) load(); },
+    // (in the countdown, that's no test: as when the countdown was the app's own)
+    swipe: function (lr) {
+      if (lr <= 0) return;
+      if (view == "countdown") bt.cancel();
+      load();
+    },
     remove: function () { clearWatch(w); clearTimers(); if (opts.remove) opts.remove(); }
   });
   g.reset().clearRect(Bangle.appRect);
@@ -72,65 +137,71 @@ function setScreen(name, opts) {
 // ---------- ready ----------
 function showReady() {
   if (bt.active()) return showRun();
-  Bangle.setHRMPower(0, "beeptest.app"); // in case a countdown was cancelled
   setScreen("ready", { touch: startCountdown });
   var R = Bangle.appRect, cx = R.x + R.w / 2;
   g.setFontAlign(0, -1).setFont("6x8", 2).drawString("Beep Test", cx, R.y + 4);
   g.setFont("Vector", 40).drawString(settings.m + "m", cx, R.y + 24);
-  g.setFont("6x8").drawString(fmtSpeeds(settings.p) + " km/h", cx, R.y + 64);
+  g.setFont("6x8").drawString(fmtSpeeds(settings.p), cx, R.y + 64);
   g.setFont("6x8", 2).drawString("Tap to start", cx, R.y + 80);
   var last = (storage.readJSON(HISTORY, 1) || [])[0];
   g.setFont("6x8");
-  if (last) g.drawString("Last: " + last.l + "." + last.s + " (" + (last.m || 20) + "m)", cx, R.y + 104);
+  if (last) g.drawString("Last: " + fmtScore(last) + " (" + fmtCourse(last) + ")", cx, R.y + 104);
 }
 
 // ---------- countdown ----------
+// The engine counts down to a start COUNTDOWN s from now (a buzz a second,
+// the heart rate monitor already on, so there's a reading at the start),
+// and its "start" event brings up the countdown screen (below), as for a
+// test the phone starts. It carries on at the clock, like the test.
 function startCountdown() {
-  setScreen("countdown", { btn: showReady });
-  // warm the HRM up so there is a reading at the start
-  Bangle.setHRMPower(1, "beeptest.app");
-  var n = COUNTDOWN;
-  function tick() {
-    var R = Bangle.appRect, cx = R.x + R.w / 2;
-    g.reset().clearRect(R);
-    g.setFontAlign(0, 0).setFont("6x8", 2).drawString("Get ready " + settings.m + "m", cx, R.y + 20);
-    g.setFont("Vector", 60).drawString(n, cx, R.y + R.h / 2 + 5);
-    if (n <= 0) {
-      bt.start(settings.m, { gps: settings.gps, p: settings.p });
-      Bangle.setHRMPower(0, "beeptest.app");
-      showRun();
-      return;
-    }
-    Bangle.buzz(100, 1);
-    n--;
-    timers.cd = setTimeout(tick, 1000);
-  }
-  tick();
+  bt.start(settings.m, { gps: settings.gps, p: settings.p, start: (getTime() + COUNTDOWN) * 1000 });
+}
+
+// The countdown screen, from the engine's status (t < 0). It redraws on
+// each whole second, so the number changes with the buzz.
+function drawCountdown(s) {
+  var R = Bangle.appRect, cx = R.x + R.w / 2;
+  g.reset().clearRect(R);
+  g.setFontAlign(0, 0).setFont("6x8", 2).drawString("Get ready " + s.m + "m", cx, R.y + 20);
+  g.setFont("Vector", 60).drawString(Math.ceil(-s.t), cx, R.y + R.h / 2 + 5);
+  g.setFont("6x8").drawString(fmtSpeeds(s.p), cx, R.y2 - 10);
+  if (timers.cd) clearTimeout(timers.cd);
+  timers.cd = setTimeout(drawRun, (-s.t % 1) * 1000 + 5);
 }
 
 // ---------- running ----------
 // The watch locks and dims as usual during a test. While it's locked the
 // screen redraws once a second instead of four times, to save battery.
+// The button opens the menu, or in the countdown cancels it.
 function showRun() {
   function rate() {
     if (timers.draw) clearInterval(timers.draw);
     timers.draw = setInterval(drawRun, Bangle.isLocked() ? 1000 : 250);
     drawRun();
   }
-  setScreen("run", { remove: function () { Bangle.removeListener("lock", rate); } });
+  setScreen("run", {
+    btn: function () {
+      if (view != "countdown") return showMenu();
+      bt.cancel(); // (the "cancel" event brings the start screen back)
+      if (view != "ready") showReady();
+    },
+    remove: function () { Bangle.removeListener("lock", rate); }
+  });
   Bangle.on("lock", rate);
   rate();
 }
 
-// A progress bar inside a box, filled to f (0..1) in colour c
-function bar(x1, y1, x2, y2, f, c) {
-  if (f > 0) g.setColor(c).fillRect(x1, y1, x1 + (x2 - x1) * f, y2);
+// A progress bar inside a box, filled from a to b (0..1) in colour c
+function bar(x1, y1, x2, y2, a, b, c) {
+  if (b > a) g.setColor(c).fillRect(x1 + (x2 - x1) * a, y1, x1 + (x2 - x1) * b, y2);
   g.setColor(g.theme.fg);
 }
 
 function drawRun() {
   var s = bt.status();
   if (!s) return;
+  view = s.t < 0 ? "countdown" : "run";
+  if (s.t < 0) return drawCountdown(s);
   var R = Bangle.appRect, cx = R.x + R.w / 2;
   var f = 1 - s.left / s.dur; // through this shuttle
   if (f < 0) f = 0;
@@ -142,27 +213,33 @@ function drawRun() {
   g.setColor(dark ? cS : "#080").drawString("SHUTTLE", R.x + 3 * R.w / 4, R.y + 2).setColor(g.theme.fg);
   g.setFont("Vector", 44).drawString(s.level, R.x + R.w / 4, R.y + 12);
   g.setFont("Vector", s.shuttles > 9 ? 26 : 30).drawString((s.shuttle + 1) + "/" + s.shuttles, R.x + 3 * R.w / 4, R.y + 18);
-  // one box, two bars the same size: this shuttle (to the next buzz), then this level
-  var by = R.y + 58;
+  // one box, two bars the same size: this shuttle (it fills over one shuttle and
+  // empties over the next, full or empty at each buzz), then this level
+  var by = R.y + 58, odd = s.total % 2;
   g.drawRect(R.x + 4, by, R.x2 - 4, by + 19);
-  bar(R.x + 6, by + 2, R.x2 - 6, by + 8, f, cS);
-  bar(R.x + 6, by + 11, R.x2 - 6, by + 17, lf, cL);
+  bar(R.x + 6, by + 2, R.x2 - 6, by + 8, odd ? f : 0, odd ? 1 : f, cS);
+  bar(R.x + 6, by + 11, R.x2 - 6, by + 17, 0, lf, cL);
   g.setFont("6x8").setFontAlign(0, -1).drawString(s.m + "m  " + Math.max(0, s.left).toFixed(1) + "s", cx, by + 22);
   // heart rate and target speed side by side, the same size
   var ry = by + 32;
   heart(R.x + 14, ry + 10, 8);
   g.setFont("Vector", 26).setFontAlign(-1, -1).drawString(s.bpm > 0 ? Math.round(s.bpm) : "--", R.x + 28, ry);
-  g.setFontAlign(1, -1).drawString(s.speed.toFixed(1), R.x2 - 30, ry);
+  var v = levelKmh(s.level, s.p);
+  if (v.length > 4) g.setFont("Vector", 20);
+  g.setFontAlign(1, -1).drawString(v, R.x2 - 30, ry + (v.length > 4 ? 4 : 0));
   g.setFont("6x8").setFontAlign(1, 1).drawString("km/h", R.x2 - 4, ry + 22);
   g.setFont("Vector", 20).setFontAlign(0, -1).drawString(s.dist + "m", cx, ry + 28);
   g.setFont("6x8").setFontAlign(-1, 1).drawString(fmtTime(s.t), R.x + 4, R.y2 - 2);
   if (s.gps) g.setFontAlign(1, 1).drawString("GPS " + (isNaN(s.gpsSpeed) ? "--" : s.gpsSpeed.toFixed(1)) + " km/h", R.x2 - 4, R.y2 - 2);
 }
 
+// The test started (here or from the phone), ended, or was cancelled
+// (from the phone, say) while its screens show
 Bangle.on("beeptest", function (e) {
-  if (e.type == "done" && (view == "run" || view == "menu")) {
-    showResult(e.data, showReady);
-  }
+  var on = view == "run" || view == "countdown" || view == "menu";
+  if (e.type == "start") showRun();
+  else if (e.type == "done" && on) showResult(e.data, showReady);
+  else if (e.type == "cancel" && on) showReady();
 });
 
 // ---------- menu ----------
@@ -178,7 +255,8 @@ function showMenu(stopAt) {
       "Back to test": showRun,
       "Stop & save": function () {
         var res = bt.stop(false, stopAt);
-        showResult(res, showReady);
+        if (res) showResult(res, showReady);
+        else showReady();
       },
       "Cancel test": function () {
         E.showPrompt("Cancel without saving?").then(function (ok) {
@@ -192,20 +270,32 @@ function showMenu(stopAt) {
       "": { title: "Beep Test", back: showReady },
       "Start test": startCountdown,
       "Course": {
-        value: COURSES.indexOf(settings.m),
-        min: 0, max: COURSES.length - 1,
-        format: function (v) { return COURSES[v] + "m"; },
-        onchange: function (v) { settings.m = COURSES[v]; storage.writeJSON(SETTINGS, settings); }
+        value: courses.indexOf(settings.m),
+        min: 0, max: courses.length - 1,
+        format: function (v) { return courses[v] + "m"; },
+        // the police test is on 15m only: another course, the standard speeds
+        onchange: function (v) {
+          settings.m = courses[v];
+          if (settings.p === bt.POLICE && settings.m != 15) m.Speeds.value = settings.p = 0;
+          storage.writeJSON(SETTINGS, settings);
+          require("beeptest.sync").state();
+        }
       },
       "Speeds": {
-        value: settings.p,
-        min: 0, max: bt.PROGS.length - 1,
-        format: function (v) { return bt.PROGS[v].join(", "); },
-        onchange: function (v) { settings.p = v; storage.writeJSON(SETTINGS, settings); }
+        value: typeof settings.p != "number" ? speeds.length - 1 : speeds.indexOf(settings.p),
+        min: 0, max: speeds.length - 1,
+        format: function (v) { return fmtProg(speeds[v]); },
+        // (and the police test sets the course to 15m)
+        onchange: function (v) {
+          settings.p = speeds[v];
+          if (settings.p === bt.POLICE) m.Course.value = courses.indexOf(settings.m = 15);
+          storage.writeJSON(SETTINGS, settings);
+          require("beeptest.sync").state();
+        }
       },
       "GPS speed": {
         value: !!settings.gps,
-        onchange: function (v) { settings.gps = v; storage.writeJSON(SETTINGS, settings); }
+        onchange: function (v) { settings.gps = v; storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
       },
       "Results": showHistory,
       "Exit": function () { load(); }
@@ -219,14 +309,21 @@ function showResult(res, back) {
   setScreen("result", { btn: back, touch: back });
   var R = Bangle.appRect, cx = R.x + R.w / 2;
   g.setFontAlign(0, -1).setFont("6x8").drawString(new Date(res.t).toString().substr(0, 21), cx, R.y + 2);
-  g.setFont("Vector", 40).drawString(res.l + "." + res.s, cx, R.y + 14);
-  g.setFont("6x8").drawString("level . shuttle  (" + (res.m || 20) + "m)", cx, R.y + 56);
+  // an edited score (from the phone) with the recorded one under it
+  var ed = res.el !== undefined;
+  g.setFont("Vector", 40).drawString(fmtScore(res), cx, R.y + 14);
+  g.setFont("6x8").drawString((ed ? "* recorded " + res.l + "." + res.s : "level . shuttle") + "  (" + (res.m || 20) + "m)", cx, R.y + 56);
   g.setFont("6x8", 2);
-  g.drawString(res.d + "m  " + fmtTime(res.dur), cx, R.y + 76);
+  g.drawString((ed && res.ed !== undefined ? res.ed : res.d) + "m  " + fmtTime(res.dur), cx, R.y + 76);
   g.drawString("HR " + (res.avg || "--") + " / " + (res.max || "--"), cx, R.y + 100);
   g.setFont("6x8").drawString("avg / max bpm", cx, R.y + 118);
-  g.drawString(fmtSpeeds(res.p || 0) + " km/h", cx, R.y + 136);
+  g.drawString(fmtSpeeds(res.p || 0), cx, R.y + 136);
 }
+
+// A Results item: it keeps only where its result is, not the history
+// (30 results, each maybe with a custom table's string, would stay in RAM
+// while the list shows)
+function entryItem(i, f) { return function () { showEntry(i, f); }; }
 
 function showHistory() {
   view = "menu";
@@ -235,28 +332,52 @@ function showHistory() {
   if (!hist.length) m["No results yet"] = function () {};
   hist.forEach(function (res, i) {
     var d = new Date(res.t);
-    var label = d.getDate() + "/" + (d.getMonth() + 1) + " " + (res.m || 20) + "m " + res.l + "." + res.s;
+    var label = d.getDate() + "/" + (d.getMonth() + 1) + " " + fmtCourse(res) + " " + fmtScore(res);
     while (m[label]) label += " "; // same day, course and result: keep both
-    m[label] = function () { showEntry(i); };
+    m[label] = entryItem(i, res.f);
   });
   E.showMenu(m);
 }
 
-function showEntry(i) {
+/* Where a result is in the history: by its log's file name f when it has
+   one (the phone may have deleted others since the list was shown, which
+   moves it), else at index i if it's still the same result. -1 if gone. */
+function findEntry(hist, i, f, res) {
+  if (f) {
+    for (var j = 0; j < hist.length; j++) if (hist[j] && hist[j].f == f) return j;
+    return -1;
+  }
+  return hist[i] && (!res || JSON.stringify(hist[i]) == JSON.stringify(res)) ? i : -1;
+}
+
+function showEntry(i, f) {
   var hist = storage.readJSON(HISTORY, 1) || [];
+  i = findEntry(hist, i, f);
   var res = hist[i];
+  hist = undefined; // (the menus below keep this scope: only res, not all 30)
   if (!res) return showHistory();
   showResult(res, function () {
     view = "menu";
     E.showMenu({
-      "": { title: res.l + "." + res.s, back: showHistory },
-      "Show again": function () { showEntry(i); },
+      "": { title: fmtScore(res), back: showHistory },
+      "Show again": function () { showEntry(i, res.f); },
       "Delete": function () {
         E.showPrompt("Delete result and HR log?").then(function (ok) {
           if (ok) {
-            hist.splice(i, 1);
-            storage.writeJSON(HISTORY, hist);
-            if (res.f) storage.open(res.f, "r").erase();
+            // The history as it is now: the phone may have changed it
+            // since (beeptest-sync), and writing back the copy read
+            // above would bring back what it deleted
+            var cur = storage.readJSON(HISTORY, 1) || [];
+            var j = findEntry(cur, i, res.f, res);
+            if (j >= 0) {
+              cur.splice(j, 1);
+              storage.writeJSON(HISTORY, cur);
+            }
+            if (res.f) {
+              storage.open(res.f, "r").erase();
+              require("beeptest.sync").deleted(res.f); // so the phone deletes it too
+            }
+            require("beeptest.sync").state();
           }
           showHistory();
         });
@@ -264,6 +385,14 @@ function showEntry(i) {
     });
   });
 }
+
+// The phone app changed the course, speeds or GPS setting, or a result's
+// score (sync.js): the start screen shows them (its "Last:" line)
+Bangle.on("beeptest", function (e) {
+  if (e.type != "settings" && e.type != "edit") return;
+  if (e.type == "settings") readSettings();
+  if (view == "ready") showReady();
+});
 
 g.clear();
 Bangle.loadWidgets();

@@ -1,0 +1,628 @@
+//! What the UI and the engine call on the phone. The process's one store and
+//! sync engine live here: every input goes through [`dispatch`], which runs
+//! it through [`crate::sync::Engine::handle`] under one lock and sends the
+//! lines it returns ([`send_line`]). On Android the rest is JNI calls into
+//! the platform (`android.rs`, and `android/ble.rs` for the direct link); on
+//! the desktop it logs, so the same UI runs there.
+//!
+//! **Where inputs come from.**
+//!
+//! - The UI: [`crate::sync::Input::Opened`] on its first frame,
+//!   [`crate::sync::Input::Tick`] about once a second while it's open, and
+//!   Sync watch, Delete and the watch's settings from the pages. On Android
+//!   `android/ui_loop.rs` also dispatches `Opened` each time the app comes
+//!   back to the front (`resumed` after `suspended`).
+//! - The watch, through Gadgetbridge: `WatchReceiver` (Java) hands the
+//!   broadcast to `Java_com_cbishopvelti_beep_WatchReceiver_nativeWatch` in
+//!   `android.rs`, which opens the store if the process has just started
+//!   ([`open`], with the context's files directory), reads the extras named
+//!   in [`crate::link::EXTRAS`] into a map and calls [`from_watch`]. No UI
+//!   is needed: the engine's answer goes out from there.
+//! - The watch, over the direct link: `android/ble.rs` splits what the
+//!   watch prints into lines ([`crate::watch_ble::Reader`]) and calls
+//!   [`from_console`] for each; once the link is set up (Ctrl-C, then the
+//!   clock) it dispatches [`crate::sync::Input::LinkConnected`].
+//!
+//! **Updating the watch app** ([`crate::watch_app`]): [`update_watch_app`]
+//! starts it (the Watch page's button), and the updater lives beside the
+//! engine, under the same lock (taken after the engine's), so its lines and
+//! the engine's go out one input at a time. [`dispatch`] gives it the ticks
+//! and the watch's `updated` answers; while an update is on its way the
+//! engine's lines aren't sent (the inputs that only ask for a sync, Opened,
+//! Sync watch, the direct link connecting and the watch's settings, aren't run
+//! at all), so nothing lands between two of the update's lines, and when it
+//! ends (installed, a little later, once the watch has reloaded) it syncs.
+//!
+//! **The phone's test** ([`crate::run`], inside the engine): the UI
+//! dispatches [`crate::sync::Input::Test`] for Start, Stop and the Test
+//! page, and a `Frame` on every frame while [`test_active`]. Each dispatch
+//! gives the engine the monotonic clock ([`mono_s`]) beside the wall clock,
+//! plays the cues it returns ([`beep`], the beeps when the test settings'
+//! "Beep on the phone" is on, the police roles' bell when "Role levels on
+//! the rings" and "Bell at each role's level" are: `run::Cue::plays`), then
+//! says what Settings' "Say at each new level" has of each level begun
+//! ([`say`], `run::NewLevel::words`), and keeps the screen on while a test
+//! counts down or runs ([`keep_screen_on`]), getting the voice ready as it
+//! starts when any of those three is on ([`ready_voice`]: it goes with the
+//! tones once the test is over). The cues and what's said come only from
+//! the UI's frames, so only while the app is on screen; a line still
+//! waiting for its cues to end, or being said, is dropped as the test ends
+//! (`Beeper.screen` off) or the app leaves the screen (on Android,
+//! `android/ui_loop.rs`'s `suspended`, `Beeper.hush`). The test's lines (`beeptest-live`, `-start`,
+//! `-stop`) are held back during an update like the sync's: the test goes
+//! on, by the phone's clock.
+//!
+//! **How the UI hears of it.** [`generation`] goes up whenever an input
+//! changed what the pages show ([`crate::sync::Output::changed`]), or the
+//! direct link's status changed ([`changed`]): the UI compares it each
+//! frame and reloads from the store when it moved. Every dispatch also asks
+//! the UI to draw again ([`set_repaint`] gives this module the egui
+//! context), so the sync's progress ([`progress`]) shows as it goes, from
+//! whichever thread the input came on.
+
+use crate::link::{self, WatchEvent};
+use crate::run::{Clock, Snapshot};
+use crate::store::{Store, TestSettings, WatchState};
+use crate::sync::{Engine, Input, Output, Progress};
+use crate::watch_app::{self, Update, Updater};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+#[cfg(target_os = "android")]
+pub mod android;
+
+static STORE: Mutex<Option<Arc<Store>>> = Mutex::new(None);
+static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
+/// The update of the watch app; taken only with [`ENGINE`] held first (or
+/// on its own to read).
+static UPDATE: Mutex<Option<Updater>> = Mutex::new(None);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+static REPAINT: Mutex<Option<egui::Context>> = Mutex::new(None);
+/// Whether [`keep_screen_on`] was last told on.
+static SCREEN_ON: AtomicBool = AtomicBool::new(false);
+
+/// The process's one store, opened on `files_dir` the first time (the
+/// activity and the broadcast receivers run in the same process and share
+/// it; a later call with another directory gets the first). Also tells
+/// [`crate::watch_ble`] where its setting is.
+pub fn open(files_dir: &Path) -> std::io::Result<Arc<Store>> {
+    let mut guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(store) = guard.as_ref() {
+        return Ok(store.clone());
+    }
+    let store = Arc::new(Store::open(files_dir)?);
+    crate::watch_ble::init(files_dir);
+    *guard = Some(store.clone());
+    Ok(store)
+}
+
+/// The store, once [`open`] has opened it.
+pub fn store() -> Option<Arc<Store>> {
+    STORE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Runs `input` through the sync engine and sends the watch the lines it
+/// returns, in order. One input at a time, from any thread: the lines are
+/// sent with the lock held, so two inputs' lines can't interleave. Then the
+/// UI hears of it (see the module's docs). Before [`open`], the input is
+/// logged and dropped.
+pub fn dispatch(input: Input) {
+    let Some(store) = store() else {
+        return log::error!("input before the store opened: {input:?}");
+    };
+    let (changed, cues, said, active) = {
+        let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+        let engine = engine.get_or_insert_with(Engine::new);
+        let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
+        let now = now_ms();
+        let clock = Clock {
+            mono: mono_s(),
+            wall_ms: now,
+        };
+        // The update's turn first: its answer, or the waits.
+        let mut sync = false;
+        if let Some(u) = update.as_mut() {
+            let was = u.status().clone();
+            let out = match &input {
+                Input::Tick => u.tick(now),
+                Input::Watch(WatchEvent::Updated(a)) => u.answer(a, now),
+                _ => watch_app::Output::default(),
+            };
+            for text in &out.texts {
+                send_line(text);
+            }
+            sync = out.sync;
+            if *u.status() != was {
+                GENERATION.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let updating = update.as_ref().is_some_and(Updater::in_flight);
+        let only_asks = matches!(
+            input,
+            Input::Opened | Input::SyncNow | Input::LinkConnected | Input::SetWatch { .. }
+        );
+        let mut changed = false;
+        let mut cues = Vec::new();
+        let mut said = Vec::new();
+        if !(updating && only_asks) {
+            let output = engine.handle_at(&store, input, clock);
+            changed = send(&output, updating);
+            cues = output.cues;
+            said = output.say;
+        }
+        // The update is over: sync (any round started meanwhile had its
+        // lines held back), unless it installed and the watch's own state
+        // after its reload has started a round already.
+        let installed = update
+            .as_ref()
+            .is_some_and(|u| matches!(u.status(), Update::Installed { .. }));
+        if sync && !updating && !(installed && engine.progress().active()) {
+            changed |= send(&engine.handle_at(&store, Input::SyncNow, clock), false);
+        }
+        (changed, cues, said, engine.test_active())
+    };
+    if changed {
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+    if !cues.is_empty() || !said.is_empty() {
+        let settings = store.test_settings();
+        for cue in cues.into_iter().filter(|c| c.plays(&settings)) {
+            beep(cue);
+        }
+        // After the beeps: the voice waits for them to finish.
+        for text in said.iter().filter_map(|l| l.words(settings.say)) {
+            say(&text);
+        }
+    }
+    if SCREEN_ON.swap(active, Ordering::Relaxed) != active {
+        if active && store.test_settings().say.any() {
+            ready_voice();
+        }
+        keep_screen_on(active);
+    }
+    repaint();
+}
+
+/// The phone's test now, for the Test page ([`crate::run::Run::snapshot`]):
+/// `watch` and `settings` as the page last loaded them from the store.
+pub fn test_snapshot(watch: &WatchState, settings: &TestSettings) -> Snapshot {
+    let now = mono_s();
+    match ENGINE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some(engine) => engine.test_snapshot(now, watch, settings),
+        None => Engine::new().test_snapshot(now, watch, settings),
+    }
+}
+
+/// A test is counting down or running: the UI dispatches a
+/// `Input::Test(run::Input::Frame)` every frame, and draws every frame.
+pub fn test_active() -> bool {
+    ENGINE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(Engine::test_active)
+}
+
+/// Sends the engine's lines, unless an update is on its way (then they're
+/// logged and dropped: the round starts again when it ends). Whether the
+/// pages changed.
+fn send(output: &Output, updating: bool) -> bool {
+    for line in &output.lines {
+        if updating {
+            log::info!(
+                "watch app update on its way: not sending {}",
+                line.trim_end()
+            );
+        } else {
+            send_line(line);
+        }
+    }
+    output.changed
+}
+
+/// Starts sending the watch the Beep Test this app carries
+/// ([`crate::watch_app`]): the Watch page's button. Nothing while one is on
+/// its way, or if the app carries none.
+pub fn update_watch_app() {
+    let Some(payload) = watch_app::carried() else {
+        return log::error!("no watch app to send");
+    };
+    // What the watch last said it has, for the page once it's over.
+    let had = store().and_then(|s| s.watch_state().version);
+    {
+        let _engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
+        let u = update.get_or_insert_with(|| Updater::new(payload.clone()));
+        for text in &u.start(now_ms(), had.as_deref()).texts {
+            send_line(text);
+        }
+    }
+    changed();
+}
+
+/// Stops the update of the watch app on its way (the page's Stop): nothing
+/// more of it is sent, and the sync goes again.
+pub fn stop_watch_app_update() {
+    let Some(store) = store() else {
+        return;
+    };
+    {
+        let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+        let engine = engine.get_or_insert_with(Engine::new);
+        let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(u) = update.as_mut()
+            && u.stop().sync
+        {
+            send(&engine.handle(&store, Input::SyncNow, now_ms()), false);
+        }
+    }
+    changed();
+}
+
+/// How the update of the watch app is going.
+pub fn watch_app_update() -> Update {
+    UPDATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|u| u.status().clone())
+        .unwrap_or_default()
+}
+
+/// A watch event's extras (Gadgetbridge's broadcast, or a line over the
+/// direct link): checked ([`crate::link::parse_event`]) and dispatched, or
+/// logged and dropped if refused.
+pub fn from_watch(extras: &BTreeMap<String, String>) {
+    match link::parse_event(extras) {
+        Ok(event) => dispatch(Input::Watch(event)),
+        Err(why) => log::warn!("watch event refused: {why}"),
+    }
+}
+
+/// A line the watch printed over the direct link: an event for this app
+/// goes to [`from_watch`]; anything else (the prompt, Android Integration's
+/// own messages) is ignored.
+pub fn from_console(line: &str) {
+    if let Some(extras) = link::extras_from_line(line) {
+        from_watch(&extras);
+    }
+}
+
+/// What the sync is doing now.
+pub fn progress() -> Progress {
+    ENGINE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|e| e.progress().clone())
+        .unwrap_or_default()
+}
+
+/// Goes up whenever what the pages show changed: a newer one than the UI
+/// last loaded means reload.
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
+/// Something the pages show changed outside the engine (the direct link's
+/// status, a watch found by the scan): bumps [`generation`] and redraws.
+pub fn changed() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    repaint();
+}
+
+/// Gives this module the UI's egui context, so inputs from other threads
+/// can have it draw again. The UI calls it on its first frame.
+pub fn set_repaint(ctx: &egui::Context) {
+    *REPAINT.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctx.clone());
+}
+
+fn repaint() {
+    if let Some(ctx) = REPAINT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        ctx.request_repaint();
+    }
+}
+
+/// The phone's clock, Unix ms: the time [`dispatch`] gives the engine.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The monotonic clock, seconds since the process first asked: the time
+/// the phone's test keeps ([`crate::run::Clock::mono`]), which a change of
+/// the wall clock doesn't move. On Android it counts the time the phone
+/// was asleep too (`CLOCK_BOOTTIME`, `elapsedRealtime`'s clock): a test run
+/// alone with the phone locked is where it should be when it wakes.
+/// (`Instant` is `CLOCK_MONOTONIC`, which stops while the phone sleeps.)
+pub fn mono_s() -> f64 {
+    static START: OnceLock<f64> = OnceLock::new();
+    let now = boot_s();
+    now - *START.get_or_init(|| now)
+}
+
+/// `CLOCK_BOOTTIME`, seconds: monotonic, and counting suspend (a Linux
+/// desktop has it too, so the tests run this).
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn boot_s() -> f64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid timespec to write to; CLOCK_BOOTTIME is
+    // always there (Linux 2.6.39 and later, so every Android 5 and up).
+    unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts) };
+    ts.tv_sec as f64 + ts.tv_nsec as f64 / 1e9
+}
+
+/// Elsewhere, the monotonic clock, seconds since the first call.
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
+fn boot_s() -> f64 {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+}
+
+/// Whether this device can connect to the watch itself
+/// ([`crate::watch_ble`]): the phone can, the desktop has no Bluetooth link.
+pub const HAS_BLUETOOTH: bool = cfg!(target_os = "android");
+
+#[cfg(target_os = "android")]
+pub use android::{
+    beep, density, font_scale, keep_screen_on, keep_watch, leave, light_bars, nav_bar_px,
+    ready_voice, say, send_line, share_file, status_bar_px, system_dark,
+};
+
+#[cfg(target_os = "android")]
+pub use android::ble::{
+    allowed as bluetooth_allowed, location_off, request_permission as request_bluetooth,
+    scan as scan_watches,
+};
+
+/// Sends the watch a line (Android: through Gadgetbridge, or the direct
+/// link when it's on and up). The desktop has no watch: it logs the line.
+#[cfg(not(target_os = "android"))]
+pub fn send_line(line: &str) {
+    if line.len() > 200 {
+        log::info!(
+            "watch: {} lines, {} bytes",
+            line.lines().count(),
+            line.len()
+        );
+    } else {
+        log::info!("watch: {}", line.trim_end());
+    }
+    #[cfg(debug_assertions)]
+    {
+        let mut sent = SENT.lock().unwrap_or_else(|e| e.into_inner());
+        if sent.len() >= 100 {
+            sent.remove(0);
+        }
+        sent.push(line.to_string());
+    }
+}
+
+/// What [`send_line`] sent the watch since the last call, the last 100 (the
+/// desktop's debug builds only, for the tests).
+#[cfg(not(target_os = "android"))]
+pub fn take_sent() -> Vec<String> {
+    #[cfg(debug_assertions)]
+    return std::mem::take(&mut *SENT.lock().unwrap_or_else(|e| e.into_inner()));
+    #[cfg(not(debug_assertions))]
+    Vec::new()
+}
+
+#[cfg(all(not(target_os = "android"), debug_assertions))]
+static SENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Plays a cue of the phone's test (Android: `Beeper`, through the media
+/// volume). The desktop logs it, and its debug builds keep it for
+/// [`take_beeps`].
+#[cfg(not(target_os = "android"))]
+pub fn beep(cue: crate::run::Cue) {
+    log::info!("beep: {cue:?}");
+    #[cfg(debug_assertions)]
+    {
+        let mut beeps = BEEPS.lock().unwrap_or_else(|e| e.into_inner());
+        if beeps.len() >= 100 {
+            beeps.remove(0);
+        }
+        beeps.push(cue);
+    }
+}
+
+/// What [`beep`] played since the last call, the last 100 (the desktop's
+/// debug builds only, for the tests).
+#[cfg(not(target_os = "android"))]
+pub fn take_beeps() -> Vec<crate::run::Cue> {
+    #[cfg(debug_assertions)]
+    return std::mem::take(&mut *BEEPS.lock().unwrap_or_else(|e| e.into_inner()));
+    #[cfg(not(debug_assertions))]
+    Vec::new()
+}
+
+#[cfg(all(not(target_os = "android"), debug_assertions))]
+static BEEPS: Mutex<Vec<crate::run::Cue>> = Mutex::new(Vec::new());
+
+/// Says `text` aloud, after the cue just played (Android: `Beeper.say`,
+/// text to speech on the media volume, once the beeps are over). The
+/// desktop logs it, and its debug builds keep it for [`take_said`].
+#[cfg(not(target_os = "android"))]
+pub fn say(text: &str) {
+    log::info!("say: {text}");
+    #[cfg(debug_assertions)]
+    {
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        if said.len() >= 100 {
+            said.remove(0);
+        }
+        said.push(text.to_string());
+    }
+}
+
+/// What [`say`] said since the last call, the last 100 (the desktop's
+/// debug builds only, for the tests).
+#[cfg(not(target_os = "android"))]
+pub fn take_said() -> Vec<String> {
+    #[cfg(debug_assertions)]
+    return std::mem::take(&mut *SAID.lock().unwrap_or_else(|e| e.into_inner()));
+    #[cfg(not(debug_assertions))]
+    Vec::new()
+}
+
+#[cfg(all(not(target_os = "android"), debug_assertions))]
+static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Gets the voice ready ahead of the first level, so it isn't late
+/// (Android: `Beeper.voice`, the text to speech engine, which can take a
+/// second or two to start). [`dispatch`] calls it as a test starts
+/// counting down, when any part of Say at each new level is on; it's let
+/// go with the tones, after the test ([`keep_screen_on`] off). The desktop
+/// logs it; [`voice_ready`] says whether it's ready now.
+#[cfg(not(target_os = "android"))]
+pub fn ready_voice() {
+    log::info!("voice ready");
+    VOICE.store(true, Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "android"))]
+static VOICE: AtomicBool = AtomicBool::new(false);
+
+/// Whether [`ready_voice`] was called since [`keep_screen_on`] was last
+/// told off (the desktop only, for the tests).
+#[cfg(not(target_os = "android"))]
+pub fn voice_ready() -> bool {
+    VOICE.load(Ordering::Relaxed)
+}
+
+/// Keeps the screen on, or lets it go off again (Android: the window's
+/// `FLAG_KEEP_SCREEN_ON`, through `Beeper.screen`, which then lets the
+/// tones and the voice go). [`dispatch`] calls it when a test starts
+/// counting down and when it's over. The desktop logs it;
+/// [`screen_kept_on`] says the last.
+#[cfg(not(target_os = "android"))]
+pub fn keep_screen_on(on: bool) {
+    log::info!("screen kept on: {on}");
+    KEPT_ON.store(on, Ordering::Relaxed);
+    if !on {
+        VOICE.store(false, Ordering::Relaxed);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+static KEPT_ON: AtomicBool = AtomicBool::new(false);
+
+/// What [`keep_screen_on`] was last told (the desktop only, for the tests).
+#[cfg(not(target_os = "android"))]
+pub fn screen_kept_on() -> bool {
+    KEPT_ON.load(Ordering::Relaxed)
+}
+
+/// Offers the file at `path` (in the store's `exports/`) to other apps
+/// with the share sheet (Android, through the `FileProvider`). On the
+/// desktop the file stays where it is, which is logged.
+#[cfg(not(target_os = "android"))]
+pub fn share_file(path: &Path, mime: &str) -> Result<(), String> {
+    log::info!("share: {} ({mime}) is left in exports/", path.display());
+    Ok(())
+}
+
+/// Follows the direct-link setting (Android: keeps the link and
+/// `WatchService` going, or stops them). The desktop says it has no
+/// Bluetooth.
+#[cfg(not(target_os = "android"))]
+pub fn keep_watch() {
+    use crate::watch_ble::{self, Status};
+    watch_ble::set_status(if watch_ble::direct() {
+        Status::Unsupported
+    } else {
+        Status::Off
+    });
+    changed();
+}
+
+/// Looks for watches to connect to, or stops looking (Android only): each
+/// one found goes to [`crate::watch_ble::found`], then [`changed`].
+#[cfg(not(target_os = "android"))]
+pub fn scan_watches(_on: bool) {}
+
+/// Whether the app may use Bluetooth (Android's "Nearby devices"); the
+/// desktop has nothing to ask. `BEEP_BLUETOOTH=off` pretends it wasn't
+/// allowed, for the Settings page.
+#[cfg(not(target_os = "android"))]
+pub fn bluetooth_allowed() -> bool {
+    std::env::var("BEEP_BLUETOOTH").as_deref() != Ok("off")
+}
+
+/// Whether the phone's Location is off where scanning for watches needs it
+/// on (Android 11 and earlier). `BEEP_LOCATION=off` pretends so on the
+/// desktop.
+#[cfg(not(target_os = "android"))]
+pub fn location_off() -> bool {
+    std::env::var("BEEP_LOCATION").as_deref() == Ok("off")
+}
+
+/// Asks for "Nearby devices" (Android only).
+#[cfg(not(target_os = "android"))]
+pub fn request_bluetooth() {}
+
+/// Whether the system is in dark mode, where the app can ask: on the
+/// desktop egui follows the system itself.
+#[cfg(not(target_os = "android"))]
+pub fn system_dark() -> Option<bool> {
+    None
+}
+
+/// Back with nowhere to go back to: Android moves the app to the
+/// background. The desktop stays as it is, and counts it ([`left`]).
+#[cfg(not(target_os = "android"))]
+pub fn leave() {
+    LEFT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "android"))]
+static LEFT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many times [`leave`] was called (the desktop only, for the tests).
+#[cfg(not(target_os = "android"))]
+pub fn left() -> usize {
+    LEFT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The status and navigation bars' icons, dark on a light theme (Android
+/// only).
+#[cfg(not(target_os = "android"))]
+pub fn light_bars(_light: bool) {}
+
+/// How much of the top of the window the status bar covers, pixels (the
+/// safe area; Android only).
+#[cfg(not(target_os = "android"))]
+pub fn status_bar_px() -> f32 {
+    0.0
+}
+
+/// How much of the bottom the navigation bar covers, pixels (Android only).
+#[cfg(not(target_os = "android"))]
+pub fn nav_bar_px() -> f32 {
+    0.0
+}
+
+/// The screen's pixels per point, where the platform says (Android's
+/// display density); egui's own guess on the desktop.
+#[cfg(not(target_os = "android"))]
+pub fn density() -> Option<f32> {
+    None
+}
+
+/// The phone's font size setting, as a factor (Android's
+/// `Configuration.fontScale`); `BEEP_FONT_SCALE` on the desktop, else
+/// none.
+#[cfg(not(target_os = "android"))]
+pub fn font_scale() -> Option<f32> {
+    std::env::var("BEEP_FONT_SCALE").ok()?.parse().ok()
+}

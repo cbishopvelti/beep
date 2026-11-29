@@ -2,7 +2,7 @@
    menus before and during a test, stop and cancel, the result screen.
    Run: node tests/run.js tests/ui.test.js -v */
 const { test, assert } = require("./harness");
-const { BT, timeAt, startAgo, spyMenu, menuItems, spyDraw, captureButton, press, tap, swipe } = require("./helpers");
+const { BT, timeAt, startAgo, spyMenu, menuItems, spyDraw, captureButton, press, tap, swipe, TABLES } = require("./helpers");
 
 /* Open the app with the menu and button spies in place */
 async function open(h) {
@@ -26,7 +26,8 @@ test("tap starts a 3 s countdown, then the test", async h => {
   await open(h);
   tap(h);
   assert.eq(h.eval("view"), "countdown");
-  assert(!h.eval(`${BT}.active()`), "not started yet");
+  // the engine counts down to a start 3 s ahead (as for a start from the phone)
+  assert.near(h.eval(`${BT}.status().t`), -3, 0.01, "not started yet");
   await h.wait(2900);
   assert.eq(h.eval("view"), "countdown", "still counting at 2.9 s");
   await h.wait(200);
@@ -79,12 +80,50 @@ test("swipe right during a test goes to the clock, and the test keeps running", 
   assert(h.eval(`${BT}.active()`), "still running");
 });
 
+test("swipe right during the countdown goes to the clock, and no test starts", async h => {
+  await open(h);
+  tap(h);
+  assert.eq(h.eval("view"), "countdown");
+  swipe(h, 1);
+  assert(await atClock(h), "at the clock");
+  await h.wait(3500);
+  assert(!h.eval(`${BT}.active()`), "no test started");
+});
+
+test("swipe right on the result screen after a test goes to the clock", async h => {
+  startAgo(h, 20, timeAt(h, 20, 3, 2) + 1);
+  await open(h);
+  press(h, 150);
+  h.tx('MENU["Stop & save"]()');
+  assert.eq(h.eval("view"), "result");
+  swipe(h, -1);
+  await h.wait(300);
+  assert.eq(h.eval("view"), "result", "a left swipe does nothing");
+  swipe(h, 1);
+  assert(await atClock(h), "at the clock");
+  assert(!h.eval(`${BT}.active()`), "the test was saved and stopped");
+});
+
+test("swipe right on a past result from Results goes to the clock", async h => {
+  startAgo(h, 20, timeAt(h, 20, 3, 1) + 1);
+  h.tx(`${BT}.stop(false)`);
+  await open(h);
+  press(h, 150);
+  h.tx("MENU.Results()");
+  h.tx(`MENU[${JSON.stringify(menuItems(h)[0])}]()`);
+  assert.eq(h.eval("view"), "result");
+  swipe(h, 1);
+  assert(await atClock(h), "at the clock");
+});
+
 test("course, speeds and GPS choices are remembered and used", async h => {
   await open(h);
   press(h, 150);
   assert.eq(h.eval("MENU.Speeds.value"), 0, "standard speeds by default");
-  assert.eq(h.eval("[0,1,2].map(MENU.Speeds.format)"), ["8, 9", "8, 8.5", "8.5, 9.5"]);
-  h.tx('MENU.Course.onchange(1);MENU.Speeds.onchange(2);MENU["GPS speed"].onchange(true)');
+  // in order of speed, not of p: 8.5, 9 (p 4) before 8.5, 9.5 (p 2)
+  assert.eq(h.eval("[0,1,2,3,4].map(MENU.Speeds.format)"), ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", "Police 15m"]);
+  assert.eq(h.eval("MENU.Speeds.max"), 4);
+  h.tx('MENU.Course.onchange(1);MENU.Speeds.onchange(3);MENU["GPS speed"].onchange(true)');
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, p: 2, gps: true });
   await h.load("beeptest.app.js");
   spyDraw(h);
@@ -184,12 +223,44 @@ test("running screen: level, shuttle, HR, km/h, distance; GPS only when on", asy
 test("running screen: a shuttle bar and a level bar, in two colours", async h => {
   startAgo(h, 20, timeAt(h, 20, 7, 4) + 2); // 2 s into shuttle 5 of 10 at level 7
   await h.load("beeptest.app.js");
-  h.tx("BARS=[];bar=function(x1,y1,x2,y2,f,c){BARS.push([f,c])};drawRun()");
+  h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([a,b,c])};drawRun()");
   const [sh, lv] = h.eval("BARS");
   const dur = h.eval(`${BT}.shuttleTime(20,7)`);
-  assert.near(sh[0], 2 / dur, 0.02, "shuttle bar");
-  assert.near(lv[0], (4 + 2 / dur) / 10, 0.02, "level bar");
-  assert(sh[1] != lv[1], "different colours");
+  // 7+8+8+9+9+10 shuttles in levels 1 to 6 and 4 of level 7: 55 run, an odd
+  // number, so this shuttle's bar is emptying (what is left of it is filled)
+  assert.eq(h.eval(`${BT}.status().total`), 55);
+  assert.eq(h.eval(`${BT}.shuttles(20).slice(0,6)`), [7, 8, 8, 9, 9, 10]);
+  assert.near(sh[0], 2 / dur, 0.02, "shuttle bar from");
+  assert.eq(sh[1], 1, "shuttle bar to");
+  assert.eq(lv[0], 0, "level bar from");
+  assert.near(lv[1], (4 + 2 / dur) / 10, 0.02, "level bar");
+  assert(sh[2] != lv[2], "different colours");
+});
+
+test("running screen: the shuttle bar fills over one shuttle and empties over the next", async h => {
+  const at = async (shuttle, into) => {
+    h.tx(`${BT}.cancel()`);
+    startAgo(h, 20, timeAt(h, 20, 1, shuttle) + into);
+    await h.load("beeptest.app.js");
+    h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([a,b,c])};drawRun()");
+    return h.eval("BARS")[0];
+  };
+  const dur = h.eval(`${BT}.shuttleTime(20,1)`); // 9 s
+  // the first shuttle of the test (none run yet): it fills from the left
+  let b = await at(0, 3);
+  assert.eq(b[0], 0);
+  assert.near(b[1], 3 / dur, 0.02, "filling");
+  // the second: full at its buzz, then it empties from the left, to nothing at the next
+  b = await at(1, 0.2);
+  assert.near(b[0], 0.2 / dur, 0.02, "full at the buzz");
+  assert.eq(b[1], 1);
+  b = await at(1, 6);
+  assert.near(b[0], 6 / dur, 0.02, "emptying");
+  assert.eq(b[1], 1);
+  // the third fills again
+  b = await at(2, 6);
+  assert.eq(b[0], 0);
+  assert.near(b[1], 6 / dur, 0.02, "filling again");
 });
 
 test("result screen after a test, tap goes back to the start screen", async h => {
@@ -255,4 +326,352 @@ test("the watch locks as usual during a test, and redraws less when locked", asy
   h.tx("Bangle.setLocked(true)");
   const locked = await draws();
   assert(unlocked >= 14 && locked <= 5, `draws in 4 s: ${unlocked} unlocked, ${locked} locked`);
+});
+
+// ---------- any course, custom speeds (set on the phone) ----------
+
+const CUSTOM = { m: 18, cm: 18, p: [8.5, 0.25], cp: [8.5, 0.25] };
+
+test("menu: Course offers the custom course after 20m and 15m, Speeds the custom speeds after the presets", async h => {
+  h.tx(`require("Storage").writeJSON("beeptest.settings.json",${JSON.stringify(CUSTOM)})`);
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Course.max,MENU.Course.value,MENU.Course.format(MENU.Course.value)]"), [2, 2, "18m"]);
+  assert.eq(h.eval("[0,1,2].map(MENU.Course.format)"), ["20m", "15m", "18m"]);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value]"), [5, 5]);
+  assert.eq(h.eval("[0,1,2,3,4,5].map(MENU.Speeds.format)"), ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", "Police 15m", "8.5 +0.25"]);
+  // a standard course and speeds chosen: the custom ones stay on offer
+  h.tx("MENU.Course.onchange(0);MENU.Speeds.onchange(1)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, cm: 18, p: 1, cp: [8.5, 0.25] });
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Course.max,MENU.Course.value,MENU.Speeds.max,MENU.Speeds.value]"), [2, 0, 5, 1]);
+  h.tx("MENU.Course.onchange(2);MENU.Speeds.onchange(5)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), CUSTOM);
+});
+
+test("menu: no custom course or speeds until the phone sets them", async h => {
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:15,p:2,cm:20,cp:[99,0]})');
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Course.max,MENU.Speeds.max]"), [1, 4]);
+});
+
+test("a custom course and speeds: the start screen, countdown, running screen and result say them", async h => {
+  h.tx(`require("Storage").writeJSON("beeptest.settings.json",${JSON.stringify(CUSTOM)})`);
+  await open(h);
+  spyDraw(h);
+  h.tx("showReady()");
+  let drawn = h.eval("DRAWN");
+  for (const s of ["18m", "8.5, 8.75, 9.0... km/h"]) assert(drawn.includes(s), `start screen: ${s}: ${drawn}`);
+  tap(h);
+  drawn = h.eval("DRAWN");
+  for (const s of ["Get ready 18m", "3"]) assert(drawn.includes(s), `countdown: ${s}: ${drawn}`);
+  await h.wait(1000);
+  assert(h.eval("DRAWN").includes("2"), "the next second");
+  await h.wait(2100 + 1000 * h.eval(`${BT}.shuttleTime(18,1,[8.5,0.25])`));
+  assert.eq(h.eval("view"), "run");
+  h.tx("DRAWN=[];drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["1", "2/8", "8.5", "18m", "18m"]) assert(drawn.includes(s), `running: ${s}: ${drawn}`);
+  h.tx(`${BT}.cancel()`);
+  startAgo(h, 18, timeAt(h, 18, 2, 1, "[8.5,0.25]") + 1, { p: "[8.5,0.25]" });
+  await open(h);
+  spyDraw(h);
+  h.tx("drawRun()");
+  assert(h.eval("DRAWN").includes("8.75"), "level 2's 8.75 km/h: " + h.eval("DRAWN"));
+  press(h, 150);
+  h.tx('DRAWN=[];MENU["Stop & save"]()');
+  drawn = h.eval("DRAWN");
+  assert(drawn.some(s => /level \. shuttle +\(18m\)/.test(s)), "result: " + drawn);
+  assert(drawn.includes("8.5, 8.75, 9.0... km/h"), "result's speeds: " + drawn);
+});
+
+// ---------- 8.5, 9.0, 9.5... (p 4) ----------
+
+test("menu: 8.5, 9 is third in Speeds, between 8, 8.5 and 8.5, 9.5, and any course keeps it", async h => {
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("MENU.Speeds.format(2)"), "8.5, 9");
+  h.tx("MENU.Speeds.value=2;MENU.Speeds.onchange(2)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, p: 4 });
+  h.tx("MENU.Course.value=1;MENU.Course.onchange(1)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, p: 4 }, "15m keeps it");
+  assert.eq(h.eval("[MENU.Speeds.value,MENU.Speeds.format(MENU.Speeds.value)]"), [2, "8.5, 9"]);
+  // what the menu opens with next time, and with custom speeds after the police test
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:18,cm:18,p:4,cp:[8.5,0.25]})');
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Course.format(MENU.Course.value),MENU.Speeds.value,MENU.Speeds.format(MENU.Speeds.value),MENU.Speeds.max]"),
+    ["18m", 2, "8.5, 9", 5]);
+  h.tx("MENU.Speeds.value=1;MENU.Speeds.onchange(1);MENU.Speeds.value=2;MENU.Speeds.onchange(2)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 18, cm: 18, p: 4, cp: [8.5, 0.25] });
+});
+
+test("8.5, 9.0, 9.5...: the start screen, countdown, running screen, result and Results say it", async h => {
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:20,p:4})');
+  await open(h);
+  spyDraw(h);
+  h.tx("showReady()");
+  let drawn = h.eval("DRAWN");
+  for (const s of ["20m", "8.5, 9.0, 9.5... km/h"]) assert(drawn.includes(s), `start screen: ${s}: ${drawn}`);
+  tap(h);
+  drawn = h.eval("DRAWN");
+  for (const s of ["Get ready 20m", "8.5, 9.0, 9.5... km/h"]) assert(drawn.includes(s), `countdown: ${s}: ${drawn}`);
+  await h.wait(3100 + 1000 * 20 * 3.6 / 8.5);
+  assert.eq(h.eval(`[${BT}.status().m,${BT}.status().p]`), [20, 4]);
+  h.tx("DRAWN=[];drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["1", "2/8", "8.5", "km/h", "20m"]) assert(drawn.includes(s), `running, level 1: ${s}: ${drawn}`);
+  h.tx(`${BT}.cancel()`);
+  // level 3 (9.5 km/h, 8 shuttles of 7.58 s on 20m)
+  startAgo(h, 20, timeAt(h, 20, 3, 2, 4) + 1, { p: 4 });
+  await open(h);
+  spyDraw(h);
+  h.tx("drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["3", "3/8", "9.5", (8 + 8 + 2) * 20 + "m"]) assert(drawn.includes(s), `running, level 3: ${s}: ${drawn}`);
+  press(h, 150);
+  h.tx('DRAWN=[];MENU["Stop & save"]()');
+  drawn = h.eval("DRAWN");
+  assert(drawn.includes("3.2"), "result: " + drawn);
+  assert(drawn.some(s => /level \. shuttle +\(20m\)/.test(s)), "result's course: " + drawn);
+  assert(drawn.includes("8.5, 9.0, 9.5... km/h"), "result's speeds: " + drawn);
+  tap(h);
+  drawn = h.eval("DRAWN");
+  assert(drawn.includes("Last: 3.2 (20m)"), "start screen: " + drawn);
+  press(h, 150);
+  h.tx("MENU.Results()");
+  assert(/ 20m 3\.2$/.test(menuItems(h)[0]), menuItems(h)[0]);
+});
+
+// ---------- the UK police 15 m test ----------
+
+test("menu: Speeds offers the police test, which sets Course to 15m; another course goes back to the standard speeds", async h => {
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("MENU.Speeds.format(4)"), "Police 15m");
+  // the name and the value side by side in the menu's font, inside its row's margins
+  assert(h.eval('g.setFont("12x20").stringWidth("Speeds")+g.stringWidth("Police 15m")') <= 176 - 12, "fits the menu's row");
+  h.tx("MENU.Speeds.value=4;MENU.Speeds.onchange(4)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, p: 3 });
+  assert.eq(h.eval("[MENU.Course.value,MENU.Course.format(MENU.Course.value)]"), [1, "15m"], "Course shows 15m");
+  // another course: the standard speeds (never the police test on 20m)
+  h.tx("MENU.Course.value=0;MENU.Course.onchange(0)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, p: 0 });
+  assert.eq(h.eval("[MENU.Speeds.value,MENU.Speeds.format(MENU.Speeds.value)]"), [0, "8, 9"], "Speeds shows the standard ones");
+  // the police test again from 20m; then 15m, which keeps it
+  h.tx("MENU.Speeds.value=4;MENU.Speeds.onchange(4);MENU.Course.value=1;MENU.Course.onchange(1)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, p: 3 });
+  // and it's what the menu opens with next time
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Course.format(MENU.Course.value),MENU.Speeds.format(MENU.Speeds.value)]"), ["15m", "Police 15m"]);
+  // with a custom course and speeds from the phone, they're still after it
+  h.tx(`require("Storage").writeJSON("beeptest.settings.json",${JSON.stringify(CUSTOM)})`);
+  await open(h);
+  press(h, 150);
+  h.tx("MENU.Speeds.value=4;MENU.Speeds.onchange(4)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, cm: 18, p: 3, cp: [8.5, 0.25] });
+  h.tx("MENU.Course.value=2;MENU.Course.onchange(2)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 18, cm: 18, p: 0, cp: [8.5, 0.25] });
+});
+
+test("the police test: the start screen, countdown, running screen and result say it", async h => {
+  // a settings file with it on another course is on 15m
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:20,p:3})');
+  await open(h);
+  spyDraw(h);
+  h.tx("showReady()");
+  let drawn = h.eval("DRAWN");
+  for (const s of ["15m", "UK police test"]) assert(drawn.includes(s), `start screen: ${s}: ${drawn}`);
+  tap(h);
+  drawn = h.eval("DRAWN");
+  for (const s of ["Get ready 15m", "UK police test"]) assert(drawn.includes(s), `countdown: ${s}: ${drawn}`);
+  await h.wait(3100 + 6900);
+  assert.eq(h.eval(`[${BT}.status().m,${BT}.status().p]`), [15, 3]);
+  h.tx("DRAWN=[];drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["1", "2/7", "7.8", "km/h", "15m"]) assert(drawn.includes(s), `running, level 1: ${s}: ${drawn}`);
+  h.tx(`${BT}.cancel()`);
+  // level 5 (9 shuttles of 5.5 s, 9.8 km/h): 5.4 is the standard for officers
+  startAgo(h, 15, timeAt(h, 15, 5, 3, 3) + 1, { p: 3 });
+  await open(h);
+  spyDraw(h);
+  h.tx("drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["5", "4/9", "9.8", "510m"]) assert(drawn.includes(s), `running, level 5: ${s}: ${drawn}`);
+  h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([b,c])};drawRun()");
+  assert.near(h.eval("BARS")[1][0], (3 + 1 / 5.5) / 9, 0.02, "the level bar: shuttle 4 of 9");
+  await h.wait(5000);
+  press(h, 150);
+  h.tx('DRAWN=[];MENU["Stop & save"]()');
+  drawn = h.eval("DRAWN");
+  assert(drawn.includes("5.4"), "result: " + drawn);
+  assert(drawn.some(s => /level \. shuttle +\(15m\)/.test(s)), "result's course: " + drawn);
+  assert(drawn.includes("UK police test"), "result's test: " + drawn);
+  // the start screen's last result, and the Results list
+  tap(h);
+  drawn = h.eval("DRAWN");
+  assert(drawn.includes("Last: 5.4 (police)"), "start screen: " + drawn);
+  press(h, 150);
+  h.tx("MENU.Results()");
+  assert(/ police 5\.4$/.test(menuItems(h)[0]), menuItems(h)[0]);
+});
+
+// ---------- a custom table (made on the phone) ----------
+
+const TABLE = { m: 18, cm: 18, p: TABLES.T21, cp: TABLES.T21 };
+
+test("menu: Speeds offers a custom table the phone set as Table, after the presets, and keeps it as its string", async h => {
+  h.tx(`require("Storage").writeJSON("beeptest.settings.json",${JSON.stringify(TABLE)})`);
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value,MENU.Speeds.format(MENU.Speeds.value)]"), [5, 5, "Table"]);
+  assert(h.eval('g.setFont("12x20").stringWidth("Speeds")+g.stringWidth("Table")') <= 176 - 12, "fits the menu's row");
+  // a preset and the police test chosen: the table stays on offer, as it was
+  h.tx("MENU.Speeds.value=1;MENU.Speeds.onchange(1)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 18, cm: 18, p: 1, cp: TABLES.T21 });
+  h.tx("MENU.Speeds.value=4;MENU.Speeds.onchange(4)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, cm: 18, p: 3, cp: TABLES.T21 });
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.format(5)]"), [5, "Table"]);
+  // back to it, and any course keeps it (a table runs on any course)
+  h.tx("MENU.Speeds.value=5;MENU.Speeds.onchange(5);MENU.Course.value=2;MENU.Course.onchange(2)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), TABLE);
+  h.tx("MENU.Course.value=0;MENU.Course.onchange(0)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, cm: 18, p: TABLES.T21, cp: TABLES.T21 });
+  // a bad table in the file: none on offer, the standard speeds
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:20,p:"t8.50x7",cp:"t8.5x7;"})');
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value]"), [4, 0]);
+});
+
+test("a custom table: the start screen, countdown, running screen, result and Results say it", async h => {
+  const T = TABLES.T21;
+  h.tx(`require("Storage").writeJSON("beeptest.settings.json",${JSON.stringify(TABLE)})`);
+  await open(h);
+  spyDraw(h);
+  h.tx("showReady()");
+  let drawn = h.eval("DRAWN");
+  for (const s of ["18m", "Custom table"]) assert(drawn.includes(s), `start screen: ${s}: ${drawn}`);
+  tap(h);
+  drawn = h.eval("DRAWN");
+  for (const s of ["Get ready 18m", "Custom table"]) assert(drawn.includes(s), `countdown: ${s}: ${drawn}`);
+  // level 1: 7 shuttles at 8.05 km/h (8.05 s on 18 m)
+  await h.wait(3100 + 8050);
+  assert.eq(h.eval(`[${BT}.status().m,${BT}.status().p]`), [18, T]);
+  h.tx("DRAWN=[];drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["1", "2/7", "8.05", "km/h", "18m"]) assert(drawn.includes(s), `running, level 1: ${s}: ${drawn}`);
+  h.tx(`${BT}.cancel()`);
+  // level 2, its one shuttle; level 4, 12 shuttles at 9.7 km/h, and its bar
+  startAgo(h, 18, timeAt(h, 18, 2, 0, JSON.stringify(T)) + 1, { p: JSON.stringify(T) });
+  await open(h);
+  spyDraw(h);
+  h.tx("drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["2", "1/1", "8.6"]) assert(drawn.includes(s), `running, level 2: ${s}: ${drawn}`);
+  h.tx(`${BT}.cancel()`);
+  startAgo(h, 18, timeAt(h, 18, 4, 5, JSON.stringify(T)) + 1, { p: JSON.stringify(T) });
+  await open(h);
+  spyDraw(h);
+  h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([b,c])};drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["4", "6/12", "9.7", (7 + 1 + 8 + 5) * 18 + "m"]) assert(drawn.includes(s), `running, level 4: ${s}: ${drawn}`);
+  assert.near(h.eval("BARS")[1][0], (5 + 1 / (18 * 3.6 / 9.7)) / 12, 0.02, "the level bar: shuttle 6 of 12");
+  press(h, 150);
+  h.tx('DRAWN=[];MENU["Stop & save"]()');
+  drawn = h.eval("DRAWN");
+  assert(drawn.includes("4.5"), "result: " + drawn);
+  assert(drawn.some(s => /level \. shuttle +\(18m\)/.test(s)), "result's course: " + drawn);
+  assert(drawn.includes("Custom table"), "result's speeds: " + drawn);
+  tap(h);
+  drawn = h.eval("DRAWN");
+  assert(drawn.includes("Last: 4.5 (table)"), "start screen: " + drawn);
+  press(h, 150);
+  h.tx("MENU.Results()");
+  assert(/^\d+\/\d+ table 4\.5$/.test(menuItems(h)[0]), menuItems(h)[0]);
+  assert(h.eval(`g.setFont("12x20").stringWidth(${JSON.stringify(menuItems(h)[0])})`) <=
+    h.eval('g.setFont("12x20").stringWidth("15/6 police 5.4")'), "no longer than a police test's");
+});
+
+test("a custom table's last level: 99 shuttles, its number and the level bar fit, and it ends by itself", async h => {
+  const T = TABLES.T21;
+  startAgo(h, 18, timeAt(h, 18, 21, 97, JSON.stringify(T)) + 0.5, { p: JSON.stringify(T) });
+  await open(h);
+  spyDraw(h);
+  h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([b,c])};drawRun()");
+  const drawn = h.eval("DRAWN");
+  for (const s of ["21", "98/99", "19.05"]) assert(drawn.includes(s), `running, level 21: ${s}: ${drawn}`);
+  assert(h.eval('g.setFont("Vector",26).stringWidth("98/99")') <= 176 / 2 - 4, "98/99 fits its half");
+  assert.near(h.eval("BARS")[1][0], (97 + 0.5 / (18 * 3.6 / 19.05)) / 99, 0.02, "the level bar");
+  await h.wait(2 * 3400 + 500);
+  assert(!h.eval(`${BT}.active()`), "it ended after level 21");
+  assert.eq(h.eval("view"), "result");
+  assert.eq([h.eval('require("Storage").readJSON("beeptest.json")[0].l'), h.eval('require("Storage").readJSON("beeptest.json")[0].s')], [21, 99]);
+});
+
+test("countdown: an app change (a long press) keeps it, and the app shows it again", async h => {
+  await open(h);
+  tap(h);
+  await h.wait(500);
+  await h.load(); // the clock
+  assert(h.eval(`${BT}.status().t`) < 0, "still counting down at the clock");
+  await h.load("beeptest.app.js");
+  assert.eq(h.eval("view"), "countdown");
+  await h.wait(3000);
+  assert.eq(h.eval("view"), "run");
+});
+
+test("countdown: the screen changes number on the second, locked or not", async h => {
+  await open(h);
+  tap(h);
+  const t0 = h.eval(`${BT}.status().t`);
+  await h.wait(400);
+  h.tx("Bangle.setLocked(true)"); // redraws a second apart from here, -2.6 or so
+  assert(h.eval("Bangle.isLocked()"), "locked");
+  spyDraw(h);
+  await h.wait(Math.round((-1 - t0) * 1000) - 400 + 30); // just past -1
+  assert.eq(h.eval("DRAWN.filter(function(s){return /^\\d$/.test(s)})").pop(), "1");
+});
+
+/* A score edited on the phone (beeptest-edit, from 0.0.11): the start
+   screen's "Last:", the Results list, the result and its menu say it with
+   a *, the result the recorded score under it, and its distance */
+test("an edited score: Last:, Results, the result and its menu say it with a *, and the recorded one", async h => {
+  startAgo(h, 20, timeAt(h, 20, 8, 1) + 1);
+  h.tx(`${BT}.stop(false)`);
+  startAgo(h, 15, timeAt(h, 15, 3, 1) + 1);
+  h.tx(`${BT}.stop(false)`);
+  const f = h.eval('require("Storage").readJSON("beeptest.json")[1].f');
+  await open(h);
+  spyDraw(h);
+  h.tx(`require("beeptest.sync").msg({t:"beeptest-edit",f:${JSON.stringify(f)},l:7,s:3})`);
+  // the open start screen shows the newest result, which isn't the edited one
+  assert(h.eval("DRAWN").includes("Last: 3.1 (15m)"), "start screen redrawn: " + h.eval("DRAWN"));
+  const newest = h.eval('require("Storage").readJSON("beeptest.json")[0].f');
+  h.tx(`DRAWN=[];require("beeptest.sync").msg({t:"beeptest-edit",f:${JSON.stringify(newest)},l:2,s:4})`);
+  assert(h.eval("DRAWN").includes("Last: 2.4* (15m)"), "start screen: " + h.eval("DRAWN"));
+  press(h, 150);
+  h.tx("MENU.Results()");
+  const items = menuItems(h);
+  assert(/ 15m 2\.4\*$/.test(items[0]) && / 20m 7\.3\*$/.test(items[1]), JSON.stringify(items));
+  h.tx(`DRAWN=[];MENU[${JSON.stringify(items[1])}]()`);
+  const drawn = h.eval("DRAWN");
+  assert(drawn.includes("7.3*"), "the edited score: " + drawn);
+  assert(drawn.includes("* recorded 8.1  (20m)"), "the recorded one under it: " + drawn);
+  assert(drawn.some(s => /^1080m /.test(s)), "7.3's distance, 54 shuttles: " + drawn);
+  assert(h.eval('g.setFont("6x8").stringWidth("* recorded 13.12  (100m)")') <= 176, "the line fits");
+  tap(h);
+  assert.eq(h.eval('MENU[""].title'), "7.3*", "its menu's title");
+  // taken off: as recorded again
+  h.tx(`require("beeptest.sync").msg({t:"beeptest-edit",f:${JSON.stringify(f)}})`);
+  h.tx('DRAWN=[];MENU["Show again"]()');
+  const again = h.eval("DRAWN");
+  assert(again.includes("8.1") && again.includes("level . shuttle  (20m)"), again);
+  assert(again.some(s => /^1240m /.test(s)), again);
+  assert.eq(h.errors, []);
 });
