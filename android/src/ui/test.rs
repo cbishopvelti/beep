@@ -11,18 +11,21 @@
 //!   instead (the engine follows it).
 //! - **Countdown**: the ring drains over the countdown, the seconds in the
 //!   middle, "Get ready", and Cancel.
-//! - **Running**: the outer ring fills over one shuttle and drains over the
-//!   next, turn about, reaching full or empty at each beep (it never jumps
-//!   back); the inner ring has a segment a shuttle of the level, filled as
-//!   they're run; the innermost is the whole test, a segment a level
+//! - **Running**: three rings, all as thick, close together. The outer one
+//!   is the level: a segment a shuttle of it, filled as they're run. The
+//!   middle one is the shuttle being run: it fills over one shuttle and
+//!   drains over the next, turn about, reaching full or empty at each beep
+//!   (it never jumps back). The innermost is the whole test, a segment a
+//!   level
 //!   ([`level_segments`]): the levels run filled, the one being run filling
 //!   as its shuttles are run. It shows Settings' "Levels on the test ring"
 //!   (10, or My best: [`ring_levels`]) and grows a segment for each level
-//!   past them, up to the test's own count. In the middle the level, large,
-//!   the shuttle and the seconds left. Under the rings the heart rate (from
-//!   the watch, "--" without one), the level's speed (and the watch's GPS
-//!   speed beside it when it records it and has a fix), the distance and
-//!   the time; Stop & save, and Cancel, which asks first.
+//!   past them, up to the test's own count. Nothing is written in the
+//!   middle: the box under the rings has the level and the shuttle (with
+//!   the seconds to the beep under it), the heart rate (from the watch,
+//!   "--" without one), the level's speed (and the watch's GPS speed beside
+//!   it when it records it and has a fix), the distance and the time; Stop
+//!   & save, and Cancel, which asks first.
 //! - **Done**: the score, the distance and time, "See the result" (once the
 //!   result is on the phone: at once for a test the phone ran alone, after
 //!   the sync for the watch's) and "New test". A test that ended on the
@@ -57,6 +60,10 @@ use std::f32::consts::TAU;
 
 /// The rings' widest, points.
 pub const RING_MAX: f32 = 340.0;
+/// How thick each ring is, and how far apart they are, as fractions of the
+/// rings' size.
+const RING_W: f32 = 0.045;
+const RING_GAP: f32 = 0.01;
 /// How long a state has to have shown before its buttons take a tap, s
 /// (the page's own time).
 pub const SETTLE_S: f64 = 0.4;
@@ -160,14 +167,21 @@ pub(crate) fn seconds_left(left: f64) -> String {
     format!("{:.1} s", left.max(0.0))
 }
 
-/// The part of the outer ring that is drawn, as (from, to) fractions of
+/// The same under the shuttle, in the box under the rings: "4.2 s to the
+/// beep".
+pub(crate) fn beep_words(left: f64) -> String {
+    format!("{} to the beep", seconds_left(left))
+}
+
+/// The part of the shuttle's ring (the middle one) that is drawn, as (from,
+/// to) fractions of
 /// the circle clockwise from twelve o'clock. The countdown drains it: what
 /// is left of it runs up to twelve. Then the shuttles take turns, so the
 /// ring never jumps back to full at a beep: the first shuttle fills it
 /// from twelve o'clock round, the next drains it the same way round, and
 /// so on through the levels (by the shuttles run in all: an even count
 /// fills, an odd one drains). Full when ready or done.
-pub(crate) fn outer_arc(s: &Snapshot) -> (f32, f32) {
+pub(crate) fn shuttle_arc(s: &Snapshot) -> (f32, f32) {
     let into = if s.dur > 0.0 {
         (1.0 - s.left / s.dur).clamp(0.0, 1.0) as f32
     } else {
@@ -181,7 +195,8 @@ pub(crate) fn outer_arc(s: &Snapshot) -> (f32, f32) {
     }
 }
 
-/// The inner ring's segments: how many (the level's shuttles), how many
+/// The level's ring's (the outer one's) segments: how many (the level's
+/// shuttles), how many
 /// are run, and how far into the next it is (0 to 1).
 pub(crate) fn segments(s: &Snapshot) -> (u32, u32, f32) {
     let n = s.shuttles.max(1);
@@ -401,11 +416,21 @@ pub(crate) fn zone_words(zone: u8) -> String {
     }
 }
 
-/// The heart rate (with its percentage and zone, once Settings has a
-/// maximum) and the speed, large, then the distance and the time.
+/// The level and the shuttle (with the seconds to the beep), which the
+/// rings draw but don't say, then the heart rate (with its percentage and
+/// zone, once Settings has a maximum) and the speed, all large, then the
+/// distance and the time.
 fn readings(ui: &mut egui::Ui, s: &Snapshot, heart: &crate::heart::Heart) {
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
+        ui.columns(2, |cols| {
+            reading(&mut cols[0], "Level", "", &s.level.to_string(), "", None);
+            reading(&mut cols[1], "Shuttle", "", &shuttle_words(s), "", None);
+            cols[1].vertical_centered(|ui| {
+                ui.label(RichText::new(beep_words(s.left)).small().weak());
+            });
+        });
+        ui.add_space(6.0);
         ui.columns(2, |cols| {
             let bpm = s.bpm.map_or_else(|| "--".to_string(), |b| b.to_string());
             // With a maximum in Settings: how hard that is, in its
@@ -481,11 +506,13 @@ fn reading(
             );
         }
         job.append(value, 0.0, egui::TextFormat::simple(big, color));
-        job.append(
-            &format!(" {unit}"),
-            0.0,
-            egui::TextFormat::simple(FontId::proportional(15.0 * text_scale()), weak),
-        );
+        if !unit.is_empty() {
+            job.append(
+                &format!(" {unit}"),
+                0.0,
+                egui::TextFormat::simple(FontId::proportional(15.0 * text_scale()), weak),
+            );
+        }
         job.halign = egui::Align::Center;
         ui.add(egui::Label::new(job).wrap());
     });
@@ -627,16 +654,16 @@ fn rings(
         Phase::Done => GREEN,
     };
     // The track, then the countdown draining, or the shuttle filling the
-    // ring or draining it in turn (see `outer_arc`).
+    // ring or draining it in turn (see `shuttle_arc`).
     if s.phase == Phase::Ready {
         let fill = if response.hovered() { 0.2 } else { 0.1 };
         painter.circle_filled(
             c,
-            g.r_out,
+            g.r_level,
             visuals.panel_fill.lerp_to_gamma(super::ACCENT, fill),
         );
     }
-    arc(&painter, c, g.r_out, 0.0, 1.0, g.outer_w, track, false);
+    arc(&painter, c, g.r_shuttle, 0.0, 1.0, g.w, track, false);
     // While it runs, each part of a ring is in the colour of the heart
     // rate when it was run (`hr`, by seconds into the test), where one was
     // heard: `at` is when the part at a fraction of a turn was.
@@ -649,7 +676,7 @@ fn rings(
             arc(&painter, c, r, a0, a1, w, color, round);
         }
     };
-    // When the shuttle being run began. The outer ring was filled over
+    // When the shuttle being run began. Its ring was filled over
     // this shuttle, or over the one before and is draining now.
     let began = s.t - (s.dur - s.left);
     let filled_from = if s.total.is_multiple_of(2) {
@@ -657,11 +684,12 @@ fn rings(
     } else {
         began - s.dur
     };
-    let (from, to) = outer_arc(s);
-    progress(g.r_out, from, to, g.outer_w, true, &|turn| {
+    let (from, to) = shuttle_arc(s);
+    progress(g.r_shuttle, from, to, g.w, true, &|turn| {
         filled_from + f64::from(turn) * s.dur
     });
-    // The level's shuttles, a segment each; inside them the test's levels.
+    // Around it the level's shuttles, a segment each; inside it the test's
+    // levels.
     // What is being run fills its segment in the same colour as what was
     // run: no paler shade for it.
     // (`span`: when segment `i` began, seconds into the test, and how long
@@ -693,8 +721,8 @@ fn rings(
         }
     };
     paint(
-        g.r_in,
-        g.inner_w,
+        g.r_level,
+        g.w,
         4.0,
         segments(s),
         s.phase == Phase::Running,
@@ -704,7 +732,7 @@ fn rings(
     );
     paint(
         g.r_test,
-        g.test_w,
+        g.w,
         3.0,
         levels,
         matches!(s.phase, Phase::Running | Phase::Done),
@@ -750,7 +778,7 @@ pub(crate) struct Centre {
     pub weak: bool,
 }
 
-/// What the ring says in its middle.
+/// What the ring says in its middle (nothing while a test runs).
 pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
     let line = |text: String, dy: f32, size: f32, bold: bool, weak: bool| Centre {
         text,
@@ -780,18 +808,10 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
                 false,
             ),
         ],
-        Phase::Running => vec![
-            line("LEVEL".into(), -0.22, 0.06, false, true),
-            line(s.level.to_string(), -0.04, 0.29, true, false),
-            line(
-                format!("shuttle {}", shuttle_words(s)),
-                0.14,
-                0.07,
-                false,
-                false,
-            ),
-            line(seconds_left(s.left), 0.24, 0.065, false, true),
-        ],
+        // Nothing while it runs: the rings are the picture, and the level,
+        // the shuttle and the seconds are in the box under them
+        // (`readings`).
+        Phase::Running => Vec::new(),
         Phase::Done => {
             let (score, under) = match &s.result {
                 Some(r) if r.unheard => ("--".to_string(), "on the watch".to_string()),
@@ -810,42 +830,42 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
     }
 }
 
-/// The three rings' widths and radii (to the middle of each line) for a
+/// The three rings' width and radii (to the middle of each line) for a
 /// ring `d` across, and the room inside the innermost.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Geometry {
-    /// The shuttle being run.
-    pub outer_w: f32,
-    pub r_out: f32,
-    /// The level's shuttles.
-    pub inner_w: f32,
-    pub r_in: f32,
-    /// The whole test's levels.
-    pub test_w: f32,
+    /// How thick each of the three is: all the same.
+    pub w: f32,
+    /// How far apart they are.
+    pub gap: f32,
+    /// The outer ring: the level, a segment a shuttle.
+    pub r_level: f32,
+    /// The middle ring: the shuttle being run.
+    pub r_shuttle: f32,
+    /// The innermost ring: the whole test, a segment a level.
     pub r_test: f32,
     /// The innermost ring's radius less half its width: the middle's text
     /// keeps within it.
     pub room: f32,
 }
 
-/// The rings for a ring `d` across: thinner than when there were two, so
-/// that the third takes its room from them and not from the text in the
-/// middle, the whole test's the thinnest (3 points at the least).
+/// The rings for a ring `d` across: three of one width (3 points at the
+/// least) with a narrow gap between them (2 points at the least), thin
+/// enough that the text in the middle (Start, the countdown, the score)
+/// keeps its size.
 pub(crate) fn geometry(d: f32) -> Geometry {
-    let outer_w = (d * 0.05).round();
-    let inner_w = (d * 0.03).round();
-    let test_w = (d * 0.017).round().max(3.0);
-    let r_out = d / 2.0 - outer_w / 2.0 - 1.0;
-    let r_in = d / 2.0 - 1.0 - outer_w - d * 0.022 - inner_w / 2.0;
-    let r_test = r_in - inner_w / 2.0 - d * 0.028 - test_w / 2.0;
+    let w = (d * RING_W).round().max(3.0);
+    let gap = (d * RING_GAP).round().max(2.0);
+    let r_level = d / 2.0 - 1.0 - w / 2.0;
+    let r_shuttle = r_level - w - gap;
+    let r_test = r_shuttle - w - gap;
     Geometry {
-        outer_w,
-        r_out,
-        inner_w,
-        r_in,
-        test_w,
+        w,
+        gap,
+        r_level,
+        r_shuttle,
         r_test,
-        room: r_test - test_w / 2.0,
+        room: r_test - w / 2.0,
     }
 }
 
@@ -958,7 +978,7 @@ mod tests {
         let s = snap(Phase::Running);
         // 9 shuttles run in all: this one drains the ring, three quarters
         // of the way to its beep.
-        assert_eq!(outer_arc(&s), (0.75, 1.0));
+        assert_eq!(shuttle_arc(&s), (0.75, 1.0));
         // The next one fills it, from where that one emptied it, so the
         // ring doesn't jump at the beep; and the one after drains again.
         let at = |total, left| Snapshot {
@@ -966,13 +986,13 @@ mod tests {
             left,
             ..snap(Phase::Running)
         };
-        assert_eq!(outer_arc(&at(9, 0.0)), (1.0, 1.0));
-        assert_eq!(outer_arc(&at(10, 8.0)), (0.0, 0.0));
-        assert_eq!(outer_arc(&at(10, 2.0)), (0.0, 0.75));
-        assert_eq!(outer_arc(&at(10, 0.0)), (0.0, 1.0));
-        assert_eq!(outer_arc(&at(11, 8.0)), (0.0, 1.0));
+        assert_eq!(shuttle_arc(&at(9, 0.0)), (1.0, 1.0));
+        assert_eq!(shuttle_arc(&at(10, 8.0)), (0.0, 0.0));
+        assert_eq!(shuttle_arc(&at(10, 2.0)), (0.0, 0.75));
+        assert_eq!(shuttle_arc(&at(10, 0.0)), (0.0, 1.0));
+        assert_eq!(shuttle_arc(&at(11, 8.0)), (0.0, 1.0));
         // The first shuttle fills: the countdown left the ring empty.
-        assert_eq!(outer_arc(&at(0, 6.0)), (0.0, 0.25));
+        assert_eq!(shuttle_arc(&at(0, 6.0)), (0.0, 0.25));
         assert_eq!(segments(&s), (8, 2, 0.75));
         assert_eq!(shuttle_words(&s), "3/8");
         assert_eq!(ring_label(&s, 10), "Level 2 of 10, shuttle 3/8, 2.0 s left");
@@ -984,7 +1004,7 @@ mod tests {
             shuttle: 0,
             ..snap(Phase::Countdown)
         };
-        let (from, to) = outer_arc(&c);
+        let (from, to) = shuttle_arc(&c);
         assert!((to - from - 2.2 / 3.0).abs() < 1e-6 && to == 1.0);
         assert_eq!(segments(&c).1, 0);
         assert_eq!(ring_label(&c, 10), "Get ready: 3");
@@ -992,7 +1012,7 @@ mod tests {
         assert_eq!(countdown_number(2.0), 2);
         assert_eq!(countdown_number(-1.0), 1);
         // Ready: full, and it says Start.
-        assert_eq!(outer_arc(&snap(Phase::Ready)), (0.0, 1.0));
+        assert_eq!(shuttle_arc(&snap(Phase::Ready)), (0.0, 1.0));
         assert_eq!(ring_label(&snap(Phase::Ready), 10), "Start");
         // The last shuttle of a level: never past the level's count.
         let last = Snapshot {
@@ -1239,12 +1259,16 @@ mod tests {
     fn the_three_rings_nest() {
         for d in [ring_size(0.0), ring_size(288.0), ring_size(1000.0)] {
             let g = geometry(d);
-            assert!(g.r_out + g.outer_w / 2.0 <= d / 2.0, "{d}: {g:?}");
-            let gap_out = (g.r_out - g.outer_w / 2.0) - (g.r_in + g.inner_w / 2.0);
-            let gap_in = (g.r_in - g.inner_w / 2.0) - (g.r_test + g.test_w / 2.0);
-            assert!(gap_out >= 2.0 && gap_in >= 2.0, "{d}: {g:?}");
-            assert!(g.test_w < g.inner_w && g.inner_w < g.outer_w, "{d}: {g:?}");
-            assert!(g.test_w >= 3.0, "{d}: {g:?}");
+            // The level's outside, the shuttle's inside it, the whole
+            // test's inside that, all as thick, and close: the gap between
+            // two is there, and a good deal narrower than a ring.
+            assert!(g.r_level + g.w / 2.0 <= d / 2.0, "{d}: {g:?}");
+            let gap_out = (g.r_level - g.w / 2.0) - (g.r_shuttle + g.w / 2.0);
+            let gap_in = (g.r_shuttle - g.w / 2.0) - (g.r_test + g.w / 2.0);
+            assert_eq!((gap_out, gap_in), (g.gap, g.gap), "{d}: {g:?}");
+            assert!(g.gap >= 2.0 && g.gap <= g.w / 2.0, "{d}: {g:?}");
+            assert!(g.w >= 3.0, "{d}: {g:?}");
+            assert_eq!(g.room, g.r_test - g.w / 2.0);
             // 21 segments of the whole test's ring: each a good deal longer
             // than the 3 points between them.
             let each = g.r_test * TAU / 21.0;

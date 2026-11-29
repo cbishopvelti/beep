@@ -187,6 +187,13 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     wait(&mut harness, 0.2);
     assert_eq!(phase(), Phase::Running);
     harness.get_by_label_contains("Level 2 of 10, shuttle 3/8, ");
+    // (What the ring says to TalkBack. It has nothing written in it: the
+    // level, the shuttle and the seconds are in the box under it.)
+    harness.get_by_label("Level");
+    harness.get_by_label("2");
+    harness.get_by_label("Shuttle");
+    harness.get_by_label("3/8");
+    harness.get_by_label_contains(" s to the beep");
     harness.get_by_label("♥ 151 bpm");
     harness.get_by_label("9.0 km/h");
     harness.get_by_label("Distance");
