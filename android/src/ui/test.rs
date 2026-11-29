@@ -15,8 +15,10 @@
 //!   them a wide one. The outer one is the level: a segment a shuttle of
 //!   it, filled as they're run. The middle one is the shuttle being run:
 //!   it fills over one shuttle and drains over the next, turn about,
-//!   reaching full or empty at each beep (it never jumps back). The
-//!   innermost, the wide one, is the whole test, a segment a level
+//!   reaching full or empty at each beep. Each level's first shuttle fills
+//!   it (so after a level with an odd count of shuttles it starts again
+//!   from empty). The innermost, the wide one, is the whole test, a
+//!   segment a level
 //!   ([`level_segments`]): the levels run filled, the one being run filling
 //!   as its shuttles are run. With the runner's heart heard and a maximum
 //!   set ([`Pulse`]), each part of a ring is in the colour of the heart
@@ -221,10 +223,12 @@ pub(crate) fn beep_words(left: f64) -> String {
 /// to) fractions of
 /// the circle clockwise from twelve o'clock. The countdown drains it: what
 /// is left of it runs up to twelve. Then the shuttles take turns, so the
-/// ring never jumps back to full at a beep: the first shuttle fills it
-/// from twelve o'clock round, the next drains it the same way round, and
-/// so on through the levels (by the shuttles run in all: an even count
-/// fills, an odd one drains). Full when ready or done.
+/// ring doesn't jump back to full at a beep: the first shuttle of a level
+/// fills it from twelve o'clock round, the next drains it the same way
+/// round, and so on through the level (by the shuttles run in it: an even
+/// count fills, an odd one drains). So every level's first shuttle fills;
+/// after a level with an odd count of shuttles, which ends full, that
+/// means starting again from empty. Full when ready or done.
 pub(crate) fn shuttle_arc(s: &Snapshot) -> (f32, f32) {
     let into = if s.dur > 0.0 {
         (1.0 - s.left / s.dur).clamp(0.0, 1.0) as f32
@@ -234,7 +238,7 @@ pub(crate) fn shuttle_arc(s: &Snapshot) -> (f32, f32) {
     match s.phase {
         Phase::Ready | Phase::Done => (0.0, 1.0),
         Phase::Countdown => (into, 1.0),
-        Phase::Running if s.total.is_multiple_of(2) => (0.0, into),
+        Phase::Running if s.shuttle.is_multiple_of(2) => (0.0, into),
         Phase::Running => (into, 1.0),
     }
 }
@@ -919,7 +923,7 @@ fn rings(
     // When the shuttle being run began. Its ring was filled over
     // this shuttle, or over the one before and is draining now.
     let began = s.t - (s.dur - s.left);
-    let filled_from = if s.total.is_multiple_of(2) {
+    let filled_from = if s.shuttle.is_multiple_of(2) {
         began
     } else {
         began - s.dur
@@ -1493,23 +1497,36 @@ mod tests {
     #[test]
     fn the_rings_drain_to_the_beep_and_fill_a_segment_a_shuttle() {
         let s = snap(Phase::Running);
-        // 9 shuttles run in all: this one drains the ring, three quarters
-        // of the way to its beep.
-        assert_eq!(shuttle_arc(&s), (0.75, 1.0));
-        // The next one fills it, from where that one emptied it, so the
-        // ring doesn't jump at the beep; and the one after drains again.
-        let at = |total, left| Snapshot {
+        // Two of the level's shuttles run: this, its third, fills the
+        // ring, three quarters of the way to its beep.
+        assert_eq!(shuttle_arc(&s), (0.0, 0.75));
+        // The next one drains it, from where that one filled it, so the
+        // ring doesn't jump at the beep; and the one after fills again.
+        let at = |shuttle, left| Snapshot {
+            shuttle,
+            total: 7 + shuttle,
+            left,
+            ..snap(Phase::Running)
+        };
+        assert_eq!(shuttle_arc(&at(2, 0.0)), (0.0, 1.0));
+        assert_eq!(shuttle_arc(&at(3, 8.0)), (0.0, 1.0));
+        assert_eq!(shuttle_arc(&at(3, 2.0)), (0.75, 1.0));
+        assert_eq!(shuttle_arc(&at(3, 0.0)), (1.0, 1.0));
+        assert_eq!(shuttle_arc(&at(4, 8.0)), (0.0, 0.0));
+        // The first shuttle fills: the countdown left the ring empty.
+        let first = |level, total, left| Snapshot {
+            level,
+            shuttle: 0,
             total,
             left,
             ..snap(Phase::Running)
         };
-        assert_eq!(shuttle_arc(&at(9, 0.0)), (1.0, 1.0));
-        assert_eq!(shuttle_arc(&at(10, 8.0)), (0.0, 0.0));
-        assert_eq!(shuttle_arc(&at(10, 2.0)), (0.0, 0.75));
-        assert_eq!(shuttle_arc(&at(10, 0.0)), (0.0, 1.0));
-        assert_eq!(shuttle_arc(&at(11, 8.0)), (0.0, 1.0));
-        // The first shuttle fills: the countdown left the ring empty.
-        assert_eq!(shuttle_arc(&at(0, 6.0)), (0.0, 0.25));
+        assert_eq!(shuttle_arc(&first(1, 0, 6.0)), (0.0, 0.25));
+        // So does every level's first, whatever the shuttles run before:
+        // level 1 has 7 and level 2 has 8, so level 2 starts with 7 run
+        // in all (odd) and level 3 with 15.
+        assert_eq!(shuttle_arc(&first(2, 7, 6.0)), (0.0, 0.25));
+        assert_eq!(shuttle_arc(&first(3, 15, 6.0)), (0.0, 0.25));
         assert_eq!(segments(&s), (8, 2, 0.75));
         assert_eq!(shuttle_words(&s), "3/8");
         assert_eq!(level_words(&s), ("2.3".to_string(), "/8".to_string()));
