@@ -41,8 +41,8 @@
 //!   for the little one turned across six or twelve o'clock is), in the
 //!   room's
 //!   [`SPOKE_FONT`]; a thin line from the tick to where the text starts.
-//!   An achieved standard's text and line are the page's green for text,
-//!   its tick on the ring green as the outer ring's are.
+//!   An achieved standard's text, line and tick are the page's green for
+//!   text.
 //! - **Apart**: standards a shuttle or two apart would be written over one
 //!   another, so spokes too close are turned apart, each as little as it
 //!   takes, the nearer the centre they reach the more. When that would take
@@ -948,9 +948,9 @@ pub fn paint_glyphs<'a>(
 
 /// Paints `spokes` around `c`: each mark's tick across the innermost ring
 /// (radius `r`, `w` thick, in the ink that reads on `under`'s colour
-/// there, green for an achieved standard: [`Ink::of`]), a `line` from the
-/// tick to its text, and the text along its radius in `ink`, at `size`;
-/// an achieved standard's line and text in `green` instead.
+/// there: [`PLAIN_INK`]), a `line` from the tick to its text, and the text
+/// along its radius in `ink`, at `size`; an achieved standard's tick, line
+/// and text in `green` instead.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_spokes(
     painter: &egui::Painter,
@@ -966,7 +966,14 @@ pub fn paint_spokes(
         let d = dir(s.at);
         painter.line_segment(
             [c + (r - w / 2.0) * d, c + (r + w / 2.0) * d],
-            egui::Stroke::new(TICK, Ink::of(s.done).on(&[under(s.at)])),
+            egui::Stroke::new(
+                TICK,
+                if s.done {
+                    green
+                } else {
+                    PLAIN_INK.on(&[under(s.at)])
+                },
+            ),
         );
     }
     let Some(size) = size else {
@@ -1796,6 +1803,56 @@ mod tests {
                 }
             });
         });
+    }
+
+    /// On the innermost ring an achieved standard's tick is the page's
+    /// green, with its line (and text): not the outer ring's dark green,
+    /// which on the running ring's violet is as near black as the plain
+    /// ink is. One not achieved keeps the plain ink.
+    #[test]
+    fn an_achieved_spokes_tick_is_the_green_given() {
+        let violet = crate::ui::test::plain_colors(Phase::Running)[2];
+        let green = Color32::from_rgb(0x1a, 0x73, 0x38);
+        let spoke = |at: f32, done: bool| Spoke {
+            at,
+            turn: at,
+            text: "Officer".into(),
+            inner: 40.0,
+            outer: 100.0,
+            height: 14.0,
+            flipped: false,
+            done,
+        };
+        let spokes = [spoke(0.1, true), spoke(0.3, false)];
+        let ctx = egui::Context::default();
+        crate::ui::apply_theme(&ctx);
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            paint_spokes(
+                &painter,
+                Pos2::new(200.0, 200.0),
+                (120.0, 12.0),
+                &spokes,
+                Some(14.0),
+                &|_| violet,
+                (DARK, Color32::GRAY),
+                green,
+            );
+        });
+        let lines: Vec<Color32> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { stroke, .. } => Some(stroke.color),
+                _ => None,
+            })
+            .collect();
+        // The two ticks, then the two lines to the text.
+        assert_eq!(
+            lines,
+            [green, PLAIN_INK.on(&[violet]), green, Color32::GRAY]
+        );
+        assert_eq!(PLAIN_INK.on(&[violet]), DARK);
     }
 
     /// The green ink reads at 3:1 or more on everything a label on the
