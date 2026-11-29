@@ -107,17 +107,13 @@ impl Heart {
     }
 }
 
+/// The percentage each zone begins at: zone 1's, zone 2's... zone 5's.
+pub const ZONE_FROM: [u32; 5] = [50, 60, 70, 80, 90];
+
 /// The zone a percentage is in: 1 from 50%, 2 from 60%, 3 from 70%, 4 from
-/// 80%, 5 from 90%; 0 below them.
+/// 80%, 5 from 90% ([`ZONE_FROM`]); 0 below them.
 pub fn zone(percent: u32) -> u8 {
-    match percent {
-        0..=49 => 0,
-        50..=59 => 1,
-        60..=69 => 2,
-        70..=79 => 3,
-        80..=89 => 4,
-        _ => 5,
-    }
+    ZONE_FROM.iter().filter(|&&from| percent >= from).count() as u8
 }
 
 /// What a zone is called.
@@ -404,6 +400,14 @@ mod tests {
             max: Some(185),
         };
         assert_eq!(h35.percent(147).map(|p| (p, zone(p))), Some((79, 3)));
+        // Each zone from its own percentage ([`ZONE_FROM`]), none below
+        // the first.
+        for (i, from) in ZONE_FROM.into_iter().enumerate() {
+            assert_eq!(zone(from), i as u8 + 1);
+            assert_eq!(zone(from - 1), i as u8);
+            assert_eq!(zone(from + 9), i as u8 + 1);
+        }
+        assert_eq!((zone(0), zone(100), zone(250)), (0, 5, 5));
         // The resting rate has no part in it.
         let h = Heart { min: None, ..h };
         assert_eq!(h.percent(90), Some(50));

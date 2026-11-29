@@ -8,8 +8,16 @@
 //! - **The rings' colours** on the Test page: the heart rate through the
 //!   test is kept as it's heard ([`Trail`], by seconds into the test), and
 //!   each part of a ring is drawn in the colour of the heart rate when it
-//!   was run ([`arc`]): a continuous range through the zones' colours
-//!   ([`ring_color`]), each zone's own colour at its middle.
+//!   was run ([`arc`]). On the level's ring and the shuttle's that is a
+//!   continuous range through the zones' colours ([`ring_color`]), each
+//!   zone's own colour at its middle. On the whole test's ring it is one
+//!   colour a zone, changing where the zone does ([`zone_ring_color`]).
+//! - **The whole test's ring**, the wide one, is as high as the heart rate
+//!   too ([`band_share`]): a fifth of its width at half the maximum or
+//!   less, all of it at the maximum, so it reads as the test's heart rate
+//!   drawn round the ring. Thin dotted lines across it mark where each
+//!   zone begins ([`zone_lines`]): the ring changes colour as its top
+//!   crosses one.
 //! - The pop-up ([`dialog`]): "Update to 192" takes the rate seen, "Keep
 //!   185" keeps the saved one and isn't asked again for that rate. It isn't
 //!   opened while a test counts down or runs, or over the menu or another
@@ -57,31 +65,97 @@ pub(crate) fn zone_color(ui: &egui::Ui, zone: u8) -> Color32 {
     }
 }
 
-/// The rings' colours: each zone's own at its middle (zone 1's at 55%, zone
-/// 5's at 95%), and "below zone 1" at 45% and under.
-const RING_STOPS: [(f32, Color32); 6] = [
-    (45.0, Color32::from_rgb(0x8a, 0x8f, 0x98)),
-    (55.0, Color32::from_rgb(0x7a, 0x8a, 0xa6)),
-    (65.0, super::ACCENT),
-    (75.0, super::GREEN),
-    (85.0, super::AMBER),
-    (95.0, super::RED),
+/// The rings' colours: "below zone 1", then each zone's own.
+const RING_ZONES: [Color32; 6] = [
+    Color32::from_rgb(0x8a, 0x8f, 0x98),
+    Color32::from_rgb(0x7a, 0x8a, 0xa6),
+    super::ACCENT,
+    super::GREEN,
+    super::AMBER,
+    super::RED,
 ];
 
-/// The colour of a heart rate `percent` on the rings: a continuous range
-/// through the zones' colours.
+/// The percentage each of [`RING_ZONES`] is the colour of on the thin
+/// rings: each zone's middle (zone 1's 55%, zone 5's 95%), and 45% for
+/// "below zone 1".
+fn ring_stop(i: usize) -> f32 {
+    45.0 + 10.0 * i as f32
+}
+
+/// The colour of a heart rate `percent` on the level's ring and the
+/// shuttle's: a continuous range through the zones' colours, each zone's
+/// own at its middle.
 pub(crate) fn ring_color(percent: f32) -> Color32 {
-    let (first, last) = (RING_STOPS[0], RING_STOPS[RING_STOPS.len() - 1]);
-    if percent.is_nan() || percent <= first.0 {
-        return first.1;
+    let last = RING_ZONES.len() - 1;
+    if percent.is_nan() || percent <= ring_stop(0) {
+        return RING_ZONES[0];
     }
-    for pair in RING_STOPS.windows(2) {
-        let ((p0, c0), (p1, c1)) = (pair[0], pair[1]);
-        if percent <= p1 {
-            return c0.lerp_to_gamma(c1, (percent - p0) / (p1 - p0));
+    for i in 1..=last {
+        if percent <= ring_stop(i) {
+            let t = (percent - ring_stop(i - 1)) / (ring_stop(i) - ring_stop(i - 1));
+            return RING_ZONES[i - 1].lerp_to_gamma(RING_ZONES[i], t);
         }
     }
-    last.1
+    RING_ZONES[last]
+}
+
+/// The colour of a heart rate `percent` on the whole test's ring: its
+/// zone's, the zone being the one the Test page's box names for it (the
+/// percentage rounded: 79.5% is zone 4, as "80%" is).
+pub(crate) fn zone_ring_color(percent: f32) -> Color32 {
+    let rounded = if percent.is_nan() {
+        0
+    } else {
+        percent.round().clamp(0.0, 999.0) as u32
+    };
+    RING_ZONES[usize::from(heart::zone(rounded))]
+}
+
+/// How much of the whole test's ring is filled, from its inner edge, at
+/// the bottom of zone 1 and below it: enough for the ring to show there.
+pub const BAND_BASE: f32 = 0.2;
+
+/// How much of the whole test's ring a heart rate `percent` fills, from
+/// its inner edge: [`BAND_BASE`] at zone 1's bottom and below, all of it at
+/// 100% and above, evenly between (so each zone is as high as the next).
+pub(crate) fn band_share(percent: f32) -> f32 {
+    let from = heart::ZONE_FROM[0] as f32;
+    if percent.is_nan() {
+        return BAND_BASE;
+    }
+    BAND_BASE + (1.0 - BAND_BASE) * ((percent - from) / (100.0 - from)).clamp(0.0, 1.0)
+}
+
+/// Where the zones' lines are across the whole test's ring, as shares of
+/// its width from its inner edge: where zones 2 to 5 begin, which is where
+/// [`zone_ring_color`] changes (half a percent under each zone's first, as the
+/// percentage is rounded). Zone 1's would be at the ring's numbers, and
+/// under it the ring isn't any lower.
+pub(crate) fn zone_line_shares() -> impl Iterator<Item = f32> {
+    heart::ZONE_FROM[1..]
+        .iter()
+        .map(|&from| band_share(from as f32 - 0.5))
+}
+
+/// The zones' lines: how far apart their dots are and how large (their
+/// radius), points, and how strong, of the text's colour.
+const LINE_DOT_EVERY: f32 = 3.0;
+const LINE_DOT_R: f32 = 0.5;
+const LINE_INK: f32 = 0.45;
+
+/// The zones' lines across the ring of radius `r` around `c`, `width`
+/// thick ([`zone_line_shares`]): thin, dotted, all the way round, in
+/// `text`'s colour, faint.
+pub(crate) fn zone_lines(painter: &egui::Painter, c: Pos2, r: f32, width: f32, text: Color32) {
+    let ink = text.gamma_multiply(LINE_INK);
+    for share in zone_line_shares() {
+        let radius = r - width / 2.0 + width * share;
+        let n = ((TAU * radius / LINE_DOT_EVERY).round() as usize).max(8);
+        for i in 0..n {
+            let a = TAU * i as f32 / n as f32;
+            painter.circle_filled(c + radius * Vec2::new(a.cos(), a.sin()), LINE_DOT_R, ink);
+        }
+    }
 }
 
 /// How far apart two readings can be and still be joined, and how far from
@@ -174,27 +248,30 @@ impl Trail {
         })
     }
 
-    /// The ring's colour for `t` s into the test, with the rates `heart`:
-    /// `None` with no maximum set or no heart rate heard about then.
-    pub fn color_at(&self, heart: &Heart, t: f64) -> Option<Color32> {
-        let percent = heart.percent_of(f64::from(self.bpm_at(t)?))?;
-        Some(ring_color(percent as f32))
+    /// The heart rate `t` s into the test as a percentage of the maximum
+    /// in `heart`, which gives the rings their colour ([`Fill::of`]) and
+    /// the whole test's its height ([`band_share`]): `None` with no
+    /// maximum set or no heart rate heard about then.
+    pub fn percent_at(&self, heart: &Heart, t: f64) -> Option<f32> {
+        Some(heart.percent_of(f64::from(self.bpm_at(t)?))? as f32)
     }
 }
 
 impl App {
     /// Fills the running test's heart rate trail with a made-up climb from
-    /// 95 bpm to `bpm` now, `t` s in (the desktop's screenshots use it: its
-    /// pretend watch joins a test part-way, with nothing heard before).
+    /// 95 bpm to `bpm` now, `t` s in, with a heart's small rise and fall
+    /// on it (the desktop's screenshots use it: its pretend watch joins a
+    /// test part-way, with nothing heard before).
     pub fn demo_heart_trail(&mut self, t: f64, bpm: u32) {
         let trail = &mut self.heart.trail;
         trail.samples.clear();
         let mut at = 0.0;
         while at < t {
             let share = (at / t).powf(0.7) as f32;
+            let ripple = (3.0 * (at / 21.0).sin() + 1.5 * (at / 8.0).sin()) as f32;
             trail
                 .samples
-                .push((at as f32, 95.0 + (bpm as f32 - 95.0) * share));
+                .push((at as f32, 95.0 + (bpm as f32 - 95.0) * share + ripple));
             at += 1.0;
         }
     }
@@ -210,11 +287,44 @@ pub(super) fn track(app: &mut App) {
     }
 }
 
+/// What's painted at a place of a ring: its colour, and how much of the
+/// ring's width, from its inner edge (1: all of it).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Fill {
+    pub color: Color32,
+    pub share: f32,
+}
+
+impl Fill {
+    /// The fill for a heart rate `percent`. On the level's ring and the
+    /// shuttle's: its colour in the continuous range ([`ring_color`]),
+    /// over all of the ring's width. On the whole test's ring (`band`):
+    /// its zone's colour ([`zone_ring_color`]), as high as the heart rate
+    /// is ([`band_share`]).
+    pub fn of(percent: f32, band: bool) -> Fill {
+        if band {
+            Fill {
+                color: zone_ring_color(percent),
+                share: band_share(percent),
+            }
+        } else {
+            Fill {
+                color: ring_color(percent),
+                share: 1.0,
+            }
+        }
+    }
+}
+
 /// An arc of the ring of radius `r` around `c`, from `a0` to `a1` of a turn
-/// past twelve o'clock, clockwise, `width` thick, with round ends when
-/// `round`: each part in `color_at`'s colour for its place (the fraction of
-/// a turn), or `plain` where that's `None`. One mesh, its colours blended
-/// between points a couple of points apart, with soft edges.
+/// past twelve o'clock, clockwise, `width` thick: each part as `fill_at`
+/// says for its place (the fraction of a turn), or all its width in `plain`
+/// where that's `None`. One mesh, in steps a point or so long, each in one
+/// colour (the colour at its middle: on the whole test's ring a zone's
+/// colour ends where the zone does, with no blend into the next, and the
+/// thin rings' continuous range moves too little in a point to show its
+/// steps), its top following the shares at its two ends; soft at the
+/// ring's edges.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn arc(
     painter: &egui::Painter,
@@ -224,53 +334,85 @@ pub(crate) fn arc(
     a1: f32,
     width: f32,
     plain: Color32,
-    round: bool,
-    color_at: impl Fn(f32) -> Option<Color32>,
+    fill_at: impl Fn(f32) -> Option<Fill>,
 ) {
     let span = a1 - a0;
     if span <= 0.0005 {
         return;
     }
-    let n = ((span * TAU * r / 2.0).ceil() as usize).clamp(2, 720);
     let feather = 1.0 / painter.ctx().pixels_per_point();
-    let half = width / 2.0;
-    // Across the stroke: clear, the colour, the colour, clear.
-    let radii = [r + half + feather, r + half, r - half, r - half - feather];
     let mut mesh = egui::Mesh::default();
-    let mut ends = [plain; 2];
-    for i in 0..=n {
-        let turn = a0 + span * i as f32 / n as f32;
-        let color = color_at(turn).unwrap_or(plain);
-        if i == 0 {
-            ends[0] = color;
-        }
-        ends[1] = color;
-        let a = TAU * turn - TAU / 4.0;
-        let dir = Vec2::new(a.cos(), a.sin());
-        for (k, radius) in radii.into_iter().enumerate() {
-            let shade = if k == 0 || k == 3 {
-                Color32::TRANSPARENT
-            } else {
-                color
-            };
-            mesh.colored_vertex(c + radius * dir, shade);
-        }
-        if i > 0 {
-            let at = (i as u32 - 1) * 4;
-            for k in 0..3 {
-                let (p, q) = (at + k, at + 4 + k);
-                mesh.add_triangle(p, q, p + 1);
-                mesh.add_triangle(p + 1, q, q + 1);
+    for step in steps(r, a0, a1, width, plain, fill_at) {
+        // Across the ring at each end of the step: clear, the colour, the
+        // colour, clear.
+        let at = mesh.vertices.len() as u32;
+        for (turn, top) in step.ends {
+            let a = TAU * turn - TAU / 4.0;
+            let dir = Vec2::new(a.cos(), a.sin());
+            let radii = [top + feather, top, step.bottom, step.bottom - feather];
+            for (k, radius) in radii.into_iter().enumerate() {
+                let shade = if k == 0 || k == 3 {
+                    Color32::TRANSPARENT
+                } else {
+                    step.color
+                };
+                mesh.colored_vertex(c + radius * dir, shade);
             }
+        }
+        for k in 0..3 {
+            let (p, q) = (at + k, at + 4 + k);
+            mesh.add_triangle(p, q, p + 1);
+            mesh.add_triangle(p + 1, q, q + 1);
         }
     }
     painter.add(egui::Shape::mesh(mesh));
-    if round {
-        for (turn, color) in [(a0, ends[0]), (a1, ends[1])] {
-            let a = TAU * turn - TAU / 4.0;
-            painter.circle_filled(c + r * Vec2::new(a.cos(), a.sin()), half, color);
-        }
-    }
+}
+
+/// A step of [`arc`]'s mesh: its colour, the radius of its inner edge, and
+/// at each of its two ends the turn and the radius of its top.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Step {
+    pub color: Color32,
+    pub bottom: f32,
+    pub ends: [(f32, f32); 2],
+}
+
+/// [`arc`]'s steps (its arguments, less the painter and the centre).
+pub(crate) fn steps(
+    r: f32,
+    a0: f32,
+    a1: f32,
+    width: f32,
+    plain: Color32,
+    fill_at: impl Fn(f32) -> Option<Fill>,
+) -> Vec<Step> {
+    let span = a1 - a0;
+    let n = ((span * TAU * r).ceil() as usize).clamp(2, 1440);
+    let bottom = r - width / 2.0;
+    let turn = |i: usize| a0 + span * i as f32 / n as f32;
+    (0..n)
+        .map(|i| {
+            let (from, to) = (turn(i), turn(i + 1));
+            // The step is what its middle is: where nothing was heard
+            // there, plain and whole, whatever was heard at its ends.
+            let Some(mid) = fill_at((from + to) / 2.0) else {
+                return Step {
+                    color: plain,
+                    bottom,
+                    ends: [(from, bottom + width), (to, bottom + width)],
+                };
+            };
+            let top = |t: f32| {
+                let share = fill_at(t).map_or(mid.share, |f| f.share);
+                bottom + width * share.clamp(0.0, 1.0)
+            };
+            Step {
+                color: mid.color,
+                bottom,
+                ends: [(from, top(from)), (to, top(to))],
+            }
+        })
+        .collect()
 }
 
 /// What the age gives, in a line.
@@ -531,7 +673,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_rings_colour_is_each_zones_at_its_middle_and_blends_between() {
+    fn the_thin_rings_colour_is_each_zones_at_its_middle_and_blends_between() {
+        assert_eq!(ring_color(55.0), RING_ZONES[1]);
         assert_eq!(ring_color(65.0), crate::ui::ACCENT);
         assert_eq!(ring_color(75.0), crate::ui::GREEN);
         assert_eq!(ring_color(85.0), crate::ui::AMBER);
@@ -552,6 +695,187 @@ mod tests {
                 .unwrap();
             assert!(far <= 3, "{p}: {last:?} to {c:?}");
             last = c;
+        }
+        // The two rings' fills: this colour over all the width, and the
+        // whole test's its zone's colour, as high as the heart rate.
+        assert_eq!(
+            Fill::of(80.0, false),
+            Fill {
+                color: mid,
+                share: 1.0
+            }
+        );
+        assert_eq!(
+            Fill::of(80.0, true),
+            Fill {
+                color: crate::ui::AMBER,
+                share: band_share(80.0)
+            }
+        );
+    }
+
+    #[test]
+    fn the_whole_tests_rings_colour_is_the_zones_own_and_changes_where_the_zone_does() {
+        // One colour through a zone.
+        for (from, color) in [
+            (50, RING_ZONES[1]),
+            (60, crate::ui::ACCENT),
+            (70, crate::ui::GREEN),
+            (80, crate::ui::AMBER),
+            (90, crate::ui::RED),
+        ] {
+            for p in from..from + 10 {
+                assert_eq!(zone_ring_color(p as f32), color, "{p}%");
+            }
+        }
+        assert_eq!(zone_ring_color(130.0), crate::ui::RED);
+        assert_eq!(zone_ring_color(0.0), RING_ZONES[0]);
+        assert_eq!(zone_ring_color(49.0), RING_ZONES[0]);
+        assert_eq!(zone_ring_color(f32::NAN), RING_ZONES[0]);
+        // The zone the box names: the percentage rounded, so 79.5% is
+        // zone 4's as "80%" is, and 79.4% zone 3's.
+        for tenth in 0..1300 {
+            let p = tenth as f32 / 10.0;
+            let zone = heart::zone(p.round() as u32);
+            assert_eq!(zone_ring_color(p), RING_ZONES[usize::from(zone)], "{p}%");
+        }
+        // Every zone its own colour.
+        for (i, a) in RING_ZONES.iter().enumerate() {
+            assert!(RING_ZONES[i + 1..].iter().all(|b| a != b), "zone {i}");
+        }
+    }
+
+    #[test]
+    fn the_whole_tests_ring_is_as_high_as_the_heart_rate() {
+        // A fifth at half the maximum and below, all of it at the maximum
+        // and above, and never lower for a higher rate.
+        assert_eq!(band_share(50.0), BAND_BASE);
+        assert_eq!(band_share(0.0), BAND_BASE);
+        assert_eq!(band_share(f32::NAN), BAND_BASE);
+        assert_eq!(band_share(100.0), 1.0);
+        assert_eq!(band_share(140.0), 1.0);
+        assert!((band_share(75.0) - 0.6).abs() < 1e-6);
+        let mut last = 0.0;
+        for p in 0..1200 {
+            let share = band_share(p as f32 / 10.0);
+            assert!(share >= last, "{p}");
+            last = share;
+        }
+        // Each zone as high as the next.
+        let high = |from: f32| band_share(from + 10.0) - band_share(from);
+        for from in [50.0, 60.0, 70.0, 80.0] {
+            assert!((high(from) - high(90.0)).abs() < 1e-6, "{from}");
+        }
+    }
+
+    #[test]
+    fn the_zones_lines_are_where_the_ring_changes_colour() {
+        let lines: Vec<f32> = zone_line_shares().collect();
+        // Zones 2 to 5: four lines, in order, inside the ring, clear of
+        // its edges and of each other.
+        assert_eq!(lines.len(), 4);
+        assert!(lines.windows(2).all(|w| w[1] - w[0] > 0.1), "{lines:?}");
+        assert!(lines[0] > BAND_BASE + 0.1 && lines[3] < 0.9, "{lines:?}");
+        // A heart rate climbing through the zones: the ring's top is under
+        // a zone's line while it's in the colour of the zone below, and at
+        // or over it from the percentage that takes the zone's colour.
+        for (line, from) in lines.iter().zip([60.0_f32, 70.0, 80.0, 90.0]) {
+            let below = zone_ring_color(from - 1.0);
+            let above = zone_ring_color(from);
+            assert_ne!(below, above);
+            for tenth in 0..100 {
+                let p = from - 5.0 + tenth as f32 / 10.0;
+                let over = band_share(p) >= *line - 1e-6;
+                let color = zone_ring_color(p);
+                assert_eq!(color == above, over, "{p}%: {color:?}");
+                assert!(color == above || color == below, "{p}%");
+            }
+        }
+    }
+
+    #[test]
+    fn an_arc_is_drawn_in_steps_each_of_one_colour() {
+        let (blue, green, plain) = (crate::ui::ACCENT, crate::ui::GREEN, Color32::GRAY);
+        // A ring of radius 100, 30 thick, a quarter of a turn of it: the
+        // heart rate climbs from 60% to 80% over it, nothing heard in its
+        // last tenth.
+        let percent = |turn: f32| (turn < 0.225).then_some(60.0 + 80.0 * turn);
+        let steps_of = |band: bool| {
+            steps(100.0, 0.0, 0.25, 30.0, plain, |turn| {
+                Some(Fill::of(percent(turn)?, band))
+            })
+        };
+        for band in [false, true] {
+            let steps = steps_of(band);
+            // End to end, each a point or so long, joined.
+            assert_eq!(steps[0].ends[0].0, 0.0);
+            assert!((steps[steps.len() - 1].ends[1].0 - 0.25).abs() < 1e-6);
+            for pair in steps.windows(2) {
+                assert_eq!(pair[0].ends[1].0, pair[1].ends[0].0);
+            }
+            for s in &steps {
+                let long = (s.ends[1].0 - s.ends[0].0) * TAU * 100.0;
+                assert!(long > 0.0 && long <= 1.01, "{long}");
+                assert_eq!(s.bottom, 85.0);
+                let mid = (s.ends[0].0 + s.ends[1].0) / 2.0;
+                // Its colour is its middle's, plain where nothing was
+                // heard. On the whole test's ring that is the zone's:
+                // zone 2's blue up to 69.5%, zone 3's green from there,
+                // no colour between two zones'. On a thin ring, the
+                // continuous range's.
+                let want = match percent(mid) {
+                    None => plain,
+                    Some(p) if !band => ring_color(p),
+                    Some(p) if p < 69.5 => blue,
+                    Some(p) if p < 79.5 => green,
+                    Some(_) => crate::ui::AMBER,
+                };
+                assert_eq!(s.color, want, "at {mid}");
+                for (turn, top) in s.ends {
+                    let whole = !band || percent(mid).is_none();
+                    let share = if whole {
+                        1.0
+                    } else {
+                        // (An end past the last reading keeps the
+                        // middle's height.)
+                        band_share(percent(turn).or(percent(mid)).unwrap())
+                    };
+                    assert!((top - (85.0 + 30.0 * share)).abs() < 1e-3, "at {turn}");
+                }
+            }
+            assert!(steps.iter().any(|s| s.color == plain));
+            // The whole test's ring has its zones' colours and no other;
+            // a thin ring goes from one to the next a little a step.
+            let colors: Vec<Color32> = steps.iter().map(|s| s.color).collect();
+            if band {
+                assert!(colors.contains(&blue) && colors.contains(&green));
+                assert!(
+                    colors
+                        .iter()
+                        .all(|c| [blue, green, crate::ui::AMBER, plain].contains(c))
+                );
+            } else {
+                let heard = colors.iter().filter(|&&c| c != plain).count();
+                for pair in colors[..heard].windows(2) {
+                    let far = (0..3)
+                        .map(|i| {
+                            (i32::from(pair[0].to_array()[i]) - i32::from(pair[1].to_array()[i]))
+                                .abs()
+                        })
+                        .max()
+                        .unwrap();
+                    assert!(far <= 3, "{pair:?}");
+                }
+                assert!(colors[..heard].iter().any(|c| ![blue, green].contains(c)));
+            }
+        }
+        // The whole test's ring's top is joined from step to step while a
+        // heart rate is heard, and climbs with it.
+        let steps = steps_of(true);
+        let heard: Vec<&Step> = steps.iter().filter(|s| s.color != plain).collect();
+        for pair in heard.windows(2) {
+            assert_eq!(pair[0].ends[1].1, pair[1].ends[0].1);
+            assert!(pair[1].ends[1].1 >= pair[0].ends[1].1);
         }
     }
 
@@ -609,18 +933,18 @@ mod tests {
         assert_eq!(t.bpm_at(43.0), Some(160.0));
         assert_eq!(t.bpm_at(50.0), None);
         assert_eq!(t.bpm_at(7.0), Some(100.0));
-        // Its colour: 120 of 180 is 67%; none without a maximum.
+        // Of the maximum: 120 of 180 is 67%, zone 2's colour; none without
+        // a maximum.
         let heart = Heart {
             age: None,
             min: Some(60),
             max: Some(180),
         };
-        assert_eq!(
-            t.color_at(&heart, 12.0),
-            Some(ring_color((120.0_f64 / 180.0 * 100.0) as f32))
-        );
-        assert_eq!(t.color_at(&Heart::default(), 12.0), None);
-        assert_eq!(t.color_at(&heart, 25.0), None);
+        let percent = t.percent_at(&heart, 12.0).unwrap();
+        assert!((percent - 66.667).abs() < 0.01, "{percent}");
+        assert_eq!(zone_ring_color(percent), crate::ui::ACCENT);
+        assert_eq!(t.percent_at(&Heart::default(), 12.0), None);
+        assert_eq!(t.percent_at(&heart, 25.0), None);
         // Another test (its time starts again): afresh.
         t.record(true, 0.5, Some(95));
         assert_eq!(t.bpm_at(12.0), None);

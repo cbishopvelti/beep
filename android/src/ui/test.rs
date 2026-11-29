@@ -11,15 +11,22 @@
 //!   instead (the engine follows it).
 //! - **Countdown**: the ring drains over the countdown, the seconds in the
 //!   middle, "Get ready", and Cancel.
-//! - **Running**: three rings, all as thick, close together. The outer one
-//!   is the level: a segment a shuttle of it, filled as they're run. The
-//!   middle one is the shuttle being run: it fills over one shuttle and
-//!   drains over the next, turn about, reaching full or empty at each beep.
-//!   Each level's first shuttle fills it (so after a level with an odd
-//!   count of shuttles it starts again from empty). The innermost is the
-//!   whole test, a segment a level
+//! - **Running**: three rings, close together, two thin ones and inside
+//!   them a wide one. The outer one is the level: a segment a shuttle of
+//!   it, filled as they're run. The middle one is the shuttle being run:
+//!   it fills over one shuttle and drains over the next, turn about,
+//!   reaching full or empty at each beep. Each level's first shuttle fills
+//!   it (so after a level with an odd count of shuttles it starts again
+//!   from empty). The innermost, the wide one, is the whole test, a
+//!   segment a level
 //!   ([`level_segments`]): the levels run filled, the one being run filling
-//!   as its shuttles are run. It shows Settings' "Levels on the test ring"
+//!   as its shuttles are run. With the runner's heart heard and a maximum
+//!   set ([`Pulse`]), each part of a ring is in the colour of the heart
+//!   rate when it was run (the two thin rings in a continuous range
+//!   through the zones' colours, the whole test's in one colour a zone),
+//!   and the whole test's ring is as high as the heart rate was, with the zones' boundaries dotted across
+//!   it (`ui/heart.rs`) and its levels' numbers along its inner edge,
+//!   under all that. It shows Settings' "Levels on the test ring"
 //!   (10, or My best: [`ring_levels`]) and grows a segment for each level
 //!   past them, up to the test's own count. Nothing is written in the
 //!   middle: the box under the rings has the level and the shuttle as one
@@ -53,8 +60,8 @@
 //!
 //! The rings are drawn with the painter (thick polylines, straight ends), as
 //! large as the page is wide (up to [`RING_MAX`]; their widths and radii
-//! are [`geometry`]'s, thin enough that the text in the middle keeps its
-//! size inside the third), and redrawn every frame while a test counts
+//! are [`geometry`]'s, and the text in the middle is sized for the room
+//! inside the third, [`MIDDLE`]), and redrawn every frame while a test counts
 //! down or runs (`App::show` asks for it). The app tells the engine when
 //! this page shows and when it goes (`run::Input::Page`, which drives
 //! `beeptest-live`), and the engine keeps the screen on while a test counts
@@ -64,6 +71,7 @@
 //! start a second test (or open what comes after).
 
 use super::chart;
+use super::heart::Fill;
 use super::ring_text::{self, Segments};
 use super::status::{self, Dot};
 use super::{AMBER, App, BOLD, Dialog, GREEN, Page, RED, card, dialog, medium, text_scale};
@@ -78,10 +86,16 @@ use std::f32::consts::TAU;
 
 /// The rings' widest, points.
 pub const RING_MAX: f32 = 340.0;
-/// How thick each ring is, and how far apart they are, as fractions of the
-/// rings' size.
+/// How thick the level's ring and the shuttle's are, how thick the whole
+/// test's is (wide: its height is the heart rate, `ui/heart.rs`), and how
+/// far apart they are, as fractions of the rings' size.
 const RING_W: f32 = 0.045;
+const TEST_RING_W: f32 = 0.11;
 const RING_GAP: f32 = 0.01;
+/// How much smaller the middle's text is, and nearer the centre, for the
+/// room the wide ring leaves it: the longest of it (a "21.21", a countdown
+/// from 10) still fits inside.
+const MIDDLE: f32 = 0.86;
 /// The gap between two segments of a ring (a level's shuttles, the test's
 /// levels), points: just enough to tell them apart.
 const SEGMENT_GAP: f32 = 2.0;
@@ -340,9 +354,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         // percentage of the runner's own (`ui/heart.rs`).
         let (trail, heart) = (&app.heart.trail, &app.view.heart);
         let roles = app.view.settings.roles;
-        rings(ui, &s, n, s.phase == Phase::Ready && settled, roles, &|t| {
-            trail.color_at(heart, t)
-        })
+        let pulse = Pulse {
+            percent: &|t| trail.percent_at(heart, t),
+            zones: heart.max.is_some(),
+        };
+        rings(ui, &s, n, s.phase == Phase::Ready && settled, roles, &pulse)
     };
     ui.add_space(8.0);
     match s.phase {
@@ -824,18 +840,30 @@ pub(crate) fn plain_colors(phase: Phase) -> [Color32; 3] {
     }
 }
 
+/// The runner's heart through the running test, for the rings.
+pub(crate) struct Pulse<'a> {
+    /// The heart rate at a time into the test (seconds), as a percentage
+    /// of the runner's maximum: `None` where none was heard, or with no
+    /// maximum set.
+    pub percent: &'a dyn Fn(f64) -> Option<f32>,
+    /// Whether the runner has a maximum, so the zones mean something: the
+    /// whole test's ring has their lines across it while a test runs.
+    pub zones: bool,
+}
+
 /// The rings, as wide as the page allows, centred, the whole test's showing
 /// `n` levels or more ([`level_segments`]), with the police roles'
 /// standards on them when `roles` (Settings' "Police role levels on the
-/// rings"), with any test: true when the ring was tapped while
-/// `tappable` (ready: the ring is Start).
+/// rings"), with any test, and the runner's heart (`pulse`) in their
+/// colours and the whole test's height while it runs: true when the ring
+/// was tapped while `tappable` (ready: the ring is Start).
 fn rings(
     ui: &mut egui::Ui,
     s: &Snapshot,
     n: u32,
     tappable: bool,
     roles: bool,
-    hr: &dyn Fn(f64) -> Option<Color32>,
+    pulse: &Pulse<'_>,
 ) -> bool {
     let d = ring_size(ui.available_width());
     let sense = if s.phase == Phase::Ready {
@@ -876,18 +904,22 @@ fn rings(
     }
     arc(&painter, c, g.r_shuttle, 0.0, 1.0, g.w, track, false);
     // While it runs, each part of a ring is in the colour of the heart
-    // rate when it was run (`hr`, by seconds into the test), where one was
-    // heard: `at` is when the part at a fraction of a turn was.
+    // rate when it was run (`pulse`, by seconds into the test), where one
+    // was heard: `at` is when the part at a fraction of a turn was. The
+    // whole test's ring (`band`) is in one colour a zone, where the other
+    // two blend from zone to zone, and as high as the heart rate.
     let running = s.phase == Phase::Running;
     // (`plain`: the ring's own colour, where no heart rate gives one.)
-    let progress = |r: f32, a0: f32, a1: f32, plain: Color32, at: &dyn Fn(f32) -> f64| {
-        if running {
-            let color_at = |turn: f32| hr(at(turn));
-            super::heart::arc(&painter, c, r, a0, a1, g.w, plain, false, color_at);
-        } else {
-            arc(&painter, c, r, a0, a1, g.w, plain, false);
-        }
-    };
+    let progress =
+        |ring: (f32, f32, bool), a0: f32, a1: f32, plain: Color32, at: &dyn Fn(f32) -> f64| {
+            let (r, w, band) = ring;
+            if running {
+                let fill_at = |turn: f32| Some(Fill::of((pulse.percent)(at(turn))?, band));
+                super::heart::arc(&painter, c, r, a0, a1, w, plain, fill_at);
+            } else {
+                arc(&painter, c, r, a0, a1, w, plain, false);
+            }
+        };
     // When the shuttle being run began. Its ring was filled over
     // this shuttle, or over the one before and is draining now.
     let began = s.t - (s.dur - s.left);
@@ -897,9 +929,13 @@ fn rings(
         began - s.dur
     };
     let (from, to) = shuttle_arc(s);
-    progress(g.r_shuttle, from, to, shuttle_color, &|turn| {
-        filled_from + f64::from(turn) * s.dur
-    });
+    progress(
+        (g.r_shuttle, g.w, false),
+        from,
+        to,
+        shuttle_color,
+        &|turn| filled_from + f64::from(turn) * s.dur,
+    );
     // Around it the level's shuttles, a segment each; inside it the test's
     // levels. On them, with the setting on, the roles' standards
     // (`ring_text`), the gaps under their text closed (`closed`: the
@@ -911,8 +947,16 @@ fn rings(
     };
     let inner = ring_text::Ring {
         r: g.r_test,
-        w: g.w,
+        w: g.w_test,
         seg: Segments::new(levels.0, g.r_test, SEGMENT_GAP),
+    };
+    // The levels' numbers are written along the wide ring's inner edge,
+    // where a ring as thin as the others would be: under the heart rate's
+    // height, whatever it is, and under the zones' lines.
+    let inner_numbers = ring_text::Ring {
+        r: g.r_test_numbers,
+        w: g.w,
+        seg: inner.seg,
     };
     // What's written in the middle, laid out first: the innermost ring's
     // labels, inside it, keep clear of it.
@@ -964,15 +1008,17 @@ fn rings(
         &ring_text::label_spans(&labels.outer, outer.r),
     );
     let level_numbers = ring_text::numbers(
-        inner,
+        inner_numbers,
         &measure,
-        &ring_text::tick_spans(&labels.inner, inner.r),
+        &ring_text::tick_spans(&labels.inner, inner_numbers.r),
     );
     // What is being run fills its segment in the same colour as what was
     // run: no paler shade for it.
     // (`span`: when segment `i` began, seconds into the test, and how long
     // it took.)
+    // (`band`: the whole test's ring, as high as the heart rate.)
     let paint = |ring: ring_text::Ring,
+                 band: bool,
                  plain: Color32,
                  fill: (u32, f32, bool),
                  span: &dyn Fn(u32) -> (f64, f64),
@@ -985,19 +1031,24 @@ fn rings(
             let filled = seg.filled(i, fill, closed);
             if filled > e0 {
                 let (from, long) = span(i);
-                progress(r, e0, filled, plain, &|turn| {
+                progress((r, w, band), e0, filled, plain, &|turn| {
                     from + f64::from((turn - a0) / (a1 - a0)) * long
                 });
             }
         }
     };
     // The colour painted at `turn` of a ring: what a label written there
-    // is read on.
+    // is read on. (`reach`: how much of the ring's width, from its inner
+    // edge, what's written there takes. Where the whole test's ring isn't
+    // filled that high, it's over the fill and the track both, and the
+    // colour is whichever of the two decides the ink that reads on both.)
     let under = |ring: ring_text::Ring,
+                 band: bool,
                  plain: Color32,
                  fill: (u32, f32, bool),
                  span: &dyn Fn(u32) -> (f64, f64),
                  closed: &[u32],
+                 reach: f32,
                  turn: f32| {
         let seg = ring.seg;
         let Some(i) = seg.at(turn, closed) else {
@@ -1009,7 +1060,21 @@ fn rings(
         } else if running {
             let (a0, a1) = seg.bounds(i);
             let (from, long) = span(i);
-            hr(from + f64::from((turn - a0) / (a1 - a0)) * long).unwrap_or(plain)
+            let at = from + f64::from((turn - a0) / (a1 - a0)) * long;
+            let Some(percent) = (pulse.percent)(at) else {
+                return plain;
+            };
+            let fill = Fill::of(percent, band);
+            if fill.share + 1e-3 >= reach {
+                fill.color
+            } else {
+                let both = ring_text::PLAIN_INK.on(&[fill.color, track]);
+                if ring_text::PLAIN_INK.on(&[track]) == both {
+                    track
+                } else {
+                    fill.color
+                }
+            }
         } else {
             plain
         }
@@ -1037,9 +1102,18 @@ fn rings(
         matches!(s.phase, Phase::Running | Phase::Done),
     );
     let closed = ring_text::closed_gaps(outer.seg, &labels.outer);
-    paint(outer, level_color, level_fill, &level_span, &closed);
+    paint(outer, false, level_color, level_fill, &level_span, &closed);
     ring_text::paint(&painter, c, (outer.r, outer.w), &labels.outer, size, &|t| {
-        under(outer, level_color, level_fill, &level_span, &closed, t)
+        under(
+            outer,
+            false,
+            level_color,
+            level_fill,
+            &level_span,
+            &closed,
+            1.0,
+            t,
+        )
     });
     ring_text::paint_glyphs(
         &painter,
@@ -1047,20 +1121,48 @@ fn rings(
         outer.r,
         shuttle_numbers.iter().flat_map(|n| &n.glyphs),
         size,
-        &|t| under(outer, level_color, level_fill, &level_span, &closed, t),
+        &|t| {
+            under(
+                outer,
+                false,
+                level_color,
+                level_fill,
+                &level_span,
+                &closed,
+                1.0,
+                t,
+            )
+        },
         ring_text::PLAIN_INK,
         NUMBER_INK,
     );
     // The whole test's ring has no label written on it: its labels are
     // inside it, so none of its gaps is closed.
-    paint(inner, test_color, test_fill, &test_span, &[]);
+    paint(inner, true, test_color, test_fill, &test_span, &[]);
+    // Where the zones begin, across it, while the heart rate draws it.
+    if running && pulse.zones {
+        super::heart::zone_lines(&painter, c, inner.r, inner.w, text);
+    }
+    // (The numbers reach as high as a thin ring is.)
+    let numbers_reach = g.w / g.w_test;
     ring_text::paint_glyphs(
         &painter,
         c,
-        inner.r,
+        inner_numbers.r,
         level_numbers.iter().flat_map(|n| &n.glyphs),
         size,
-        &|t| under(inner, test_color, test_fill, &test_span, &[], t),
+        &|t| {
+            under(
+                inner,
+                true,
+                test_color,
+                test_fill,
+                &test_span,
+                &[],
+                numbers_reach,
+                t,
+            )
+        },
         ring_text::PLAIN_INK,
         NUMBER_INK,
     );
@@ -1070,7 +1172,7 @@ fn rings(
         (inner.r, inner.w),
         &labels.inner,
         spoke_size,
-        &|t| under(inner, test_color, test_fill, &test_span, &[], t),
+        &|t| under(inner, true, test_color, test_fill, &test_span, &[], 1.0, t),
         (text, weak),
         status::green_text(ui),
     );
@@ -1133,12 +1235,14 @@ pub(crate) fn avoid(
         .collect()
 }
 
-/// What the ring says in its middle (nothing while a test runs).
+/// What the ring says in its middle (nothing while a test runs). (Its
+/// lines' places and sizes are for a middle with three thin rings round
+/// it, [`MIDDLE`] of them with the whole test's ring as wide as it is.)
 pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
     let line = |text: String, dy: f32, size: f32, bold: bool, weak: bool| Centre {
         text,
-        dy,
-        size,
+        dy: dy * MIDDLE,
+        size: size * MIDDLE,
         bold,
         weak,
         reserve: Vec::new(),
@@ -1191,12 +1295,15 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
     }
 }
 
-/// The three rings' width and radii (to the middle of each line) for a
+/// The three rings' widths and radii (to the middle of each line) for a
 /// ring `d` across, and the room inside the innermost.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Geometry {
-    /// How thick each of the three is: all the same.
+    /// How thick the level's ring and the shuttle's are: the same.
     pub w: f32,
+    /// How thick the whole test's ring is: a good deal thicker, as its
+    /// height is the heart rate.
+    pub w_test: f32,
     /// How far apart they are.
     pub gap: f32,
     /// The outer ring: the level, a segment a shuttle.
@@ -1205,28 +1312,36 @@ pub(crate) struct Geometry {
     pub r_shuttle: f32,
     /// The innermost ring: the whole test, a segment a level.
     pub r_test: f32,
+    /// Where the innermost ring's numbers are written: along its inner
+    /// edge, where the middle of a ring as thin as the others would be.
+    pub r_test_numbers: f32,
     /// The innermost ring's radius less half its width: the middle's text
     /// keeps within it.
     pub room: f32,
 }
 
-/// The rings for a ring `d` across: three of one width (3 points at the
-/// least) with a narrow gap between them (2 points at the least), thin
-/// enough that the text in the middle (Start, the countdown, the score)
-/// keeps its size.
+/// The rings for a ring `d` across: the level's and the shuttle's of one
+/// width (3 points at the least), the whole test's wide (never thinner
+/// than them), with a narrow gap between them (2 points at the least), and
+/// room enough inside that the text in the middle (Start, the countdown,
+/// the score) keeps its size.
 pub(crate) fn geometry(d: f32) -> Geometry {
     let w = (d * RING_W).round().max(3.0);
+    let w_test = (d * TEST_RING_W).round().max(w);
     let gap = (d * RING_GAP).round().max(2.0);
     let r_level = d / 2.0 - 1.0 - w / 2.0;
     let r_shuttle = r_level - w - gap;
-    let r_test = r_shuttle - w - gap;
+    let r_test = r_shuttle - w / 2.0 - gap - w_test / 2.0;
+    let room = r_test - w_test / 2.0;
     Geometry {
         w,
+        w_test,
         gap,
         r_level,
         r_shuttle,
         r_test,
-        room: r_test - w / 2.0,
+        r_test_numbers: room + w / 2.0,
+        room,
     }
 }
 
@@ -1782,21 +1897,29 @@ mod tests {
     }
 
     /// The three rings inside one another, each clear of the next, the
-    /// whole test's the thinnest, with its gaps visible at 21 levels.
+    /// whole test's the widest, with its gaps visible at 21 levels.
     #[test]
     fn the_three_rings_nest() {
         for d in [ring_size(0.0), ring_size(288.0), ring_size(1000.0)] {
             let g = geometry(d);
-            // The level's outside, the shuttle's inside it, the whole
-            // test's inside that, all as thick, and close: the gap between
-            // two is there, and a good deal narrower than a ring.
+            // The level's outside, the shuttle's inside it, as thick, the
+            // whole test's inside that, more than twice as thick, and
+            // close: the gap between two is there, and a good deal
+            // narrower than a ring.
             assert!(g.r_level + g.w / 2.0 <= d / 2.0, "{d}: {g:?}");
             let gap_out = (g.r_level - g.w / 2.0) - (g.r_shuttle + g.w / 2.0);
-            let gap_in = (g.r_shuttle - g.w / 2.0) - (g.r_test + g.w / 2.0);
+            let gap_in = (g.r_shuttle - g.w / 2.0) - (g.r_test + g.w_test / 2.0);
             assert_eq!((gap_out, gap_in), (g.gap, g.gap), "{d}: {g:?}");
             assert!(g.gap >= 2.0 && g.gap <= g.w / 2.0, "{d}: {g:?}");
             assert!(g.w >= 3.0, "{d}: {g:?}");
-            assert_eq!(g.room, g.r_test - g.w / 2.0);
+            assert!(g.w_test >= 2.0 * g.w, "{d}: {g:?}");
+            assert_eq!(g.room, g.r_test - g.w_test / 2.0);
+            // Its numbers go where a thin ring at its inner edge would
+            // have them, and each zone has a couple of points of its
+            // height at the least on a phone.
+            assert_eq!(g.r_test_numbers, g.room + g.w / 2.0);
+            let zone = g.w_test * (1.0 - super::super::heart::BAND_BASE) / 5.0;
+            assert!(d < 288.0 || zone >= 4.0, "{d}: {zone}");
             // 21 segments of the whole test's ring: each a good deal longer
             // than the gap between them.
             let each = g.r_test * TAU / 21.0;
