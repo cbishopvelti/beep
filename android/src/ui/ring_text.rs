@@ -1,6 +1,9 @@
 //! The police roles' standards on the Test page's rings (`crate::police`),
-//! when the test shown is the UK police test and Settings' "Role levels on
-//! the rings" is on ([`place`]).
+//! when Settings' "Police role levels on the rings" is on ([`place`]), with
+//! any test: on the UK police test each is where the College puts it; on
+//! another, at the same level and shuttle of that test's own table (a
+//! standard past the shuttles its level has is at the level's end, with
+//! any other there in one label), only as a guide.
 //!
 //! **On the outer ring** (the level being run) the standards of that level,
 //! written along the ring:
@@ -68,7 +71,7 @@
 
 use crate::police;
 use crate::run::{Phase, Snapshot};
-use crate::tables::{self, Prog, Score};
+use crate::tables::{self, Score};
 use egui::{Color32, FontId, Pos2, Rect, Vec2};
 use std::f32::consts::{PI, TAU};
 
@@ -236,12 +239,22 @@ pub fn achieved(s: &Snapshot, standard: Score) -> bool {
     standard <= reached
 }
 
-/// The standards on the whole test's ring of `seg.n` levels (the police
-/// test's): each whose level it shows, in its level's segment at the
-/// fraction of it the standard's shuttles are.
+/// The standards on the whole test's ring of `seg.n` levels of the police
+/// test ([`inner_marks_of`] its table).
+#[cfg(test)]
 pub fn inner_marks(seg: Segments) -> Vec<Mark> {
-    let shuttles = tables::shuttles(tables::POLICE_COURSE, Prog::POLICE);
-    police::labels()
+    inner_marks_of(
+        &tables::shuttles(tables::POLICE_COURSE, tables::Prog::POLICE),
+        seg,
+    )
+}
+
+/// The standards on the whole test's ring of `seg.n` levels, for a test
+/// whose levels have `shuttles` each: each whose level it shows, in its
+/// level's segment at the fraction of it the standard's shuttles are (at
+/// its end for one past them).
+pub fn inner_marks_of(shuttles: &[u32], seg: Segments) -> Vec<Mark> {
+    let marks = police::labels()
         .into_iter()
         .filter(|l| l.level >= 1 && l.level <= seg.n)
         .filter_map(|l| {
@@ -253,32 +266,52 @@ pub fn inner_marks(seg: Segments) -> Vec<Mark> {
                 on_gap: false,
                 standard: Score {
                     level: l.level,
-                    shuttle: l.shuttle,
+                    shuttle: l.shuttle.min(of),
                 },
                 text: l.text,
                 done: false,
             })
         })
-        .collect()
+        .collect();
+    merged(marks)
+}
+
+/// `marks` (in order) with those at the same place made one, their texts
+/// joined with ", ": standards past a short level's shuttles all end up at
+/// its end.
+fn merged(marks: Vec<Mark>) -> Vec<Mark> {
+    let mut out: Vec<Mark> = Vec::with_capacity(marks.len());
+    for m in marks {
+        match out.last_mut() {
+            Some(last) if last.at == m.at => {
+                last.text.push_str(", ");
+                last.text.push_str(&m.text);
+            }
+            _ => out.push(m),
+        }
+    }
+    out
 }
 
 /// The standards of `level` on the level's ring of `seg.n` shuttles: each
 /// at the end of its shuttle, the gap before the next segment (never past
 /// twelve o'clock).
 pub fn outer_marks(level: u32, seg: Segments) -> Vec<Mark> {
-    police::level_labels(level)
-        .into_iter()
-        .map(|l| Mark {
-            at: l.shuttle.min(seg.n) as f32 / seg.n.max(1) as f32,
-            on_gap: true,
-            standard: Score {
-                level: l.level,
-                shuttle: l.shuttle,
-            },
-            text: l.text,
-            done: false,
-        })
-        .collect()
+    merged(
+        police::level_labels(level)
+            .into_iter()
+            .map(|l| Mark {
+                at: l.shuttle.min(seg.n) as f32 / seg.n.max(1) as f32,
+                on_gap: true,
+                standard: Score {
+                    level: l.level,
+                    shuttle: l.shuttle.min(seg.n),
+                },
+                text: l.text,
+                done: false,
+            })
+            .collect(),
+    )
 }
 
 /// The font the labels are measured and drawn in: its size, its line's
@@ -765,9 +798,9 @@ pub struct Middle<'a> {
     pub avoid: &'a [Rect],
 }
 
-/// Lays out [`Labels`] for the test `s` shows (its speeds, the level
-/// being run, the standards it has achieved), on the rings `outer` and
-/// `inner`, and in `middle`.
+/// Lays out [`Labels`], when `on`, for the test `s` shows (its course and
+/// speeds, any, the level being run, the standards it has achieved), on
+/// the rings `outer` and `inner`, and in `middle`.
 pub fn place(
     on: bool,
     s: &Snapshot,
@@ -776,9 +809,10 @@ pub fn place(
     font: &Measure<'_>,
     middle: &Middle<'_>,
 ) -> Labels {
-    if !on || !s.p.is_police() {
+    if !on {
         return Labels::default();
     }
+    let shuttles = tables::shuttles(tables::course_for(s.m, s.p), s.p);
     let done = |marks: Vec<Mark>| -> Vec<Mark> {
         marks
             .into_iter()
@@ -792,7 +826,7 @@ pub fn place(
         outer: layout(outer, &done(outer_marks(s.level, outer.seg)), font),
         inner: spokes(
             middle.room,
-            &done(inner_marks(inner.seg)),
+            &done(inner_marks_of(&shuttles, inner.seg)),
             middle.font,
             middle.avoid,
         ),
@@ -999,6 +1033,7 @@ pub fn paint_spokes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tables::Prog;
     use crate::ui::test::geometry;
 
     /// The app's fonts, measuring at `size` (as `rings` does).
@@ -1305,7 +1340,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_for_another_test_or_with_the_setting_off() {
+    fn nothing_with_the_setting_off_and_the_same_levels_with_another_test() {
         with_font(font_size(15.0), |font| {
             with_middle(340.0, &[], |middle| {
                 let (outer, inner) = rings(340.0, 9, 10);
@@ -1314,18 +1349,37 @@ mod tests {
                     place(false, &at5(Prog::POLICE), outer, inner, font, middle),
                     Labels::default()
                 );
+                let on = place(true, &at5(Prog::POLICE), outer, inner, font, middle);
+                assert_eq!((on.outer.len(), on.inner.len()), (3, 10));
+                // Another test: the same standards, at the same levels and
+                // shuttles of its own table.
                 for p in [
                     Prog::STANDARD,
                     Prog::Preset(1),
                     Prog::custom(8.5, 0.25).unwrap(),
                 ] {
+                    let s = at5(p);
                     assert_eq!(
-                        place(true, &at5(p), outer, inner, font, middle),
+                        place(false, &s, outer, inner, font, middle),
                         Labels::default()
                     );
+                    let got = place(true, &s, outer, inner, font, middle);
+                    assert_eq!((got.outer.len(), got.inner.len()), (3, 10), "{p:?}");
+                    let shuttles = tables::shuttles(s.m, p);
+                    let want: Vec<f32> = police::labels()
+                        .iter()
+                        .map(|l| {
+                            let (a0, a1) = inner.seg.bounds(l.level - 1);
+                            let of = shuttles[l.level as usize - 1] as f32;
+                            a0 + (a1 - a0) * (l.shuttle as f32 / of).min(1.0)
+                        })
+                        .collect();
+                    let at: Vec<f32> = inner_marks_of(&shuttles, inner.seg)
+                        .iter()
+                        .map(|m| m.at)
+                        .collect();
+                    assert_eq!(at, want, "{p:?}");
                 }
-                let on = place(true, &at5(Prog::POLICE), outer, inner, font, middle);
-                assert_eq!((on.outer.len(), on.inner.len()), (3, 10));
                 // Level 1 (ready): none on the level's ring.
                 let (outer, _) = rings(340.0, 7, 10);
                 let ready = shown(Prog::POLICE, Phase::Ready, 1, 0);
@@ -1338,17 +1392,46 @@ mod tests {
         });
     }
 
-    /// The rings of every other test, or with the setting off, are drawn
-    /// as they always were: no labels, so no gap closed, and the segments'
+    /// A level with fewer shuttles than a standard needs (a table of the
+    /// user's own): the standards past them are at its end, as one label,
+    /// on both rings.
+    #[test]
+    fn standards_past_a_short_level_are_one_label_at_its_end() {
+        // Level 5 of 6 shuttles: 5.4 is inside it, 5.7 and 5.8 at its end.
+        let shuttles = [7, 8, 8, 8, 6, 10, 10, 10, 11, 11];
+        let seg = Segments::new(10, 120.0, 2.0);
+        let marks = inner_marks_of(&shuttles, seg);
+        assert_eq!(marks.len(), 9);
+        let (_, a1) = seg.bounds(4);
+        assert_eq!(marks[1].at, a1);
+        assert_eq!(marks[1].text, "Dog handler, Mounted, Cyclist");
+        let at_end = Score {
+            level: 5,
+            shuttle: 6,
+        };
+        assert_eq!(marks[1].standard, at_end);
+        let outer = outer_marks(5, Segments::new(6, 150.0, 2.0));
+        let texts: Vec<&str> = outer.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Officer, Marine unit, CBRN, Method of entry",
+                "Dog handler, Mounted, Cyclist"
+            ]
+        );
+        assert_eq!(outer[1].at, 1.0);
+    }
+
+    /// The rings with the setting off are drawn as they always were: no labels, so no gap closed, and the segments'
     /// ends and fills are the Test page's old painter's, to the bit.
     #[test]
     fn without_labels_the_segments_are_as_they_were() {
         with_font(font_size(15.0), |font| {
             with_middle(340.0, &[], |middle| {
                 let (outer, inner) = rings(340.0, 9, 10);
-                for (on, p) in [(true, Prog::STANDARD), (false, Prog::POLICE)] {
+                for p in [Prog::STANDARD, Prog::POLICE] {
                     let s = shown(p, Phase::Running, 5, 6);
-                    let none = place(on, &s, outer, inner, font, middle);
+                    let none = place(false, &s, outer, inner, font, middle);
                     assert!(closed_gaps(outer.seg, &none.outer).is_empty());
                     assert!(none.inner.is_empty());
                 }

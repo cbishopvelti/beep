@@ -288,9 +288,9 @@ through the zones' colours, the wide one in one colour a zone. And
 the wide ring is as high as your heart rate was: a fifth of its width at half your maximum or less, all of it at
 your maximum, so it draws your heart rate through the test round the circle. Four thin dotted lines across
 it are where zones 2, 3, 4 and 5 begin (60, 70, 80 and 90% of your maximum): the ring changes colour as its top
-crosses one. The rings have nothing else written in them while you run, but for the UK police test, which
-names its roles' standards on them (a segment's number is left out where a name or its tick is) (with **Role levels on the rings** on in Settings, as it is at
-first): on the innermost ring each standard has a tick where the test reaches it (5.4 for every officer,
+crosses one. The rings have nothing else written in them while you run, but for the UK police roles'
+standards (a segment's number is left out where a name or its tick is), with **Police role levels on the rings** on in Settings
+(it goes on when you choose the UK police test, and you can turn it on with any other speeds): on the innermost ring each standard has a tick where the test reaches it (5.4 for every officer,
 5.7 for dog handlers and the mounted branch, 6.3 for the support units, 7.6 for firearms officers,
 up to 10.5 for dynamic intervention), with its name inside the circle, written along the line from
 the centre out to its tick (the first of the roles that share a standard, where there isn't room
@@ -367,13 +367,16 @@ corrected on the phone only; the watch shows them.
   reached so far on the distance and speeds you're running (on any test if you've none on
   those, and 10 if you've no results yet), shown beside it ("My best (7)"). Either way the ring
   grows when you go past it.
-* **Role levels on the rings** (with the UK police test only, on at first): whether the Test
-  page's rings name the level each police role needs, where it's reached. These are the College
-  of Policing's recommended job-related fitness standards as best they could be gathered (some
-  are still to be checked against its page: `android/src/police.rs` says which).
+* **Police role levels on the rings** (off at first; choosing the UK police test turns it on,
+  and you can turn it on or off with any speeds): whether the Test page's rings name the level
+  each police role needs, where it's reached. These are the College of Policing's recommended
+  job-related fitness standards on its 15 m test, as best they could be gathered (some are still
+  to be checked against its page: `android/src/police.rs` says which). With other speeds they're
+  at the same level and shuttle of that test (5.4 is level 5, shuttle 4, of whatever you run),
+  as a guide: it isn't the same effort as the police test's 5.4.
 
 Distance, Speeds and GPS speed are the watch's settings too (Beep on the phone, Levels on
-the test ring and Role levels on the rings are the phone's alone): a change goes to the watch straight away, and the section
+the test ring and Police role levels on the rings are the phone's alone): a change goes to the watch straight away, and the section
 says "not on the watch yet" until the watch has it. A change made on the watch shows on the
 phone. A watch app too old for another distance, custom speeds, the police test (one before
 0.0.8), 8.5, 9 (one before 0.0.9) or a table of your own (one before 0.0.10) says so, with the button to update it; until then such a
