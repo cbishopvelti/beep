@@ -175,7 +175,9 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool) {
         status::fact(
             ui,
             "Heart rate (avg / max)",
-            &if e.max == 0 && e.avg == 0 {
+            &if e.on_phone() {
+                "none: run on the phone".to_string()
+            } else if e.max == 0 && e.avg == 0 {
                 "none read".to_string()
             } else {
                 format!("{} / {} bpm", e.avg, e.max)
@@ -187,6 +189,7 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool) {
 /// The chart, the option, the table and the shares, for a log that's here.
 fn with_log(app: &mut App, ui: &mut egui::Ui, log: &Log, f: &str) {
     let min_conf = app.result.min_confidence();
+    let on_phone = app.view.result(f).is_some_and(|r| r.entry.on_phone());
     let hr = beeplog::hr_series(log, min_conf);
     let rows = beeplog::level_rows(log, min_conf);
     section(ui, "Heart rate");
@@ -196,7 +199,10 @@ fn with_log(app: &mut App, ui: &mut egui::Ui, log: &Log, f: &str) {
             let any = !beeplog::hr_series(log, 0.0).is_empty();
             ui.add_space(4.0);
             ui.label(
-                RichText::new(if any {
+                RichText::new(if on_phone {
+                    "Run on the phone alone, so there's no heart rate: the watch wasn't in \
+                     step with it."
+                } else if any {
                     "Every reading was below 50% confidence: turn the option below off to \
                      see them."
                 } else {
@@ -493,14 +499,20 @@ pub(super) fn delete_dialog(app: &mut App, ctx: &egui::Context) {
     };
     let mut delete = false;
     let mut cancel = false;
+    let on_phone = crate::link::is_phone_log_name(&f);
     let modal = dialog::modal(ctx, "delete_result").show(ctx, |ui| {
         dialog::begin(ui);
         dialog::title(ui, "Delete this result?");
         ui.add_space(4.0);
         dialog::text(
             ui,
-            "It goes from this phone now, with its heart rate log, and from the watch at \
-             the next sync. There's no undo.",
+            if on_phone {
+                "It goes from this phone now, with its log (the watch never had it). \
+                 There's no undo."
+            } else {
+                "It goes from this phone now, with its heart rate log, and from the watch at \
+                 the next sync. There's no undo."
+            },
         );
         dialog::actions(ui, |ui| {
             delete = dialog::button(ui, "Delete", Some(super::RED));

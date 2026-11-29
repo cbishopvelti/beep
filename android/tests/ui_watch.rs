@@ -1,9 +1,15 @@
 //! Clicks through the menu, Watch and Settings headlessly (`egui_kittest`,
-//! no pixels), on the demo data: a course change waits for the watch and
-//! shows once it answers, and so do the speeds, offered only while the
-//! watch says it has them; a test starting shows the banner on Results;
-//! the theme is kept. A file of its own: the process has one store
-//! (`platform::open`).
+//! no pixels), on the demo data: the menu has the Test page after Results;
+//! the Watch page says the watch's settings in a line, with the way to
+//! Settings' "Beep test", where they're changed: a change is the phone's at
+//! once and goes to the watch, saying it isn't there yet until the watch's
+//! `state` has it; a change made on the watch becomes the phone's; custom
+//! speeds and another distance go as one `beeptest-set` after the
+//! steppers' last tap, and not at all to a watch app too old for them,
+//! which the section says, with the update button. A version from the
+//! watch that isn't one is shown as never said. A test starting shows the
+//! banner on Results; the theme is kept. A file of its own: the process
+//! has one store (`platform::open`).
 
 use beep_android::store::Theme;
 use beep_android::tables::Prog;
@@ -13,26 +19,32 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use std::collections::BTreeMap;
 
-/// The watch says `state`, as Gadgetbridge's broadcast would bring it
-/// (with the speeds `p` from a watch app that has them).
-fn watch_says(m: &str, gps: &str, p: Option<&str>, run: &str) {
+/// The watch says `state` as Gadgetbridge's broadcast would bring it: up to
+/// date and with the live link unless `with` says otherwise.
+fn watch_says(with: &[(&str, &str)]) {
     let store = platform::store().unwrap();
-    // The version the app carries: the watch is up to date.
     let v = &watch_app::carried().unwrap().version;
+    let hist = store.watch_history().hist.to_string();
     let mut extras: BTreeMap<String, String> = [
         ("event", "state"),
-        ("v", v),
-        ("m", m),
-        ("gps", gps),
-        ("run", run),
-        ("hist", &store.watch_history().hist.to_string()),
+        ("v", v.as_str()),
+        ("m", "20"),
+        ("gps", "false"),
+        ("p", "0"),
+        ("live", "1"),
+        ("run", ""),
+        ("hist", &hist),
         ("del", ""),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
-    if let Some(p) = p {
-        extras.insert("p".into(), p.into());
+    for (k, v) in with {
+        if v.is_empty() && *k == "live" {
+            extras.remove("live");
+        } else {
+            extras.insert(k.to_string(), v.to_string());
+        }
     }
     platform::from_watch(&extras);
 }
@@ -44,99 +56,174 @@ fn chosen(harness: &Harness<'_, App>, label: &str) -> bool {
     toggled == Some(egui::accesskit::Toggled::True)
 }
 
+/// The `beeptest-set` lines sent since the last look.
+fn sets() -> Vec<String> {
+    platform::take_sent()
+        .into_iter()
+        .filter(|l| l.contains("beeptest-set"))
+        .collect()
+}
+
+const NOT_YET: &str = ": not on the watch yet. They go to it when it's connected.";
+
 #[test]
 fn the_menu_the_watch_settings_and_the_theme() {
     let dir = tempfile::tempdir().unwrap();
     ui::demo::fill(dir.path(), health::now_s(), false).unwrap();
     let store = platform::open(dir.path()).unwrap();
+    // A tap is three frames (over it, down, up): at 30 a second, two taps
+    // come within the steppers' hold, as a finger's would.
     let mut harness = Harness::builder()
         .with_size([411.0, 1600.0])
+        .with_step_dt(1.0 / 30.0)
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     harness.run_steps(3);
 
-    // The menu to Watch.
+    // The menu: Results, Test, Watch, Settings, in that order.
     harness.get_by_label("Menu").click();
     harness.run_steps(15);
-    harness.get_by_label_contains("Watch").click();
+    let row = |h: &Harness<'_, App>, name: &str| h.get_by_label_contains(name).rect().top();
+    let tops: Vec<f32> = ["Results", "Test", "Watch", "Settings"]
+        .iter()
+        .map(|n| row(&harness, &format!("   {n}")))
+        .collect();
+    assert!(tops.windows(2).all(|w| w[0] < w[1]), "{tops:?}");
+    harness.get_by_label_contains("   Watch").click();
     harness.run_steps(15);
     assert_eq!(harness.state().page(), &Page::Watch);
     // The watch has the Beep Test this app carries: the row is shut.
     let v = &watch_app::carried().unwrap().version;
     harness.get_by_label(&format!("Beep Test {v}, up to date"));
 
-    // 15 m: sent, and waiting for the watch, which still says 20 m.
+    // Its settings in a line, and the way to change them.
+    harness.get_by_label("20 m · 8.0, 9.0, 9.5... km/h · GPS speed off");
+    assert!(harness.query_by_label("Course").is_none(), "no chips here");
+    harness.get_by_label("Change in Settings").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().page(), &Page::Settings);
+    platform::take_sent();
+
+    // 15 m: the phone's at once, sent to the watch, not there yet.
     assert!(chosen(&harness, "20 m") && !chosen(&harness, "15 m"));
     harness.get_by_label("15 m").click();
     harness.run_steps(3);
-    harness.get_by_label("Sending the 15 m course to the watch...");
-    harness.get_by_label("15 m …");
-    assert!(chosen(&harness, "20 m"), "the watch's own until it answers");
-    // Changed back before it answers: 20 m goes too, and is waited for.
-    harness.get_by_label("20 m").click();
+    assert!(chosen(&harness, "15 m"));
+    assert_eq!(store.test_settings().m, 15);
+    assert_eq!(sets(), ["\x10GB({\"t\":\"beeptest-set\",\"m\":15})\n"]);
+    harness.get_by_label(&format!("The distance{NOT_YET}"));
+    // The watch says what it had: still not there (and sent again).
+    watch_says(&[]);
     harness.run_steps(3);
-    harness.get_by_label("Sending the 20 m course to the watch...");
-    harness.get_by_label("20 m …");
-    // And to 15 m again. The watch answers the 20 m first: still waiting.
-    harness.get_by_label("15 m").click();
+    harness.get_by_label(&format!("The distance{NOT_YET}"));
+    assert_eq!(sets().len(), 1);
+    // It has it now.
+    watch_says(&[("m", "15")]);
     harness.run_steps(3);
-    harness.get_by_label("15 m …");
-    watch_says("20", "false", Some("0"), "");
+    assert!(harness.query_by_label_contains(NOT_YET).is_none());
+    // Changed on the watch: the phone's too.
+    watch_says(&[("m", "20")]);
     harness.run_steps(3);
-    harness.get_by_label("Sending the 15 m course to the watch...");
-    // The watch answers: shown as the watch has it, nothing waiting.
-    watch_says("15", "false", Some("0"), "");
-    harness.run_steps(3);
-    assert_eq!(store.watch_state().m, Some(15));
-    assert!(
-        harness
-            .query_by_label("Sending the 15 m course to the watch...")
-            .is_none()
-    );
-    assert!(chosen(&harness, "15 m") && !chosen(&harness, "20 m"));
+    assert!(chosen(&harness, "20 m") && !chosen(&harness, "15 m"));
+    assert_eq!(store.test_settings().m, 20);
 
-    // GPS speed, the same way, and the switch shows what's on its way,
-    // so a second tap takes it back.
-    harness.get_by_label("Record GPS speed").click();
+    // GPS speed, the same way.
+    harness
+        .get_by_label("Record GPS speed on the watch")
+        .click();
     harness.run_steps(3);
-    harness.get_by_label("Sending GPS speed on to the watch...");
-    harness.get_by_label("Record GPS speed").click();
+    harness.get_by_label(&format!("The GPS setting{NOT_YET}"));
+    assert_eq!(sets(), ["\x10GB({\"t\":\"beeptest-set\",\"gps\":true})\n"]);
+    watch_says(&[("gps", "true")]);
     harness.run_steps(3);
-    harness.get_by_label("Sending GPS speed off to the watch...");
-    harness.get_by_label("Record GPS speed").click();
-    harness.run_steps(3);
-    harness.get_by_label("Sending GPS speed on to the watch...");
-    watch_says("15", "true", Some("0"), "");
-    harness.run_steps(3);
-    assert!(
-        harness
-            .query_by_label("Sending GPS speed on to the watch...")
-            .is_none()
-    );
-    assert_eq!(store.watch_state().gps, Some(true));
+    assert!(harness.query_by_label_contains(NOT_YET).is_none());
+    assert!(store.test_settings().gps);
 
-    // The speeds, the same way (the demo's watch has them).
-    harness.get_by_label("Speeds");
+    // A preset's speeds, with what they give on the course.
     harness.get_by_label("8.5, 9.5").click();
     harness.run_steps(3);
-    harness.get_by_label("Sending the speeds 8.5, 9.5 to the watch...");
-    harness.get_by_label("8.5, 9.5 …");
-    watch_says("15", "true", Some("2"), "");
+    assert!(chosen(&harness, "8.5, 9.5") && !chosen(&harness, "8, 9"));
+    harness.get_by_label("Level 1: 8.5 km/h, 8 shuttles");
+    watch_says(&[("gps", "true"), ("p", "2")]);
+    harness.run_steps(3);
+    assert!(harness.query_by_label_contains(NOT_YET).is_none());
+    sets();
+
+    // Custom speeds: Custom, then two taps that go as one change.
+    harness.get_by_label("Custom").click();
+    harness.run_steps(3);
+    let custom = Prog::custom(8.5, 0.25).unwrap();
+    assert_eq!(store.test_settings().p, custom);
+    assert_eq!(sets().len(), 1);
+    harness.get_by_label("8.5 km/h");
+    harness.get_by_label("Faster start").click();
+    harness.step();
+    harness.get_by_label("Faster start").click();
+    harness.step();
+    harness.step();
+    harness.get_by_label("9.5 km/h");
+    assert_eq!(store.test_settings().p, custom, "held a moment");
+    harness.run_steps(30);
+    assert_eq!(store.test_settings().p, Prog::custom(9.5, 0.25).unwrap());
+    assert_eq!(
+        sets(),
+        ["\x10GB({\"t\":\"beeptest-set\",\"p\":[9.5,0.25]})\n"]
+    );
+    harness.get_by_label("Level 1: 9.5 km/h, 8 shuttles");
+    // Another distance, from the last one or 25 m.
+    harness.get_by_label("Other").click();
+    harness.run_steps(3);
+    assert_eq!(store.test_settings().m, 25);
+    harness.get_by_label("Shorter").click();
+    harness.step();
+    // Left before the hold is over: it goes all the same.
+    harness.state_mut().open(Page::Watch);
+    harness.run_steps(3);
+    assert_eq!(store.test_settings().m, 24);
+    harness.get_by_label("24 m · 9.5, 9.75, 10.0... km/h · GPS speed on");
+    watch_says(&[("gps", "true"), ("m", "24"), ("p", "9.5+0.25")]);
     harness.run_steps(3);
     assert!(
         harness
-            .query_by_label("Sending the speeds 8.5, 9.5 to the watch...")
+            .query_by_label_contains("not on the watch yet")
             .is_none()
     );
-    assert_eq!(store.watch_state().p, Some(Prog::Preset(2)));
-    assert!(chosen(&harness, "8.5, 9.5") && !chosen(&harness, "8, 9"));
-    harness.get_by_label_contains("8.5, 9.5, 10.0... km/h now");
-    // A watch app without the Speeds setting: no Speeds to choose.
-    watch_says("15", "true", None, "");
+
+    // A watch app without the live link, which takes the phone's place
+    // (nothing was pending): custom speeds are too old for it. They're the
+    // phone's, said so with the update button, and not sent.
+    harness.state_mut().open(Page::Settings);
     harness.run_steps(3);
-    assert_eq!(store.watch_state().p, None);
-    assert!(harness.query_by_label("Speeds").is_none());
-    assert!(harness.query_by_label("8.5, 9.5").is_none());
-    harness.get_by_label("Record GPS speed");
+    watch_says(&[("v", "0.0.6"), ("live", ""), ("gps", "true")]);
+    harness.run_steps(3);
+    assert!(chosen(&harness, "20 m") && chosen(&harness, "8, 9"));
+    sets();
+    harness.get_by_label("Custom").click();
+    harness.run_steps(3);
+    assert_eq!(store.test_settings().p, Prog::custom(9.5, 0.25).unwrap());
+    assert_eq!(sets(), Vec::<String>::new());
+    harness.get_by_label_contains("too old for this distance or these speeds");
+    harness.get_by_label("Update the watch app");
+    assert!(store.test_settings_pending().1.p);
+    // Back to speeds it has: they go.
+    harness.get_by_label("8, 8.5").click();
+    harness.run_steps(3);
+    assert_eq!(sets(), ["\x10GB({\"t\":\"beeptest-set\",\"p\":1})\n"]);
+    assert!(
+        harness
+            .query_by_label_contains("too old for this distance")
+            .is_none()
+    );
+
+    // A watch app version that isn't one: as if never said.
+    watch_says(&[("v", "junk")]);
+    harness.state_mut().open(Page::Watch);
+    harness.run_steps(3);
+    harness.get_by_label("Not known yet");
+    harness.get_by_label("not known yet");
+    harness.get_by_label_contains("The watch says which it has each time it syncs");
+    assert!(harness.query_by_label("Beep Test junk").is_none());
+    watch_says(&[]);
+    harness.run_steps(3);
 
     // Back goes to Results; a test starting on the watch shows there.
     harness.key_press(egui::Key::BrowserBack);
@@ -147,15 +234,15 @@ fn the_menu_the_watch_settings_and_the_theme() {
             .query_by_label("A test is running on the watch")
             .is_none()
     );
-    watch_says(
-        "15",
-        "true",
-        None,
-        &format!("beeptest.{}.csv", health::now_s()),
-    );
+    watch_says(&[("run", &format!("beeptest.{}.csv", health::now_s()))]);
     harness.run_steps(3);
     harness.get_by_label("A test is running on the watch");
-    watch_says("15", "true", None, "");
+    // Its link opens the Test page.
+    harness.get_by_label("Follow it on the Test page").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().page(), &Page::Test);
+    watch_says(&[]);
+    harness.state_mut().open(Page::Results);
     harness.run_steps(3);
     assert!(
         harness

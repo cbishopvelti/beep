@@ -1,6 +1,7 @@
 //! The small outlined chips, as blink's (`src/ui/chip.rs`): "Best" on a
-//! card, "Change" and "Allow" beside the direct link's watch, "20 m" and
-//! "15 m" for the watch's course. Painted to one fixed height, text
+//! card, "Change" and "Allow" beside the direct link's watch, and the
+//! rows of choices in Settings' "Beep test" ("20 m", "15 m", "Other").
+//! Painted to one fixed height, text
 //! centred, so a row of them lines up whatever's inside.
 
 use egui::{Color32, Pos2, Response, Sense, Stroke, StrokeKind, TextStyle, Vec2};
@@ -30,7 +31,7 @@ pub fn tinted(ui: &mut egui::Ui, text: &str, kind: Kind, color: Color32) -> Resp
 }
 
 /// A chip a touch target high (`height`), for a choice made with it (the
-/// watch's course), filled with the accent when `on`, and selected (for
+/// test's distance), filled with the accent when `on`, and selected (for
 /// TalkBack, and the tests) then.
 pub fn choice(ui: &mut egui::Ui, text: &str, on: bool, height: f32) -> Response {
     let tint = on.then_some(super::ACCENT);
@@ -129,4 +130,63 @@ pub fn row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         ui.horizontal_wrapped(add).inner
     })
     .inner
+}
+
+/// A chip of a setting's row ([`choices`]).
+pub struct Choice {
+    pub text: String,
+    /// The one chosen.
+    pub on: bool,
+}
+
+/// A setting's row: `label`, then a chip for each choice, beside the label
+/// on the right when they fit there, else on their own line under it,
+/// wrapping if even that is too narrow (a small phone with large text).
+/// Returns which was tapped.
+pub fn choices(ui: &mut egui::Ui, label: &str, chips: &[Choice]) -> Option<usize> {
+    const TALL: f32 = 40.0;
+    const GAP: f32 = 6.0;
+    let label_w = ui
+        .painter()
+        .layout_no_wrap(
+            label.to_owned(),
+            TextStyle::Body.resolve(ui.style()),
+            Color32::PLACEHOLDER,
+        )
+        .size()
+        .x;
+    let chips_w: f32 = chips
+        .iter()
+        .map(|c| width(ui, &c.text, TALL) + GAP)
+        .sum::<f32>()
+        - GAP;
+    let beside = label_w + ui.spacing().item_spacing.x + chips_w <= ui.available_width();
+    let mut tapped = None;
+    let mut add = |ui: &mut egui::Ui, i: usize, c: &Choice| {
+        if choice(ui, &c.text, c.on, TALL).clicked() {
+            tapped = Some(i);
+        }
+    };
+    if beside {
+        ui.horizontal(|ui| {
+            ui.set_min_height(44.0);
+            ui.label(label);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                // Right to left: the last first.
+                for (i, c) in chips.iter().enumerate().rev() {
+                    add(ui, i, c);
+                }
+            });
+        });
+    } else {
+        ui.label(label);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(GAP, GAP);
+            for (i, c) in chips.iter().enumerate() {
+                add(ui, i, c);
+            }
+        });
+    }
+    tapped
 }

@@ -13,17 +13,25 @@
 //! `--demo` adds a dozen results over the last five months on both courses
 //! to the data directory (`beep_android::ui::demo::fill`: heart rate logs
 //! as the watch writes them, one with GPS speed, the newest one's log still
-//! arriving, an old one with none), so use a directory of its own.
+//! arriving, an old one with none), so use a directory of its own. Its
+//! watch has the live link: Start on the Test page runs the phone's test
+//! (alone, as no watch answers here). With `--running` a stand-in for the
+//! watch ([`FakeWatch`]) sends the `live` events of the test it's running,
+//! one a second, mid-level with a heart rate, as a watch in step with the
+//! Test page would.
 //!
 //! **Screenshots**, for checking the pages without looking (under
 //! `xvfb-run` on a machine with no display):
 //!
 //! - `BEEP_PAGE`: the page to open: `results`, `result` (the newest with
 //!   its log), `result-gps`, `result-arriving`, `result-nolog`, `delete`
-//!   (a result with Delete's confirm), `menu`, `watch`, `watch-sending`
-//!   (15 m sent to the watch, waiting for its answer), `watch-app` (a
+//!   (a result with Delete's confirm), `menu`, `watch`, `watch-app` (a
 //!   watch that has never said which Beep Test it has, with the button
-//!   that installs it), `watch-updating` (that, pressed) or `settings`.
+//!   that installs it), `watch-updating` (that, pressed), `test` (the Test
+//!   page: ready, or with `--running` the watch's test), `test-countdown`
+//!   (Start pressed, the watch answering), `test-done` (the watch's test
+//!   just saved), `settings` or `settings-custom` (an 18 m course and
+//!   custom speeds, 8.5 km/h and 0.25 more a level).
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
 //! - `BEEP_SHOT`: a PNG to write a second after it opens, then it quits.
@@ -33,7 +41,12 @@
 //!   xvfb-run -a cargo run -- --demo
 //! ```
 
+use beep_android::link::{Ended, Live, LiveRun, WatchEvent};
+use beep_android::platform;
+use beep_android::run;
 use beep_android::store::{LogState, Store, Theme};
+use beep_android::sync::Input;
+use beep_android::tables::{self, Prog};
 use beep_android::ui::{App, Page};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -61,6 +74,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default().with_inner_size(size),
         ..Default::default()
     };
+    let running = args.iter().any(|a| a == "--running");
     eframe::run_native(
         "Beep Test",
         options,
@@ -75,11 +89,37 @@ fn main() -> eframe::Result {
             // As android_main: the direct link if that's on (which the
             // desktop says it can't do).
             beep_android::platform::keep_watch();
-            if let Ok(page) = std::env::var("BEEP_PAGE") {
-                open(&mut app, &store, &page);
-            }
+            let page = std::env::var("BEEP_PAGE").unwrap_or_default();
+            open(&mut app, &store, &page);
+            // The watch's side of the live link, for the Test page.
+            let fake = if page == "test-countdown" {
+                platform::dispatch(Input::Test(run::Input::Start));
+                let s = store.test_settings();
+                // The watch heard the start 0.1 s after it was sent.
+                Some(FakeWatch::new(
+                    &store,
+                    s.m,
+                    s.p,
+                    s.gps,
+                    -(run::COUNTDOWN_S - 0.1),
+                ))
+            } else if running && page != "test-done" {
+                Some(FakeWatch::new(
+                    &store,
+                    20,
+                    Prog::STANDARD,
+                    false,
+                    mid_level(),
+                ))
+            } else if page == "test" {
+                // There, with no test.
+                Some(FakeWatch::idle())
+            } else {
+                None
+            };
             Ok(Box::new(Desktop {
                 app,
+                fake,
                 shot: std::env::var_os("BEEP_SHOT").map(PathBuf::from),
                 started: Instant::now(),
                 asked: false,
@@ -109,10 +149,38 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
     match page {
         "watch" => app.open(Page::Watch),
         "settings" => app.open(Page::Settings),
+        "settings-custom" => {
+            platform::dispatch(Input::SetTest {
+                m: Some(18),
+                p: Prog::custom(8.5, 0.25),
+                gps: None,
+                beep: None,
+            });
+            app.open(Page::Settings);
+        }
         "menu" => app.open_menu(),
-        "watch-sending" => {
-            app.open(Page::Watch);
-            app.set_watch(Some(15), None, None);
+        "test" | "test-countdown" => app.open(Page::Test),
+        // The newest result with its log, as if the watch had just run it
+        // with the page open.
+        "test-done" => {
+            if let Some(r) = results.iter().find(|r| r.log == LogState::Complete) {
+                let e = &r.entry;
+                let live = |live| platform::dispatch(Input::Watch(WatchEvent::Live(live)));
+                live(Live::Run(LiveRun {
+                    f: e.f.clone(),
+                    m: e.m,
+                    p: e.p,
+                    gps: false,
+                    t: f64::from(e.dur) - 0.5,
+                    bpm: e.max,
+                    gs: None,
+                }));
+                live(Live::Idle {
+                    f: Some(e.f.clone()),
+                    end: Some(Ended::Saved),
+                });
+            }
+            app.open(Page::Test);
         }
         // A watch that has never said which Beep Test it has (one from
         // before 0.0.5), and the update to it on its way.
@@ -137,9 +205,85 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
     }
 }
 
+/// Seconds into a test on 20 m at the standard speeds that are half way
+/// through level 6, a shuttle part run.
+fn mid_level() -> f64 {
+    let p = Prog::STANDARD;
+    let half = tables::shuttles(20, p)[5] / 2;
+    tables::level_start(20, 6, p) + (f64::from(half) + 0.35) * tables::shuttle_time(20, 6, p)
+}
+
+/// A stand-in for the watch's side of the live link: the `live` events of
+/// the test it runs, one a second, with a heart rate that climbs with the
+/// levels.
+struct FakeWatch {
+    /// Its test; none: it says so every few seconds.
+    run: Option<LiveRun>,
+    /// When its test's `t` is 0, on the phone's monotonic clock.
+    origin: f64,
+    next: f64,
+}
+
+impl FakeWatch {
+    /// Its test (`m`, `p`, `gps`) is at `t` now: the one the demo's
+    /// watch is running, or a new one.
+    fn new(store: &Store, m: u32, p: Prog, gps: bool, t: f64) -> FakeWatch {
+        let f = store
+            .watch_state()
+            .run
+            .unwrap_or_else(|| format!("beeptest.{}.csv", beep_android::health::now_s()));
+        FakeWatch {
+            run: Some(LiveRun {
+                f,
+                m,
+                p,
+                gps,
+                t,
+                bpm: 0,
+                gs: None,
+            }),
+            origin: platform::mono_s() - t,
+            next: 0.0,
+        }
+    }
+
+    /// A watch with no test.
+    fn idle() -> FakeWatch {
+        FakeWatch {
+            run: None,
+            origin: 0.0,
+            next: 0.0,
+        }
+    }
+
+    /// Sends the next `live` when it's due.
+    fn tick(&mut self) {
+        let now = platform::mono_s();
+        if now < self.next {
+            return;
+        }
+        let Some(mut run) = self.run.clone() else {
+            self.next = now + 5.0;
+            let idle = Live::Idle { f: None, end: None };
+            return platform::dispatch(Input::Watch(WatchEvent::Live(idle)));
+        };
+        self.next = now + 1.0;
+        let t = now - self.origin;
+        let level = tables::position(run.m, t, run.p).level;
+        let bpm = 112.0 + 7.0 * f64::from(level) + 3.0 * (t / 7.0).sin();
+        run.t = (t * 100.0).round() / 100.0;
+        run.bpm = bpm.round() as u32;
+        if run.gps {
+            run.gs = Some(tables::speed(level, run.p) * 0.95);
+        }
+        platform::dispatch(Input::Watch(WatchEvent::Live(Live::Run(run))));
+    }
+}
+
 /// The app, and the screenshot it was asked to take.
 struct Desktop {
     app: App,
+    fake: Option<FakeWatch>,
     shot: Option<PathBuf>,
     started: Instant,
     asked: bool,
@@ -147,6 +291,9 @@ struct Desktop {
 
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if let Some(fake) = &mut self.fake {
+            fake.tick();
+        }
         self.app.update(ctx, frame);
         let Some(path) = self.shot.clone() else {
             return;

@@ -71,6 +71,10 @@ pub(crate) fn heart_rate(avg: u32, max: u32) -> String {
     }
 }
 
+/// What a card says of a test the phone ran alone (`Entry::on_phone`), in
+/// place of its heart rate.
+pub(crate) const ON_PHONE: &str = "📱 Run on the phone, no heart rate";
+
 /// What the card for `r` says, at `now_s`.
 pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
     let e = &r.entry;
@@ -82,7 +86,11 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
             "{} m · {} · {}",
             e.d,
             super::duration(f64::from(e.dur)),
-            heart_rate(e.avg, e.max)
+            if e.on_phone() {
+                ON_PHONE.to_string()
+            } else {
+                heart_rate(e.avg, e.max)
+            }
         ),
         speeds: e.speeds(),
         log: match r.log {
@@ -97,8 +105,9 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let now = health::now_s();
     let running = app.view.watch.run.is_some();
-    if running {
-        running_banner(ui);
+    if running && running_banner(ui) {
+        app.open(Page::Test);
+        return;
     }
     sync_row(ui, running);
     if app.view.results.is_empty() {
@@ -305,10 +314,11 @@ pub(super) fn words_and_sync_now(
     (words, button)
 }
 
-/// The banner while a test runs on the watch.
-fn running_banner(ui: &mut egui::Ui) {
+/// The banner while a test runs on the watch; true when its link to the
+/// Test page (which follows the test) was tapped.
+fn running_banner(ui: &mut egui::Ui) -> bool {
     let amber = super::AMBER;
-    Frame::new()
+    let tapped = Frame::new()
         .fill(amber.gamma_multiply(0.15))
         .stroke(egui::Stroke::new(1.0_f32, amber))
         .corner_radius(egui::CornerRadius::same(12))
@@ -322,8 +332,11 @@ fn running_banner(ui: &mut egui::Ui) {
                     .color(status::amber_text(ui)),
             );
             ui.label(RichText::new("Its result comes over when it ends.").small());
-        });
+            ui.link("Follow it on the Test page").clicked()
+        })
+        .inner;
     ui.add_space(8.0);
+    tapped
 }
 
 /// No results yet: how to connect the watch.
@@ -463,5 +476,11 @@ mod tests {
         r.entry.max = 0;
         r.entry.dur = 3723;
         assert_eq!(card_text(&r, 0).facts, "1480 m · 1:02:03 · No heart rate");
+        // Run on the phone: it says so.
+        r.entry.f = "beepphone.1795000000.csv".into();
+        assert_eq!(
+            card_text(&r, 0).facts,
+            "1480 m · 1:02:03 · 📱 Run on the phone, no heart rate"
+        );
     }
 }

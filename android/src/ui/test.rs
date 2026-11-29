@@ -1,0 +1,875 @@
+//! The Test page: a beep test on the phone, in step with the watch when it
+//! can be (`crate::run`; what it draws is [`crate::run::Snapshot`], from
+//! [`platform::test_snapshot`]). Four states:
+//!
+//! - **Ready**: a large ring that is the Start button, the test that will
+//!   run (course and speeds, with a link to Settings, where they're set),
+//!   and a line on the watch: in step with it, not connected (the phone
+//!   runs alone, with no heart rate), or its app needs updating (with the
+//!   Watch page's update button). A test the watch is running shows here
+//!   instead (the engine follows it).
+//! - **Countdown**: the ring drains over the countdown, the seconds in the
+//!   middle, "Get ready", and Cancel.
+//! - **Running**: the outer ring drains over the shuttle being run, to its
+//!   beep; the inner ring has a segment a shuttle of the level, filled as
+//!   they're run. In the middle the level, large, the shuttle and the
+//!   seconds left. Under the rings the heart rate (from the watch, "--"
+//!   without one), the level's speed (and the watch's GPS speed beside it
+//!   when it records it and has a fix), the distance and the time; Stop &
+//!   save, and Cancel, which asks first.
+//! - **Done**: the score, the distance and time, "See the result" (once the
+//!   result is on the phone: at once for a test the phone ran alone, after
+//!   the sync for the watch's) and "New test".
+//!
+//! The rings are drawn with the painter (thick polylines, round ends), as
+//! large as the page is wide (up to [`RING_MAX`]), and redrawn every frame
+//! while a test counts down or runs (`App::show` asks for it). The app tells
+//! the engine when this page shows and when it goes (`run::Input::Page`,
+//! which drives `beeptest-live`), and the engine keeps the screen on while a
+//! test counts down or runs. A tap does one thing: the Start ring takes a
+//! tap only while the page is ready and has been for [`SETTLE_S`], and so do
+//! the buttons of each state, so a double tap on Start (or on Stop) can't
+//! start a second test (or open what comes after).
+
+use super::status::{self, Dot};
+use super::{AMBER, App, BOLD, Dialog, GREEN, Page, RED, card, dialog, medium, text_scale};
+use crate::platform;
+use crate::run::{self, Finished, Phase, Snapshot, WatchLine};
+use crate::sync::Input;
+use crate::tables::{self, Prog};
+use egui::{Align2, Color32, FontFamily, FontId, Pos2, RichText, Sense, Shape, Stroke, Vec2};
+use std::f32::consts::TAU;
+
+/// The rings' widest, points.
+pub const RING_MAX: f32 = 340.0;
+/// How long a state has to have shown before its buttons take a tap, s
+/// (the page's own time).
+pub const SETTLE_S: f64 = 0.4;
+
+/// The page's own state.
+#[derive(Debug, Default)]
+pub(crate) struct State {
+    /// The phase last drawn, and when it began (egui's time).
+    phase: Option<(Phase, f64)>,
+}
+
+impl State {
+    /// Notes the phase drawn at `now`.
+    fn see(&mut self, phase: Phase, now: f64) {
+        if self.phase.is_none_or(|(p, _)| p != phase) {
+            self.phase = Some((phase, now));
+        }
+    }
+
+    /// Whether the phase has shown long enough for a tap to count.
+    fn settled(&self, now: f64) -> bool {
+        self.phase.is_some_and(|(_, at)| now - at >= SETTLE_S)
+    }
+}
+
+/// The ring's size for a page `width` wide.
+pub(crate) fn ring_size(width: f32) -> f32 {
+    width.clamp(120.0, RING_MAX)
+}
+
+/// The test's course and speeds: "20 m · 8.0, 9.0, 9.5... km/h".
+pub(crate) fn test_words(m: u32, p: Prog, gps: bool) -> String {
+    let gps = if gps { " · GPS speed" } else { "" };
+    format!("{m} m · {}{gps}", tables::speeds_text(p))
+}
+
+/// What the line about the watch says, and its dot.
+pub(crate) fn watch_words(line: WatchLine, active: bool) -> (Dot, &'static str) {
+    match line {
+        WatchLine::InStep if active => (Dot::Green, "In step with the watch"),
+        WatchLine::InStep => (
+            Dot::Green,
+            "In step with the watch: a test started here starts on the watch too, with its \
+             heart rate.",
+        ),
+        WatchLine::Joining => (Dot::Amber, "Waiting for the watch to join..."),
+        WatchLine::Lost => (
+            Dot::Amber,
+            "Lost the watch: carrying on by the phone's clock, without heart rate.",
+        ),
+        WatchLine::Alone => (
+            Dot::Off,
+            "On the phone alone: the watch didn't join this test, so no heart rate.",
+        ),
+        WatchLine::NotConnected if active => (Dot::Off, "On the phone alone, with no heart rate."),
+        WatchLine::NotConnected => (
+            Dot::Off,
+            "The watch isn't connected, so the phone runs the test alone, with no heart rate.",
+        ),
+        WatchLine::NeedsUpdate => (
+            Dot::Amber,
+            "The watch's Beep Test is too old to run tests with the phone: update it. Until \
+             then the phone runs them alone, with no heart rate.",
+        ),
+    }
+}
+
+/// What the ring says, for TalkBack and the tests (the ring's own text is
+/// painted).
+pub(crate) fn ring_label(s: &Snapshot) -> String {
+    match s.phase {
+        Phase::Ready => "Start".into(),
+        Phase::Countdown => format!("Get ready: {}", countdown_number(s.left)),
+        Phase::Running => format!(
+            "Level {}, shuttle {}, {} left",
+            s.level,
+            shuttle_words(s),
+            seconds_left(s.left)
+        ),
+        Phase::Done => match &s.result {
+            Some(r) => format!("Done: {}", r.score.text()),
+            None => "Done".into(),
+        },
+    }
+}
+
+/// The countdown's number: the whole seconds still to go, 1 at the least.
+pub(crate) fn countdown_number(left: f64) -> u32 {
+    (left.max(0.0).ceil() as u32).max(1)
+}
+
+/// The shuttle being run, of the level's: "3/9".
+pub(crate) fn shuttle_words(s: &Snapshot) -> String {
+    format!("{}/{}", (s.shuttle + 1).min(s.shuttles), s.shuttles)
+}
+
+/// The seconds left in the shuttle: "4.2 s".
+pub(crate) fn seconds_left(left: f64) -> String {
+    format!("{:.1} s", left.max(0.0))
+}
+
+/// How much of the outer ring is left, 0 to 1: the countdown or the
+/// shuttle still to run (full when ready or done).
+pub(crate) fn outer_left(s: &Snapshot) -> f32 {
+    match s.phase {
+        Phase::Ready | Phase::Done => 1.0,
+        Phase::Countdown | Phase::Running if s.dur > 0.0 => (s.left / s.dur).clamp(0.0, 1.0) as f32,
+        _ => 0.0,
+    }
+}
+
+/// The inner ring's segments: how many (the level's shuttles), how many
+/// are run, and how far into the next it is (0 to 1).
+pub(crate) fn segments(s: &Snapshot) -> (u32, u32, f32) {
+    let n = s.shuttles.max(1);
+    match s.phase {
+        Phase::Running => {
+            let into = if s.dur > 0.0 {
+                (1.0 - s.left / s.dur).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            (n, s.shuttle.min(n), into)
+        }
+        Phase::Done => (n, s.shuttle.min(n), 0.0),
+        Phase::Ready | Phase::Countdown => (n, 0, 0.0),
+    }
+}
+
+/// Draws the page.
+pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
+    let s = platform::test_snapshot(&app.view.watch, &app.view.settings);
+    let now = ui.input(|i| i.time);
+    app.test.see(s.phase, now);
+    let settled = app.test.settled(now);
+    if !settled {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    // Cancel's question is over once the test is.
+    if !s.active() && app.dialog == Some(Dialog::CancelTest) {
+        app.dialog = None;
+    }
+    ui.add_space(4.0);
+    let tapped = rings(ui, &s, s.phase == Phase::Ready && settled);
+    ui.add_space(8.0);
+    match s.phase {
+        Phase::Ready => {
+            if tapped {
+                platform::dispatch(Input::Test(run::Input::Start));
+            }
+            ready(app, ui, &s);
+        }
+        Phase::Countdown => {
+            card(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                test_line(ui, &s);
+                status::line(ui);
+                watch_line(ui, &s);
+            });
+            ui.add_space(8.0);
+            if super::secondary(ui, "Cancel", None) && settled {
+                platform::dispatch(Input::Test(run::Input::Stop { cancel: true }));
+            }
+        }
+        Phase::Running => {
+            readings(ui, &s);
+            watch_line(ui, &s);
+            ui.add_space(8.0);
+            if super::primary(ui, "Stop & save") && settled {
+                platform::dispatch(Input::Test(run::Input::Stop { cancel: false }));
+            }
+            ui.add_space(4.0);
+            if super::secondary(ui, "Cancel", None) && settled {
+                app.dialog = Some(Dialog::CancelTest);
+            }
+        }
+        Phase::Done => done(app, ui, &s, settled),
+    }
+}
+
+/// Ready: what will run, and the watch.
+fn ready(app: &mut App, ui: &mut egui::Ui, s: &Snapshot) {
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let change = ui
+            .horizontal(|ui| {
+                ui.label(RichText::new("The next test").small().weak());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.link("Change").clicked()
+                })
+                .inner
+            })
+            .inner;
+        if change {
+            app.open(Page::Settings);
+        }
+        test_line(ui, s);
+        status::line(ui);
+        watch_line(ui, s);
+        if s.watch == WatchLine::NeedsUpdate {
+            super::watch::update_offer(ui, &app.view.watch, false);
+        }
+    });
+}
+
+/// The test's course and speeds.
+fn test_line(ui: &mut egui::Ui, s: &Snapshot) {
+    ui.add(egui::Label::new(test_words(s.m, s.p, s.gps)).wrap());
+}
+
+/// The line about the watch: a dot and a few words.
+fn watch_line(ui: &mut egui::Ui, s: &Snapshot) {
+    let (dot, words) = watch_words(s.watch, s.active());
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(10.0, 18.0), Sense::hover());
+        ui.painter().circle_filled(
+            Pos2::new(rect.center().x, rect.min.y + 10.0),
+            5.0,
+            dot.color(),
+        );
+        let text = RichText::new(words).small();
+        let text = match dot {
+            Dot::Amber => text.color(status::amber_text(ui)),
+            Dot::Green => text,
+            _ => text.weak(),
+        };
+        ui.add(egui::Label::new(text).wrap());
+    });
+}
+
+/// The heart rate and the speed, large, then the distance and the time.
+fn readings(ui: &mut egui::Ui, s: &Snapshot) {
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.columns(2, |cols| {
+            let bpm = s.bpm.map_or_else(|| "--".to_string(), |b| b.to_string());
+            reading(&mut cols[0], "Heart rate", "♥", &bpm, "bpm", Some(RED));
+            let speed = tables::speed_text(s.speed);
+            reading(&mut cols[1], "Speed", "", &speed, "km/h", None);
+            if let Some(g) = s.gps_speed {
+                cols[1].vertical_centered(|ui| {
+                    ui.label(RichText::new(format!("GPS {g:.1} km/h")).small().weak());
+                });
+            }
+        });
+        ui.add_space(6.0);
+        ui.columns(2, |cols| {
+            small_reading(&mut cols[0], "Distance", &format!("{} m", s.dist));
+            small_reading(&mut cols[1], "Time", &super::duration(s.t));
+        });
+    });
+}
+
+/// One reading, centred in its column: what it is, then its value large
+/// with its unit (and a mark before it, in `mark_color`).
+fn reading(
+    ui: &mut egui::Ui,
+    name: &str,
+    mark: &str,
+    value: &str,
+    unit: &str,
+    mark_color: Option<Color32>,
+) {
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(name).small().weak());
+        let mut job = egui::text::LayoutJob::default();
+        let color = ui.visuals().strong_text_color();
+        let weak = ui.visuals().weak_text_color();
+        let big = medium(40.0);
+        if !mark.is_empty() {
+            job.append(
+                &format!("{mark} "),
+                0.0,
+                egui::TextFormat::simple(
+                    FontId::proportional(26.0 * text_scale()),
+                    mark_color.unwrap_or(color),
+                ),
+            );
+        }
+        job.append(value, 0.0, egui::TextFormat::simple(big, color));
+        job.append(
+            &format!(" {unit}"),
+            0.0,
+            egui::TextFormat::simple(FontId::proportional(15.0 * text_scale()), weak),
+        );
+        job.halign = egui::Align::Center;
+        ui.add(egui::Label::new(job).wrap());
+    });
+}
+
+/// A smaller reading: what it is, its value under it.
+fn small_reading(ui: &mut egui::Ui, name: &str, value: &str) {
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(name).small().weak());
+        ui.label(RichText::new(value).font(medium(22.0)));
+    });
+}
+
+/// Done: the result, and where it is.
+fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
+    let Some(r) = s.result.clone() else {
+        if super::primary(ui, "New test") && settled {
+            platform::dispatch(Input::Test(run::Input::New));
+        }
+        return;
+    };
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.spacing_mut().interact_size.y = 22.0;
+        status::fact(ui, "Distance", &format!("{} m", r.dist));
+        status::fact(ui, "Time", &super::duration(r.dur));
+        status::fact(ui, "Course", &format!("{} m", r.m));
+        if r.p != Prog::STANDARD {
+            status::fact(ui, "Speeds", &tables::speeds_text(r.p));
+        }
+        status::fact(
+            ui,
+            "Last level's speed",
+            &format!("{} km/h", tables::speed_text(s.speed)),
+        );
+    });
+    let here = r.f.as_deref().is_some_and(|f| app.view.result(f).is_some());
+    let (words, warn) = done_words(&r, here);
+    ui.add(
+        egui::Label::new(if warn {
+            RichText::new(words).small().color(RED)
+        } else {
+            RichText::new(words).small().weak()
+        })
+        .wrap(),
+    );
+    ui.add_space(8.0);
+    let see = ui
+        .add_enabled_ui(here, |ui| super::primary(ui, "See the result"))
+        .inner;
+    if see
+        && settled
+        && let Some(f) = r.f
+    {
+        app.open(Page::Result(f));
+        return;
+    }
+    ui.add_space(4.0);
+    if super::secondary(ui, "New test", None) && settled {
+        platform::dispatch(Input::Test(run::Input::New));
+    }
+}
+
+/// What the Done state says about the result (`here`: it's on the phone
+/// now), and whether that's a warning.
+pub(crate) fn done_words(r: &Finished, here: bool) -> (String, bool) {
+    let all = if r.completed {
+        "Every level run: the end of the test. "
+    } else {
+        ""
+    };
+    let (rest, warn) = match (&r.f, r.on_phone, here) {
+        (None, true, _) => ("Run on the phone alone, but it couldn't be saved.", true),
+        (Some(_), true, _) => (
+            "Run on the phone alone, and saved here, with no heart rate.",
+            false,
+        ),
+        (_, false, true) => ("Saved on the watch, and here with its heart rate.", false),
+        (_, false, false) => (
+            "Saved on the watch: the result and its heart rate come over with the next sync.",
+            false,
+        ),
+    };
+    (format!("{all}{rest}"), warn)
+}
+
+/// The rings, as wide as the page allows, centred: true when the ring was
+/// tapped while `tappable` (ready: the ring is Start).
+fn rings(ui: &mut egui::Ui, s: &Snapshot, tappable: bool) -> bool {
+    let d = ring_size(ui.available_width());
+    let sense = if s.phase == Phase::Ready {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui
+        .vertical_centered(|ui| ui.allocate_exact_size(Vec2::splat(d), sense).1)
+        .inner;
+    let label = ring_label(s);
+    let typ = if s.phase == Phase::Ready {
+        egui::WidgetType::Button
+    } else {
+        egui::WidgetType::Label
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(typ, ui.is_enabled(), &label));
+    let rect = response.rect;
+    let c = rect.center();
+    let visuals = ui.visuals();
+    // Opaque, so nothing shows through where two strokes meet.
+    let track = visuals.panel_fill.lerp_to_gamma(visuals.text_color(), 0.12);
+    let text = visuals.strong_text_color();
+    let weak = visuals.weak_text_color();
+    let (outer_w, inner_w) = widths(d);
+    let r_out = d / 2.0 - outer_w / 2.0 - 1.0;
+    let r_in = inner_room(d) + inner_w / 2.0;
+    let painter = ui.painter_at(rect.expand(2.0));
+    let color = match s.phase {
+        Phase::Ready => super::ACCENT,
+        Phase::Countdown => AMBER,
+        Phase::Running => super::ACCENT,
+        Phase::Done => GREEN,
+    };
+    // The track, then what's left of the shuttle (or the countdown), from
+    // twelve o'clock clockwise: it drains towards the beep.
+    if s.phase == Phase::Ready {
+        let fill = if response.hovered() { 0.2 } else { 0.1 };
+        painter.circle_filled(
+            c,
+            r_out,
+            visuals.panel_fill.lerp_to_gamma(super::ACCENT, fill),
+        );
+    }
+    arc(&painter, c, r_out, 0.0, 1.0, outer_w, track, false);
+    let left = outer_left(s);
+    arc(&painter, c, r_out, 1.0 - left, 1.0, outer_w, color, true);
+    // The level's shuttles, a segment each.
+    let (n, run, into) = segments(s);
+    let gap = (4.0 / (r_in * TAU)).min(0.3 / n as f32);
+    for i in 0..n {
+        let a0 = i as f32 / n as f32 + gap / 2.0;
+        let a1 = (i + 1) as f32 / n as f32 - gap / 2.0;
+        arc(&painter, c, r_in, a0, a1, inner_w, track, false);
+        let filled = if i < run {
+            a1
+        } else if i == run && s.phase == Phase::Running {
+            a0 + (a1 - a0) * into
+        } else {
+            a0
+        };
+        let tint = if i < run {
+            color
+        } else {
+            track.lerp_to_gamma(color, 0.5)
+        };
+        arc(&painter, c, r_in, a0, filled, inner_w, tint, false);
+    }
+    // In the middle.
+    for line in centre(s) {
+        let font = if line.bold {
+            FontId::new(d * line.size, FontFamily::Name(BOLD.into()))
+        } else {
+            FontId::proportional(d * line.size)
+        };
+        painter.text(
+            Pos2::new(c.x, c.y + d * line.dy),
+            Align2::CENTER_CENTER,
+            line.text,
+            font,
+            if line.weak { weak } else { text },
+        );
+    }
+    tappable && response.clicked()
+}
+
+/// A line of what the ring says in its middle: sizes and places as
+/// fractions of the ring's size, from its centre.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Centre {
+    pub text: String,
+    pub dy: f32,
+    pub size: f32,
+    pub bold: bool,
+    pub weak: bool,
+}
+
+/// What the ring says in its middle.
+pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
+    let line = |text: String, dy: f32, size: f32, bold: bool, weak: bool| Centre {
+        text,
+        dy,
+        size,
+        bold,
+        weak,
+    };
+    match s.phase {
+        Phase::Ready => vec![
+            line("Start".into(), -0.02, 0.17, true, false),
+            line(
+                format!("level 1 · {} km/h", tables::speed_text(s.speed)),
+                0.13,
+                0.055,
+                false,
+                true,
+            ),
+        ],
+        Phase::Countdown => vec![
+            line("Get ready".into(), -0.2, 0.07, false, true),
+            line(
+                countdown_number(s.left).to_string(),
+                0.02,
+                0.34,
+                true,
+                false,
+            ),
+        ],
+        Phase::Running => vec![
+            line("LEVEL".into(), -0.22, 0.06, false, true),
+            line(s.level.to_string(), -0.04, 0.29, true, false),
+            line(
+                format!("shuttle {}", shuttle_words(s)),
+                0.14,
+                0.07,
+                false,
+                false,
+            ),
+            line(seconds_left(s.left), 0.24, 0.065, false, true),
+        ],
+        Phase::Done => {
+            let (score, under) = match &s.result {
+                Some(r) => (
+                    r.score.text(),
+                    format!("level {}, shuttle {}", r.score.level, r.score.shuttle),
+                ),
+                None => ("Done".to_string(), String::new()),
+            };
+            vec![
+                line("Done".into(), -0.19, 0.07, false, true),
+                line(score, 0.0, 0.22, true, false),
+                line(under, 0.16, 0.055, false, true),
+            ]
+        }
+    }
+}
+
+/// The inner ring's radius, less half its width, for a ring `d` across:
+/// the room inside it, which the middle's text keeps within.
+pub(crate) fn inner_room(d: f32) -> f32 {
+    let (outer_w, inner_w) = widths(d);
+    let r_in = d / 2.0 - outer_w - 1.0 - inner_w / 2.0 - d * 0.03;
+    r_in - inner_w / 2.0
+}
+
+/// The outer and inner rings' widths for a ring `d` across.
+fn widths(d: f32) -> (f32, f32) {
+    ((d * 0.06).round(), (d * 0.035).round())
+}
+
+/// An arc of the ring of radius `r` around `c`, from `a0` to `a1` of a turn
+/// past twelve o'clock, clockwise, `width` thick (centred on the radius),
+/// with round ends when `round`.
+#[allow(clippy::too_many_arguments)]
+fn arc(
+    painter: &egui::Painter,
+    c: Pos2,
+    r: f32,
+    a0: f32,
+    a1: f32,
+    width: f32,
+    color: Color32,
+    round: bool,
+) {
+    let span = a1 - a0;
+    if span <= 0.0005 {
+        return;
+    }
+    let stroke = Stroke::new(width, color);
+    if span >= 0.9995 {
+        let mut points = arc_points(c, r, 0.0, 1.0);
+        points.pop();
+        painter.add(Shape::closed_line(points, stroke));
+        return;
+    }
+    let points = arc_points(c, r, a0, a1);
+    if round {
+        painter.circle_filled(points[0], width / 2.0, color);
+        painter.circle_filled(points[points.len() - 1], width / 2.0, color);
+    }
+    painter.add(Shape::line(points, stroke));
+}
+
+/// Points along that arc, a couple of points apart: smooth at any size.
+pub(crate) fn arc_points(c: Pos2, r: f32, a0: f32, a1: f32) -> Vec<Pos2> {
+    let span = a1 - a0;
+    let n = ((span * TAU * r / 2.0).ceil() as usize).clamp(2, 720);
+    (0..=n)
+        .map(|i| {
+            let a = TAU * (a0 + span * i as f32 / n as f32) - TAU / 4.0;
+            c + r * Vec2::new(a.cos(), a.sin())
+        })
+        .collect()
+}
+
+/// Cancel's question while a test runs: nothing is kept.
+pub(super) fn cancel_dialog(app: &mut App, ctx: &egui::Context) {
+    if app.dialog != Some(Dialog::CancelTest) {
+        return;
+    }
+    let mut cancel = false;
+    let mut keep = false;
+    let modal = dialog::modal(ctx, "cancel_test").show(ctx, |ui| {
+        dialog::begin(ui);
+        dialog::title(ui, "Cancel this test?");
+        ui.add_space(4.0);
+        dialog::text(
+            ui,
+            "It stops now, on the watch too, and nothing is saved. Stop & save keeps it.",
+        );
+        dialog::actions(ui, |ui| {
+            cancel = dialog::button(ui, "Cancel the test", Some(RED));
+            keep = dialog::button(ui, "Keep going", None);
+        });
+    });
+    if cancel {
+        platform::dispatch(Input::Test(run::Input::Stop { cancel: true }));
+        app.dialog = None;
+    } else if keep || modal.should_close() {
+        app.dialog = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tables::Score;
+
+    fn snap(phase: Phase) -> Snapshot {
+        Snapshot {
+            phase,
+            watch: WatchLine::InStep,
+            m: 20,
+            p: Prog::STANDARD,
+            gps: false,
+            anchored: true,
+            from_phone: true,
+            t: 70.0,
+            countdown: 3.0,
+            level: 2,
+            shuttle: 2,
+            shuttles: 8,
+            left: 2.0,
+            dur: 8.0,
+            speed: 9.0,
+            dist: 180,
+            total: 9,
+            bpm: Some(150),
+            gps_speed: None,
+            result: None,
+        }
+    }
+
+    #[test]
+    fn the_rings_drain_to_the_beep_and_fill_a_segment_a_shuttle() {
+        let s = snap(Phase::Running);
+        assert_eq!(outer_left(&s), 0.25);
+        assert_eq!(segments(&s), (8, 2, 0.75));
+        assert_eq!(shuttle_words(&s), "3/8");
+        assert_eq!(ring_label(&s), "Level 2, shuttle 3/8, 2.0 s left");
+        // The countdown: the ring is the time to the start.
+        let c = Snapshot {
+            t: -2.2,
+            left: 2.2,
+            dur: 3.0,
+            shuttle: 0,
+            ..snap(Phase::Countdown)
+        };
+        assert!((outer_left(&c) - 2.2 / 3.0).abs() < 1e-6);
+        assert_eq!(segments(&c).1, 0);
+        assert_eq!(ring_label(&c), "Get ready: 3");
+        assert_eq!(countdown_number(0.01), 1);
+        assert_eq!(countdown_number(2.0), 2);
+        assert_eq!(countdown_number(-1.0), 1);
+        // Ready: full, and it says Start.
+        assert_eq!(outer_left(&snap(Phase::Ready)), 1.0);
+        assert_eq!(ring_label(&snap(Phase::Ready)), "Start");
+        // The last shuttle of a level: never past the level's count.
+        let last = Snapshot {
+            shuttle: 8,
+            ..snap(Phase::Running)
+        };
+        assert_eq!(shuttle_words(&last), "8/8");
+    }
+
+    /// Each line of the middle, at its longest, inside the inner ring at
+    /// every size the ring can be, with no line over the next.
+    #[test]
+    fn the_middle_fits_inside_the_inner_ring() {
+        let ctx = egui::Context::default();
+        super::super::apply_theme(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let longest = |phase| Snapshot {
+            level: 21,
+            shuttle: 20,
+            shuttles: 21,
+            left: 120.0,
+            speed: 25.0,
+            result: Some(Finished {
+                m: 15,
+                p: Prog::STANDARD,
+                score: Score {
+                    level: 21,
+                    shuttle: 21,
+                },
+                dist: 4000,
+                dur: 1500.0,
+                f: None,
+                on_phone: true,
+                completed: true,
+            }),
+            ..snap(phase)
+        };
+        for d in [ring_size(0.0), ring_size(288.0), ring_size(1000.0)] {
+            let room = inner_room(d);
+            for phase in [Phase::Ready, Phase::Countdown, Phase::Running, Phase::Done] {
+                let s = Snapshot {
+                    left: if phase == Phase::Countdown {
+                        10.0
+                    } else {
+                        120.0
+                    },
+                    ..longest(phase)
+                };
+                let mut spans: Vec<(f32, f32)> = Vec::new();
+                for line in centre(&s) {
+                    let font = if line.bold {
+                        FontId::new(d * line.size, FontFamily::Name(BOLD.into()))
+                    } else {
+                        FontId::proportional(d * line.size)
+                    };
+                    let size = ctx.fonts_mut(|f| {
+                        f.layout_no_wrap(line.text.clone(), font, Color32::WHITE)
+                            .size()
+                    });
+                    let (w, h) = (size.x / 2.0, size.y / 2.0);
+                    let y = d * line.dy;
+                    // Its corners, the farther from the centre.
+                    let far = y.abs() + h;
+                    let corner = (w * w + far * far).sqrt();
+                    assert!(
+                        corner <= room,
+                        "{d}: {:?} reaches {corner} of {room}",
+                        line.text
+                    );
+                    spans.push((y - h, y + h));
+                }
+                for pair in spans.windows(2) {
+                    // A line's box has room above and below its glyphs
+                    // (and digits have no descenders): the boxes may meet
+                    // by a little of the larger's height.
+                    let larger = (pair[0].1 - pair[0].0).max(pair[1].1 - pair[1].0);
+                    assert!(
+                        pair[0].1 <= pair[1].0 + 0.15 * larger,
+                        "{d} {phase:?}: {spans:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_arcs_are_smooth_and_go_clockwise_from_twelve() {
+        let c = Pos2::new(100.0, 100.0);
+        let pts = arc_points(c, 50.0, 0.0, 0.25);
+        // Twelve o'clock to three.
+        assert!((pts[0] - Pos2::new(100.0, 50.0)).length() < 1e-3);
+        assert!((*pts.last().unwrap() - Pos2::new(150.0, 100.0)).length() < 1e-3);
+        // A point every couple of points' length, at most.
+        assert!(pts.windows(2).all(|w| (w[1] - w[0]).length() <= 2.01));
+    }
+
+    #[test]
+    fn done_says_where_the_result_is() {
+        let r = Finished {
+            m: 20,
+            p: Prog::STANDARD,
+            score: Score {
+                level: 7,
+                shuttle: 4,
+            },
+            dist: 1000,
+            dur: 400.0,
+            f: Some("beeptest.1.csv".into()),
+            on_phone: false,
+            completed: false,
+        };
+        assert!(done_words(&r, false).0.contains("next sync"));
+        assert!(done_words(&r, true).0.contains("and here"));
+        let phone = Finished {
+            on_phone: true,
+            f: Some("beepphone.1.csv".into()),
+            ..r.clone()
+        };
+        assert_eq!(
+            done_words(&phone, true),
+            (
+                "Run on the phone alone, and saved here, with no heart rate.".into(),
+                false
+            )
+        );
+        let lost = Finished {
+            on_phone: true,
+            f: None,
+            ..r
+        };
+        assert!(done_words(&lost, false).1);
+    }
+
+    #[test]
+    fn the_words_for_the_test_and_the_watch() {
+        assert_eq!(
+            test_words(18, Prog::custom(8.5, 0.25).unwrap(), true),
+            "18 m · 8.5, 8.75, 9.0... km/h · GPS speed"
+        );
+        assert_eq!(watch_words(WatchLine::InStep, true).0, Dot::Green);
+        assert!(
+            watch_words(WatchLine::NotConnected, false)
+                .1
+                .contains("no heart rate")
+        );
+        assert_eq!(watch_words(WatchLine::NeedsUpdate, false).0, Dot::Amber);
+    }
+
+    #[test]
+    fn a_state_takes_taps_once_it_has_shown_a_moment() {
+        let mut s = State::default();
+        assert!(!s.settled(0.0));
+        s.see(Phase::Ready, 1.0);
+        assert!(!s.settled(1.2));
+        assert!(s.settled(1.5));
+        // The same phase again doesn't start it over.
+        s.see(Phase::Ready, 2.0);
+        assert!(s.settled(2.0));
+        s.see(Phase::Countdown, 2.0);
+        assert!(!s.settled(2.1));
+    }
+}

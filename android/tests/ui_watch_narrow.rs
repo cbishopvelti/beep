@@ -1,48 +1,56 @@
-//! The Watch page's settings rows on small phones with large text
-//! (`egui_kittest`, no pixels, the demo data, whose watch has the Speeds
-//! setting): each row's chips keep clear of its label, stacking under it
-//! when they don't fit beside it, and stay inside the card, a change on
-//! its way (" …") included. A file of its own: the text size comes from
-//! `BEEP_FONT_SCALE`, which is the process's.
+//! Settings' "Beep test" rows on small phones with large text
+//! (`egui_kittest`, no pixels, the demo data, with another distance and
+//! custom speeds so every row shows): each row's chips, and each stepper's
+//! buttons and value, keep clear of its label and of each other, stacking
+//! under the label when they don't fit beside it, and stay inside the
+//! card. The font scale goes past what the app takes (1.5, kept to 1.3). A
+//! file of its own: the text size comes from `BEEP_FONT_SCALE`, which is
+//! the process's.
 
+use beep_android::sync::Input;
+use beep_android::tables::Prog;
 use beep_android::ui::{App, Page};
 use beep_android::{health, platform, ui};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 
-const COURSE: [&str; 2] = ["20 m", "15 m"];
-const SPEEDS: [&str; 3] = ["8, 9", "8, 8.5", "8.5, 9.5"];
+const DISTANCE: [&str; 3] = ["20 m", "15 m", "Other"];
+const SPEEDS: [&str; 4] = ["8, 9", "8, 8.5", "8.5, 9.5", "Custom"];
 
-fn watch_page(width: f32) -> Harness<'static, App> {
+fn settings_page(width: f32) -> Harness<'static, App> {
     let dir = tempfile::tempdir().unwrap();
     ui::demo::fill(dir.path(), health::now_s(), false).unwrap();
     let store = platform::open(dir.path()).unwrap();
     // The store keeps the directory open; the test's files go with the
     // process.
     std::mem::forget(dir);
+    platform::dispatch(Input::SetTest {
+        m: Some(18),
+        p: Prog::custom(12.5, 1.75),
+        gps: None,
+        beep: None,
+    });
     let mut harness = Harness::builder()
-        .with_size([width, 1600.0])
+        .with_size([width, 1800.0])
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store));
     harness.run_steps(3);
-    harness.state_mut().open(Page::Watch);
+    harness.state_mut().open(Page::Settings);
     harness.run_steps(5);
     harness
 }
 
-/// `label`'s row: its chips (`chips`, waiting ones marked " …") neither
-/// overlap the label nor each other, and none sticks out of the card.
-fn row_fits(harness: &Harness<'_, App>, label: &str, chips: &[&str], case: &str) {
+/// `label`'s row: `parts` neither overlap the label nor each other, and
+/// none sticks out of the card.
+fn row_fits(harness: &Harness<'_, App>, label: &str, parts: &[&str], case: &str) {
     let l = harness.get_by_label(label).rect();
-    // The card's content: from the label's left to the GPS switch's right
-    // (it takes the card's width).
-    let right = harness.get_by_label("Record GPS speed").rect().right();
-    let rects: Vec<_> = chips
+    // The card's content: from the label's left to the switch's right (it
+    // takes the card's width).
+    let right = harness.get_by_label("Beep on the phone").rect().right();
+    let rects: Vec<_> = parts
         .iter()
         .map(|c| {
-            let marked = format!("{c} …");
             let rect = harness
                 .query_by_label(c)
-                .or_else(|| harness.query_by_label(&marked))
                 .unwrap_or_else(|| panic!("{case}: no {c}"))
                 .rect();
             (c, rect)
@@ -65,28 +73,47 @@ fn row_fits(harness: &Harness<'_, App>, label: &str, chips: &[&str], case: &str)
 fn the_settings_rows_fit_on_small_phones_with_large_text() {
     for (width, scale) in [
         (411.0, 1.0),
-        (411.0, 1.3),
+        (411.0, 1.5),
         (360.0, 1.0),
         (360.0, 1.15),
-        (360.0, 1.3),
+        (360.0, 1.5),
         (320.0, 1.0),
         (320.0, 1.3),
+        (320.0, 1.5),
     ] {
         // SAFETY: the only test in this process, and nothing else reads
         // the environment while it's set.
         unsafe { std::env::set_var("BEEP_FONT_SCALE", format!("{scale}")) };
-        let mut harness = watch_page(width);
+        let harness = settings_page(width);
         let case = format!("{width} wide, text at {scale}");
-        row_fits(&harness, "Course", &COURSE, &case);
+        row_fits(&harness, "Distance", &DISTANCE, &case);
         row_fits(&harness, "Speeds", &SPEEDS, &case);
-        // A change on its way marks its chip " …".
-        harness.get_by_label("8.5, 9.5").click();
-        harness.get_by_label("15 m").click();
-        harness.run_steps(3);
-        harness.get_by_label("8.5, 9.5 …");
-        harness.get_by_label("15 m …");
-        let case = format!("{case}, sending");
-        row_fits(&harness, "Course", &COURSE, &case);
-        row_fits(&harness, "Speeds", &SPEEDS, &case);
+        row_fits(
+            &harness,
+            "Other distance",
+            &["Shorter", "18 m", "Longer"],
+            &case,
+        );
+        row_fits(
+            &harness,
+            "Starting speed",
+            &["Slower start", "12.5 km/h", "Faster start"],
+            &case,
+        );
+        row_fits(
+            &harness,
+            "Increase per level",
+            &["Smaller increase", "1.75 km/h", "Bigger increase"],
+            &case,
+        );
+        // The preview's lines and the notes wrap inside the card.
+        let right = harness.get_by_label("Beep on the phone").rect().right();
+        for line in [
+            "Level 1: 12.5 km/h, 12 shuttles",
+            "... Level 21: 47.5 km/h.",
+        ] {
+            let r = harness.get_by_label_contains(line).rect();
+            assert!(r.right() <= right + 0.5, "{case}: {line} {r:?}");
+        }
     }
 }

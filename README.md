@@ -1,7 +1,7 @@
 # Beep Test
 
 The multistage fitness test ("beep test") on a 20 m or 15 m course (or any length from 5 to
-100 m, with your own speeds, set from the [phone app](#phone-app-android))
+50 m, with your own speeds, set from the [phone app](#phone-app-android))
 for Bangle.js 2, with heart rate logging you can export to your phone or fitness
 service.
 
@@ -104,7 +104,7 @@ is the rule the standard 20 m table follows:
 | 15 m, 8.5, 9.5 | 10 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 | 21 | 22 |
 
 **Other courses and custom speeds** are set in the phone app's Settings: any course from
-5 to 100 m, and speeds that start at a given km/h and go up by the same amount every level
+5 to 50 m, and speeds that start at a given km/h and go up by the same amount every level
 (8.5 km/h then 0.25 more a level, say). The watch's **Course** and **Speeds** then offer them
 too, after the standard ones (as `18m` and `8.5 +0.25`). On those, as on any course other
 than 20 m and 15 m with the default speeds, each level has the fewest shuttles that take
@@ -153,8 +153,9 @@ sync with the watch:
 * Results and their heart rate logs come off the watch by themselves. The phone keeps them
   all (the watch only keeps its last 30).
 * A result deleted on either side is deleted on both.
-* The watch's course and GPS speed (and its speeds, with a watch app that has the Speeds
-  setting) can be changed from the phone (the **Watch** page).
+* It runs a test too, on its **Test** page, in step with the watch or on its own (below).
+* The test's course, speeds and GPS speed are set in its **Settings**, and kept the same on the
+  watch.
 * It carries Beep Test for the watch, and can put it there or bring it up to date (the
   **Watch** page), so the App Loader isn't needed for that.
 * Each result has a heart rate chart with the levels marked, a table with a row per level,
@@ -164,6 +165,7 @@ sync with the watch:
 <p>
 <img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/results.png" width="240" alt="Results on the phone: a progress chart and a card per result">
 <img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/result.png" width="240" alt="A result on the phone: the heart rate chart with the levels, and a row per level">
+<img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/test-running.png" width="240" alt="The Test page during a test: the rings with the level and shuttle, the heart rate and speed">
 </p>
 
 It needs Android 8 or later. It syncs with Beep Test 0.0.5 or later on the watch, which it can
@@ -220,6 +222,47 @@ your results and settings as they were, and the app says "Installed" and syncs. 
 sent again by itself, and **Stop the update** stops it. It won't update while a test is running
 on the watch, and it says so if the watch hasn't the room, or if the watch didn't answer at all
 (check Gadgetbridge is connected to the watch, with Allow Intents on). The App Loader still works as before, and sees the new version.
+
+### Running a test from the phone
+
+Open **Test** from the menu. The big ring is **Start**; under it are the test it will run
+(**Change** goes to Settings) and how it stands with the watch. Tap Start, put the phone
+down where you can see it, and run. The outer ring counts down the level, the inner one has a
+segment for each shuttle, and in the middle are the level, the shuttle and the seconds to the
+next beep, big enough to read from the line. Under the rings are your heart rate, the level's
+speed (and your GPS speed, if the watch records it), the distance and the time. **Stop & save**
+ends the test and keeps it; **Cancel** throws it away (once it has started, it asks first). When it's over the page
+shows your result, with **See the result** and **New test**.
+
+**In step with the watch** means the phone and the watch run the same test: Start on the phone
+opens Beep Test on the watch and starts its countdown with the phone's, a test started on the
+watch shows on the phone, and Stop & save or Cancel on either ends it on both. The watch keeps
+the result and its heart rate log as usual, and they come over with the next sync. This needs
+Beep Test 0.0.7 or later on the watch (the page offers the update otherwise) and the watch
+connected (through Gadgetbridge or directly).
+
+**Without the watch** (it's off, out of range, or its Beep Test is older), the phone runs the
+test by itself and says so. Its result is saved on the phone only, with no heart rate, and
+marked "Run on the phone" on Results.
+
+**Beeps.** With **Beep on the phone** on (Settings), the phone beeps as the watch buzzes: a
+tick each second of the countdown, a beep at the end of each shuttle, two at a new level, and a
+long one at the end. It beeps only while the app is on the screen, so the screen stays on while
+a test counts down or runs. Switch the app away or lock the phone and it goes quiet (the watch,
+if it's in step, carries on).
+
+**Settings**, under **Beep test**:
+
+* **Distance**: 20 m, 15 m, or **Other**, any length from 5 to 50 m with **-** and **+**.
+* **Speeds**: the three on the watch (8, 9; 8, 8.5; 8.5, 9.5 km/h for the first two levels), or
+  **Custom**: the starting speed (4 to 14 km/h) and how much faster each level gets (0 to
+  2 km/h). Under them are the first levels these give, and how long all 21 take.
+* **Record GPS speed on the watch**, and **Beep on the phone**.
+
+They're the watch's settings too: a change goes to the watch straight away, and the section
+says "not on the watch yet" until the watch has it. A change made on the watch shows on the
+phone. A watch app too old for another distance or custom speeds says so, with the button to
+update it. The **Watch** page shows the watch's settings in a line.
 
 ### What syncs and when
 

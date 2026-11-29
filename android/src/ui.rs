@@ -8,12 +8,15 @@
 //! - **A result** (`ui/result.rs`, from tapping a card): the summary, the
 //!   heart rate chart with the levels marked, a row per level, Share TCX
 //!   and Share CSV, Delete.
+//! - **Test** (`ui/test.rs`): a beep test on the phone, in step with the
+//!   watch when it can be: the rings that count down the shuttle and fill
+//!   with the level's shuttles, the heart rate and the speed.
 //! - **Watch** (`ui/watch.rs`): how the watch is connected, when it was last
 //!   heard from and synced, its app's version, Sync now (or pull down to
-//!   sync), and its course and GPS settings (and its speeds, when the
-//!   watch's app has that setting).
-//! - **Settings** (`ui/settings.rs`): the theme, the direct link with its
-//!   picker, the app's version.
+//!   sync), and its settings in a line, with a link to Settings.
+//! - **Settings** (`ui/settings.rs`): the test's settings ("Beep test",
+//!   `ui/test_settings.rs`: distance, speeds, GPS speed, Beep on the phone),
+//!   the theme, the direct link with its picker, the app's version.
 //!
 //! What the pages draw from, without reaching into the engine:
 //!
@@ -24,12 +27,17 @@
 //!   [`crate::platform::share_file`], and `theme()` / `set_theme()`;
 //! - the sync's progress ([`crate::platform::progress`]:
 //!   [`crate::sync::Progress::words`] and `active()`);
+//! - the phone's test ([`crate::platform::test_snapshot`] with the store's
+//!   `test_settings_pending()`, and [`crate::platform::test_active`]);
 //! - [`crate::health::last_seen`] with the store's directory, for when the
 //!   watch was last heard from and last synced;
 //! - [`crate::watch_ble::settings`], `status()` and `found_watches()` for
 //!   the direct link;
 //! - and for what the user does, [`crate::platform::dispatch`] with
-//!   [`crate::sync::Input`] `SyncNow`, `Delete(f)` and `SetWatch`.
+//!   [`crate::sync::Input`] `SyncNow`, `Delete(f)`, `SetTest` and `Test`
+//!   (Start, Stop, New, and the Test page showing or not: `Page(true)` when
+//!   it opens and `Page(false)` when it goes, which drives the watch's
+//!   `live` events).
 //!
 //! Each frame the app compares [`crate::platform::generation`] with the one
 //! it last loaded and reloads what it shows from the store when it moved
@@ -60,7 +68,7 @@
 
 use crate::beeplog;
 use crate::platform;
-use crate::store::{Store, TestResult, WatchState};
+use crate::store::{Pending, Store, TestResult, TestSettings, WatchState};
 use crate::sync::Input;
 use egui::emath::GuiRounding as _;
 use egui::{Color32, CornerRadius, FontId, Frame, Margin, RichText, Stroke, TextStyle, Vec2};
@@ -77,8 +85,14 @@ mod result;
 mod results;
 mod settings;
 mod status;
+mod test;
+mod test_settings;
 mod toggle;
 mod watch;
+
+/// How long a state of the Test page shows before its buttons take a tap
+/// (so a double tap does one thing), s of egui's time.
+pub const TEST_SETTLE_S: f64 = test::SETTLE_S;
 
 /// The pages.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,19 +100,22 @@ pub enum Page {
     Results,
     /// A result, by its log's file name.
     Result(String),
+    /// The phone's beep test.
+    Test,
     Watch,
     Settings,
 }
 
 impl Page {
     /// The pages the menu offers, in order (a result opens from Results).
-    pub const MENU: [Page; 3] = [Page::Results, Page::Watch, Page::Settings];
+    pub const MENU: [Page; 4] = [Page::Results, Page::Test, Page::Watch, Page::Settings];
 
     /// What the header and the menu call it.
     pub fn title(&self) -> &'static str {
         match self {
             Page::Results => "Results",
             Page::Result(_) => "Result",
+            Page::Test => "Test",
             Page::Watch => "Watch",
             Page::Settings => "Settings",
         }
@@ -108,6 +125,7 @@ impl Page {
     fn icon(&self) -> &'static str {
         match self {
             Page::Results | Page::Result(_) => "🏆",
+            Page::Test => "⏱",
             Page::Watch => "⌚",
             Page::Settings => "⚙",
         }
@@ -119,7 +137,8 @@ impl Page {
 pub enum Back {
     /// Shuts the menu.
     Menu,
-    /// Closes the pop-up showing (Delete's confirm, the watch picker).
+    /// Closes the pop-up showing (Delete's confirm, Cancel's on the Test
+    /// page, the watch picker).
     Dialog,
     /// Goes back to Results.
     ToResults,
@@ -130,6 +149,8 @@ pub enum Back {
 pub(crate) enum Dialog {
     /// "Delete this result?", for the result whose log is this.
     Delete(String),
+    /// "Cancel this test?" on the Test page.
+    CancelTest,
     /// Settings' watch picker, looking since then (and whether the scan was
     /// started).
     Picker { since: Instant, scanning: bool },
@@ -145,6 +166,9 @@ pub(crate) struct View {
     /// m, `p`) to its log's name.
     pub bests: BTreeMap<(u32, crate::tables::Prog), String>,
     pub watch: WatchState,
+    /// The test settings, and which aren't on the watch yet.
+    pub settings: TestSettings,
+    pub pending: Pending,
     /// The open result's log, read whole, while it's complete.
     pub log: Option<(String, beeplog::Log)>,
 }
@@ -155,10 +179,13 @@ impl View {
             Page::Result(f) => store.log(f).map(|l| (f.clone(), l)),
             _ => None,
         };
+        let (settings, pending) = store.test_settings_pending();
         View {
             results: store.results(),
             bests: store.bests(),
             watch: store.watch_state(),
+            settings,
+            pending,
             log,
         }
     }
@@ -197,8 +224,12 @@ pub struct App {
     /// The result page's own state (the confidence option, what a share
     /// said).
     pub(crate) result: result::State,
-    /// The Watch page's settings sent and not yet answered.
-    pub(crate) watch: watch::State,
+    /// The Test page's own state (when its state last changed).
+    pub(crate) test: test::State,
+    /// Settings' "Beep test" section's (stepper taps not sent yet).
+    pub(crate) test_settings: test_settings::State,
+    /// What the engine was last told about the Test page showing.
+    test_page: bool,
     pub(crate) themer: settings::Themer,
     /// An error to show at the top of the page (a setting that didn't
     /// save), until the page changes.
@@ -232,7 +263,9 @@ impl App {
             view: View::default(),
             dialog: None,
             result: result::State::default(),
-            watch: watch::State::default(),
+            test: test::State::default(),
+            test_settings: test_settings::State::default(),
+            test_page: false,
             themer,
             error: None,
             menu_open: false,
@@ -256,6 +289,10 @@ impl App {
     /// Opens `page` (and what it shows read again).
     pub fn open(&mut self, page: Page) {
         if page != self.page {
+            if self.page == Page::Settings {
+                // The steppers' last taps go now, not after the page.
+                self.test_settings.flush();
+            }
             self.to_top = page != Page::Results;
             self.page = page;
             self.result = result::State::default();
@@ -268,14 +305,6 @@ impl App {
     /// Slides the menu out, as its button does.
     pub fn open_menu(&mut self) {
         self.menu_open = true;
-    }
-
-    /// Sends the watch a course (20 or 15), GPS setting or speed
-    /// progression, as the Watch page's controls do: the page shows it
-    /// waiting for the watch's answer (the desktop's screenshots use it).
-    pub fn set_watch(&mut self, m: Option<u32>, gps: Option<bool>, p: Option<crate::tables::Prog>) {
-        self.reload();
-        self.watch.send(&self.view.watch, m, gps, p);
     }
 
     /// Asks "Delete this result?" for the open result (the desktop's
@@ -318,6 +347,16 @@ impl App {
             platform::scan_watches(false);
         }
         self.dialog = None;
+    }
+
+    /// Tells the engine when the Test page starts or stops showing (it
+    /// keeps the watch sending `live` events while it shows).
+    fn tell_test_page(&mut self) {
+        let showing = self.page == Page::Test;
+        if showing != self.test_page {
+            self.test_page = showing;
+            platform::dispatch(Input::Test(crate::run::Input::Page(showing)));
+        }
     }
 
     /// Reads what the pages show from the store again when it changed.
@@ -384,6 +423,7 @@ impl App {
         }
         ctx.request_repaint_after(TICK);
         self.reload();
+        self.tell_test_page();
 
         // Android's back key, or Escape on the desktop (only when there's
         // somewhere to go back to). Back on Results leaves the app.
@@ -479,6 +519,7 @@ impl App {
                     match self.page.clone() {
                         Page::Results => results::show(self, ui),
                         Page::Result(f) => result::show(self, ui, &f),
+                        Page::Test => test::show(self, ui),
                         Page::Watch => watch::show(self, ui),
                         Page::Settings => settings::show(self, ui),
                     }
@@ -489,10 +530,12 @@ impl App {
             });
         dialog::set_bottom(ctx, bottom);
         result::delete_dialog(self, ctx);
+        test::cancel_dialog(self, ctx);
         settings::picker(self, ctx);
         self.drawer(ctx, top, bottom);
         // Whatever a page dispatched shows from the next frame.
         self.reload();
+        self.tell_test_page();
     }
 
     /// The slide-out menu, as blink's: a scrim over the page and a drawer
@@ -964,7 +1007,7 @@ mod tests {
         assert_eq!(app.page, Page::Results);
         assert_eq!(app.back_step(), None);
 
-        for page in [Page::Watch, Page::Settings] {
+        for page in [Page::Test, Page::Watch, Page::Settings] {
             app.open(page);
             assert!(app.back());
             assert_eq!(app.page, Page::Results);

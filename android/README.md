@@ -3,8 +3,9 @@
 The phone app, written in Rust: an [egui](https://github.com/emilk/egui) UI (through eframe, on a
 `NativeActivity`), built the way blink's phone app is. It keeps the phone and the watch in sync:
 results and heart rate logs come off the watch by themselves, a delete on either side deletes on
-both, and the watch's course, GPS speed and (once the watch has that setting) speeds can be changed
-from the phone. It carries the watch app too, and puts it on the watch (Watch, the Watch app row).
+both, and the test's course, speeds and GPS speed are set on the phone (Settings) and kept the same on
+the watch. It runs a test too, in step with the watch (the Test page), or alone without it. It
+carries the watch app too, and puts it on the watch (Watch, the Watch app row).
 Everything is
 kept in plain files in the app's files directory, and the phone is the long-term store (the watch
 only remembers its last 30 results). There's no server and no account.
@@ -16,6 +17,8 @@ The pages, from the menu (from the desktop build with demo data; more in `screen
   alt="Results: the progress chart and a card per result">
 <img src="screenshots/result.png" width="240"
   alt="A result: the summary, the heart rate chart with the levels, the levels table">
+<img src="screenshots/test-running.png" width="240"
+  alt="The Test page during a test: the rings, level 6, shuttle 6/10, heart rate and speed">
 </p>
 
 | File | What |
@@ -38,22 +41,25 @@ The pages, from the menu (from the desktop build with demo data; more in `screen
 | `src/ui.rs` | The shell around the pages, as blink's: the theme and fonts (the text sizes times the phone's font size setting, up to 1.3), the cards and buttons, the header and the slide-out menu (a tap on the scrim shuts it, and so does a drag to the left, which it follows: let go past a third of its width or with a flick and it shuts, else it springs back open; `DrawerMotion`, with blink's tests), the back key (the menu, then a pop-up, then back to Results; on Results it moves the app to the background, `platform::leave`), the safe area, and `Input::Opened` and `Input::Tick` for the sync engine. |
 | `src/ui/results.rs` | Results, the first page: the running-test banner, what the sync is doing with Sync now, the progress chart, and a card per result, newest first, with "★ Best" on the best of each course and speed progression, and the speeds on a card that ran other than the standard ones. With no results, how to connect the watch, and the button that puts Beep Test on it. |
 | `src/ui/result.rs` | A result: the summary, the heart rate chart with the levels, the levels table, the "<50%" option, Share TCX and Share CSV, and Delete (asks first). A log that hasn't arrived, or that the watch doesn't have, gets a card saying why instead. |
-| `src/ui/watch.rs` | Watch: how it's connected, when it was last heard from and last synced, the watch app (the watch's version and this app's, and the button that installs or updates it, with how it's going), Sync now, and the watch's course, GPS speed and, when its `state` says `p`, Speeds (sent with `beeptest-set`, shown as the watch has them once it answers). |
-| `src/ui/settings.rs` | Settings: the theme (light, dark or the phone's, which also sets the system bar icons), "Connect to the watch directly, without Gadgetbridge" with the permission request and the watch picker, and the app's version. |
+| `src/ui/test.rs` | The Test page, in its four states (`run::Phase`): Ready (the ring is Start; the next test's settings with Change, and whether it'll be in step with the watch), Countdown, Running (the level, shuttle and seconds left in the rings, the heart rate, speed, GPS speed, distance and time; Stop & save, and Cancel, which asks first) and Done (the result's facts, See the result, New test). The rings, drawn with egui's painter: the outer one drains over the level (the countdown), the inner one has a segment per shuttle. Each state's buttons take a tap only once it has shown for 0.4 s, so a double tap never starts two tests or stops one and opens its result. |
+| `src/ui/test_settings.rs` | Settings' "Beep test" section: Distance (20 m, 15 m, or Other with a stepper, 5 to 50 m), Speeds (the presets, or Custom with steppers for the start and the increase), the first levels they give, GPS speed and Beep on the phone; what isn't on the watch yet, or that the watch app is too old for it (with the update button). A stepper's taps go to the watch as one `beeptest-set`, 0.7 s after the last one (or when Settings is left). |
+| `src/ui/watch.rs` | Watch: how it's connected, when it was last heard from and last synced, the watch app (the watch's version and this app's, and the button that installs or updates it, with how it's going; a version that isn't one counts as never said), Sync now, and the watch's settings in a line, with "Change in Settings". |
+| `src/ui/settings.rs` | Settings: the Beep test section (`test_settings.rs`), the theme (light, dark or the phone's, which also sets the system bar icons), "Connect to the watch directly, without Gadgetbridge" with the permission request and the watch picker, and the app's version. |
 | `src/ui/pull.rs` | From blink: pull down from the top of Results or Watch to sync (`Input::SyncNow`, as Sync now), with the ring that fills as the finger pulls and turns while it syncs; not while the menu or a pop-up is open, or while the watch app is being updated. |
 | `src/ui/chart.rs` | The two charts, the progress chart (a line for each course and speed progression with results) and the heart rate over a test, drawn with egui's painter; the scaling is apart from the drawing so it's tested. |
 | `src/ui/status.rs` | From blink: the Watch page's rows (a dot, a name and a few words, opening for the rest). |
 | `src/ui/dialog.rs` | From blink: the look every pop-up shares (Delete's confirm, the watch picker). |
 | `src/ui/toggle.rs` | From blink: the on/off switch row. |
-| `src/ui/chip.rs` | From blink: the small outlined chips ("★ Best", "20 m" / "15 m", "Change" and "Allow"). |
+| `src/ui/chip.rs` | From blink: the small outlined chips ("★ Best", "Change in Settings" and "Allow"), and a row of them to choose from (Distance, Speeds). |
 | `src/ui/demo.rs` | Demo data written through the store: a dozen results over five months (two on the faster speeds) with heart rate logs as the watch writes them (the desktop's `--demo`, and the UI tests). The phone never calls it. |
-| `src/bin/desktop.rs` | The same app in a desktop window, for working on it without a phone: `--demo` fills the data directory with demo results, and `BEEP_PAGE`, `BEEP_THEME`, `BEEP_SIZE` and `BEEP_SHOT` open a page and save a screenshot (below, and at the top of the file). |
+| `src/bin/desktop.rs` | The same app in a desktop window, for working on it without a phone: `--demo` fills the data directory with demo results, and `BEEP_PAGE`, `BEEP_THEME`, `BEEP_SIZE` and `BEEP_SHOT` open a page and save a screenshot (below, and at the top of the file). The Test page's pages have a pretend watch that answers the live link. |
 | `tests/sync.rs` | The sync engine against a fake watch (`sync.js` as the phone sees it, half the seeds with speed progressions and half without) over a link that loses, repeats and reorders lines, with the app killed, the watch going back to the clock mid-transfer, a bad patch where its log pieces are lost, and forged events; and checks the phone ends with what the watch has, and the watch without the logs of anything deleted on the phone. `BEEP_SEEDS=500` runs more seeds. |
 | `tests/fixtures.rs` | The lines shared with the watch's tests (`tests/fixtures/` at the repo root; see "Shared fixtures" below), the update's answers and a test started from the phone among them. |
 | `tests/platform_test.rs` | The phone's test through `platform::dispatch`, as the UI drives it: the cues played only with "Beep on the phone" on, the screen kept on while it counts down, the frames the UI gives it. |
 | `tests/beeplog.rs` | The log port against the files `beeplog.js` wrote (`tests/fixtures/beeplog/`). |
 | `tests/tables.rs` | The tables port against `lib.js`'s own numbers for every shuttle of each course and speed progression (`tests/fixtures/tables.json`, which `make.js` writes). |
-| `tests/ui_result.rs`, `tests/ui_watch.rs`, `tests/ui_watch_narrow.rs`, `tests/ui_odd_logs.rs` | The pages clicked through headlessly (`egui_kittest`, no pixels) on the demo data: a result, the low-confidence option reaching the TCX, sharing, deleting and the back key, Results keeping its place, the progress chart's legend on a narrow screen, a result on other speeds; the menu, the Watch page's settings waiting for the watch's answer (and changed back before it), Speeds only while the watch has them, the running-test banner, and the theme; the Watch page's Course and Speeds rows on 320 and 360 dp phones with large text (`BEEP_FONT_SCALE`), their chips clear of their labels; and a log with numbers no test has (a sample at 1e12 s, Infinity bpm), which opens and draws at once. |
+| `tests/ui_result.rs`, `tests/ui_watch.rs`, `tests/ui_watch_narrow.rs`, `tests/ui_odd_logs.rs` | The pages clicked through headlessly (`egui_kittest`, no pixels) on the demo data: a result, the low-confidence option reaching the TCX, sharing, deleting and the back key, Results keeping its place, the progress chart's legend on a narrow screen, a result on other speeds; the menu, the Watch page's settings in a line and Settings' Beep test section (a change not on the watch until its `state` says it, a change made on the watch taken, a stepper's taps sent as one `beeptest-set`, nothing too new sent to an old watch app, which it says, with the update button), a watch app version that isn't one, the running-test banner and its link to the Test page, and the theme; Settings' Beep test rows on 320, 360 and 411 dp phones with large text (`BEEP_FONT_SCALE`), their chips and steppers clear of their labels and inside the card; and a log with numbers no test has (a sample at 1e12 s, Infinity bpm), which opens and draws at once. |
+| `tests/ui_test.rs`, `tests/ui_test_narrow.rs` | The Test page clicked through, the watch's side played by its events (`platform::from_watch`) and what the phone sends read back: `beeptest-live` on when the page shows and off when it goes; a double tap on Start starts one test; the countdown's Cancel; a test on the watch followed, with its heart rate and speed, the screen kept on and the page drawn every frame; Cancel asks first; a double tap on Stop & save stops it and doesn't open the result; a watch app too old for the live link says so, and the phone runs the test alone and keeps its result, marked as run on the phone. And each of the four states on 320, 360 and 411 dp phones with large text, every word on the screen and none over another. |
 | `tests/ui_menu.rs`, `tests/ui_pull.rs` | The gestures, at 60 frames a second: the open menu dragged left follows the finger and shuts, a short slow drag springs back, a vertical drag leaves it, a tap on the scrim shuts it and its rows still open their pages; pull down to sync sends Sync now's `beeptest-sync` on Results and Watch, and nothing after a short pull, on Settings, with the menu open or while the watch app is being updated. |
 | `tests/ui_watch_app.rs`, `tests/ui_watch_app_narrow.rs` | The Watch app row with a watch that has never said which Beep Test it has: Install sends Ctrl-C then the update (read back with `platform::take_sent`), the sync waits meanwhile, the lines the watch asks for go again, then it's installed and the sync goes; Send it again off while a test runs on the watch; a watch without the room says so; Stop the update stops it and lets the sync go; a failure is over once the watch has that version. `tests/ui_results_offer.rs`: Results with no results offers Install or Update, but not Send it again. And the row, its button and its progress inside the card on 320, 360 and 411 dp phones with large text. |
 | `app/src/main/java/com/cbishopvelti/beep/WatchReceiver.java` | Gadgetbridge's broadcast of the watch's events (`com.cbishopvelti.beep.WATCH`), handed to Rust. |
@@ -65,7 +71,7 @@ The pages, from the menu (from the desktop build with demo data; more in `screen
 | `app/src/main/java/com/cbishopvelti/beep/Beeper.java` | The test's cues (sine tones made once into static `AudioTrack`s, on the media volume: no permission), and the screen kept on while a test runs (`FLAG_KEEP_SCREEN_ON`, on the UI thread). |
 | `app/src/main/java/com/cbishopvelti/beep/MainActivity.java` | The `NativeActivity` the launcher opens; its `onDestroy` ends the process (see "The Java side" below). |
 | `app/` | The Gradle project that packages `libbeep_android.so` into an APK: the manifest, the icons, `res/xml/file_paths.xml` for the share sheet, and `debug.keystore`. |
-| `screenshots/` | The pages on the desktop with the demo data (Results, a result, Watch, Settings, and Results in the dark theme; the Watch app row, before and while installing, on a 360 dp phone with large text). |
+| `screenshots/` | The pages on the desktop with the demo data (Results, a result, Watch, Settings with other speeds and distance, and Results in the dark theme; the Test page ready, counting down, running and done, and running in the dark theme and on a 360 dp phone with large text; the Watch app row, before and while installing, on a 360 dp phone with large text). |
 | `fonts/` | Ubuntu Medium, for headings (UFL, `fonts/UFL.txt`), as blink's. |
 
 The Java classes are stubs, the only Java: Android delivers broadcasts, the Bluetooth callbacks and
@@ -137,8 +143,11 @@ BEEP_DATA=/tmp/beep-demo cargo run -- --demo --running
 
 For a screenshot without looking (`xvfb-run` on a machine with no display), `BEEP_PAGE` opens a page
 (`results`, `result`, `result-gps`, `result-arriving`, `result-nolog`, `delete`, `menu`, `watch`,
-`watch-sending`, `watch-app` (a watch that has never said which Beep Test it has: the Install
-button), `watch-updating` (the same, Install pressed) or `settings`), `BEEP_THEME` is `light` or `dark`, `BEEP_SIZE` is the window in
+`watch-app` (a watch that has never said which Beep Test it has: the Install
+button), `watch-updating` (the same, Install pressed), `settings`, `settings-custom` (an 18 m
+course and custom speeds, not on the watch yet), `test` (ready, with a pretend watch in step; with
+`--running`, following the watch's test mid-level), `test-countdown` (Start pressed) or
+`test-done` (a test the watch saved)), `BEEP_THEME` is `light` or `dark`, `BEEP_SIZE` is the window in
 points (`411x891`, a phone's, by default), and `BEEP_SHOT` is the PNG to write a second after it
 opens, after which it quits. `screenshots/` was taken this way, at twice the scale, then cut to
 128 colours to keep each file small:
@@ -234,9 +243,9 @@ the progression, on a log's start line); one from before them says none, which i
 standard speeds. The phone keeps a result's `p` (`results.json` from before it reads as 0), counts
 its shuttles on its own tables (`src/tables.rs`), marks the best of each course and progression,
 draws a progress line for each, and says the speeds on a result's card and page when they aren't
-the standard ones, as the watch's result screen does. The Watch page offers Speeds only while the
-watch's last `state` had a `p` (`WatchState::p`, kept in `watch.json`); a `beeptest-set` with a
-`p` to a watch without them is ignored there, as a bad course is. A history entry with a `p` other
+the standard ones, as the watch's result screen does. Settings always offers Speeds, since the
+phone's own tests run on them; a `beeptest-set` with a `p` to a watch without them (its last
+`state` had no `p`, `WatchState::p`) is ignored there, as a bad course is. A history entry with a `p` other
 than 0, 1 or 2, or custom speeds out of range, is skipped, as one with a bad field is.
 
 **Any course, custom speeds.** A watch with the live link (`live: "1"` in its `state`) takes any
@@ -469,7 +478,7 @@ What was checked without them:
 
 - On the desktop: `cargo test` (the sync engine against a fake watch over a lossy link, the store,
   the link's lines and checks, the log port byte for byte against `beeplog.js`, and the pages
-  clicked through headlessly), and every page looked at in both themes, at 411 and 360 points wide.
+  clicked through headlessly), and every page looked at in both themes, at 411 and 360 points wide (the Test page and Settings at 320 too, with the largest text).
 - The watch's side, in the emulator (`npm test` at the repo root), including the shared fixtures:
   the watch reads every line the phone builds, and the phone's sync engine takes what the watch
   printed for a scripted exchange and stores the right results and logs.
@@ -507,20 +516,30 @@ What to check first on a phone, in this order (`adb logcat -s beep` shows what t
    "Installed"; the launcher still lists Beep Test, its widget shows during a test, and the App
    Loader sees the new version. With a test running the button is off. How long it takes, and how
    many tries, in `adb logcat -s beep` ("watch app: ...").
-7. **Watch page**: 15 m and GPS speed reach the watch's start screen and show on the phone once it
-   answers; with a watch that has the Speeds setting, so do the speeds, and a test run on them
-   shows them on its card. With one that hasn't, there's no Speeds choice.
-8. **Share TCX and Share CSV**: the share sheet opens and the file arrives whole in another app
+7. **Settings' Beep test**: 15 m and GPS speed reach the watch's start screen and the "not on the
+   watch yet" note goes once it answers; so do the speeds, and an 18 m course and custom speeds
+   with a 0.0.7 watch (a few taps on a stepper go as one change). A change on the watch shows on
+   the phone. With a 0.0.6 watch, custom speeds say the watch app is too old, with the update
+   button. The Watch page's line says the same as the watch.
+8. **The Test page**: the rings turn smoothly, and the level, heart rate and speed read at arm's
+   length, in both themes. Start on the phone starts the watch's countdown with it ("In step with
+   the watch"); a test started on the watch shows on the phone, with its heart rate; Stop & save
+   or Cancel on either ends it on both, and its result comes over with the next sync. The beeps,
+   with "Beep on the phone" on, fall with the watch's buzzes (within a tenth of a second or so),
+   and stop when the app goes to the background; the screen stays on while a test counts down or
+   runs, and goes off by itself afterwards. With the watch off or out of range, the phone runs the
+   test alone and its result is on Results, marked as run on the phone.
+9. **Share TCX and Share CSV**: the share sheet opens and the file arrives whole in another app
    (Strava, Drive, a mail).
-9. **The direct link** (Settings): the permission requests on Android 12 and later (and location on
+10. **The direct link** (Settings): the permission requests on Android 12 and later (and location on
    11 and earlier, where the picker says to turn Location on while it's off), the picker lists the
    watch once Gadgetbridge lets go of it, the connection comes up with its notification, syncs,
    survives the app being swiped away, a reboot and Bluetooth off and on (on Android 12 and earlier
    too, where it looks for the watch first: `adb logcat -s beep` says "looking for the watch too",
    then "found the watch"), and comes back after the watch goes out of range. With the switch off,
    the App Loader on a computer can connect to the watch.
-10. **The font size**: with Settings > Display > Font size turned up, the text grows (up to 1.3
+11. **The font size**: with Settings > Display > Font size turned up, the text grows (up to 1.3
    times), a result's levels table still fits, and changing it while the app is open follows within
    a couple of seconds.
-11. **`MainActivity` ending the process** when the activity is destroyed: Android starts
+12. **`MainActivity` ending the process** when the activity is destroyed: Android starts
    `WatchService` again, and the app opens again cleanly.
