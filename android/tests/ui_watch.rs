@@ -97,7 +97,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.get_by_label(&format!("Beep Test {v}, up to date"));
 
     // Its settings in a line, and the way to change them.
-    harness.get_by_label("20 m · 8.0, 9.0, 9.5... km/h · GPS speed off");
+    harness.get_by_label("20 m · 8.0, 9.0, 9.5... kmh · GPS speed off");
     assert!(harness.query_by_label("Course").is_none(), "no chips here");
     harness.get_by_label("Change in Settings").click();
     harness.run_steps(3);
@@ -143,7 +143,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.get_by_label("8.5, 9.5").click();
     harness.run_steps(3);
     assert!(chosen(&harness, "8.5, 9.5") && !chosen(&harness, "8, 9"));
-    harness.get_by_label_contains("21 levels, 8.5 to 19.0 km/h, ");
+    harness.get_by_label_contains("21 levels, 8.5 to 19.0 kmh, ");
     watch_says(&[("gps", "true"), ("p", "2")]);
     harness.run_steps(3);
     assert!(harness.query_by_label_contains(NOT_YET).is_none());
@@ -155,13 +155,13 @@ fn the_menu_the_watch_settings_and_the_theme() {
     let custom = Prog::custom(8.5, 0.25).unwrap();
     assert_eq!(store.test_settings().p, custom);
     assert_eq!(sets().len(), 1);
-    harness.get_by_label("8.5 km/h");
+    harness.get_by_label("8.5 kmh");
     harness.get_by_label("Faster start").click();
     harness.step();
     harness.get_by_label("Faster start").click();
     harness.step();
     harness.step();
-    harness.get_by_label("9.5 km/h");
+    harness.get_by_label("9.5 kmh");
     assert_eq!(store.test_settings().p, custom, "held a moment");
     harness.run_steps(30);
     assert_eq!(store.test_settings().p, Prog::custom(9.5, 0.25).unwrap());
@@ -169,7 +169,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
         sets(),
         ["\x10GB({\"t\":\"beeptest-set\",\"p\":[9.5,0.25]})\n"]
     );
-    harness.get_by_label_contains("21 levels, 9.5 to 14.5 km/h, ");
+    harness.get_by_label_contains("21 levels, 9.5 to 14.5 kmh, ");
     // Another distance, from the last one or 25 m.
     harness.get_by_label("Other").click();
     harness.run_steps(3);
@@ -180,7 +180,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.state_mut().open(Page::Watch);
     harness.run_steps(3);
     assert_eq!(store.test_settings().m, 24);
-    harness.get_by_label("24 m · 9.5, 9.75, 10.0... km/h · GPS speed on");
+    harness.get_by_label("24 m · 9.5, 9.75, 10.0... kmh · GPS speed on");
     watch_says(&[("gps", "true"), ("m", "24"), ("p", "9.5+0.25")]);
     harness.run_steps(3);
     assert!(

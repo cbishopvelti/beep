@@ -1960,7 +1960,7 @@ mod tests {
             ..e
         };
         assert_eq!(e.total_shuttles(), 73);
-        assert_eq!(e.speeds().as_deref(), Some("8.0, 8.5, 9.0... km/h"));
+        assert_eq!(e.speeds().as_deref(), Some("8.0, 8.5, 9.0... kmh"));
         assert!(!e.on_phone());
     }
 

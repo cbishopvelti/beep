@@ -127,7 +127,7 @@ fn the_levels_pop_up_at_its_edges() {
         );
     }
     harness.get_by_label_contains(
-        "Levels 7 to 21 are over 25 km/h, faster than a table can go: a change here keeps levels \
+        "Levels 7 to 21 are over 25 kmh, faster than a table can go: a change here keeps levels \
          1 to 6.",
     );
     fits(&harness, title, width, "14 +2");
@@ -142,7 +142,7 @@ fn the_levels_pop_up_at_its_edges() {
     // The editor on level 6, as it is.
     click(&mut harness, "Change level 6");
     harness.get_by_label("Level 6");
-    harness.get_by_label("24.0 km/h");
+    harness.get_by_label("24.0 kmh");
     click(&mut harness, "Cancel");
     click(&mut harness, "Close");
 
@@ -153,7 +153,7 @@ fn the_levels_pop_up_at_its_edges() {
     harness.get_by_label("20 m, 8.5, 9.5, 10.5...");
     harness.get_by_label("Change level 17");
     assert!(harness.query_by_label("Change level 18").is_none());
-    harness.get_by_label_contains("Levels 18 to 21 are over 25 km/h");
+    harness.get_by_label_contains("Levels 18 to 21 are over 25 kmh");
     click(&mut harness, "Close");
 
     // The speeds change while level 2 is being changed (as the watch would

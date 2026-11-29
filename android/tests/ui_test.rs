@@ -131,7 +131,7 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     // not heard yet.
     assert_eq!(phase(), Phase::Ready);
     harness.get_by_label("Start");
-    harness.get_by_label("20 m · 8.0, 9.0, 9.5... km/h");
+    harness.get_by_label("20 m · 8.0, 9.0, 9.5... kmh");
     harness.get_by_label_contains("The watch isn't connected");
     // The watch answers: in step.
     live_idle("", "");
@@ -189,13 +189,22 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     harness.get_by_label_contains("Level 2 of 10, shuttle 3/8, ");
     // (What the ring says to TalkBack. It has nothing written in it: the
     // level, the shuttle and the seconds are in the box under it.)
-    harness.get_by_label("Level");
-    harness.get_by_label("2");
-    harness.get_by_label("Shuttle");
-    harness.get_by_label("3/8");
+    // The level and the shuttle are one reading, "2.3", with the level's
+    // shuttles after it; the test's average heart rate is beside it, at
+    // the box's top right.
+    let level = harness.get_by_label("Level").rect();
+    harness.get_by_label("2.3/8");
+    assert!(harness.query_by_label("Shuttle").is_none());
     harness.get_by_label_contains(" s to the beep");
+    let avg = harness.get_by_label("Avg bpm").rect();
+    assert!(
+        avg.left() > level.right() && avg.top() == level.top(),
+        "{avg:?} right of {level:?}"
+    );
+    let rate = harness.get_by_label("Heart rate").rect();
+    assert!(avg.bottom() < rate.top(), "{avg:?} over {rate:?}");
     harness.get_by_label("♥ 151 bpm");
-    harness.get_by_label("9.0 km/h");
+    harness.get_by_label("9.0 kmh");
     harness.get_by_label("Distance");
     // Cancel and Stop & save stay at the foot of the screen, side by side,
     // however long the page is over them.

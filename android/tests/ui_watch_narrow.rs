@@ -104,20 +104,20 @@ fn the_settings_rows_fit_on_small_phones_with_large_text() {
         row_fits(
             &harness,
             "Starting speed",
-            &["Slower start", "12.5 km/h", "Faster start"],
+            &["Slower start", "12.5 kmh", "Faster start"],
             &case,
         );
         row_fits(
             &harness,
             "Increase per level",
-            &["Smaller increase", "1.75 km/h", "Bigger increase"],
+            &["Smaller increase", "1.75 kmh", "Bigger increase"],
             &case,
         );
         // What they give, in a line that wraps inside the card, and the
         // Levels button beside it or under it, inside the card too.
         let right = harness.get_by_label("Beep on the phone").rect().right();
         let line = harness
-            .get_by_label_contains("21 levels, 12.5 to 47.5 km/h, ")
+            .get_by_label_contains("21 levels, 12.5 to 47.5 kmh, ")
             .rect();
         let levels = harness.get_by_label("Levels").rect();
         assert!(line.right() <= right + 0.5, "{case}: {line:?}");

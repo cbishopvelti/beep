@@ -172,8 +172,8 @@ pub(super) fn start_again_dialog(app: &mut App, ctx: &egui::Context) {
         dialog::text(
             ui,
             &format!(
-                "The levels you changed go, and the speeds start again from {} km/h at level 1, \
-                 {} km/h more each level after: set them with Starting speed and Increase per \
+                "The levels you changed go, and the speeds start again from {} kmh at level 1, \
+                 {} kmh more each level after: set them with Starting speed and Increase per \
                  level. There's no undo.",
                 tables::speed_text(start),
                 tables::speed_text(inc)
@@ -314,7 +314,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             let dir = stepper(
                 ui,
                 "Starting speed",
-                &format!("{} km/h", tables::speed_text(start)),
+                &format!("{} kmh", tables::speed_text(start)),
                 ("Slower start", start > START.0),
                 ("Faster start", start < START.1),
             );
@@ -325,7 +325,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             let dir = stepper(
                 ui,
                 "Increase per level",
-                &format!("{} km/h", tables::speed_text(inc)),
+                &format!("{} kmh", tables::speed_text(inc)),
                 ("Smaller increase", inc > INC.0),
                 ("Bigger increase", inc < INC.1),
             );
@@ -528,7 +528,7 @@ fn stepper(
     };
     // The value's room: its longest ("100 m", "14.0 km/h"), so the
     // buttons don't move as it changes.
-    let value_w = width("00.00 km/h").max(width(value)) + 8.0;
+    let value_w = width("00.00 kmh").max(width(value)) + 8.0;
     let controls = TALL + value_w + TALL + 2.0 * 6.0;
     let beside = width(label) + ui.spacing().item_spacing.x + controls <= ui.available_width();
     let mut dir = 0;

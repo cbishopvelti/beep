@@ -255,10 +255,10 @@ fn the_levels_of_custom_speeds_are_edited_a_level_at_a_time() {
         // The speed: 0.5 km/h a step.
         click(&mut harness, "Change level 3");
         click(&mut harness, "Faster");
-        harness.get_by_label("10.0 km/h");
+        harness.get_by_label("10.0 kmh");
         click(&mut harness, "Slower");
         click(&mut harness, "Slower");
-        harness.get_by_label("9.0 km/h");
+        harness.get_by_label("9.0 kmh");
         click(&mut harness, "Cancel");
 
         // Remove the last level, then add one: the editor on level 21,
@@ -267,7 +267,7 @@ fn the_levels_of_custom_speeds_are_edited_a_level_at_a_time() {
         assert_eq!(table(&harness, TABLE).len(), 21);
         click(&mut harness, "Add a level");
         harness.get_by_label("New level 21");
-        harness.get_by_label("18.5 km/h");
+        harness.get_by_label("18.5 kmh");
         fits(
             &harness,
             "New level 21",
@@ -294,7 +294,7 @@ fn the_levels_of_custom_speeds_are_edited_a_level_at_a_time() {
 
         // Settings says it's the user's own, and Start again takes the
         // steppers' place.
-        harness.get_by_label_contains("Your own table: 21 levels, 8.5 to 18.5 km/h, ");
+        harness.get_by_label_contains("Your own table: 21 levels, 8.5 to 18.5 kmh, ");
         assert!(harness.query_by_label("Starting speed").is_none());
         assert!(harness.query_by_label("Faster start").is_none());
 
@@ -317,11 +317,11 @@ fn the_levels_of_custom_speeds_are_edited_a_level_at_a_time() {
         click(&mut harness, "Cancel");
         assert!(store.test_settings().p.is_table());
         click(&mut harness, "Start again from a starting speed");
-        harness.get_by_label_contains("8.5 km/h at level 1, 0.5 km/h more each level");
+        harness.get_by_label_contains("8.5 kmh at level 1, 0.5 kmh more each level");
         click(&mut harness, "Start again");
         harness.run_steps(3);
         assert_eq!(store.test_settings().p, custom, "{}", case("started again"));
         harness.get_by_label("Starting speed");
-        harness.get_by_label_contains("21 levels, 8.5 to 18.5 km/h");
+        harness.get_by_label_contains("21 levels, 8.5 to 18.5 kmh");
     }
 }

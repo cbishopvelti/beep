@@ -53,9 +53,9 @@ const TALL: f32 = 40.0;
 const COLS: usize = 7;
 /// The headings, and the short ones for when those don't fit.
 pub const HEADS: [&str; COLS] = [
-    "Level", "km/h", "Shuttles", "s each", "Time", "Lasts", "Metres",
+    "Level", "kmh", "Shuttles", "s each", "Time", "Lasts", "Metres",
 ];
-pub const SHORT_HEADS: [&str; COLS] = ["Lvl", "km/h", "Sh", "s", "Time", "Lasts", "m"];
+pub const SHORT_HEADS: [&str; COLS] = ["Lvl", "kmh", "Sh", "s", "Time", "Lasts", "m"];
 /// The least room between one column's text and the next's, and when
 /// there's little room.
 const GAP: f32 = 8.0;
@@ -310,7 +310,7 @@ pub fn fast_note(kept: u32, levels: u32) -> String {
     } else {
         format!("levels 1 to {kept}")
     };
-    format!("{over} over 25 km/h, faster than a table can go: a change here keeps {keeps}.")
+    format!("{over} over 25 kmh, faster than a table can go: a change here keeps {keeps}.")
 }
 
 /// The test in a line: "21 levels, 8.5 to 18.5 km/h, 22 min" (or "21
@@ -327,9 +327,9 @@ pub fn summary(m: u32, p: Prog) -> String {
     };
     let own = if p.is_table() { "Your own table: " } else { "" };
     if first == top {
-        format!("{own}{levels} at {first} km/h, {mins} min")
+        format!("{own}{levels} at {first} kmh, {mins} min")
     } else {
-        format!("{own}{levels}, {first} to {top} km/h, {mins} min")
+        format!("{own}{levels}, {first} to {top} kmh, {mins} min")
     }
 }
 
@@ -770,7 +770,7 @@ fn editor(app: &mut App, ctx: &egui::Context, m: u32, p: Prog, mut e: Editing) {
             let dir = big_stepper(
                 ui,
                 "Speed",
-                &format!("{} km/h", tables::speed_text(v)),
+                &format!("{} kmh", tables::speed_text(v)),
                 ("Slower", v > lo),
                 ("Faster", v < hi),
             );
@@ -948,11 +948,11 @@ mod tests {
         assert_eq!(title(20, p), "20 m, custom table");
         assert_eq!(
             summary(20, p),
-            "Your own table: 3 levels, 8.5 to 9.5 km/h, 3 min"
+            "Your own table: 3 levels, 8.5 to 9.5 kmh, 3 min"
         );
         assert_eq!(
             summary(20, table("t10x10")),
-            "Your own table: 1 level at 10.0 km/h, 1 min"
+            "Your own table: 1 level at 10.0 kmh, 1 min"
         );
     }
 
@@ -1052,12 +1052,12 @@ mod tests {
         assert_eq!(remove_last(20, steep), None);
         assert_eq!(
             fast_note(17, 21),
-            "Levels 18 to 21 are over 25 km/h, faster than a table can go: a change here keeps \
+            "Levels 18 to 21 are over 25 kmh, faster than a table can go: a change here keeps \
              levels 1 to 17."
         );
         assert_eq!(
             fast_note(20, 21),
-            "Level 21 is over 25 km/h, faster than a table can go: a change here keeps levels 1 \
+            "Level 21 is over 25 kmh, faster than a table can go: a change here keeps levels 1 \
              to 20."
         );
         // Speeds that stay under: every level, and Remove as before.
@@ -1078,16 +1078,16 @@ mod tests {
         assert_eq!(
             summary(20, Prog::Preset(4)),
             format!(
-                "21 levels, 8.5 to 18.5 km/h, {} min",
+                "21 levels, 8.5 to 18.5 kmh, {} min",
                 (tables::test_length(20, Prog::Preset(4)) / 60.0).round()
             )
         );
         assert_eq!(
             summary(20, Prog::POLICE),
-            "13 levels, 7.8 to 14.0 km/h, 10 min"
+            "13 levels, 7.8 to 14.0 kmh, 10 min"
         );
         assert!(
-            summary(20, Prog::custom(10.0, 0.0).unwrap()).starts_with("21 levels at 10.0 km/h, ")
+            summary(20, Prog::custom(10.0, 0.0).unwrap()).starts_with("21 levels at 10.0 kmh, ")
         );
         assert_eq!(
             police_standard(),

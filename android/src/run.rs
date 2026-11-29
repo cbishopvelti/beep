@@ -1715,7 +1715,7 @@ mod tests {
         assert_eq!(log.progression, t.settings.p);
         assert_eq!(
             r.entry.speeds().as_deref(),
-            Some("Custom table, 8.5, 9.0, 9.5 km/h")
+            Some("Custom table, 8.5, 9.0, 9.5 kmh")
         );
     }
 

@@ -757,8 +757,8 @@ pub fn speeds_text(p: Prog) -> String {
     let s: Vec<String> = (1..=n.min(3)).map(|l| speed_text(speed(l, p))).collect();
     let more = if n > 3 { "..." } else { "" };
     match p {
-        Prog::Table(_) => format!("Custom table, {}{more} km/h", s.join(", ")),
-        _ => format!("{}{more} km/h", s.join(", ")),
+        Prog::Table(_) => format!("Custom table, {}{more} kmh", s.join(", ")),
+        _ => format!("{}{more} kmh", s.join(", ")),
     }
 }
 
@@ -1157,11 +1157,11 @@ mod tests {
         assert_ne!(shuttles(17, pr(1)), shuttles(20, pr(1)));
         assert_ne!(shuttles(17, pr(0)), SHUTTLES_20);
         assert!(is_progression(2) && is_progression(3) && is_progression(4) && !is_progression(5));
-        assert_eq!(speeds_text(pr(0)), "8.0, 9.0, 9.5... km/h");
-        assert_eq!(speeds_text(pr(1)), "8.0, 8.5, 9.0... km/h");
-        assert_eq!(speeds_text(pr(2)), "8.5, 9.5, 10.0... km/h");
-        assert_eq!(speeds_text(custom(8.5, 0.25)), "8.5, 8.75, 9.0... km/h");
-        assert_eq!(speeds_text(custom(10.0, 0.0)), "10.0, 10.0, 10.0... km/h");
+        assert_eq!(speeds_text(pr(0)), "8.0, 9.0, 9.5... kmh");
+        assert_eq!(speeds_text(pr(1)), "8.0, 8.5, 9.0... kmh");
+        assert_eq!(speeds_text(pr(2)), "8.5, 9.5, 10.0... kmh");
+        assert_eq!(speeds_text(custom(8.5, 0.25)), "8.5, 8.75, 9.0... kmh");
+        assert_eq!(speeds_text(custom(10.0, 0.0)), "10.0, 10.0, 10.0... kmh");
         assert_eq!(speed_text(9.25), "9.25");
         assert_eq!(speed_text(12.0), "12.0");
     }
@@ -1366,7 +1366,7 @@ mod tests {
         assert_eq!(levels(p), 21);
         assert_eq!(position(20, 1e9, p).total, 248);
         assert_eq!(position(15, 1e9, p).total, 327);
-        assert_eq!(speeds_text(p), "8.5, 9.0, 9.5... km/h");
+        assert_eq!(speeds_text(p), "8.5, 9.0, 9.5... kmh");
         // Which watch app can run it: one that says it has 5 presets (0.0.9).
         assert_eq!(watch_presets(Some(5), true), 5);
         assert_eq!(watch_presets(None, true), 4);
@@ -1743,9 +1743,9 @@ mod tests {
             assert_eq!((at.level, at.shuttle), (l, 0), "level {l}");
         }
         // What the screens say.
-        assert_eq!(speeds_text(p), "Custom table, 8.5, 9.0, 9.5 km/h");
-        assert_eq!(speeds_text(big), "Custom table, 8.0, 8.5, 9.0... km/h");
-        assert_eq!(speeds_text(one), "Custom table, 10.0 km/h");
+        assert_eq!(speeds_text(p), "Custom table, 8.5, 9.0, 9.5 kmh");
+        assert_eq!(speeds_text(big), "Custom table, 8.0, 8.5, 9.0... kmh");
+        assert_eq!(speeds_text(one), "Custom table, 10.0 kmh");
         assert!(!is_classic(20, p));
         // Only a watch that says table takes one.
         let can = |table| Can {
@@ -1781,7 +1781,7 @@ mod tests {
         // Custom speeds past 25 km/h: those levels can't be a table's.
         let fast = custom(14.0, 2.0);
         let t = Table::of(20, fast);
-        assert_eq!(t.levels(), 6, "14 to 24 km/h");
+        assert_eq!(t.levels(), 6, "14 to 24 kmh");
         assert_eq!(t.speed(6), 24.0);
         // A level changed: those after it start later by what it gained.
         let t = Table::of(20, custom(8.5, 0.5));

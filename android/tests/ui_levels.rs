@@ -177,7 +177,7 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
         harness.run_steps(5);
 
         // Settings' line, and its button opens every level.
-        harness.get_by_label_contains("21 levels, 8.0 to 18.5 km/h, 22 min");
+        harness.get_by_label_contains("21 levels, 8.0 to 18.5 kmh, 22 min");
         assert!(harness.query_by_label(STANDARD).is_none());
         harness.get_by_label("Levels").click();
         harness.run_steps(3);
@@ -191,10 +191,10 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
         );
         // The full headings where they fit; short ones where they don't.
         let heads = if width < 400.0 {
-            ["Lvl", "km/h", "Sh", "s", "Time", "Lasts", "m"]
+            ["Lvl", "kmh", "Sh", "s", "Time", "Lasts", "m"]
         } else {
             [
-                "Level", "km/h", "Shuttles", "s each", "Time", "Lasts", "Metres",
+                "Level", "kmh", "Shuttles", "s each", "Time", "Lasts", "Metres",
             ]
         };
         assert_eq!(rows[0], row(&heads), "{}", case("headings"));
@@ -225,7 +225,7 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
         // and what the levels past it are. The back key shuts it.
         harness.get_by_label("UK police (15 m)").click();
         harness.run_steps(3);
-        harness.get_by_label_contains("13 levels, 7.8 to 14.0 km/h, 10 min");
+        harness.get_by_label_contains("13 levels, 7.8 to 14.0 kmh, 10 min");
         harness.get_by_label("Levels").click();
         harness.run_steps(3);
         let rows = table(&harness, POLICE);
@@ -261,7 +261,7 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
         harness.state_mut().open(Page::Test);
         harness.run_steps(15);
         let line = harness
-            .get_by_label_contains("15 m · 8.5, 9.0, 9.5... km/h")
+            .get_by_label_contains("15 m · 8.5, 9.0, 9.5... kmh")
             .rect();
         let button = harness.get_by_label("Levels").rect();
         assert!(button.right() <= width + 0.5 && !line.intersects(button));

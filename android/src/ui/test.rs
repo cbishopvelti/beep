@@ -21,10 +21,12 @@
 //!   as its shuttles are run. It shows Settings' "Levels on the test ring"
 //!   (10, or My best: [`ring_levels`]) and grows a segment for each level
 //!   past them, up to the test's own count. Nothing is written in the
-//!   middle: the box under the rings has the level and the shuttle (with
-//!   the seconds to the beep under it), the heart rate (from the watch,
-//!   "--" without one), the level's speed (and the watch's GPS speed beside
-//!   it when it records it and has a fix), the distance and the time; Stop
+//!   middle: the box under the rings has the level and the shuttle as one
+//!   ("2.8", the level's shuttles small after it, "/10", and the seconds to
+//!   the beep under it) with the test's average heart rate beside it, the
+//!   heart rate (from the watch, "--" without one), the level's speed (and
+//!   the watch's GPS speed beside it when it records it and has a fix), the
+//!   test's lowest and highest heart rate, the distance and the time; Stop
 //!   & save, and Cancel, which asks first.
 //! - **Done**: the score, the distance and time, "See the result" (once the
 //!   result is on the phone: at once for a test the phone ran alone, after
@@ -178,6 +180,15 @@ pub(crate) fn countdown_number(left: f64) -> u32 {
 /// The shuttle being run, of the level's: "3/9".
 pub(crate) fn shuttle_words(s: &Snapshot) -> String {
     format!("{}/{}", (s.shuttle + 1).min(s.shuttles), s.shuttles)
+}
+
+/// The level and the shuttle being run as one, and the level's shuttles
+/// after it: "2.8" and "/10".
+pub(crate) fn level_words(s: &Snapshot) -> (String, String) {
+    (
+        format!("{}.{}", s.level, (s.shuttle + 1).min(s.shuttles)),
+        format!("/{}", s.shuttles),
+    )
 }
 
 /// The seconds left in the shuttle: "4.2 s".
@@ -464,25 +475,56 @@ pub(crate) fn zone_words(zone: u8) -> String {
     }
 }
 
-/// The level and the shuttle (with the seconds to the beep), which the
-/// rings draw but don't say, then the heart rate (with its percentage and
-/// zone, once Settings has a maximum) and the speed, all large, then the
-/// test's heart rate so far (`stats`: its average, lowest and highest, each
-/// in its zone's colour), then the distance and the time.
+/// The level and the shuttle as one ("2.8", with the level's shuttles
+/// small and grey after it, "/10", and the seconds to the beep under it),
+/// which the rings draw but don't say, and beside it the test's average
+/// heart rate so far; then the heart rate (with its percentage and zone,
+/// once Settings has a maximum) and the speed, all large; then the test's
+/// lowest and highest heart rate (`stats`; each rate in its zone's colour),
+/// then the distance and the time.
 fn readings(
     ui: &mut egui::Ui,
     s: &Snapshot,
     heart: &crate::heart::Heart,
     stats: Option<super::heart::Stats>,
 ) {
+    // A rate of the test so far and the colour of the zone it's in, as the
+    // heart rate's percentage is (plain with no maximum set).
+    let rate = |ui: &egui::Ui, bpm: Option<u32>| {
+        let color = bpm
+            .and_then(|b| heart.percent(b))
+            .map(|p| super::heart::zone_color(ui, crate::heart::zone(p)));
+        (
+            bpm.map_or_else(|| "--".to_string(), |b| b.to_string()),
+            color,
+        )
+    };
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.columns(2, |cols| {
-            reading(&mut cols[0], "Level", "", &s.level.to_string(), "", None);
-            reading(&mut cols[1], "Shuttle", "", &shuttle_words(s), "", None);
-            cols[1].vertical_centered(|ui| {
+            let (at, of) = level_words(s);
+            reading(
+                &mut cols[0],
+                Reading {
+                    name: "Level",
+                    value: &at,
+                    unit: &of,
+                    ..Default::default()
+                },
+            );
+            cols[0].vertical_centered(|ui| {
                 ui.label(RichText::new(beep_words(s.left)).small().weak());
             });
+            let (value, color) = rate(&cols[1], stats.map(|s| s.avg));
+            reading(
+                &mut cols[1],
+                Reading {
+                    name: "Avg bpm",
+                    value: &value,
+                    color,
+                    ..Default::default()
+                },
+            );
         });
         ui.add_space(6.0);
         ui.columns(2, |cols| {
@@ -494,11 +536,14 @@ fn readings(
             let color = zone.map(|z| super::heart::zone_color(&cols[0], z));
             reading(
                 &mut cols[0],
-                "Heart rate",
-                "♥",
-                &bpm,
-                "bpm",
-                Some(color.unwrap_or(RED)),
+                Reading {
+                    name: "Heart rate",
+                    mark: "♥",
+                    value: &bpm,
+                    unit: " bpm",
+                    mark_color: Some(color.unwrap_or(RED)),
+                    ..Default::default()
+                },
             );
             if let (Some(percent), Some(zone), Some(color)) = (percent, zone, color) {
                 cols[0].vertical_centered(|ui| {
@@ -518,27 +563,29 @@ fn readings(
                 });
             }
             let speed = tables::speed_text_for(s.speed, s.p);
-            reading(&mut cols[1], "Speed", "", &speed, "km/h", None);
+            reading(
+                &mut cols[1],
+                Reading {
+                    name: "Speed",
+                    value: &speed,
+                    unit: " kmh",
+                    ..Default::default()
+                },
+            );
             if let Some(g) = s.gps_speed {
                 cols[1].vertical_centered(|ui| {
-                    ui.label(RichText::new(format!("GPS {g:.1} km/h")).small().weak());
+                    ui.label(RichText::new(format!("GPS {g:.1} kmh")).small().weak());
                 });
             }
         });
         ui.add_space(6.0);
-        ui.columns(3, |cols| {
+        ui.columns(2, |cols| {
             let rates = [
-                ("Avg bpm", stats.map(|s| s.avg)),
                 ("Min bpm", stats.map(|s| s.min)),
                 ("Max bpm", stats.map(|s| s.max)),
             ];
             for (col, (name, bpm)) in cols.iter_mut().zip(rates) {
-                // Each in the colour of the zone it's in, as the heart
-                // rate's percentage is (plain with no maximum set).
-                let color = bpm
-                    .and_then(|b| heart.percent(b))
-                    .map(|p| super::heart::zone_color(col, crate::heart::zone(p)));
-                let value = bpm.map_or_else(|| "--".to_string(), |b| b.to_string());
+                let (value, color) = rate(col, bpm);
                 small_reading(col, name, &value, color);
             }
         });
@@ -606,36 +653,48 @@ fn graph(ui: &mut egui::Ui, s: &Snapshot, heart: &crate::heart::Heart, hr: &[(f6
     });
 }
 
-/// One reading, centred in its column: what it is, then its value large
-/// with its unit (and a mark before it, in `mark_color`).
-fn reading(
-    ui: &mut egui::Ui,
-    name: &str,
-    mark: &str,
-    value: &str,
-    unit: &str,
+/// One of the box's large readings.
+#[derive(Default)]
+struct Reading<'a> {
+    /// What it is, small over the value.
+    name: &'a str,
+    /// A mark before the value (the heart), in `mark_color`.
+    mark: &'a str,
+    value: &'a str,
+    /// After the value, small and grey, as written: " bpm", "/10".
+    unit: &'a str,
     mark_color: Option<Color32>,
-) {
+    /// The value's colour (the page's strong text without).
+    color: Option<Color32>,
+}
+
+/// One reading, centred in its column: what it is, then its value large
+/// with its mark before it and its unit after.
+fn reading(ui: &mut egui::Ui, r: Reading<'_>) {
     ui.vertical_centered(|ui| {
-        ui.label(RichText::new(name).small().weak());
+        ui.label(RichText::new(r.name).small().weak());
         let mut job = egui::text::LayoutJob::default();
-        let color = ui.visuals().strong_text_color();
+        let strong = ui.visuals().strong_text_color();
         let weak = ui.visuals().weak_text_color();
         let big = medium(40.0);
-        if !mark.is_empty() {
+        if !r.mark.is_empty() {
             job.append(
-                &format!("{mark} "),
+                &format!("{} ", r.mark),
                 0.0,
                 egui::TextFormat::simple(
                     FontId::proportional(26.0 * text_scale()),
-                    mark_color.unwrap_or(color),
+                    r.mark_color.unwrap_or(strong),
                 ),
             );
         }
-        job.append(value, 0.0, egui::TextFormat::simple(big, color));
-        if !unit.is_empty() {
+        job.append(
+            r.value,
+            0.0,
+            egui::TextFormat::simple(big, r.color.unwrap_or(strong)),
+        );
+        if !r.unit.is_empty() {
             job.append(
-                &format!(" {unit}"),
+                r.unit,
                 0.0,
                 egui::TextFormat::simple(FontId::proportional(15.0 * text_scale()), weak),
             );
@@ -684,7 +743,7 @@ fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
             status::fact(
                 ui,
                 "Last level's speed",
-                &format!("{} km/h", tables::speed_text_for(s.speed, s.p)),
+                &format!("{} kmh", tables::speed_text_for(s.speed, s.p)),
             );
         }
     });
@@ -743,6 +802,23 @@ pub(crate) fn done_words(r: &Finished, here: bool) -> (String, bool) {
     (format!("{all}{rest}"), warn)
 }
 
+/// The whole test's ring while a test runs with no heart rate to colour it.
+const VIOLET: Color32 = Color32::from_rgb(0x9b, 0x6c, 0xf2);
+
+/// The rings' own colours, outside in (the level's, the shuttle's, the
+/// whole test's): what each is drawn in where no heart rate colours it
+/// (none heard, or no maximum in Settings). While a test runs each has its
+/// own, the shuttle's green and the level's blue as the watch's bars are;
+/// ready, counting down and done they're all one.
+pub(crate) fn plain_colors(phase: Phase) -> [Color32; 3] {
+    match phase {
+        Phase::Ready => [super::ACCENT; 3],
+        Phase::Countdown => [AMBER; 3],
+        Phase::Running => [super::ACCENT, GREEN, VIOLET],
+        Phase::Done => [GREEN; 3],
+    }
+}
+
 /// The rings, as wide as the page allows, centred, the whole test's showing
 /// `n` levels or more ([`level_segments`]), with the police roles'
 /// standards on them when `roles` (Settings' "Role levels on the rings")
@@ -782,12 +858,7 @@ fn rings(
     let weak = visuals.weak_text_color();
     let g = geometry(d);
     let painter = ui.painter_at(rect.expand(2.0));
-    let color = match s.phase {
-        Phase::Ready => super::ACCENT,
-        Phase::Countdown => AMBER,
-        Phase::Running => super::ACCENT,
-        Phase::Done => GREEN,
-    };
+    let [level_color, shuttle_color, test_color] = plain_colors(s.phase);
     // The track, then the countdown draining, or the shuttle filling the
     // ring or draining it in turn (see `shuttle_arc`).
     if s.phase == Phase::Ready {
@@ -803,12 +874,13 @@ fn rings(
     // rate when it was run (`hr`, by seconds into the test), where one was
     // heard: `at` is when the part at a fraction of a turn was.
     let running = s.phase == Phase::Running;
-    let progress = |r: f32, a0: f32, a1: f32, w: f32, round: bool, at: &dyn Fn(f32) -> f64| {
+    // (`plain`: the ring's own colour, where no heart rate gives one.)
+    let progress = |r: f32, a0: f32, a1: f32, plain: Color32, at: &dyn Fn(f32) -> f64| {
         if running {
             let color_at = |turn: f32| hr(at(turn));
-            super::heart::arc(&painter, c, r, a0, a1, w, color, round, color_at);
+            super::heart::arc(&painter, c, r, a0, a1, g.w, plain, false, color_at);
         } else {
-            arc(&painter, c, r, a0, a1, w, color, round);
+            arc(&painter, c, r, a0, a1, g.w, plain, false);
         }
     };
     // When the shuttle being run began. Its ring was filled over
@@ -820,7 +892,7 @@ fn rings(
         began - s.dur
     };
     let (from, to) = shuttle_arc(s);
-    progress(g.r_shuttle, from, to, g.w, false, &|turn| {
+    progress(g.r_shuttle, from, to, shuttle_color, &|turn| {
         filled_from + f64::from(turn) * s.dur
     });
     // Around it the level's shuttles, a segment each; inside it the test's
@@ -896,6 +968,7 @@ fn rings(
     // (`span`: when segment `i` began, seconds into the test, and how long
     // it took.)
     let paint = |ring: ring_text::Ring,
+                 plain: Color32,
                  fill: (u32, f32, bool),
                  span: &dyn Fn(u32) -> (f64, f64),
                  closed: &[u32]| {
@@ -907,7 +980,7 @@ fn rings(
             let filled = seg.filled(i, fill, closed);
             if filled > e0 {
                 let (from, long) = span(i);
-                progress(r, e0, filled, w, false, &|turn| {
+                progress(r, e0, filled, plain, &|turn| {
                     from + f64::from((turn - a0) / (a1 - a0)) * long
                 });
             }
@@ -916,6 +989,7 @@ fn rings(
     // The colour painted at `turn` of a ring: what a label written there
     // is read on.
     let under = |ring: ring_text::Ring,
+                 plain: Color32,
                  fill: (u32, f32, bool),
                  span: &dyn Fn(u32) -> (f64, f64),
                  closed: &[u32],
@@ -930,9 +1004,9 @@ fn rings(
         } else if running {
             let (a0, a1) = seg.bounds(i);
             let (from, long) = span(i);
-            hr(from + f64::from((turn - a0) / (a1 - a0)) * long).unwrap_or(color)
+            hr(from + f64::from((turn - a0) / (a1 - a0)) * long).unwrap_or(plain)
         } else {
-            color
+            plain
         }
     };
     // Shuttle `i` of the level began that many shuttles before the one
@@ -958,9 +1032,9 @@ fn rings(
         matches!(s.phase, Phase::Running | Phase::Done),
     );
     let closed = ring_text::closed_gaps(outer.seg, &labels.outer);
-    paint(outer, level_fill, &level_span, &closed);
+    paint(outer, level_color, level_fill, &level_span, &closed);
     ring_text::paint(&painter, c, (outer.r, outer.w), &labels.outer, size, &|t| {
-        under(outer, level_fill, &level_span, &closed, t)
+        under(outer, level_color, level_fill, &level_span, &closed, t)
     });
     ring_text::paint_glyphs(
         &painter,
@@ -968,19 +1042,19 @@ fn rings(
         outer.r,
         shuttle_numbers.iter().flat_map(|n| &n.glyphs),
         size,
-        &|t| under(outer, level_fill, &level_span, &closed, t),
+        &|t| under(outer, level_color, level_fill, &level_span, &closed, t),
         NUMBER_INK,
     );
     // The whole test's ring has no label written on it: its labels are
     // inside it, so none of its gaps is closed.
-    paint(inner, test_fill, &test_span, &[]);
+    paint(inner, test_color, test_fill, &test_span, &[]);
     ring_text::paint_glyphs(
         &painter,
         c,
         inner.r,
         level_numbers.iter().flat_map(|n| &n.glyphs),
         size,
-        &|t| under(inner, test_fill, &test_span, &[], t),
+        &|t| under(inner, test_color, test_fill, &test_span, &[], t),
         NUMBER_INK,
     );
     ring_text::paint_spokes(
@@ -989,7 +1063,7 @@ fn rings(
         (inner.r, inner.w),
         &labels.inner,
         spoke_size,
-        &|t| under(inner, test_fill, &test_span, &[], t),
+        &|t| under(inner, test_color, test_fill, &test_span, &[], t),
         text,
         weak,
     );
@@ -1066,7 +1140,7 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
         Phase::Ready => vec![
             line("Start".into(), -0.02, 0.17, true, false),
             line(
-                format!("level 1 · {} km/h", tables::speed_text_for(s.speed, s.p)),
+                format!("level 1 · {} kmh", tables::speed_text_for(s.speed, s.p)),
                 0.13,
                 0.055,
                 false,
@@ -1286,6 +1360,18 @@ mod tests {
         assert!(graph_levels(&s).is_empty());
     }
 
+    /// With no heart rate to colour them, a running test's rings each have
+    /// their own colour; in the other states they're one.
+    #[test]
+    fn a_running_tests_rings_each_have_their_own_colour() {
+        let [level, shuttle, test] = plain_colors(Phase::Running);
+        assert!(level != shuttle && shuttle != test && level != test);
+        for phase in [Phase::Ready, Phase::Countdown, Phase::Done] {
+            let [a, b, c] = plain_colors(phase);
+            assert!(a == b && b == c, "{phase:?}");
+        }
+    }
+
     #[test]
     fn the_rings_drain_to_the_beep_and_fill_a_segment_a_shuttle() {
         let s = snap(Phase::Running);
@@ -1308,6 +1394,7 @@ mod tests {
         assert_eq!(shuttle_arc(&at(0, 6.0)), (0.0, 0.25));
         assert_eq!(segments(&s), (8, 2, 0.75));
         assert_eq!(shuttle_words(&s), "3/8");
+        assert_eq!(level_words(&s), ("2.3".to_string(), "/8".to_string()));
         assert_eq!(ring_label(&s, 10), "Level 2 of 10, shuttle 3/8, 2.0 s left");
         // The countdown: the ring is the time to the start.
         let c = Snapshot {
@@ -1766,7 +1853,7 @@ mod tests {
     fn the_words_for_the_test_and_the_watch() {
         assert_eq!(
             test_words(18, Prog::custom(8.5, 0.25).unwrap(), true),
-            "18 m · 8.5, 8.75, 9.0... km/h · GPS speed"
+            "18 m · 8.5, 8.75, 9.0... kmh · GPS speed"
         );
         assert_eq!(watch_words(WatchLine::InStep, true).0, Dot::Green);
         assert!(

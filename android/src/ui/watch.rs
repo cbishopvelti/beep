@@ -430,7 +430,7 @@ mod tests {
         let set = TestSettings::default();
         assert_eq!(
             settings_words(&set),
-            "20 m · 8.0, 9.0, 9.5... km/h · GPS speed off"
+            "20 m · 8.0, 9.0, 9.5... kmh · GPS speed off"
         );
         let set = TestSettings {
             m: 18,
@@ -440,7 +440,7 @@ mod tests {
         };
         assert_eq!(
             settings_words(&set),
-            "18 m · 8.5, 8.75, 9.0... km/h · GPS speed on"
+            "18 m · 8.5, 8.75, 9.0... kmh · GPS speed on"
         );
         // The presets as the watch's Speeds menu says them (Settings'
         // chips).

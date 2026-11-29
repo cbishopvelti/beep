@@ -684,7 +684,7 @@ mod tests {
             assert!(!all[..i].contains(c) && *c != HEART, "{all:?}");
         }
         assert_eq!(series_label(20, Prog::STANDARD), "20 m");
-        assert_eq!(series_label(15, pr(2)), "15 m, 8.5, 9.5, 10.0... km/h");
+        assert_eq!(series_label(15, pr(2)), "15 m, 8.5, 9.5, 10.0... kmh");
         // Any other course and custom speeds: lines of their own, after.
         let custom = Prog::custom(8.5, 0.25).unwrap();
         let mut more = results.clone();
@@ -710,7 +710,7 @@ mod tests {
                 (18, custom)
             ]
         );
-        assert_eq!(series_label(18, custom), "18 m, 8.5, 8.75, 9.0... km/h");
+        assert_eq!(series_label(18, custom), "18 m, 8.5, 8.75, 9.0... kmh");
         // The police test: a line of its own, after the 15 m presets.
         let mut r = on(10_000_000, 15, 0, 5, 4);
         r.entry.p = Prog::POLICE;
@@ -737,7 +737,7 @@ mod tests {
             series[1].points,
             vec![(11_000_000, 8 + 8 + 8 + 9 + 9 + 10 + 10 + 11 + 4)]
         );
-        assert_eq!(series_label(20, pr(4)), "20 m, 8.5, 9.0, 9.5... km/h");
+        assert_eq!(series_label(20, pr(4)), "20 m, 8.5, 9.0, 9.5... kmh");
         for (m, p) in keys {
             assert_ne!(series_color(m, p), HEART);
         }

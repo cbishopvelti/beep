@@ -428,7 +428,7 @@ fn levels_table(ui: &mut egui::Ui, rows: &[LevelRow]) {
 }
 
 /// The table's headings.
-const HEADS: [&str; 5] = ["Level", "Time", "Avg", "Max", "km/h"];
+const HEADS: [&str; 5] = ["Level", "Time", "Avg", "Max", "kmh"];
 /// The least room between one column's text and the next's.
 const COLUMN_GAP: f32 = 6.0;
 

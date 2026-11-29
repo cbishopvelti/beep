@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn a_card_says_the_speeds_when_they_arent_the_standard_ones() {
         let mut r = result(LogState::Complete);
-        for (p, words) in [(1, "8.0, 8.5, 9.0... km/h"), (2, "8.5, 9.5, 10.0... km/h")] {
+        for (p, words) in [(1, "8.0, 8.5, 9.0... kmh"), (2, "8.5, 9.5, 10.0... kmh")] {
             r.entry.p = crate::tables::Prog::Preset(p);
             assert_eq!(card_text(&r, 0).speeds.as_deref(), Some(words));
         }

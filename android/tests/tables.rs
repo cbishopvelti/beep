@@ -200,7 +200,7 @@ fn table_strings_are_taken_or_refused_as_lib_js_does() {
         if t.levels() < 21 {
             assert!(
                 tables::speed(t.levels() + 1, custom) > 25.0,
-                "{want}: only levels past 25 km/h left out"
+                "{want}: only levels past 25 kmh left out"
             );
         }
     }

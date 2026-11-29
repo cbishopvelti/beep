@@ -180,7 +180,7 @@ fn preset_4_in_settings_on_a_small_phone_with_large_text() {
         assert!(chosen(&harness, "20 m"));
         harness.get_by_label("Other");
         speeds_in_order(&harness, &case("8.5, 9 chosen"));
-        harness.get_by_label_contains("21 levels, 8.5 to 18.5 km/h, ");
+        harness.get_by_label_contains("21 levels, 8.5 to 18.5 kmh, ");
         harness.get_by_label("Levels");
         nothing_overlaps(&harness, width, &case("Settings, 8.5, 9"));
         watch_says(&carried, "20", "4", Some("5"));
@@ -221,7 +221,7 @@ fn preset_4_in_settings_on_a_small_phone_with_large_text() {
         // The Test page: it runs on the phone alone, and says why.
         harness.state_mut().open(Page::Test);
         harness.run_steps(5);
-        harness.get_by_label("15 m · 8.5, 9.0, 9.5... km/h");
+        harness.get_by_label("15 m · 8.5, 9.0, 9.5... kmh");
         harness.get_by_label_contains("too old to run tests with the phone");
         nothing_overlaps(&harness, width, &case("Test page, a watch without it"));
         // The watch updated: it goes.
