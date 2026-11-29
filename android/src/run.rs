@@ -17,10 +17,11 @@
 //! few seconds before ([`COUNTDOWN_S`]). Where the test is (level, shuttle,
 //! time left in it, speed, distance) is worked out from the tables
 //! (`crate::tables`) at each frame, and so are the cues: each shuttle's
-//! start, each level's (two beeps), the end, and each whole second of the
-//! countdown, each once, when the frame that passes it comes. One that
-//! comes more than [`LATE_S`] late (the app was in the background) isn't
-//! played.
+//! start, each level's (two beeps), the end, each whole second of the
+//! countdown, and on the UK police test the end of each shuttle that is a
+//! role's standard (a bell: [`Cue::Role`]), each once, when the frame that
+//! passes it comes. One that comes more than [`LATE_S`] late (the app was
+//! in the background) isn't played.
 //!
 //! **In step with the watch.** The phone sends `beeptest-live` while the
 //! Test page shows or a test counts down or runs ([`Input::Page`], again
@@ -118,6 +119,24 @@ pub enum Cue {
     Level,
     /// The end of the test: one long beep.
     End,
+    /// On the UK police test, a shuttle that is a role's standard
+    /// completed (`crate::police`): a bell, once a standard however many
+    /// roles share it. It comes with that instant's shuttle or level cue,
+    /// after it.
+    Role,
+}
+
+impl Cue {
+    /// Whether the phone plays it with `settings`: a beep with Beep on the
+    /// phone, the bell with Role levels on the rings and Bell at each
+    /// role's level (whether the phone beeps or not: the watch may be
+    /// doing the buzzing).
+    pub fn plays(self, settings: &TestSettings) -> bool {
+        match self {
+            Cue::Role => settings.roles && settings.bell,
+            _ => settings.beep,
+        }
+    }
 }
 
 /// The time, as the engine is given it.
@@ -323,6 +342,9 @@ struct Test {
     /// The wall clock at `t` 0, Unix ms (a test run alone is dated by it).
     wall_origin_ms: i64,
     boundaries: Vec<Boundary>,
+    /// Which of them end a shuttle that is a role's standard
+    /// ([`role_boundaries`]).
+    roles: Vec<usize>,
 }
 
 /// What the phone knows of a test that ended on the watch unheard
@@ -351,6 +373,7 @@ impl Test {
             cue_t: now.mono - origin,
             wall_origin_ms: now.wall_ms + ((origin - now.mono) * 1000.0).round() as i64,
             boundaries: tables::boundaries(m, p),
+            roles: role_boundaries(m, p),
         }
     }
 
@@ -369,6 +392,7 @@ impl Test {
     fn set_course(&mut self, m: u32, p: Prog, gps: bool) {
         if (m, p) != (self.m, self.p) {
             self.boundaries = tables::boundaries(m, p);
+            self.roles = role_boundaries(m, p);
         }
         (self.m, self.p, self.gps) = (m, p, gps);
     }
@@ -389,7 +413,7 @@ impl Test {
         for k in (1..=link::MAX_COUNTDOWN).rev() {
             due(-f64::from(k), Cue::Tick);
         }
-        for b in &self.boundaries {
+        for (i, b) in self.boundaries.iter().enumerate() {
             if b.t > t {
                 break;
             }
@@ -399,6 +423,9 @@ impl Test {
                 _ => Cue::Shuttle,
             };
             due(b.t, cue);
+            if self.roles.contains(&i) {
+                due(b.t, Cue::Role);
+            }
         }
         self.cue_t = t;
     }
@@ -1051,6 +1078,24 @@ impl Run {
     }
 }
 
+/// Which of [`tables::boundaries`] of a test on `m` m with speeds `p` end
+/// a shuttle that is a police role's standard (`crate::police::labels`,
+/// one a standard): none but on the UK police test.
+fn role_boundaries(m: u32, p: Prog) -> Vec<usize> {
+    if !p.is_police() {
+        return Vec::new();
+    }
+    let tab = tables::shuttles(m, p);
+    crate::police::labels()
+        .iter()
+        .filter(|l| l.level >= 1 && l.level as usize <= tab.len())
+        .map(|l| {
+            let before: u32 = tab[..l.level as usize - 1].iter().sum();
+            (before + l.shuttle) as usize
+        })
+        .collect()
+}
+
 /// The name of the log of a test the phone ran alone that started at
 /// `wall_ms`: `beepphone.<Unix s>.csv`.
 pub fn phone_log_name(wall_ms: i64) -> String {
@@ -1509,6 +1554,184 @@ mod tests {
             log.samples.iter().map(|x| x.level as u32).collect();
         assert_eq!(levels_logged, (1..=13).collect());
         assert_eq!(e.total_shuttles(), 125);
+    }
+
+    /// A police test's live for the watch's test `f`, `t` s in.
+    fn police_live(f: &str, t: f64) -> Input {
+        Input::Live(Live::Run(LiveRun {
+            f: f.into(),
+            m: 15,
+            p: Prog::POLICE,
+            gps: false,
+            t,
+            bpm: 150,
+            gs: None,
+        }))
+    }
+
+    /// When each standard is completed on the police test, s into it.
+    fn standards() -> Vec<f64> {
+        crate::police::labels()
+            .iter()
+            .map(|l| {
+                tables::level_start(15, l.level, Prog::POLICE)
+                    + f64::from(l.shuttle) * tables::shuttle_time(15, l.level, Prog::POLICE)
+            })
+            .collect()
+    }
+
+    /// The bell at each role's standard, run on the phone alone: once a
+    /// standard (ten, for fourteen roles), at the end of its shuttle and
+    /// not the shuttle before, after that instant's beep.
+    #[test]
+    fn the_police_test_rings_the_bell_at_each_standard_once() {
+        let mut t = T::new(false);
+        t.settings.m = 15;
+        t.settings.p = Prog::POLICE;
+        t.go(Input::Start);
+        let start = 1003.0;
+        // 5.4 is completed at 215.1 s: nothing up to just before it.
+        let before = t.frames(start + 215.05, 0.05);
+        assert!(before.iter().all(|c| c.1 != Cue::Role), "{before:?}");
+        let mut cues = before;
+        cues.extend(t.frames(start + 625.0, 0.05));
+        let at: Vec<f64> = cues
+            .iter()
+            .filter(|c| c.1 == Cue::Role)
+            .map(|c| c.0 - start)
+            .collect();
+        let want = standards();
+        assert_eq!(want.len(), 10);
+        assert!((want[0] - 215.1).abs() < 1e-9, "{}", want[0]);
+        assert_eq!(at.len(), want.len(), "{at:?}");
+        for (got, want) in at.iter().zip(&want) {
+            assert!(got >= want && got - want < 0.06, "{got} for {want}");
+        }
+        // Each just after the shuttle's beep of the same instant (none is a
+        // level's last shuttle).
+        for (i, c) in cues.iter().enumerate().filter(|(_, c)| c.1 == Cue::Role) {
+            assert_eq!(cues[i - 1], (c.0, Cue::Shuttle), "{c:?}");
+        }
+        // The shuttles' and levels' beeps are as they were.
+        let count = |c: Cue| cues.iter().filter(|(_, x)| *x == c).count();
+        assert_eq!((count(Cue::Level), count(Cue::Shuttle)), (13, 125 - 13));
+    }
+
+    #[test]
+    fn the_bell_is_dropped_when_late_and_never_on_other_tests() {
+        // Back on screen 0.6 s after 5.4 was completed: dropped, with its
+        // beep; 0.4 s after: played.
+        for (late, played) in [(0.6, false), (0.4, true)] {
+            let mut t = T::new(false);
+            t.settings.m = 15;
+            t.settings.p = Prog::POLICE;
+            t.go(Input::Start);
+            t.frames(1003.0 + 214.0, 0.05);
+            t.now = 1003.0 + 215.1 + late;
+            let cues = t.go(Input::Frame).cues;
+            let want: &[Cue] = if played {
+                &[Cue::Shuttle, Cue::Role]
+            } else {
+                &[]
+            };
+            assert_eq!(cues, want, "{late} s late");
+            // The rest, each once, to 7.2 (299 s).
+            let rest = t.frames(1003.0 + 300.0, 0.05);
+            let want = standards()
+                .iter()
+                .filter(|&&w| w > 216.0 && w < 300.0)
+                .count();
+            assert_eq!(want, 6);
+            assert_eq!(rest.iter().filter(|c| c.1 == Cue::Role).count(), want);
+        }
+        // The standard test, custom speeds and a table of your own: none.
+        for (m, p) in [
+            (20, Prog::STANDARD),
+            (15, Prog::STANDARD),
+            (15, Prog::Preset(4)),
+            (15, Prog::custom(8.5, 0.5).unwrap()),
+            (20, Prog::parse_text("t8.5x7;9x8;9.5x8").unwrap()),
+        ] {
+            let mut t = T::new(false);
+            (t.settings.m, t.settings.p) = (m, p);
+            t.go(Input::Start);
+            let len = tables::test_length(m, p);
+            let cues = t.frames(1003.0 + len + 0.5, 0.1);
+            assert_eq!(cues.last().unwrap().1, Cue::End, "{m} {p:?}");
+            assert!(cues.iter().all(|c| c.1 != Cue::Role), "{m} {p:?}");
+        }
+    }
+
+    /// The watch's police test, followed: the bell by the watch's timeline,
+    /// once a standard; and the phone's start that the watch joins.
+    #[test]
+    fn the_bell_rings_with_the_watchs_test() {
+        let mut t = T::new(true);
+        t.watch.presets = 4;
+        t.go(Input::Page(true));
+        // 200 s in: its start at 800.
+        t.go(police_live(F, 200.0));
+        let mut cues = Vec::new();
+        while t.now < 1100.0 {
+            let until = t.now + 1.0;
+            cues.extend(t.frames(until, 1.0 / 60.0));
+            // Its live a second, the message 0.1 s late.
+            t.go(police_live(F, t.now - 800.0 - 0.1));
+        }
+        let at: Vec<f64> = cues
+            .iter()
+            .filter(|c| c.1 == Cue::Role)
+            .map(|c| c.0 - 800.0)
+            .collect();
+        let want: Vec<f64> = standards()
+            .into_iter()
+            .filter(|&w| w > 200.0 && w < 300.0)
+            .collect();
+        assert_eq!(want.len(), 7, "5.4 to 7.2");
+        assert_eq!(at.len(), want.len(), "{at:?}");
+        for (got, want) in at.iter().zip(&want) {
+            assert!(got >= want && got - want < 0.02, "{got} for {want}");
+        }
+        // Started on the phone, the watch in step: the first at 5.4.
+        let mut t = T::new(true);
+        t.watch.presets = 4;
+        t.settings.m = 15;
+        t.settings.p = Prog::POLICE;
+        t.go(Input::Start);
+        t.now += 0.3;
+        t.go(police_live(F, -2.8));
+        assert!(t.snap().anchored);
+        // Its start is at 1003.1 now.
+        let cues = t.frames(1003.1 + 216.0, 0.05);
+        let roles: Vec<f64> = cues
+            .iter()
+            .filter(|c| c.1 == Cue::Role)
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(roles.len(), 1, "{roles:?}");
+        assert!((roles[0] - 1003.1 - 215.1).abs() < 0.06, "{roles:?}");
+    }
+
+    #[test]
+    fn the_bell_plays_with_role_levels_and_its_switch_on() {
+        let set = |beep, roles, bell| TestSettings {
+            beep,
+            roles,
+            bell,
+            ..TestSettings::default()
+        };
+        for beep in [false, true] {
+            for roles in [false, true] {
+                for bell in [false, true] {
+                    let s = set(beep, roles, bell);
+                    assert_eq!(Cue::Role.plays(&s), roles && bell, "{s:?}");
+                    for c in [Cue::Tick, Cue::Shuttle, Cue::Level, Cue::End] {
+                        assert_eq!(c.plays(&s), beep, "{c:?} {s:?}");
+                    }
+                }
+            }
+        }
+        assert!(Cue::Role.plays(&TestSettings::default()));
     }
 
     #[test]

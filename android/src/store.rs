@@ -422,8 +422,8 @@ impl WatchState {
 /// The phone's test settings (`test.json`): the course and speeds its own
 /// tests run, and the watch's too (they go to it with `beeptest-set`), the
 /// watch's GPS speed setting, whether the phone beeps, how many levels
-/// the Test page's whole-test ring shows, and whether its rings name the
-/// police roles' standards.
+/// the Test page's whole-test ring shows, whether its rings name the
+/// police roles' standards, and whether a bell rings at each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TestSettings {
     /// The course, metres ([`crate::tables::is_course`]).
@@ -442,6 +442,11 @@ pub struct TestSettings {
     /// the standard each police role needs (`crate::police`). In
     /// `test.json` as `"roles"`.
     pub roles: bool,
+    /// Bell at each role's level (Settings' switch, under Role levels on
+    /// the rings, on by default; the phone's alone): a bell as the police
+    /// test completes each standard (`crate::run::Cue::Role`), while
+    /// `roles` is on. In `test.json` as `"bell"`.
+    pub bell: bool,
 }
 
 impl Default for TestSettings {
@@ -453,6 +458,7 @@ impl Default for TestSettings {
             beep: true,
             ring: RingLevels::default(),
             roles: true,
+            bell: true,
         }
     }
 }
@@ -1336,7 +1342,8 @@ impl Store {
 
     /// The phone's test settings, and which are still to go to the watch.
     /// Defaults (20 m, the standard speeds, no GPS speed, beeping, 10
-    /// levels on the test ring, role levels on the rings) for what
+    /// levels on the test ring, role levels on the rings with a bell) for
+    /// what
     /// `test.json` hasn't got or has wrong.
     pub fn test_settings_pending(&self) -> (TestSettings, Pending) {
         let v = read_object(&self.test_path());
@@ -1355,6 +1362,7 @@ impl Store {
                 .and_then(RingLevels::from_json)
                 .unwrap_or(d.ring),
             roles: v.get("roles").and_then(Value::as_bool).unwrap_or(d.roles),
+            bell: v.get("bell").and_then(Value::as_bool).unwrap_or(d.bell),
         };
         // The police test is on 15 m, whatever the file says.
         settings.m = tables::course_for(settings.m, settings.p);
@@ -1385,6 +1393,7 @@ impl Store {
             o.insert("beep".into(), s.beep.into());
             o.insert("ring".into(), s.ring.json());
             o.insert("roles".into(), s.roles.into());
+            o.insert("bell".into(), s.bell.into());
             o.insert(
                 "pending".into(),
                 json!({"m": pending.m, "p": pending.p, "gps": pending.gps}),
@@ -2288,6 +2297,7 @@ mod tests {
             beep: false,
             ring: RingLevels::Best,
             roles: false,
+            bell: false,
         };
         let pending = Pending {
             m: true,
@@ -2393,6 +2403,38 @@ mod tests {
         ] {
             std::fs::write(&path, format!("{{{bad}}}")).unwrap();
             assert!(store.test_settings().roles, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_bell_at_each_roles_level_reads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let path = dir.path().join("test.json");
+        // On at first, and in a settings file from before the setting.
+        assert!(TestSettings::default().bell && store.test_settings().bell);
+        std::fs::write(&path, r#"{"m":15,"p":3,"beep":false,"roles":false}"#).unwrap();
+        let s = store.test_settings();
+        assert_eq!(
+            (s.p, s.beep, s.roles, s.bell),
+            (Prog::POLICE, false, false, true)
+        );
+        // Off, saved and read back beside the rest, and on again.
+        for bell in [false, true, false] {
+            store
+                .save_test_settings(&TestSettings { bell, ..s }, Pending::default())
+                .unwrap();
+            assert_eq!(store.test_settings(), TestSettings { bell, ..s });
+        }
+        let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            (&raw["bell"], &raw["roles"]),
+            (&json!(false), &json!(false))
+        );
+        // What isn't true or false is on.
+        for bad in [r#""bell":0"#, r#""bell":"false""#, r#""bell":null"#] {
+            std::fs::write(&path, format!("{{{bad}}}")).unwrap();
+            assert!(store.test_settings().bell, "{bad}");
         }
     }
 }

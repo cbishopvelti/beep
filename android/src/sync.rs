@@ -100,8 +100,9 @@
 //! **The test settings** ([`crate::store::TestSettings`]: course, speeds,
 //! GPS speed, Beep on the phone) are the phone's, set on its Settings page
 //! ([`Input::SetTest`]; Levels on the test ring with [`Input::SetRing`] and
-//! Role levels on the rings with [`Input::SetRoles`], the phone's alone, as
-//! Beep on the phone is), and the watch's: a change goes to the watch at once
+//! Role levels on the rings with [`Input::SetRoles`] and its bell with
+//! [`Input::SetBell`], the phone's alone, as Beep on the phone is), and the
+//! watch's: a change goes to the watch at once
 //! with `beeptest-set`, and stays *pending* ([`crate::store::Pending`]) until
 //! a `state` says the watch has it, so one made while the watch is away
 //! goes when it's back (each `state` sends what's still pending, at most
@@ -199,6 +200,10 @@ pub enum Input {
     /// saved with the test settings, the phone's alone (nothing goes to
     /// the watch).
     SetRoles(bool),
+    /// The user turned Settings' "Bell at each role's level" on or off:
+    /// saved with the test settings, the phone's alone (nothing goes to
+    /// the watch).
+    SetBell(bool),
     /// For the phone's test (`crate::run`): Start, Stop, the Test page
     /// showing, a frame.
     Test(run::Input),
@@ -428,6 +433,7 @@ impl Engine {
             Input::SetTest { m, p, gps, beep } => self.set_test(store, m, p, gps, beep, &mut out),
             Input::SetRing(ring) => self.set_ring(store, ring, &mut out),
             Input::SetRoles(on) => self.set_roles(store, on, &mut out),
+            Input::SetBell(on) => self.set_bell(store, on, &mut out),
             Input::Opened | Input::SyncNow => self.ask(store, now_ms, &mut out),
             Input::LinkConnected => {
                 self.ask(store, now_ms, &mut out);
@@ -639,6 +645,21 @@ impl Engine {
             return;
         }
         set.roles = roles;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+    }
+
+    /// The bell at each role's level ([`Input::SetBell`]): saved, with
+    /// what's pending for the watch as it was.
+    fn set_bell(&mut self, store: &Store, bell: bool, out: &mut Output) {
+        let (mut set, pending) = store.test_settings_pending();
+        if set.bell == bell {
+            return;
+        }
+        set.bell = bell;
         if let Err(e) = store.save_test_settings(&set, pending) {
             warn("save", "test.json", &e);
         }
@@ -2211,6 +2232,24 @@ mod tests {
         t.go(set(Some(20), None, None, None));
         t.go(says(20, true, Some(Prog::Preset(1)), false));
         assert!(!t.store.test_settings_pending().1.any());
+        // And its bell: the same.
+        assert!(t.store.test_settings().bell);
+        assert!(t.go(Input::SetBell(false)).is_empty());
+        assert!(!t.store.test_settings().bell);
+        assert!(!t.store.test_settings_pending().1.any());
+        assert!(t.go(Input::SetBell(false)).is_empty(), "the same again");
+        t.go(says(20, true, Some(Prog::Preset(1)), false));
+        assert!(!t.store.test_settings().bell);
+        t.go(set(Some(15), None, None, None));
+        assert!(t.go(Input::SetBell(true)).is_empty());
+        let (s, pending) = t.store.test_settings_pending();
+        assert_eq!((s.m, s.bell, s.roles), (15, true, true));
+        assert!(pending.m, "the course still pending");
+        t.go(says(15, true, Some(Prog::Preset(1)), false));
+        assert!(t.store.test_settings().bell);
+        assert!(!t.store.test_settings_pending().1.any());
+        t.go(set(Some(20), None, None, None));
+        t.go(says(20, true, Some(Prog::Preset(1)), false));
 
         // A change made while the watch is away goes when it's back.
         t.go(set(None, None, Some(false), None));

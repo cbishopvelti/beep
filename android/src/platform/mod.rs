@@ -37,8 +37,10 @@
 //! dispatches [`crate::sync::Input::Test`] for Start, Stop and the Test
 //! page, and a `Frame` on every frame while [`test_active`]. Each dispatch
 //! gives the engine the monotonic clock ([`mono_s`]) beside the wall clock,
-//! plays the cues it returns ([`beep`], when the test settings' "Beep on
-//! the phone" is on) and keeps the screen on while a test counts down or
+//! plays the cues it returns ([`beep`], the beeps when the test settings'
+//! "Beep on the phone" is on, the police roles' bell when "Role levels on
+//! the rings" and "Bell at each role's level" are: `run::Cue::plays`) and
+//! keeps the screen on while a test counts down or
 //! runs ([`keep_screen_on`]). The test's lines (`beeptest-live`, `-start`,
 //! `-stop`) are held back during an update like the sync's: the test goes
 //! on, by the phone's clock.
@@ -155,8 +157,9 @@ pub fn dispatch(input: Input) {
     if changed {
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
-    if !cues.is_empty() && store.test_settings().beep {
-        for cue in cues {
+    if !cues.is_empty() {
+        let settings = store.test_settings();
+        for cue in cues.into_iter().filter(|c| c.plays(&settings)) {
             beep(cue);
         }
     }

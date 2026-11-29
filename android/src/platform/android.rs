@@ -437,7 +437,7 @@ pub fn system_dark() -> Option<bool> {
 }
 
 /// Plays a cue of the phone's test: `Beeper.play` (its tones are made the
-/// first time and kept; a cue cuts the one before short).
+/// first time and kept; a cue cuts its own before short, never another's).
 pub fn beep(cue: crate::run::Cue) {
     use crate::run::Cue;
     let code = match cue {
@@ -445,6 +445,7 @@ pub fn beep(cue: crate::run::Cue) {
         Cue::Shuttle => 1,
         Cue::Level => 2,
         Cue::End => 3,
+        Cue::Role => 4,
     };
     with_env(
         |env, ctx| {
