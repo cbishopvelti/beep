@@ -209,6 +209,8 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         p: Some(Prog::STANDARD),
         // The live link came with 0.0.7.
         live: crate::watch_app::newer(version, "0.0.6"),
+        // And the police test with 0.0.8.
+        police: crate::watch_app::newer(version, "0.0.7"),
         run: running.then(|| format!("beeptest.{}.csv", now_s - 95)),
         heard: Some(now_s - 240),
     })?;

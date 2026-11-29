@@ -616,8 +616,11 @@ impl Run {
         if self.active() {
             return;
         }
-        let (m, p, gps) = (settings.m, settings.p, settings.gps);
-        let with = if can_live(watch) {
+        let (p, gps) = (settings.p, settings.gps);
+        let m = tables::course_for(settings.m, p);
+        // (A watch whose app hasn't got these, the police test on 0.0.7
+        // say, isn't asked: its test wouldn't be this one.)
+        let with = if can_live(watch) && watch.takes(m, p) {
             // (The watch turns the live link on with it, as with `-stop`:
             // the repeats keep their time, if they're going.)
             out.lines.push(link::start_line(m, p, gps, link::COUNTDOWN));
@@ -938,7 +941,10 @@ impl Run {
     /// as for [`Run::handle`].
     pub fn snapshot(&self, now: f64, watch: &WatchState, settings: &TestSettings) -> Snapshot {
         let heard = self.heard.is_some_and(|h| now - h < LOST_S);
-        let needs_update = watch.version.is_some() && !watch.live;
+        // Too old for the live link, or for this test (the police test
+        // came after it).
+        let needs_update =
+            watch.version.is_some() && (!watch.live || !watch.takes(settings.m, settings.p));
         let idle_line = |alone: WatchLine| {
             if needs_update {
                 WatchLine::NeedsUpdate
@@ -1090,7 +1096,7 @@ pub fn phone_log(
         ));
     };
     let end = done.dur.max(0.0);
-    let levels: Vec<f64> = (2..=tables::LEVELS)
+    let levels: Vec<f64> = (2..=tables::levels(p))
         .map(|l| tables::level_start(m, l, p))
         .filter(|&at| at < end)
         .collect();
@@ -1413,6 +1419,96 @@ mod tests {
         t.go(Input::Stop { cancel: true });
         assert_eq!(t.snap().phase, Phase::Ready);
         assert!(t.store.results().is_empty());
+    }
+
+    /// The UK police test on the phone alone (a 0.0.7 watch hasn't got it:
+    /// it isn't asked, and the page says it needs updating): its table's
+    /// levels, shuttles and speeds, every cue on the table's times, the end
+    /// by itself after level 13, and the result kept as 13.12 on 15 m.
+    #[test]
+    fn the_police_test_runs_alone_by_its_table_to_its_end() {
+        let mut t = T::new(true);
+        t.settings.m = 15;
+        t.settings.p = Prog::POLICE;
+        // 0.0.7: the live link, not the police test.
+        assert_eq!(t.snap().watch, WatchLine::NeedsUpdate);
+        let ready = t.snap();
+        assert_eq!(
+            (ready.m, ready.p, ready.level, ready.shuttles, ready.dur),
+            (15, Prog::POLICE, 1, 7, 6.9)
+        );
+        let out = t.go(Input::Start);
+        assert!(
+            out.lines.iter().all(|l| !l.contains("beeptest-start")),
+            "{:?}",
+            out.lines
+        );
+        // A watch with it would have been asked.
+        let mut w = T::new(true);
+        w.watch.police = true;
+        w.settings = t.settings;
+        assert_eq!(
+            w.snap().watch,
+            WatchLine::NotConnected,
+            "not heard yet: not too old"
+        );
+        assert_eq!(
+            w.go(Input::Start).lines,
+            [link::start_line(15, Prog::POLICE, false, 3)]
+        );
+        // Level 5, shuttle 5 of 9: 3 s past 5.4 (215.1 s).
+        let start = 1003.0;
+        let mut cues = t.frames(start + 218.1, 0.05);
+        let s = t.snap();
+        assert_eq!(
+            (s.phase, s.level, s.shuttle, s.shuttles, s.total, s.dist),
+            (Phase::Running, 5, 4, 9, 35, 525)
+        );
+        assert_eq!(tables::speed_text_for(s.speed, s.p), "9.8");
+        assert!(
+            (s.dur - 5.5).abs() < 1e-9 && (s.left - 2.5).abs() < 1e-6,
+            "{}",
+            s.left
+        );
+        // To the end, by itself: 619.46 s.
+        cues.extend(t.frames(start + 625.0, 0.05));
+        let s = t.snap();
+        assert_eq!(s.phase, Phase::Done);
+        let done = s.result.unwrap();
+        assert!(done.on_phone && done.completed);
+        assert_eq!((done.score.text(), done.dist), ("13.12".to_string(), 1875));
+        // Every cue once, on the table's times: 13 levels, 125 shuttles.
+        let count = |c: Cue| cues.iter().filter(|(_, x)| *x == c).count();
+        assert_eq!(count(Cue::Level), 13);
+        assert_eq!(count(Cue::Shuttle), 125 - 13);
+        assert_eq!(count(Cue::End), 1);
+        let levels: Vec<f64> = cues
+            .iter()
+            .filter(|(_, c)| *c == Cue::Level)
+            .map(|(at, _)| at - start)
+            .collect();
+        for (l, at) in (1..).zip(&levels) {
+            let want = tables::level_start(15, l, Prog::POLICE);
+            assert!((at - want).abs() < 0.06, "level {l} at {at}, not {want}");
+        }
+        let (end_at, _) = cues.iter().find(|(_, c)| *c == Cue::End).unwrap();
+        assert!((end_at - start - 619.46).abs() < 0.06, "{end_at}");
+        // Kept, as a police test on 15 m, with a log the watch's format.
+        let f = done.f.unwrap();
+        let r = t.store.result(&f).unwrap();
+        let e = &r.entry;
+        assert_eq!(
+            (e.m, e.p, e.l, e.s, e.d, e.dur),
+            (15, Prog::POLICE, 13, 12, 1875, 619)
+        );
+        let log = t.store.log(&f).unwrap();
+        assert_eq!((log.course, log.progression), (15.0, Prog::POLICE));
+        let text = std::fs::read_to_string(t.store.log_path(&f)).unwrap();
+        assert!(text.starts_with("start,") && text.lines().next().unwrap().ends_with(",15,3"));
+        let levels_logged: std::collections::BTreeSet<u32> =
+            log.samples.iter().map(|x| x.level as u32).collect();
+        assert_eq!(levels_logged, (1..=13).collect());
+        assert_eq!(e.total_shuttles(), 125);
     }
 
     #[test]

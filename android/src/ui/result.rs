@@ -168,7 +168,12 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool) {
         });
         let e = &r.entry;
         if let Some(speeds) = &text.speeds {
-            status::fact(ui, "Speeds", speeds);
+            let label = if r.entry.p.is_police() {
+                "Test"
+            } else {
+                "Speeds"
+            };
+            status::fact(ui, label, speeds);
         }
         status::fact(ui, "Distance", &format!("{} m", e.d));
         status::fact(ui, "Time", &super::duration(f64::from(e.dur)));

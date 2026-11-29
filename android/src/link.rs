@@ -329,6 +329,9 @@ pub struct State {
     /// The watch app can do the live link (`live` `"1"`, from 0.0.7): the
     /// Test page in step with it, any course and custom speeds.
     pub live: bool,
+    /// The watch app has the UK police 15 m test (`police` `"1"`, from
+    /// 0.0.8): progression [`crate::tables::POLICE`].
+    pub police: bool,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -571,6 +574,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 del,
                 n,
                 live: extras.get("live").is_some_and(|l| l == "1"),
+                police: extras.get("police").is_some_and(|l| l == "1"),
             }))
         }
         "live" => match get("st")? {
@@ -1027,6 +1031,7 @@ mod tests {
                 del: vec!["beeptest.1781085600.csv".into(), "beeptest.2.csv".into()],
                 n: None,
                 live: false,
+                police: false,
             }))
         );
         let mut s = state();
@@ -1175,7 +1180,7 @@ mod tests {
             with("v", &"9".repeat(33)),
             with("v", "0.0.6\n"),
             with("v", "\u{e9}"),
-            with("p", "3"),
+            with("p", "4"),
             with("p", "-1"),
             with("p", "1.0"),
             with("p", " 1"),
@@ -1366,7 +1371,7 @@ mod tests {
             {"t":2,"m":20,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0,"f":"beeptest.1781344800.csv"},
             {"t":3,"m":20,"p":2,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.7.csv"},
             {"t":3,"m":15,"p":0,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.8.csv"},
-            {"t":3,"m":20,"p":3,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.9.csv"},
+            {"t":3,"m":20,"p":4,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.9.csv"},
             {"t":3,"m":20,"p":1.4,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.10.csv"},
             {"t":3,"m":20,"p":"1","l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.11.csv"},
             {"t":3,"m":20,"p":-1,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.12.csv"},
@@ -1531,7 +1536,7 @@ mod tests {
             live(&[("f", "../x")]),
             live(&[("f", "beepphone.1.csv")]),
             live(&[("m", "4")]),
-            live(&[("p", "3")]),
+            live(&[("p", "4")]),
             live(&[("gps", "")]),
             live(&[("t", "")]),
             live(&[("t", "1e3")]),

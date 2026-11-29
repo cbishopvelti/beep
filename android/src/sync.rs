@@ -342,10 +342,15 @@ fn course_ok(m: u32, live: bool) -> bool {
     live || tables::COURSES.contains(&m)
 }
 
-/// Whether a watch can take progression `p`: a preset any can (one without
-/// the Speeds setting ignores it), custom speeds need the live link.
-fn prog_ok(p: Prog, live: bool) -> bool {
-    live || !p.is_custom()
+/// Whether a watch can take progression `p`: a speeds preset any can (one
+/// without the Speeds setting ignores it), custom speeds need the live
+/// link, the police test needs `police` (0.0.8 on).
+fn prog_ok(p: Prog, live: bool, police: bool) -> bool {
+    if p.is_police() {
+        police
+    } else {
+        live || !p.is_custom()
+    }
 }
 
 /// Logs a store error; the round goes on as the caller decides.
@@ -501,7 +506,9 @@ impl Engine {
     }
 
     /// A change of the test settings ([`Input::SetTest`]): saved, and sent
-    /// to the watch where it can take it.
+    /// to the watch where it can take it. The police test is on 15 m: it
+    /// sets the course to 15 m too, and a course other than 15 m on its own
+    /// (as the watch's Course does) goes back to the standard speeds.
     fn set_test(
         &mut self,
         store: &Store,
@@ -511,10 +518,17 @@ impl Engine {
         beep: Option<bool>,
         out: &mut Output,
     ) {
-        let m = m.filter(|m| tables::is_course(*m));
-        let p = p.filter(|p| p.is_valid());
+        let mut m = m.filter(|m| tables::is_course(*m));
+        let mut p = p.filter(|p| p.is_valid());
         let (mut set, mut pending) = store.test_settings_pending();
         let watch = store.watch_state();
+        match (m, p) {
+            (_, Some(q)) if q.is_police() => m = Some(tables::POLICE_COURSE),
+            (Some(c), None) if set.p.is_police() && c != tables::POLICE_COURSE => {
+                p = Some(Prog::STANDARD);
+            }
+            _ => {}
+        }
         if let Some(m) = m {
             set.m = m;
             pending.m = true;
@@ -542,7 +556,7 @@ impl Engine {
         let line = (
             m.filter(|m| course_ok(*m, watch.live)),
             gps,
-            p.filter(|p| prog_ok(*p, watch.live)),
+            p.filter(|p| prog_ok(*p, watch.live, watch.police)),
         );
         if line != (None, None, None) {
             out.lines.push(link::set_line(line.0, line.1, line.2));
@@ -582,7 +596,7 @@ impl Engine {
                 ok.then_some(*mine)
             }
         }
-        let (m_ok, p_ok) = (course_ok(set.m, s.live), prog_ok(set.p, s.live));
+        let (m_ok, p_ok) = (course_ok(set.m, s.live), prog_ok(set.p, s.live, s.police));
         let m = if tables::is_course(s.m) {
             field(&mut pending.m, &mut set.m, s.m, before.m, given_up, m_ok)
         } else {
@@ -680,6 +694,7 @@ impl Engine {
             gps: Some(s.gps),
             p: s.p,
             live: s.live,
+            police: s.police,
             run: s.run.clone(),
             heard: Some(now_ms.div_euclid(1000)),
         };
@@ -1053,6 +1068,7 @@ mod tests {
             del: del.iter().map(|s| s.to_string()).collect(),
             n: n.map(str::to_string),
             live: false,
+            police: false,
         }))
     }
 
@@ -1814,7 +1830,7 @@ mod tests {
             t.go(Input::SetWatch {
                 m: Some(20),
                 gps: None,
-                p: Some(Prog::Preset(3))
+                p: Some(Prog::Preset(4))
             }),
             vec![link::set_line(Some(20), None, None)]
         );
@@ -1826,6 +1842,26 @@ mod tests {
             }),
             Vec::<String>::new()
         );
+        // The police test to a watch without it: only its course, 15 m.
+        assert_eq!(
+            t.go(Input::SetWatch {
+                m: Some(20),
+                gps: None,
+                p: Some(Prog::POLICE)
+            }),
+            vec![link::set_line(Some(15), None, None)]
+        );
+        // Then another course on its own: the standard speeds again (the
+        // phone's own; this watch never had the police test).
+        assert_eq!(
+            t.go(Input::SetWatch {
+                m: Some(20),
+                gps: None,
+                p: None
+            }),
+            vec![link::set_line(Some(20), None, Some(Prog::STANDARD))]
+        );
+        assert_eq!(t.store.test_settings().p, Prog::STANDARD);
     }
 
     #[test]
@@ -2054,10 +2090,90 @@ mod tests {
         );
         // What isn't a course or valid speeds is left alone.
         assert_eq!(
-            t.go(set(Some(4), Some(Prog::Preset(3)), None, None)),
+            t.go(set(Some(4), Some(Prog::Preset(4)), None, None)),
             Vec::<String>::new()
         );
         assert_eq!(t.store.test_settings().m, 25);
+    }
+
+    fn says_police(m: u32, p: Option<Prog>, police: bool) -> Input {
+        let Input::Watch(WatchEvent::State(s)) = says(m, false, p, true) else {
+            unreachable!()
+        };
+        Input::Watch(WatchEvent::State(State { police, ..s }))
+    }
+
+    /// The UK police test: choosing it fixes the course at 15 m (another
+    /// course on its own goes back to the standard speeds), and it only
+    /// goes to a watch that says it has it (0.0.8's `police`); to one
+    /// without it, it stays the phone's, pending, until the watch has it.
+    #[test]
+    fn the_police_test_is_15_m_and_goes_only_to_a_watch_with_it() {
+        let mut t = T::new();
+        let police = Prog::POLICE;
+        // A 0.0.7 watch: the live link, no police test.
+        t.go(says_police(18, Some(Prog::STANDARD), false));
+        assert_eq!(t.store.test_settings().m, 18);
+        // Only the course goes: 15 m, never the police test.
+        assert_eq!(
+            t.go(set(None, Some(police), None, None)),
+            [link::set_line(Some(15), None, None)]
+        );
+        let (s, pending) = t.store.test_settings_pending();
+        assert_eq!((s.m, s.p, pending.m, pending.p), (15, police, true, true));
+        let lines = t.go(says_police(15, Some(Prog::STANDARD), false));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert_eq!(t.store.test_settings().p, police, "kept on the phone");
+        assert!(t.store.test_settings_pending().1.p);
+        // The watch updated to 0.0.8: now it goes.
+        let lines = t.go(says_police(15, Some(Prog::STANDARD), true));
+        assert_eq!(lines, [link::set_line(None, None, Some(police))]);
+        t.go(says_police(15, Some(police), true));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert!(t.store.watch_state().police);
+        // A course on its own: the standard speeds again, both to the watch.
+        assert_eq!(
+            t.go(set(Some(20), None, None, None)),
+            [link::set_line(Some(20), None, Some(Prog::STANDARD))]
+        );
+        assert_eq!(
+            (t.store.test_settings().m, t.store.test_settings().p),
+            (20, Prog::STANDARD)
+        );
+        t.go(says_police(20, Some(Prog::STANDARD), true));
+        // The police test with another course in the same change: 15 m.
+        assert_eq!(
+            t.go(set(Some(40), Some(police), None, None)),
+            [link::set_line(Some(15), None, Some(police))]
+        );
+        t.go(says_police(15, Some(police), true));
+        // 15 m on its own keeps it.
+        assert_eq!(
+            t.go(set(Some(15), None, None, None)),
+            [link::set_line(Some(15), None, None)]
+        );
+        assert_eq!(t.store.test_settings().p, police);
+        t.go(says_police(15, Some(police), true));
+        // Chosen on the watch: the phone's too.
+        t.go(says_police(20, Some(Prog::Preset(1)), true));
+        assert_eq!(
+            (t.store.test_settings().m, t.store.test_settings().p),
+            (20, Prog::Preset(1))
+        );
+        t.go(says_police(15, Some(police), true));
+        assert_eq!(
+            (t.store.test_settings().m, t.store.test_settings().p),
+            (15, police)
+        );
+        // Another Speeds frees the distance: still 15 m until it's changed.
+        assert_eq!(
+            t.go(set(None, Some(Prog::Preset(2)), None, None)),
+            [link::set_line(None, None, Some(Prog::Preset(2)))]
+        );
+        assert_eq!(t.store.test_settings().m, 15);
     }
 
     #[test]

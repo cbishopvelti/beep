@@ -48,6 +48,8 @@ const T0 = 1781517600;
 /* The live part's test logs: the first is cancelled in its countdown (and
    erased), the second saved, then fetched as the phone would */
 const L1 = "beeptest.1781517603.csv", L2 = "beeptest.1781517608.csv";
+/* The police part's test, run to its end */
+const L3 = "beeptest.1781517622.csv";
 
 /* The exchange: the phone connects (state, unasked); a sync deleting C,
    with the n the phone gives it (state, echoing it); the history fetched; A fetched whole; B from 0, then, after two
@@ -62,9 +64,13 @@ const L1 = "beeptest.1781517603.csv", L2 = "beeptest.1781517608.csv";
    started as the phone starts them (cd 3), with a GPS fix, the page's
    repeats every 5 s answered at once, stopped from the phone 9 s in (live idle "saved", state with
    the new history); its history and log fetched; the Test page closed (no
-   answer). Only lines the phone sends (android/src/link.rs), so the
-   phone's tests (android/tests/fixtures.rs) can replay it as it would
-   come. */
+   answer).
+   Then the UK police 15 m test: chosen in the phone's Settings (state: 15
+   m, p "3"), started from the phone (live and state), the Test page
+   closed, run on the watch to its end after level 13 (state, with the new
+   history), its history and log fetched. Only lines the phone sends
+   (android/src/link.rs), so the phone's tests (android/tests/fixtures.rs)
+   can replay it as it would come. */
 async function exchange(h) {
   setUp(h);
   await h.connect();
@@ -114,13 +120,29 @@ async function exchange(h) {
   await untilEnd(h, L2, from);
   await h.gb({ t: "beeptest-live", on: false });
   await h.wait(2000);
+
+  await h.gb({ t: "beeptest-set", m: 15, gps: false, p: 3 });
+  await h.gb({ t: "beeptest-start", m: 15, p: 3, gps: false, cd: 3 });
+  await h.gb({ t: "beeptest-live", on: false });
+  for (let i = 0; i < 70 && h.eval(`${BT}.active()`); i++) await h.wait(10000);
+  from = ours(h).length;
+  await h.gb({ t: "beeptest-get", f: "beeptest.json", at: 0 });
+  await untilEnd(h, "beeptest.json", from);
+  from = ours(h).length;
+  await h.gb({ t: "beeptest-get", f: L3, at: 0 });
+  await untilEnd(h, L3, from);
   return h.lines().filter(l => JSON.parse(l).package == PACKAGE);
 }
 
 test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted exchange", async h => {
   const lines = await exchange(h);
-  const ev = lines.map(l => JSON.parse(l).extra);
+  let ev = lines.map(l => JSON.parse(l).extra);
   // what the exchange is meant to show, so a change to it is noticed
+  // (the police test's part, after the last line the Test page sent)
+  const police = ev.findIndex(e => e.event == "state" && e.p == "3");
+  assert(police > 0, "the police test's part");
+  const all = ev;
+  ev = ev.slice(0, police);
   const states = ev.filter(e => e.event == "state");
   assert.eq(states.length, 9, "nine states");
   assert.eq(ev[1].del, D, "the deletion on the watch");
@@ -131,7 +153,7 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
     ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"], ["18", "true", "8.5+0.25"],
     ["18", "true", "8.5+0.25"], ["18", "true", "8.5+0.25"]], "the course and speeds, and the ones set");
   assert.eq(states.map(e => e.run), ["", "", "", "", L1, "", "", L2, ""], "the tests running");
-  assert(states.every(e => e.live == "1"), "a watch with the live link");
+  assert(states.every(e => e.live == "1" && e.police == "1"), "a watch with the live link and the police test");
   assert.eq(states.map(e => e.n), ["", N, "", "", "", "", "", "", ""], "only the sync's answer echoes its n");
   // the live events: idle when the Test page opens; the first test from its
   // countdown (t from -3) until it's cancelled; idle again (the page's
@@ -151,6 +173,18 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
   assert.eq(run(L2).slice(-1)[0].bpm, "171", "the heart rate");
   const hist = JSON.parse(ev.filter(e => e.f == "beeptest.json" && e.event == "log").slice(-1)[0].d);
   assert.eq([hist.length, hist[0].f, hist[0].m, hist[0].p, hist[0].l, hist[0].s], [3, L2, 18, [8.5, 0.25], 1, 1], "the saved test");
+  // the police test: set (state), started (live and state), then nothing
+  // until it ends (state with the new history), its history and log
+  const pol = all.slice(police);
+  assert.eq(pol.filter(e => e.event == "state").map(e => [e.m, e.gps, e.p, e.run, e.police]),
+    [["15", "false", "3", "", "1"], ["15", "false", "3", L3, "1"], ["15", "false", "3", "", "1"]]);
+  assert.eq(pol.filter(e => e.event == "live"), [{ event: "live", st: "run", f: L3, m: "15", p: "3", gps: "false", t: "-3.00", bpm: "0", gs: "" }]);
+  assert.eq(pol.filter(e => e.event == "logend").map(e => e.f), ["beeptest.json", L3]);
+  const phist = JSON.parse(pol.filter(e => e.f == "beeptest.json" && e.event == "log").map(e => e.d).join(""));
+  assert.eq([phist.length, phist[0].f, phist[0].m, phist[0].p, phist[0].l, phist[0].s, phist[0].d], [4, L3, 15, 3, 13, 12, 1875], "the police test, to its end");
+  const plog = pol.filter(e => e.f == L3 && e.event == "log").map(e => e.d).join("");
+  assert.eq(plog.split("\n")[0].split(",").slice(3), ["15", "3"], "its log's start line");
+  assert(/\nend,619\.5,13,12,1875,/.test(plog), "its end line");
   assert(lines.every(l => /^[\x20-\x7e]*$/.test(l)), "ASCII, one message a line");
 
   const text = lines.join("\n") + "\n";
@@ -250,6 +284,8 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
     "a start with the standard speeds, and one with custom speeds on another course");
   assert(has(m => m.t == "beeptest-stop" && !m.cancel) && has(m => m.t == "beeptest-stop" && m.cancel === true), "stop and cancel");
   assert(has(m => m.t == "beeptest-set" && Array.isArray(m.p) && m.m != 20 && m.m != 15), "a set with a custom course and speeds");
+  assert(has(m => m.t == "beeptest-set" && m.p === 3 && m.m === 15) && has(m => m.t == "beeptest-start" && m.p === 3 && m.m === 15),
+    "a set and a start with the police test, on 15 m");
   assert(!h.eval(`require("beeptest").active()`), "the tests it started stopped");
   assert(!h.log.some(l => /GB Unknown/.test(l)), "none reached Android Integration");
   assert.eq(h.errors, []);

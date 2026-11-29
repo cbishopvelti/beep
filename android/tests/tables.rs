@@ -3,8 +3,9 @@
 //! `result` at the start of every shuttle (and past the end) of each course
 //! and speed progression, as node worked them out from `lib.js` itself
 //! (`tests/fixtures/beeplog/make.js`, which GitHub checks is up to date):
-//! the presets on 20 and 15 m, other courses, and custom speeds (`p` as
-//! `[start, inc]`, its JSON form).
+//! the presets on 20 and 15 m, other courses, custom speeds (`p` as
+//! `[start, inc]`, its JSON form), and the UK police 15 m test (`p` 3, its
+//! own table, always on 15 m).
 
 use beep_android::tables::{self, Prog};
 use std::path::Path;
@@ -71,6 +72,9 @@ fn position_and_result_are_lib_jss_for_every_shuttle() {
         (18, Prog::STANDARD),
         (20, custom(8.5, 0.25)),
         (15, custom(6.0, 1.0)),
+        // The UK police test, on 15 m and set to 20 m (the same test).
+        (15, Prog::POLICE),
+        (20, Prog::POLICE),
     ] {
         assert!(seen.contains(&want), "{want:?} in {seen:?}");
     }

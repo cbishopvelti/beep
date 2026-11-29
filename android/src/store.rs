@@ -87,7 +87,8 @@ pub struct Entry {
     /// The course, metres.
     pub m: u32,
     /// The speed progression: a preset (an index into
-    /// [`crate::tables::PROGRESSIONS`]) or custom speeds.
+    /// [`crate::tables::PROGRESSIONS`], or the UK police test) or custom
+    /// speeds.
     pub p: Prog,
     /// The result, `l.s`: the last fully completed shuttle.
     pub l: u32,
@@ -113,8 +114,9 @@ impl Entry {
         crate::tables::total_shuttles(self.m, self.l, self.s, self.p)
     }
 
-    /// The speeds it ran, "8.0, 8.5, 9.0... km/h", when they aren't the
-    /// standard ones (as the watch's result screen says them).
+    /// The speeds it ran, "8.0, 8.5, 9.0... km/h", or "UK police test",
+    /// when they aren't the standard ones (as the watch's result screen
+    /// says them).
     pub fn speeds(&self) -> Option<String> {
         (self.p != Prog::STANDARD).then(|| crate::tables::speeds_text(self.p))
     }
@@ -230,8 +232,8 @@ impl Merged {
 }
 
 /// What the watch last said in a `state` event, kept in `watch.json`
-/// (keys `version`, `m`, `gps`, `p`, `live`, `run`, `heard`). All `None`
-/// (and `live` false) until it has said anything; `p` stays `None` while
+/// (keys `version`, `m`, `gps`, `p`, `live`, `police`, `run`, `heard`).
+/// All `None` (and `live` and `police` false) until it has said anything; `p` stays `None` while
 /// the watch's app has no Speeds setting (its `state` has no `p`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WatchState {
@@ -247,11 +249,24 @@ pub struct WatchState {
     /// the phone may send it `beeptest-live`, `-start` and `-stop`, a course
     /// other than 20 or 15, and custom speeds.
     pub live: bool,
+    /// Its last `state` said it has the UK police 15 m test (`police`
+    /// `"1"`, 0.0.8 on): the phone may send it progression 3.
+    pub police: bool,
     /// The running test's log file name, while one runs.
     pub run: Option<String>,
     /// When the phone got that `state`, Unix seconds. (`crate::health`'s
     /// watch time is the last message of any kind.)
     pub heard: Option<i64>,
+}
+
+impl WatchState {
+    /// Whether the watch's app can run a test on an `m` metre course with
+    /// progression `p` ([`crate::tables::watch_takes`]): a course other
+    /// than 20 or 15 m and custom speeds need the live link, the police
+    /// test needs `police`.
+    pub fn takes(&self, m: u32, p: Prog) -> bool {
+        crate::tables::watch_takes(m, p, self.live, self.police)
+    }
 }
 
 /// The phone's test settings (`test.json`): the course and speeds its own
@@ -914,6 +929,7 @@ impl Store {
             gps: v.get("gps").and_then(Value::as_bool),
             p: v.get("p").and_then(Prog::from_json),
             live: v.get("live").and_then(Value::as_bool).unwrap_or(false),
+            police: v.get("police").and_then(Value::as_bool).unwrap_or(false),
             run: v
                 .get("run")
                 .and_then(Value::as_str)
@@ -940,6 +956,7 @@ impl Store {
             put("gps", state.gps.map(Value::from));
             put("p", state.p.map(Prog::json));
             put("live", state.live.then_some(Value::from(true)));
+            put("police", state.police.then_some(Value::from(true)));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
         })
@@ -969,7 +986,7 @@ impl Store {
     pub fn test_settings_pending(&self) -> (TestSettings, Pending) {
         let v = read_object(&self.test_path());
         let d = TestSettings::default();
-        let settings = TestSettings {
+        let mut settings = TestSettings {
             m: v.get("m")
                 .and_then(Value::as_u64)
                 .and_then(|m| u32::try_from(m).ok())
@@ -979,6 +996,8 @@ impl Store {
             gps: v.get("gps").and_then(Value::as_bool).unwrap_or(d.gps),
             beep: v.get("beep").and_then(Value::as_bool).unwrap_or(d.beep),
         };
+        // The police test is on 15 m, whatever the file says.
+        settings.m = tables::course_for(settings.m, settings.p);
         let pending = v.get("pending").cloned().unwrap_or_default();
         let flag = |k: &str| pending.get(k).and_then(Value::as_bool).unwrap_or(false);
         let pending = Pending {
@@ -1382,7 +1401,7 @@ mod tests {
         // (from before the speeds) on the standard ones.
         std::fs::write(
             dir.path().join("results.json"),
-            r#"{"results":[{"f":"x"},{"f":"beeptest.1.csv","t":1,"m":20,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0,"nolog":true},{"f":"beeptest.4.csv","t":1,"m":20,"p":3,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0},{"f":"beeptest.5.csv","t":1,"m":20,"p":"1","l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0}],"tombstones":[{"f":"beeptest.2.csv","state":"pending"},{"f":"y","state":"done"},{"f":"beeptest.3.csv","state":"maybe"}],"hist":"5:6","listed":["beeptest.1.csv",7,"../z"]}"#,
+            r#"{"results":[{"f":"x"},{"f":"beeptest.1.csv","t":1,"m":20,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0,"nolog":true},{"f":"beeptest.4.csv","t":1,"m":20,"p":4,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0},{"f":"beeptest.5.csv","t":1,"m":20,"p":"1","l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0}],"tombstones":[{"f":"beeptest.2.csv","state":"pending"},{"f":"y","state":"done"},{"f":"beeptest.3.csv","state":"maybe"}],"hist":"5:6","listed":["beeptest.1.csv",7,"../z"]}"#,
         )
         .unwrap();
         assert_eq!(names(&store), vec!["beeptest.1.csv"]);
@@ -1418,6 +1437,7 @@ mod tests {
             gps: Some(true),
             p: Some(Prog::Preset(2)),
             live: false,
+            police: false,
             run: Some(A.into()),
             heard: Some(1_781_344_800),
         };
@@ -1445,8 +1465,24 @@ mod tests {
         let file = read_object(&dir.path().join("watch.json"));
         assert_eq!(file["p"], serde_json::json!([8.5, 0.25]));
         assert_eq!(file["live"], true);
+        // One with the police test, on it.
+        let police = WatchState {
+            m: Some(15),
+            p: Some(Prog::POLICE),
+            live: true,
+            police: true,
+            ..none.clone()
+        };
+        store.save_watch_state(&police).unwrap();
+        assert_eq!(store.watch_state(), police);
+        let file = read_object(&dir.path().join("watch.json"));
+        assert_eq!(
+            (&file["p"], &file["police"]),
+            (&serde_json::json!(3), &serde_json::json!(true))
+        );
         store.save_watch_state(&none).unwrap();
-        assert!(!read_object(&dir.path().join("watch.json")).contains_key("live"));
+        let file = read_object(&dir.path().join("watch.json"));
+        assert!(!file.contains_key("live") && !file.contains_key("police"));
         // A watch without the Speeds setting: no p kept.
         let old = WatchState { p: None, ..none };
         store.save_watch_state(&old).unwrap();
@@ -1469,7 +1505,7 @@ mod tests {
                 ..WatchState::default()
             }
         );
-        std::fs::write(dir.path().join("watch.json"), r#"{"p":3}"#).unwrap();
+        std::fs::write(dir.path().join("watch.json"), r#"{"p":4}"#).unwrap();
         assert_eq!(store.watch_state().p, None);
 
         store.set_theme(Theme::Dark).unwrap();

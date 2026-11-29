@@ -28,6 +28,8 @@ const OTHER_15: [Color32; 2] = [
     Color32::from_rgb(0xc8, 0x4c, 0xb4),
     Color32::from_rgb(0x9a, 0x8a, 0x1c),
 ];
+/// The UK police test's line (always on 15 m): a police blue.
+const POLICE: Color32 = Color32::from_rgb(0x2b, 0x4f, 0xb8);
 /// The heart rate's line.
 pub const HEART: Color32 = Color32::from_rgb(0xe0, 0x4a, 0x5a);
 /// The lines on any other course or custom speeds, picked by the course
@@ -42,6 +44,7 @@ const OTHER: [Color32; 4] = [
 /// The colour of the line for course `m` and speed progression `p`.
 pub fn series_color(m: u32, p: Prog) -> Color32 {
     match (m, p) {
+        (_, p) if p.is_police() => POLICE,
         (20, Prog::Preset(i @ (1 | 2))) => OTHER_20[i as usize - 1],
         (15, Prog::Preset(i @ (1 | 2))) => OTHER_15[i as usize - 1],
         (15, Prog::Preset(_)) => COURSE_15,
@@ -638,6 +641,7 @@ mod tests {
         let all: Vec<Color32> = [20, 15]
             .into_iter()
             .flat_map(|m| (0..3).map(move |p| series_color(m, Prog::Preset(p))))
+            .chain([series_color(15, Prog::POLICE)])
             .collect();
         for (i, c) in all.iter().enumerate() {
             assert!(!all[..i].contains(c) && *c != HEART, "{all:?}");
@@ -670,6 +674,16 @@ mod tests {
             ]
         );
         assert_eq!(series_label(18, custom), "18 m, 8.5, 8.75, 9.0... km/h");
+        // The police test: a line of its own, after the 15 m presets.
+        let mut r = on(10_000_000, 15, 0, 5, 4);
+        r.entry.p = Prog::POLICE;
+        more.push(r);
+        let series = progress_series(&more);
+        let police = series.iter().position(|s| s.p.is_police()).unwrap();
+        assert_eq!((series[police].m, series[police].points.len()), (15, 1));
+        assert_eq!(series[police - 1].p, pr(1), "after 15 m on the presets");
+        assert_eq!(series[police].points, vec![(10_000_000, 7 + 8 + 8 + 8 + 4)]);
+        assert_eq!(series_label(15, Prog::POLICE), "15 m, UK police test");
         for (m, p) in keys {
             assert_ne!(series_color(m, p), HEART);
         }

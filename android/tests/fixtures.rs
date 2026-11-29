@@ -28,7 +28,7 @@
 //!   watch's tests send `android/src/watch-app.json`, the file the app
 //!   carries, as it is.
 
-use beep_android::link::{self, Ended, HISTORY, Hist, Live, LiveRun, WatchEvent};
+use beep_android::link::{self, Ended, HISTORY, Hist, Live, LiveRun, State, WatchEvent};
 use beep_android::run::{self, Phase, WatchLine};
 use beep_android::store::{Entry, LogState, Store, Tombstone};
 use beep_android::sync::{Engine, Input, Progress};
@@ -58,6 +58,8 @@ const EXCHANGE: usize = 21;
 /// from the phone just after its start, the second stopped and saved.
 const L1: &str = "beeptest.1781517603.csv";
 const L2: &str = "beeptest.1781517608.csv";
+/// The police part's test, run on the watch to its end.
+const L3: &str = "beeptest.1781517622.csv";
 
 /// The custom speeds the fixtures use: 8.5 km/h, 0.25 more each level.
 fn custom() -> Prog {
@@ -83,6 +85,7 @@ fn phone_lines() -> String {
         link::set_line(Some(15), Some(true), Some(Prog::Preset(1))),
         link::set_line(Some(18), Some(false), Some(custom())),
         link::set_line(Some(40), None, Some(Prog::custom(10.0, 0.0).unwrap())),
+        link::set_line(Some(15), Some(false), Some(Prog::POLICE)),
         // In an order the watch's test can follow: each stop ends the
         // test started just before (the first after its start, so it's
         // saved; the second in its countdown, cancelled).
@@ -91,6 +94,9 @@ fn phone_lines() -> String {
         link::stop_line(false),
         link::start_line(18, custom(), true, link::COUNTDOWN),
         link::stop_line(true),
+        // The police test, saved after its start.
+        link::start_line(15, Prog::POLICE, false, link::COUNTDOWN),
+        link::stop_line(false),
         link::live_line(false),
     ]
     .concat()
@@ -131,8 +137,9 @@ fn phone_lines_txt_is_what_the_phone_sends() {
 
 /// The watch's lines, as the phone would get them: each read off the
 /// console ([`link::extras_from_line`]) and checked ([`link::parse_event`]).
-/// The sync exchange (the first [`EXCHANGE`]), and the live part after it.
-fn watch_events() -> (Vec<Input>, Vec<Input>) {
+/// The sync exchange (the first [`EXCHANGE`]), the live part after it, and
+/// the police part ([`police_part`]).
+fn watch_events() -> (Vec<Input>, Vec<Input>, Vec<Input>) {
     let all: Vec<Input> = watch_extras()
         .iter()
         .map(|extras| {
@@ -142,8 +149,23 @@ fn watch_events() -> (Vec<Input>, Vec<Input>) {
         })
         .collect();
     assert!(all.len() > EXCHANGE, "a live part after the exchange");
-    let (exchange, live) = all.split_at(EXCHANGE);
-    (exchange.to_vec(), live.to_vec())
+    let (exchange, rest) = all.split_at(EXCHANGE);
+    let (live, police) = rest.split_at(police_part(&watch_extras()) - EXCHANGE);
+    (exchange.to_vec(), live.to_vec(), police.to_vec())
+}
+
+/// Where the police part of the watch's lines starts: the UK police 15 m
+/// test set from the phone (the first `state` with `p` `"3"`), started from
+/// it, run to its end on the watch with the Test page closed, and its
+/// history and log fetched (`tests/fixtures.test.js` `exchange`).
+fn police_part(extras: &[std::collections::BTreeMap<String, String>]) -> usize {
+    extras
+        .iter()
+        .position(|e| {
+            e.get("event").map(String::as_str) == Some("state")
+                && e.get("p").map(String::as_str) == Some("3")
+        })
+        .expect("a police part")
 }
 
 /// The extras of each of the watch's lines, as Gadgetbridge would give them.
@@ -175,7 +197,7 @@ fn pieces_of(events: &[Input], f: &str) -> Vec<u8> {
 
 #[test]
 fn watch_lines_txt_leaves_the_exchanges_results_stored() {
-    let (events, _) = watch_events();
+    let (events, _, _) = watch_events();
     assert_eq!(events.len(), EXCHANGE);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
@@ -200,9 +222,10 @@ fn watch_lines_txt_leaves_the_exchanges_results_stored() {
         engine.progress()
     );
     check_exchange_stored(&store, &events);
-    // Every state from a watch with the live link, as 0.0.7 is.
+    // Every state from a watch with the live link and the police test, as
+    // 0.0.8 is.
     assert!(events.iter().all(|e| match e {
-        Input::Watch(WatchEvent::State(s)) => s.live,
+        Input::Watch(WatchEvent::State(s)) => s.live && s.police,
         _ => true,
     }));
 }
@@ -306,7 +329,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     let w = store.watch_state();
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run),
-        (Some("0.0.7"), Some(15), Some(true), None)
+        (Some("0.0.8"), Some(15), Some(true), None)
     );
     // The speeds: the exchange sets p 1, which a watch without the Speeds
     // setting ignores (its states have no p), and one with it says.
@@ -339,11 +362,11 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
 #[test]
 fn watch_lines_txt_live_events_are_read_as_the_watch_meant_them() {
     let extras = watch_extras();
-    let (_, events) = watch_events();
+    let (_, events, _) = watch_events();
     // Byte for byte, as the watch writes them: t with 2 decimals (negative
     // in the countdown), gs with 1 or none, p's text form, bpm a whole
     // number.
-    for e in &extras[EXCHANGE..] {
+    for e in &extras[EXCHANGE..police_part(&extras)] {
         let x = |k: &str| e.get(k).map(String::as_str).unwrap_or("?");
         match x("event") {
             "live" if x("st") == "run" => {
@@ -369,7 +392,7 @@ fn watch_lines_txt_live_events_are_read_as_the_watch_meant_them() {
                 let keys: Vec<&str> = e.keys().map(String::as_str).collect();
                 assert_eq!(keys, ["end", "event", "f", "st"]);
             }
-            "state" => assert_eq!((x("live"), x("p")), ("1", "8.5+0.25")),
+            "state" => assert_eq!((x("live"), x("police"), x("p")), ("1", "1", "8.5+0.25")),
             _ => {}
         }
     }
@@ -506,7 +529,7 @@ impl Phone<'_> {
 /// watch's test sent the emulator for these lines.
 #[test]
 fn watch_lines_txt_has_tests_started_from_the_phone() {
-    let (exchange, events) = watch_events();
+    let (exchange, events, _) = watch_events();
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     let mut engine = Engine::new();
@@ -757,4 +780,112 @@ fn update_watch_txt_asks_for_the_lost_lines_then_says_installed() {
         }
     );
     assert!(!up.in_flight());
+}
+
+/// The police part of the watch's lines (after the exchange and the live
+/// part, which the phone's sync engine takes as they come): the UK police
+/// 15 m test set from the phone, started from it, run on the watch to its
+/// end after level 13, its history and log fetched. Every event reads back
+/// as the watch meant it, and the phone keeps the result (13.12, 1875 m, on
+/// 15 m and progression 3) and its log, and that the watch has the police
+/// test.
+#[test]
+fn watch_lines_txt_has_a_police_test_run_to_its_end() {
+    let (exchange, live, police) = watch_events();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let mut engine = Engine::new();
+    let (mut now, _) = run_exchange(&store, &mut engine, &exchange);
+    for e in live {
+        now += 50;
+        engine.handle(&store, e, now);
+    }
+    // What the watch said: its settings (15 m, the police test), the test
+    // running, then over; one live, for its countdown.
+    let watch: Vec<&WatchEvent> = police
+        .iter()
+        .map(|e| match e {
+            Input::Watch(w) => w,
+            _ => unreachable!(),
+        })
+        .collect();
+    let states: Vec<&State> = watch
+        .iter()
+        .filter_map(|w| match w {
+            WatchEvent::State(s) => Some(s),
+            _ => None,
+        })
+        .collect();
+    assert!(states.iter().all(|s| s.live && s.police));
+    let states: Vec<(u32, bool, Option<Prog>, Option<&str>)> = states
+        .iter()
+        .map(|s| (s.m, s.gps, s.p, s.run.as_deref()))
+        .collect();
+    let pol = Some(Prog::POLICE);
+    assert_eq!(
+        states,
+        [
+            (15, false, pol, None),
+            (15, false, pol, Some(L3)),
+            (15, false, pol, None),
+        ]
+    );
+    let lives: Vec<&Live> = watch
+        .iter()
+        .filter_map(|w| match w {
+            WatchEvent::Live(l) => Some(l),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        lives,
+        [&Live::Run(LiveRun {
+            f: L3.into(),
+            m: 15,
+            p: Prog::POLICE,
+            gps: false,
+            t: -3.0,
+            bpm: 0,
+            gs: None,
+        })]
+    );
+    // Through the phone's sync engine as they come: it asks for the new
+    // history, then the police test's log, and keeps both.
+    let mut sent = Vec::new();
+    for e in police.iter().cloned() {
+        now += 50;
+        sent.extend(engine.handle(&store, e, now).lines);
+    }
+    assert_eq!(
+        sent,
+        [link::get_line(HISTORY, 0), link::get_line(L3, 0)],
+        "the history, then the log"
+    );
+    let r = store.result(L3).expect("the police test's result");
+    let e = &r.entry;
+    assert_eq!(
+        (e.m, e.p, e.l, e.s, e.d, e.dur),
+        (15, Prog::POLICE, 13, 12, 1875, 619)
+    );
+    assert_eq!(e.total_shuttles(), 125);
+    assert_eq!(store.log_state(L3), LogState::Complete);
+    let log = store.log(L3).unwrap();
+    assert_eq!((log.course, log.progression), (15.0, Prog::POLICE));
+    let end = log.end.unwrap();
+    assert_eq!((end.level, end.shuttle, end.dist), (13.0, 12.0, 1875.0));
+    // Its own best: it compares only with police tests.
+    assert_eq!(
+        store.bests().get(&(15, Prog::POLICE)).map(|b| b.as_str()),
+        Some(L3)
+    );
+    // (B, on 15 m too, stays the best of its own speeds: 3.5 to 13.12.)
+    assert_eq!(
+        store
+            .bests()
+            .get(&(15, Prog::Preset(1)))
+            .map(|b| b.as_str()),
+        Some(B)
+    );
+    let w = store.watch_state();
+    assert_eq!((w.m, w.p, w.live, w.police), (Some(15), pol, true, true));
 }

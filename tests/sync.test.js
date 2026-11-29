@@ -45,7 +45,7 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
 });
@@ -391,8 +391,9 @@ test("set and state: state says p and set takes a valid one", async h => {
   await h.gb({ t: "beeptest-set", p: 2 });
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { p: 2 });
   assert.eq([last(h).event, last(h).p, last(h).m], ["state", "2", "20"]);
-  // ignored, as a bad m is: past the end, not a whole number, not a number
-  for (const p of [3, -1, 1.5, "1", true, null]) {
+  // ignored, as a bad m is: past the end (3 is the police test), not a
+  // whole number, not a number
+  for (const p of [4, -1, 1.5, 3.5, "1", "3", true, null]) {
     await h.gb({ t: "beeptest-set", p: p, gps: true });
     assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { p: 2, gps: true }, JSON.stringify(p));
     assert.eq(last(h).p, "2");
@@ -615,6 +616,72 @@ test("set: a bad custom progression is ignored, field by field", async h => {
     assert.eq([last(h).event, last(h).p, last(h).m], ["state", "8.5+0.25", "18"]);
   }
   assert.eq(h.errors, []);
+});
+
+test("set: the police test (p 3) is on 15 m, whatever m says; another course alone is the standard speeds", async h => {
+  await h.connect();
+  await h.gb({ t: "beeptest-set", m: 18, p: 3, gps: false });
+  assert.eq(settingsFile(h), { m: 15, gps: false, p: 3 }, "15 m, and 18 m isn't kept as a custom course");
+  assert.eq([last(h).event, last(h).m, last(h).p, last(h).police], ["state", "15", "3", "1"]);
+  await h.gb({ t: "beeptest-set", gps: true });
+  assert.eq(settingsFile(h), { m: 15, gps: true, p: 3 }, "GPS alone leaves it");
+  await h.gb({ t: "beeptest-set", m: 15 });
+  assert.eq([last(h).m, last(h).p], ["15", "3"]);
+  // a course alone that isn't 15 m: as the app's Course, the standard speeds
+  await h.gb({ t: "beeptest-set", m: 20 });
+  assert.eq(settingsFile(h), { m: 20, gps: true, p: 0 });
+  assert.eq([last(h).m, last(h).p], ["20", "0"]);
+  await h.gb({ t: "beeptest-set", m: 40, p: 3 });
+  assert.eq([last(h).m, last(h).p], ["15", "3"]);
+  await h.gb({ t: "beeptest-set", m: 18 });
+  assert.eq(settingsFile(h), { m: 18, gps: true, p: 0, cm: 18 }, "18 m now is a custom course");
+  await h.gb({ t: "beeptest-set", p: 3 });
+  assert.eq(settingsFile(h), { m: 15, gps: true, p: 3, cm: 18 });
+  // a settings file with the police test on another course reads as 15 m
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:20,p:3})');
+  await h.gb({ t: "beeptest-sync" });
+  assert.eq([last(h).m, last(h).p], ["15", "3"]);
+});
+
+test("start: the police test from the phone with m 18 runs on 15 m by its table, to 13.12, and its log comes through get", async h => {
+  await h.connect();
+  await h.load("beeptest.app.js");
+  await h.gb({ t: "beeptest-live", on: true });
+  await h.gb({ t: "beeptest-start", m: 18, p: 3, gps: false, cd: 3 });
+  assert.eq(settingsFile(h), { m: 15, gps: false, p: 3 });
+  const st = h.eval('require("Storage").readJSON("beeptest.state.json")');
+  assert.eq([st.m, st.p], [15, 3]);
+  const first = lives(h)[lives(h).length - 1];
+  assert.eq(first, { event: "live", st: "run", f: st.file, m: "15", p: "3", gps: "false", t: "-3.00", bpm: "0", gs: "" });
+  const state = ours(h).filter(e => e.event == "state").pop();
+  assert.eq([state.run, state.m, state.p, state.police], [st.file, "15", "3", "1"]);
+  // the whole test, the phone's Test page saying so every 5 s
+  for (let t = 0; t < 630 && h.eval(`${BT}.active()`); t += 5) {
+    await h.wait(5000);
+    await h.gb({ t: "beeptest-live", on: true });
+    ours(h); // (takes them off the watch, whose RAM they'd fill)
+  }
+  assert(!h.eval(`${BT}.active()`), "ended by itself after level 13");
+  const run = lives(h).filter(e => e.st == "run" && e.f == st.file);
+  assert(run.length > 600, "live every second: " + run.length);
+  assert(run.every(e => e.m == "15" && e.p == "3"), "15 m, the police test");
+  assert.eq(lives(h).filter(e => e.st == "idle" && e.f), [{ event: "live", st: "idle", f: st.file, end: "saved" }]);
+  assert.eq(ours(h).filter(e => e.event == "state").pop().run, "");
+  const res = history(h)[0];
+  assert.eq([res.f, res.m, res.p, res.l, res.s, res.d], [st.file, 15, 3, 13, 12, 1875]);
+  // the result screen says it (the app was open)
+  assert.eq(h.eval("view"), "result");
+  // then the phone fetches the history and the log
+  let from = ours(h).length;
+  await h.gb({ t: "beeptest-get", f: "beeptest.json", at: 0 });
+  const hist = JSON.parse(joined(await untilEnd(h, "beeptest.json", from)));
+  assert.eq([hist[0].m, hist[0].p, hist[0].l, hist[0].s], [15, 3, 13, 12]);
+  from = ours(h).length;
+  await h.gb({ t: "beeptest-get", f: st.file, at: 0 });
+  const log = joined(await untilEnd(h, st.file, from, 120000));
+  assert.eq(log, readFile(h, st.file), "the log, byte for byte");
+  assert.eq(log.split("\n")[0].split(",").slice(3), ["15", "3"], "the start line: 15 m, the police test");
+  assert(/^end,619\.5,13,12,1875,/m.test(log), "the end line: " + log.split("\n").slice(-2)[0]);
 });
 
 test("set: numbers as any JSON writes them (8.0, 0.50, 1e1) read the same", async h => {
@@ -917,11 +984,13 @@ test("the App Loader's download page lists any course, and speeds that aren't th
   const page = { document: { getElementById: () => el }, confirm: () => true, Util: {}, Puck: {}, BeepLog: {} };
   const render = new Function(...Object.keys(page), script + "\nreturn render;")(...Object.values(page));
   const r = (f, m, p) => ({ f, t: 1781344800000, m, p, l: 3, s: 1, d: 500, dur: 200, max: 150, avg: 130 });
-  render([r(A, 18, [8.5, 0.25]), r(B, 15, 1), r(C, 20, 0)], [A, B, C], "");
+  const D2 = "beeptest.1781000000.csv";
+  render([r(A, 18, [8.5, 0.25]), r(B, 15, 1), r(C, 20, 0), Object.assign(r(D2, 15, 3), { t: 1781000000000 })], [A, B, C, D2], "");
   const rows = el.innerHTML.split("<tr>").slice(2);
   assert(rows[0].includes("<td>18 m<br><small>8.5 +0.25 km/h</small></td>"), rows[0]);
   assert(rows[1].includes("<td>15 m<br><small>8, 8.5 km/h</small></td>"), rows[1]);
   assert(rows[2].includes("<td>20 m</td>"), rows[2]);
+  assert(rows[3].includes("<td>15 m<br><small>UK police test</small></td>"), rows[3]);
 });
 
 test("malformed live, start and stop lines are ignored field by field, and nothing throws", async h => {

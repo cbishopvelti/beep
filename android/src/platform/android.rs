@@ -74,9 +74,12 @@ fn activity() -> Option<GlobalRef> {
     ACTIVITY.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// The logcat tag of everything the app logs (`adb logcat -s beep`).
-/// What goes to stdout and stderr shows under android-activity's own tag,
-/// `android-activity`, and a panic under `RustPanic`.
+/// The logcat tag the Rust lines are written under (as `Beeper.java`'s
+/// `TAG`), each message starting with its module path. What goes to stdout
+/// and stderr shows under `RustStdoutStderr`, a panic under `RustPanic`, and
+/// android-activity's own lines under `android-activity`. A phone's logcat
+/// may still show the lines under other tags (Chris's shows `android_main`
+/// and `android-activity`), so android/README.md filters by the process.
 pub const LOG_TAG: &str = "beep";
 
 fn init_logging() {

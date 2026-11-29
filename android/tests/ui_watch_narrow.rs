@@ -15,7 +15,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 
 const DISTANCE: [&str; 3] = ["20 m", "15 m", "Other"];
-const SPEEDS: [&str; 4] = ["8, 9", "8, 8.5", "8.5, 9.5", "Custom"];
+const SPEEDS: [&str; 5] = ["8, 9", "8, 8.5", "8.5, 9.5", "UK police (15 m)", "Custom"];
 
 fn settings_page(width: f32) -> Harness<'static, App> {
     let dir = tempfile::tempdir().unwrap();

@@ -12,10 +12,11 @@ var HISTORY = "beeptest.json";
 //   0: 8.0, 9.0, 9.5... the standard 20m beep test (UK/Ramsbottom, FitnessGram PACER)
 //   1: 8.0, 8.5, 9.0... Leger & Lambert's original (1982)
 //   2: 8.5, 9.5, 10.0...
+//   3: the UK police 15m test (POLICE): a table of its own, always 15m
 // or a custom one, [start, inc]: start km/h at level 1, inc more each level.
 // Each level lasts about a minute, so shorter courses need more shuttles per level.
 var PROGS = [[8, 9], [8, 8.5], [8.5, 9.5]];
-var LEVELS = 21;
+var LEVELS = 21, POLICE = 3;
 // Shuttles per level for progression 0; the others are worked out from the speeds
 var TESTS = {
   // Standard 20m multistage fitness test (Leger / UK beep test)
@@ -23,45 +24,59 @@ var TESTS = {
   // 15m version, FitnessGram 15m PACER lap counts
   15: [9,10,11,12,12,13,13,14,14,15,15,16,17,17,18,18,19,19,20,20,21]
 };
+// The UK police 15m test, levels 1 to 13: shuttles (n) and seconds a
+// shuttle (s). 1 to 5 are the College of Policing's timings (5.4, 35
+// shuttles, 525m in 3:35, is the standard for officers); 6 to 13, past what
+// it publishes, are the commonly published 15m table. The one place on the
+// watch: make the fixtures again after a change (tests/fixtures/beeplog/make.js).
+var POLICE_T = {
+  n: [7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 12, 12],
+  s: [6.9, 6.4, 6.1, 5.6, 5.5, 5.13, 4.97, 4.78, 4.59, 4.39, 4.16, 3.92, 3.85]
+};
 // A course (whole metres, 5 to 100), else undefined
 function course(m) {
   return typeof m == "number" && m == Math.floor(m) && m >= 5 && m <= 100 ? m : undefined;
 }
-// A speed progression: a preset (an index into PROGS) or a custom
-// [start, inc] (each rounded to 2 decimals; start 3 to 25, inc 0 to 5),
-// else undefined
+// A speed progression: a preset (an index into PROGS, or POLICE) or a
+// custom [start, inc] (each rounded to 2 decimals; start 3 to 25, inc 0 to
+// 5), else undefined
 function prog(p) {
-  if (typeof p == "number") return PROGS[p] && p == Math.floor(p) ? p : undefined;
+  if (typeof p == "number") return (PROGS[p] || p === POLICE) && p == Math.floor(p) ? p : undefined;
   if (!Array.isArray(p) || p.length != 2 || typeof p[0] != "number" || typeof p[1] != "number") return;
   var s = Math.round(p[0] * 100) / 100, i = Math.round(p[1] * 100) / 100 || 0; // (not -0)
   if (s >= 3 && s <= 25 && i >= 0 && i <= 5) return [s, i];
 }
+// The course a test with progression p runs on: 15m for the police test
+function courseFor(m, p) { return prog(p) === POLICE ? 15 : course(m) || 20; }
 // A progression as text, as the log's start line and the phone have it: "0", "8.5+0.25"
 function progText(p) { return p && typeof p == "object" ? p[0] + "+" + p[1] : String(p || 0); }
 function speed(l, p) { // km/h at level l of progression p
+  if (p === POLICE) return 15 * 3.6 / POLICE_T.s[l - 1];
   if (p && typeof p == "object") return p[0] + p[1] * (l - 1);
   var s = PROGS[p] || PROGS[0];
   return l == 1 ? s[0] : s[1] + 0.5 * (l - 2);
 }
-function shuttleTime(m, l, p) { return m * 3.6 / speed(l, p); } // seconds
+// seconds (the police test's are its table's)
+function shuttleTime(m, l, p) { return p === POLICE ? POLICE_T.s[l - 1] : m * 3.6 / speed(l, p); }
 // A course and progression's table: n, shuttles per level (TESTS for the
-// standard speeds on 20 or 15m; else the fewest that make a level last over a
-// minute, the rule the standard 20m table follows), and when each level
-// starts (at[l - 1], and at[LEVELS] the end) and how many shuttles come
-// before it (c). Only the last one is kept: custom ones can be anything.
+// standard speeds on 20 or 15m, POLICE_T's for the police test; else the
+// fewest that make a level last over a minute, the rule the standard 20m
+// table follows), and when each level starts (at[l - 1], and at[n.length]
+// the end) and how many shuttles come before it (c). Only the last one is
+// kept: custom ones can be anything.
 var made = {};
 function table(m, p) {
-  m = course(m) || 20;
   p = prog(p) || 0;
+  m = courseFor(m, p);
   var k = m + "/" + p;
   if (made.k == k) return made;
-  var n = !p && TESTS[m], at = [0], c = [0], t = 0, l, s, d;
+  var n = p === POLICE ? POLICE_T.n : !p && TESTS[m], at = [0], c = [0], t = 0, l, s, d;
   if (!n) {
     n = [];
     for (l = 1; l <= LEVELS; l++) n.push(Math.floor(60 / shuttleTime(m, l, p)) + 1);
   }
   // the same additions position() makes, so its times are the same
-  for (l = 1; l <= LEVELS; l++) {
+  for (l = 1; l <= n.length; l++) {
     d = shuttleTime(m, l, p);
     for (s = 0; s < n[l - 1]; s++) t += d;
     at.push(t);
@@ -75,11 +90,11 @@ function shuttles(m, p) { return table(m, p).n; }
 // level/shuttle: current level and shuttles completed in it; total: shuttles completed;
 // shuttleStart/nextAt: start and end (s) of the shuttle being run now.
 function position(m, t, pr) {
-  var T = table(m, pr), tab = T.n, l = 1;
-  m = course(m) || 20;
+  var T = table(m, pr), tab = T.n, L = tab.length, l = 1;
   pr = prog(pr) || 0;
+  m = courseFor(m, pr);
   // the level this is in: the first that ends after t
-  while (l < LEVELS && !(T.at[l] > t)) l++;
+  while (l < L && !(T.at[l] > t)) l++;
   if (T.at[l] > t) {
     var d = shuttleTime(m, l, pr), at = T.at[l - 1], total = T.c[l - 1];
     for (var s = 0; s < tab[l - 1]; s++) {
@@ -88,7 +103,7 @@ function position(m, t, pr) {
       total++;
     }
   }
-  return { level: LEVELS, shuttle: tab[LEVELS - 1], total: T.c[LEVELS], shuttleStart: T.at[LEVELS], nextAt: T.at[LEVELS], done: true };
+  return { level: L, shuttle: tab[L - 1], total: T.c[L], shuttleStart: T.at[L], nextAt: T.at[L], done: true };
 }
 
 // The result is the last fully completed shuttle
@@ -284,20 +299,21 @@ function halt() {
 }
 
 // Start a test on an m metre course (5 to 100). opts.gps: also record GPS
-// speed/position. opts.p: the speed progression (an index into PROGS or a
-// custom [start, inc], default 0). opts.start: start time (ms, as
-// Date.now()). In the future, it counts down to it (a buzz each second, the
-// sensors already on); in the past, it begins partway through a test, e.g.
+// speed/position. opts.p: the speed progression (an index into PROGS,
+// POLICE, which is always on 15m, or a custom [start, inc], default 0).
+// opts.start: start time (ms, as Date.now()). In the future, it counts
+// down to it (a buzz each second, the sensors already on); in the past, it begins partway through a test, e.g.
 // start(20, {start: Date.now() - 400000}) when testing on the watch.
 exports.start = function (m, opts) {
   if (st) return;
   opts = opts || {};
-  m = course(m) || 20;
+  var p = prog(opts.p) || 0;
+  m = courseFor(m, p);
   var start = opts.start ? opts.start / 1000 : getTime();
   var s = Math.floor(start);
   if (s <= lastS) s = lastS + 1;
   lastS = s;
-  st = { start: start, m: m, file: "beeptest." + s + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: prog(opts.p) || 0 };
+  st = { start: start, m: m, file: "beeptest." + s + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: p };
   gps.speed = gps.lat = gps.lon = NaN;
   hr.bpm = hr.conf = 0; // (the last test's reading isn't this one's)
   S.writeJSON(STATE, st);
@@ -437,6 +453,8 @@ exports.speed = speed;
 exports.shuttleTime = shuttleTime;
 exports.shuttles = shuttles;
 exports.PROGS = PROGS;
+exports.POLICE = POLICE;
+exports.courseFor = courseFor;
 exports.course = course;
 exports.prog = prog;
 exports.progText = progText;

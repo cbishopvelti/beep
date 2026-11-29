@@ -6,11 +6,13 @@
 //!
 //! - **Distance**: 20 m, 15 m, or Other, with a stepper ([`OTHER_COURSE`],
 //!   1 m a step).
-//! - **Speeds**: the watch's presets ("8, 9" is the standard test), or
-//!   Custom with two steppers, **Starting speed** ([`START`]) and
-//!   **Increase per level** ([`INC`]). Under them, what that gives: the
-//!   first levels' speeds and shuttles on the course, and how long the
-//!   whole test is.
+//! - **Speeds**: the watch's presets ("8, 9" is the standard test), the
+//!   UK police 15 m test ([`POLICE_CHIP`]: it fixes Distance at 15 m,
+//!   shown with why, until another Speeds frees it), or Custom with two
+//!   steppers, **Starting speed** ([`START`]) and **Increase per level**
+//!   ([`INC`]). Under them, what that gives: the first levels' speeds and
+//!   shuttles on the course, and how long the whole test is (for the police
+//!   test, that 5.4 is the standard for officers).
 //! - **Record GPS speed** (the watch's) and **Beep on the phone**.
 //!
 //! A stepper's taps are gathered for [`HOLD_S`] after the last before
@@ -18,7 +20,8 @@
 //! watch one `beeptest-set`, not ten. What isn't on the watch yet says so;
 //! a course other than 20 or 15 m, or custom speeds, with a watch whose app
 //! is too old for them (its `state` has no `live`) says that, with the
-//! update button, and the engine doesn't send them.
+//! update button, and the engine doesn't send them; so does the police
+//! test with a watch whose app hasn't got it (no `police`, before 0.0.8).
 
 use super::chip::{self, Choice};
 use super::status;
@@ -36,6 +39,8 @@ pub const START: (f64, f64, f64) = (4.0, 14.0, 0.5);
 pub const INC: (f64, f64, f64) = (0.0, 2.0, 0.25);
 /// How long after a stepper's last tap the change goes, s.
 pub const HOLD_S: f64 = 0.7;
+/// The police test's chip.
+pub const POLICE_CHIP: &str = "UK police (15 m)";
 /// Other's course, and Custom's speeds, when none was chosen before.
 const OTHER_FIRST: u32 = 25;
 const CUSTOM_FIRST: (f64, f64) = (8.5, 0.25);
@@ -84,24 +89,45 @@ pub(crate) fn step(v: f64, dir: i32, (lo, hi, step): (f64, f64, f64)) -> f64 {
 }
 
 /// The first levels of `p` on an `m` m course: "Level 1: 8.5 km/h, 8
-/// shuttles", the next two, and the whole test's length.
+/// shuttles", the next two, and the whole test's length; for the police
+/// test (on 15 m) its shuttles' times too, and the standard for officers.
 pub(crate) fn preview(m: u32, p: Prog) -> Vec<String> {
+    let m = tables::course_for(m, p);
     let tab = tables::shuttles(m, p);
+    let police = p.is_police();
     let mut lines: Vec<String> = (1..=3)
         .map(|l| {
+            let each = if police {
+                format!(
+                    " of {} s",
+                    crate::beeplog::js_number(tables::shuttle_time(m, l, p))
+                )
+            } else {
+                String::new()
+            };
             format!(
-                "Level {l}: {} km/h, {} shuttles",
-                tables::speed_text(tables::speed(l, p)),
+                "Level {l}: {} km/h, {} shuttles{each}",
+                tables::speed_text_for(tables::speed(l, p), p),
                 tab[l as usize - 1]
             )
         })
         .collect();
-    let last = tables::LEVELS;
+    let last = tables::levels(p);
     lines.push(format!(
         "... Level {last}: {} km/h. All {last} levels: {} min.",
-        tables::speed_text(tables::speed(last, p)),
+        tables::speed_text_for(tables::speed(last, p), p),
         (tables::test_length(m, p) / 60.0).round()
     ));
+    if police {
+        let (l, s) = tables::POLICE_STANDARD;
+        let n = tables::total_shuttles(m, l, s, p);
+        let at = tables::level_start(m, l, p) + f64::from(s) * tables::shuttle_time(m, l, p);
+        lines.push(format!(
+            "{l}.{s} ({n} shuttles, {} m, {}) is the standard for officers.",
+            n * m,
+            super::duration(at)
+        ));
+    }
     lines
 }
 
@@ -123,9 +149,10 @@ pub(crate) fn pending_words(p: Pending) -> Option<String> {
 }
 
 /// Whether the watch's app is too old for `set` (a course other than 20 or
-/// 15 m, or custom speeds), so they stay on the phone.
+/// 15 m, or custom speeds, before the live link; the police test before
+/// 0.0.8), so they stay on the phone.
 pub(crate) fn too_old(watch: &WatchState, set: &TestSettings) -> bool {
-    watch.version.is_some() && !watch.live && !tables::is_classic(set.m, set.p)
+    watch.version.is_some() && !watch.takes(set.m, set.p)
 }
 
 /// Draws the section (its heading is the page's).
@@ -160,8 +187,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let watch = app.view.watch.clone();
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
-        // Distance.
-        let other = !tables::COURSES.contains(&m);
+        // Distance: fixed with the police test.
+        let other = !tables::COURSES.contains(&m) && !p.is_police();
         let mut chips: Vec<Choice> = tables::COURSES
             .iter()
             .map(|&c| Choice {
@@ -173,10 +200,14 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             text: "Other".into(),
             on: other,
         });
-        match chip::choices(ui, "Distance", &chips) {
-            Some(i) if i < tables::COURSES.len() => set_m = Some(tables::COURSES[i]),
-            Some(_) if !other => set_m = Some(st.other_m.unwrap_or(OTHER_FIRST)),
-            _ => {}
+        if p.is_police() {
+            fixed_distance(ui);
+        } else {
+            match chip::choices(ui, "Distance", &chips) {
+                Some(i) if i < tables::COURSES.len() => set_m = Some(tables::COURSES[i]),
+                Some(_) if !other => set_m = Some(st.other_m.unwrap_or(OTHER_FIRST)),
+                _ => {}
+            }
         }
         if other {
             let (lo, hi) = OTHER_COURSE;
@@ -205,11 +236,17 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             })
             .collect();
         chips.push(Choice {
+            text: POLICE_CHIP.into(),
+            on: p.is_police(),
+        });
+        chips.push(Choice {
             text: "Custom".into(),
             on: p.is_custom(),
         });
+        let presets = tables::PROGRESSIONS.len();
         match chip::choices(ui, "Speeds", &chips) {
-            Some(i) if i < tables::PROGRESSIONS.len() => set_p = Prog::preset(i as u32),
+            Some(i) if i < presets => set_p = Prog::preset(i as u32),
+            Some(i) if i == presets => set_p = Some(Prog::POLICE),
             Some(_) if !p.is_custom() => {
                 set_p = st
                     .custom
@@ -255,10 +292,13 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         if too_old(&watch, &set) {
             ui.add(
                 egui::Label::new(
-                    RichText::new(
+                    RichText::new(if p.is_police() {
+                        "The watch's Beep Test is too old for the UK police test: update it to \
+                         run it there. Until then it's the phone's alone."
+                    } else {
                         "The watch's Beep Test is too old for this distance or these speeds: \
-                         update it to run them there. Until then they're the phone's alone.",
-                    )
+                         update it to run them there. Until then they're the phone's alone."
+                    })
                     .small()
                     .color(status::amber_text(ui)),
                 )
@@ -307,6 +347,32 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             beep,
         });
     }
+}
+
+/// Distance while the police test is chosen: 15 m, not a choice, and why.
+fn fixed_distance(ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(44.0);
+        ui.label("Distance");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            chip::tinted(
+                ui,
+                &format!("{} m", tables::POLICE_COURSE),
+                chip::Kind::Label,
+                super::ACCENT,
+            );
+        });
+    });
+    ui.add(
+        egui::Label::new(
+            RichText::new(
+                "The UK police test is always run on 15 m. Choose other Speeds to change it.",
+            )
+            .small()
+            .weak(),
+        )
+        .wrap(),
+    );
 }
 
 /// A stepper's row: `label` on the left, then "−", the value and "+" (each
@@ -436,6 +502,19 @@ mod tests {
             preview(20, Prog::STANDARD)[0],
             "Level 1: 8.0 km/h, 7 shuttles"
         );
+        // The police test: its table, on 15 m whatever the distance was,
+        // and the standard for officers.
+        let police = preview(20, Prog::POLICE);
+        assert_eq!(
+            police,
+            [
+                "Level 1: 7.8 km/h, 7 shuttles of 6.9 s",
+                "Level 2: 8.4 km/h, 8 shuttles of 6.4 s",
+                "Level 3: 8.9 km/h, 8 shuttles of 6.1 s",
+                "... Level 13: 14.0 km/h. All 13 levels: 10 min.",
+                "5.4 (35 shuttles, 525 m, 3:35) is the standard for officers.",
+            ]
+        );
     }
 
     #[test]
@@ -480,5 +559,22 @@ mod tests {
         assert!(!too_old(&new, &other));
         // A watch never heard from: not known to be too old.
         assert!(!too_old(&WatchState::default(), &other));
+        // The police test: 0.0.8's (police), not 0.0.7's.
+        let police = TestSettings {
+            m: 15,
+            p: Prog::POLICE,
+            ..TestSettings::default()
+        };
+        assert!(too_old(&old, &police));
+        assert!(
+            too_old(&new, &police),
+            "0.0.7 has the live link, not the police test"
+        );
+        let newer = WatchState {
+            police: true,
+            ..new.clone()
+        };
+        assert!(!too_old(&newer, &police));
+        assert!(!too_old(&newer, &other));
     }
 }

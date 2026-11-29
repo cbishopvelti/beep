@@ -41,9 +41,12 @@ const lineAt = (code, n) => code.split("\n")[n] + "\n";
 const read = (h, name) => h.eval(`(function(s){return s===undefined?"(none)":s})(require("Storage").read(${JSON.stringify(name)}))`);
 const spare = h => h.eval('require("Storage").list(/^beeptest\\.upd/)');
 /* What Gadgetbridge would try to parse as JSON: console lines starting
-   with "{" (the harness's own h.eval answers are between \x01 and \x02;
-   the watch's messages to the phone go to SENT, not the console) */
-const jsonish = h => h.log.join("\n").replace(/\x01[^]*?\x02/g, "").split("\n").filter(l => l.startsWith("{"));
+   with "{" (the harness's own h.eval answers are between \x01 and \x02,
+   and the emulator keeps only the tail of a long console line, so one may
+   be there from wherever it was cut to its \x02; the watch's messages to
+   the phone go to SENT, not the console) */
+const jsonish = h => h.log.join("\n").replace(/\x01[^]*?\x02/g, "").replace(/[^\n]*\x02/g, "")
+  .split("\n").filter(l => l.startsWith("{"));
 
 /* The set-up code inside line 0 (installJson's checked()), and the CRC32
    the line carries for it. */

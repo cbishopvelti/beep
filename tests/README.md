@@ -32,12 +32,12 @@ the same on every pull request (`.github/workflows/test.yml`).
 
 | File | What it tests |
 | --- | --- |
-| `engine.test.js` | The test engine (`lib.js`): timings, cues, results, resuming after an app change, cancel, heart rate and GPS logging; any course and custom speeds (the tables against values worked out in the test, what's valid, the text form); a start in the future (the countdown's buzzes, the first at once even when setting up took a while, cancel, stop before 0, an app change during it or across 0 and a restart without one long after, the clock set during it); a test started again within the second gets a name of its own. |
-| `ui.test.js` | The screens and menus (`app.js`): tap to start, the countdown, the menus before and during a test, stop and cancel, the result screen; the menu with a custom course and speeds, and the screens that show them. |
+| `engine.test.js` | The test engine (`lib.js`): timings, cues, results, resuming after an app change, cancel, heart rate and GPS logging; any course and custom speeds (the tables against values worked out in the test, what's valid, the text form); a start in the future (the countdown's buzzes, the first at once even when setting up took a while, cancel, stop before 0, an app change during it or across 0 and a restart without one long after, the clock set during it); a test started again within the second gets a name of its own; the UK police 15 m test (`p` 3): its table, its speeds and level starts, always 15 m, 5.4 at 215.1 s, results at stop times through it, and a run to its end after level 13. |
+| `ui.test.js` | The screens and menus (`app.js`): tap to start, the countdown, the menus before and during a test, stop and cancel, the result screen; the menu with a custom course and speeds, and the screens that show them; the police test in Speeds ("Police 15m", which sets Course to 15m, and Course off 15m that puts Speeds back to 8, 9, so the pair is never impossible), and its start screen, countdown, running screen and result. |
 | `widget.test.js` | The clock widget (`widget.js`), in a test and in its countdown. |
 | `export.test.js` | The App Loader's export (`beeplog.js`): a log the watch wrote, as TCX and CSV. |
 | `install.test.js` | `metadata.json` for the App Loader, and the Web IDE installer (`npm run bundle`). |
-| `sync.test.js` | The sync with the phone app (`sync.js` and the boot file's `GB()`), message by message, as `docs/DEVELOPMENT.md` "The watch link" lists them: any course and custom speeds both ways (bad ones ignored field by field), the live link (`beeptest-live` and the `live` event, every second and on each change, ending after 15 s, on `"on":false`, a disconnect or a `load()`, the cues on time while it's sent), `beeptest-start` (with the app closed, open, or a test already going) and `beeptest-stop`; the download page's list. |
+| `sync.test.js` | The sync with the phone app (`sync.js` and the boot file's `GB()`), message by message, as `docs/DEVELOPMENT.md` "The watch link" lists them: any course and custom speeds both ways (bad ones ignored field by field), the live link (`beeptest-live` and the `live` event, every second and on each change, ending after 15 s, on `"on":false`, a disconnect or a `load()`, the cues on time while it's sent), `beeptest-start` (with the app closed, open, or a test already going) and `beeptest-stop`; the police test (`p` 3) by `beeptest-set` and `beeptest-start` with an `m` other than 15 (it's 15 m), and `state`'s `police`; the download page's list. |
 | `console.test.js` | That nothing Beep Test sends or gets makes Android Integration print to the console, where Gadgetbridge would pop up "Malformed JSON". |
 | `fixtures.test.js` | The files shared with the phone app's tests (below). |
 | `update.test.js` | The update the phone app sends (`android/src/watch-app.json`, `npm run watch-app`): onto an empty watch, over 0.03 (0.0.3; from its commit: it needs the whole git history) and over the current app; lines lost and corrupted, the first line or every piece lost, a byte lost anywhere in the first line (it checks its own CRC: all of it installs, or nothing), nobody finishing, a test running, a full Storage; the data files byte for byte, `beeptest.info` as the App Loader writes it, the boot code and widget afterwards. It fails when `watch-app.json` is out of date. |
@@ -52,7 +52,8 @@ to the watch link on one side that the other doesn't expect fails a test
 (the table is in `docs/DEVELOPMENT.md`, "The watch link"):
 
 - `watch-lines.txt` is what the watch prints for the scripted exchange in
-  `fixtures.test.js`. After a change to what the watch sends (or a new
+  `fixtures.test.js` (its last part a police test, set, started from the
+  phone and run to its end). After a change to what the watch sends (or a new
   version in `metadata.json`), `BEEP_BLESS=1 node tests/run.js
   tests/fixtures.test.js` writes it again; then run the phone app's
   `cargo test --test fixtures`, which reads it.
@@ -65,12 +66,13 @@ to the watch link on one side that the other doesn't expect fails a test
   writes it again, then run `cargo test --test fixtures` in `android/`.
 - `beeplog/` is logs and what `beeplog.js` makes of them, for the phone
   app's port of it (`custom.log` is a test on an 18 m course with custom
-  speeds). `node tests/fixtures/beeplog/make.js` makes them again after a
+  speeds, `police.log` a UK police 15 m test). `node tests/fixtures/beeplog/make.js` makes them again after a
   change to `beeplog.js`; then run `cargo test --test beeplog` in
   `android/`.
 - `tables.json` is `lib.js`'s tables over every shuttle of 20 and 15 m on
-  each preset, other courses on the standard speeds, and custom speeds on
-  20, 15 and 18 m; `make.js` writes it too, and `cargo test --test tables`
+  each preset, other courses on the standard speeds, custom speeds on
+  20, 15 and 18 m, and the police test (asked for on 15 and on 20 m: both
+  give 15 m); `make.js` writes it too, and `cargo test --test tables`
   holds the phone's port to it.
 
 ## Writing tests

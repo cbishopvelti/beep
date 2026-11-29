@@ -115,7 +115,7 @@ pub fn parse(text: &str) -> Log {
                 out.tz_offset = or(plus(2), 0.0);
                 out.course = or(plus(3), 20.0);
                 let n = plus(4);
-                out.progression = if n == 1.0 || n == 2.0 {
+                out.progression = if n == 1.0 || n == 2.0 || n == 3.0 {
                     Prog::Preset(n as u32)
                 } else {
                     p.get(4)
@@ -975,11 +975,18 @@ mod tests {
         );
         assert_eq!(to_tcx(&log, 0.0), to_tcx(&parse(LOG), 0.0));
         assert_eq!(to_csv(&log), to_csv(&parse(LOG)));
-        for odd in ["3", "1.5", "x", "", "-1", "0x1", "2+1", "8.5+"] {
+        for odd in ["4", "1.5", "x", "", "-1", "0x1", "2+1", "8.5+", "0x3"] {
             let p = parse(&format!("start,0,0,20,{odd}\n")).progression;
-            let want = if odd == "0x1" { 1 } else { 0 };
+            let want = match odd {
+                "0x1" => 1,
+                "0x3" => 3,
+                _ => 0,
+            };
             assert_eq!(p, Prog::Preset(want), "{odd:?}");
         }
+        // The UK police test, always on 15 m.
+        let log = parse("start,1781344800000,-60,15,3\n0.0,0,0,1,0,0.0\n");
+        assert_eq!((log.course, log.progression), (15.0, Prog::POLICE));
         // Custom speeds on any course.
         let log = parse("start,1781344800000,-60,18,8.5+0.25\n0.0,0,0,1,0,0.0\n");
         assert_eq!(

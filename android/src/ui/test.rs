@@ -294,7 +294,7 @@ fn readings(ui: &mut egui::Ui, s: &Snapshot) {
         ui.columns(2, |cols| {
             let bpm = s.bpm.map_or_else(|| "--".to_string(), |b| b.to_string());
             reading(&mut cols[0], "Heart rate", "♥", &bpm, "bpm", Some(RED));
-            let speed = tables::speed_text(s.speed);
+            let speed = tables::speed_text_for(s.speed, s.p);
             reading(&mut cols[1], "Speed", "", &speed, "km/h", None);
             if let Some(g) = s.gps_speed {
                 cols[1].vertical_centered(|ui| {
@@ -372,14 +372,16 @@ fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
             status::fact(ui, "Time", &super::duration(r.dur));
         }
         status::fact(ui, "Course", &format!("{} m", r.m));
-        if r.p != Prog::STANDARD {
+        if r.p.is_police() {
+            status::fact(ui, "Test", &tables::speeds_text(r.p));
+        } else if r.p != Prog::STANDARD {
             status::fact(ui, "Speeds", &tables::speeds_text(r.p));
         }
         if !r.unheard {
             status::fact(
                 ui,
                 "Last level's speed",
-                &format!("{} km/h", tables::speed_text(s.speed)),
+                &format!("{} km/h", tables::speed_text_for(s.speed, s.p)),
             );
         }
     });
@@ -550,7 +552,7 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
         Phase::Ready => vec![
             line("Start".into(), -0.02, 0.17, true, false),
             line(
-                format!("level 1 · {} km/h", tables::speed_text(s.speed)),
+                format!("level 1 · {} km/h", tables::speed_text_for(s.speed, s.p)),
                 0.13,
                 0.055,
                 false,

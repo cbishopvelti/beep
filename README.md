@@ -73,8 +73,9 @@ button press may only wake it: press again for the menu.
 
 ## Courses and timings
 
-**Speeds** in the menu picks one of three progressions. Each has 21 levels, and after
-level 2 every level adds 0.5 km/h:
+**Speeds** in the menu picks one of three progressions, or the UK police test
+([below](#the-uk-police-15-m-test)). Each progression has 21 levels, and after level 2 every
+level adds 0.5 km/h:
 
 | Speeds | Levels 1, 2, 3... | Level 21 | |
 |---|---|---|---|
@@ -103,6 +104,32 @@ is the rule the standard 20 m table follows:
 | 20 m, 8.5, 9.5 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 16 | 16 |
 | 15 m, 8.5, 9.5 | 10 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 | 21 | 22 |
 
+### The UK police 15 m test
+
+**Speeds** also offers **Police 15m**: the 15 m bleep test UK police forces use for fitness
+(the job-related fitness test). It has its own table, not a progression: 13 levels, each with
+its own number of shuttles and its own time for a shuttle, and it is always run on 15 m.
+Choosing it sets **Course** to 15m; stepping **Course** to another length puts **Speeds** back
+to 8, 9. The start screen says "UK police test", and a result is shown and listed as a police
+one.
+
+| Level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Shuttles | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 10 | 11 | 11 | 12 | 12 |
+| Seconds a shuttle | 6.9 | 6.4 | 6.1 | 5.6 | 5.5 | 5.13 | 4.97 | 4.78 | 4.59 | 4.39 | 4.16 | 3.92 | 3.85 |
+| km/h | 7.8 | 8.4 | 8.9 | 9.6 | 9.8 | 10.5 | 10.9 | 11.3 | 11.8 | 12.3 | 13.0 | 13.8 | 14.0 |
+
+The speed is 15 m over the shuttle's time (15 × 3.6 / seconds, in km/h, to one decimal).
+All 13 levels take 619.5 s (10:19), 125 shuttles, 1875 m.
+
+Where the numbers come from: levels 1 to 5 are the College of Policing's timings, and
+**5.4** (level 5, shuttle 4: 35 shuttles, 525 m, 3:35, 215.1 s in) is its standard for
+officers. Levels 6 to 13 are the table commonly published beyond that, which the College
+doesn't give and which hasn't been checked against an official source, so a result past
+level 5 is a guide rather than an official one. The table is in one place on each side:
+`POLICE_T` in `lib.js` and `POLICE_TABLE` in `android/src/tables.rs` (and
+`tests/fixtures/tables.json`, which checks they agree).
+
 **Other courses and custom speeds** are set in the phone app's Settings: any course from
 5 to 50 m, and speeds that start at a given km/h and go up by the same amount every level
 (8.5 km/h then 0.25 more a level, say). The watch's **Course** and **Speeds** then offer them
@@ -111,7 +138,8 @@ than 20 m and 15 m with the default speeds, each level has the fewest shuttles t
 over a minute.
 
 A result is `level.shuttle` within its own course and speeds, so compare results run with
-the same ones. The result screen shows which speeds a test used.
+the same ones (a police result only with other police results). The result screen shows
+which speeds a test used.
 
 Cue times are worked out from the test start time, so they do not drift, even when you
 switch apps. If the watch goes flat or restarts during a test, the test is saved as it
@@ -215,7 +243,7 @@ back as soon as it's free.
 Connect to the watch first (above: through Gadgetbridge, **Allow Intents** must be on, since
 the watch says how the update went that way). Then on the app's **Watch** page, the **Watch
 app** row says which Beep Test the watch has and which the app has, with a button:
-**Install Beep Test 0.0.7** when the watch has never said (an older Beep Test, or none),
+**Install Beep Test 0.0.8** when the watch has never said (an older Beep Test, or none),
 **Update the watch app** when the app has a newer one, or **Send it again**. Keep the app open
 while it goes (a minute or two): the watch shows "Updating Beep Test", then starts again with
 your results and settings as they were, and the app says "Installed" and syncs. A lost line is
@@ -260,15 +288,18 @@ next beep on. Pressing Back leaves the test running: Results says so, with the w
 **Settings**, under **Beep test**:
 
 * **Distance**: 20 m, 15 m, or **Other**, any length from 5 to 50 m with **-** and **+**.
-* **Speeds**: the three on the watch (8, 9; 8, 8.5; 8.5, 9.5 km/h for the first two levels), or
-  **Custom**: the starting speed (4 to 14 km/h) and how much faster each level gets (0 to
-  2 km/h). Under them are the first levels these give, and how long all 21 take.
+* **Speeds**: the three on the watch (8, 9; 8, 8.5; 8.5, 9.5 km/h for the first two levels),
+  **UK police (15 m)** ([the police test](#the-uk-police-15-m-test)), or **Custom**: the
+  starting speed (4 to 14 km/h) and how much faster each level gets (0 to 2 km/h). Under them
+  are the first levels these give, and how long all 21 take. The police test fixes Distance at
+  15 m (shown, not a choice, with why), and its preview gives its first levels, all 13, and
+  the 5.4 standard; other Speeds free Distance again.
 * **Record GPS speed on the watch**, and **Beep on the phone**.
 
 They're the watch's settings too: a change goes to the watch straight away, and the section
 says "not on the watch yet" until the watch has it. A change made on the watch shows on the
-phone. A watch app too old for another distance or custom speeds says so, with the button to
-update it. The **Watch** page shows the watch's settings in a line.
+phone. A watch app too old for another distance, custom speeds or the police test (one before
+0.0.8) says so, with the button to update it; until then such a test is the phone's alone. The **Watch** page shows the watch's settings in a line.
 
 ### What syncs and when
 

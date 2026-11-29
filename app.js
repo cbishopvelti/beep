@@ -12,21 +12,23 @@ var SETTINGS = "beeptest.settings.json";
 var HISTORY = "beeptest.json";
 var COUNTDOWN = 3;
 
-/* The settings: m the course, p the speeds (an index into bt.PROGS, or
-   custom [start, inc]), gps; cm and cp the last custom course and speeds
-   the phone set, which Course and Speeds offer after the standard ones */
+/* The settings: m the course, p the speeds (an index into bt.PROGS,
+   bt.POLICE, the UK police test, always on 15m, or custom [start, inc]),
+   gps; cm and cp the last custom course and speeds the phone set, which
+   Course and Speeds offer after the standard ones */
 var settings, courses, speeds;
 function readSettings() {
   var s = settings = storage.readJSON(SETTINGS, 1) || {};
   s.m = bt.course(s.m) || 20;
   s.p = bt.prog(s.p) || 0;
+  s.m = bt.courseFor(s.m, s.p);
   if (s.m != 20 && s.m != 15) s.cm = s.m;
   if (typeof s.p == "object") s.cp = s.p;
   if (!bt.course(s.cm) || s.cm == 20 || s.cm == 15) delete s.cm;
   if (typeof bt.prog(s.cp) != "object") delete s.cp;
   courses = [20, 15];
   if (s.cm) courses.push(s.cm);
-  speeds = [0, 1, 2];
+  speeds = [0, 1, 2, bt.POLICE];
   if (s.cp) speeds.push(bt.prog(s.cp));
 }
 readSettings();
@@ -45,15 +47,31 @@ function kmh(v) {
   return (v / 100).toFixed(v % 10 ? 2 : 1);
 }
 
-// A speed progression as its first speeds, e.g. "8.0, 9.0, 9.5..."
-function fmtSpeeds(p) {
-  p = bt.prog(p) || 0;
-  return [1, 2, 3].map(function (l) { return kmh(bt.speed(l, p)); }).join(", ") + "...";
+// A level's speed as the screens show it: the police test's (from its
+// table's times) with one decimal, 7.8
+function levelKmh(l, p) {
+  var v = bt.speed(l, p);
+  return p === bt.POLICE ? v.toFixed(1) : kmh(v);
 }
 
-// A progression in the menu: "8, 9" (the first two levels), or custom "8.5 +0.25"
+// A speed progression as its first speeds, "8.0, 9.0, 9.5... km/h", or
+// "UK police test"
+function fmtSpeeds(p) {
+  p = bt.prog(p) || 0;
+  if (p === bt.POLICE) return "UK police test";
+  return [1, 2, 3].map(function (l) { return levelKmh(l, p); }).join(", ") + "... km/h";
+}
+
+// A progression in the menu: "8, 9" (the first two levels), custom
+// "8.5 +0.25", or "Police 15m"
 function fmtProg(p) {
+  if (p === bt.POLICE) return "Police 15m";
   return typeof p == "object" ? p[0] + " +" + p[1] : bt.PROGS[p].join(", ");
+}
+
+// A result's course, "15m", or "police" for the police test
+function fmtCourse(res) {
+  return res.p === bt.POLICE ? "police" : (res.m || 20) + "m";
 }
 
 function fmtTime(s) {
@@ -107,11 +125,11 @@ function showReady() {
   var R = Bangle.appRect, cx = R.x + R.w / 2;
   g.setFontAlign(0, -1).setFont("6x8", 2).drawString("Beep Test", cx, R.y + 4);
   g.setFont("Vector", 40).drawString(settings.m + "m", cx, R.y + 24);
-  g.setFont("6x8").drawString(fmtSpeeds(settings.p) + " km/h", cx, R.y + 64);
+  g.setFont("6x8").drawString(fmtSpeeds(settings.p), cx, R.y + 64);
   g.setFont("6x8", 2).drawString("Tap to start", cx, R.y + 80);
   var last = (storage.readJSON(HISTORY, 1) || [])[0];
   g.setFont("6x8");
-  if (last) g.drawString("Last: " + last.l + "." + last.s + " (" + (last.m || 20) + "m)", cx, R.y + 104);
+  if (last) g.drawString("Last: " + last.l + "." + last.s + " (" + fmtCourse(last) + ")", cx, R.y + 104);
 }
 
 // ---------- countdown ----------
@@ -130,7 +148,7 @@ function drawCountdown(s) {
   g.reset().clearRect(R);
   g.setFontAlign(0, 0).setFont("6x8", 2).drawString("Get ready " + s.m + "m", cx, R.y + 20);
   g.setFont("Vector", 60).drawString(Math.ceil(-s.t), cx, R.y + R.h / 2 + 5);
-  g.setFont("6x8").drawString(fmtSpeeds(s.p) + " km/h", cx, R.y2 - 10);
+  g.setFont("6x8").drawString(fmtSpeeds(s.p), cx, R.y2 - 10);
   if (timers.cd) clearTimeout(timers.cd);
   timers.cd = setTimeout(drawRun, (-s.t % 1) * 1000 + 5);
 }
@@ -189,7 +207,7 @@ function drawRun() {
   var ry = by + 32;
   heart(R.x + 14, ry + 10, 8);
   g.setFont("Vector", 26).setFontAlign(-1, -1).drawString(s.bpm > 0 ? Math.round(s.bpm) : "--", R.x + 28, ry);
-  var v = kmh(s.speed);
+  var v = levelKmh(s.level, s.p);
   if (v.length > 4) g.setFont("Vector", 20);
   g.setFontAlign(1, -1).drawString(v, R.x2 - 30, ry + (v.length > 4 ? 4 : 0));
   g.setFont("6x8").setFontAlign(1, 1).drawString("km/h", R.x2 - 4, ry + 22);
@@ -238,13 +256,25 @@ function showMenu(stopAt) {
         value: courses.indexOf(settings.m),
         min: 0, max: courses.length - 1,
         format: function (v) { return courses[v] + "m"; },
-        onchange: function (v) { settings.m = courses[v]; storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
+        // the police test is on 15m only: another course, the standard speeds
+        onchange: function (v) {
+          settings.m = courses[v];
+          if (settings.p === bt.POLICE && settings.m != 15) m.Speeds.value = settings.p = 0;
+          storage.writeJSON(SETTINGS, settings);
+          require("beeptest.sync").state();
+        }
       },
       "Speeds": {
         value: typeof settings.p == "object" ? speeds.length - 1 : settings.p,
         min: 0, max: speeds.length - 1,
         format: function (v) { return fmtProg(speeds[v]); },
-        onchange: function (v) { settings.p = speeds[v]; storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
+        // (and the police test sets the course to 15m)
+        onchange: function (v) {
+          settings.p = speeds[v];
+          if (settings.p === bt.POLICE) m.Course.value = courses.indexOf(settings.m = 15);
+          storage.writeJSON(SETTINGS, settings);
+          require("beeptest.sync").state();
+        }
       },
       "GPS speed": {
         value: !!settings.gps,
@@ -268,7 +298,7 @@ function showResult(res, back) {
   g.drawString(res.d + "m  " + fmtTime(res.dur), cx, R.y + 76);
   g.drawString("HR " + (res.avg || "--") + " / " + (res.max || "--"), cx, R.y + 100);
   g.setFont("6x8").drawString("avg / max bpm", cx, R.y + 118);
-  g.drawString(fmtSpeeds(res.p || 0) + " km/h", cx, R.y + 136);
+  g.drawString(fmtSpeeds(res.p || 0), cx, R.y + 136);
 }
 
 function showHistory() {
@@ -278,7 +308,7 @@ function showHistory() {
   if (!hist.length) m["No results yet"] = function () {};
   hist.forEach(function (res, i) {
     var d = new Date(res.t);
-    var label = d.getDate() + "/" + (d.getMonth() + 1) + " " + (res.m || 20) + "m " + res.l + "." + res.s;
+    var label = d.getDate() + "/" + (d.getMonth() + 1) + " " + fmtCourse(res) + " " + res.l + "." + res.s;
     while (m[label]) label += " "; // same day, course and result: keep both
     m[label] = function () { showEntry(i, res.f); };
   });

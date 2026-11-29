@@ -41,6 +41,13 @@
   "tcx50": "custom.min50.tcx",
   "csv": "custom.csv"
  },
+ "police": {
+  "resultText": "15m beep test result 13.12, 1875 m",
+  "fileBase": "beeptest-15m-2026-06-16-11-00",
+  "tcx": "police.tcx",
+  "tcx50": "police.min50.tcx",
+  "csv": "police.csv"
+ },
  "unfinished": {
   "resultText": "15m beep test (incomplete log)",
   "fileBase": "beeptest-15m-2026-06-09-12-13",

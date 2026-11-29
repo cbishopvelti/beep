@@ -68,13 +68,14 @@ function history() {
   return h === undefined ? undefined : JSON.stringify(h);
 }
 
-/* The settings as the app reads them: m a course (default 20), p a
-   progression (default 0, the standard speeds), gps; and cm and cp, the
-   last custom course and speeds set, which the app's menu offers again. */
+/* The settings as the app reads them: m a course (default 20; 15 for the
+   police test), p a progression (default 0, the standard speeds), gps; and
+   cm and cp, the last custom course and speeds set, which the app's menu
+   offers again. */
 function settings() {
   var s = S.readJSON(SETTINGS, 1) || {}, b = require("beeptest");
-  s.m = b.course(s.m) || 20;
   s.p = b.prog(s.p) || 0;
+  s.m = b.courseFor(s.m, s.p);
   return s;
 }
 
@@ -88,8 +89,9 @@ function tombstones() {
    (or the one counting down), the history's length and CRC (so the phone
    fetches it only when it changed), what was deleted on the watch, n: the
    n of the beeptest-sync this answers (digits; "" when it answers none),
-   so the phone can tell its answer from a state sent unasked, and live
-   "1": this watch app has the live link (beeptest-live and the rest). */
+   so the phone can tell its answer from a state sent unasked, live "1":
+   this watch app has the live link (beeptest-live and the rest), and
+   police "1": it has the UK police 15m test (p 3). */
 function state(n) {
   if (!connected()) return;
   var s = settings(), h = history();
@@ -104,7 +106,8 @@ function state(n) {
     del: tombstones().join(","),
     n: typeof n == "string" && n.length <= 20 && /^\d+$/.test(n) ? n : "",
     p: require("beeptest").progText(s.p),
-    live: "1"
+    live: "1",
+    police: "1"
   });
 }
 
@@ -207,22 +210,25 @@ function sync(del, n) {
 }
 
 /* The course (5 to 100 m), GPS speed and speed progression (an index
-   into the engine's PROGS, or a custom [start, inc]) chosen on the phone,
-   saved and shown by the app if it's open (a "beeptest" event
-   "settings"). Each one that isn't valid is left as it was. A custom
+   into the engine's PROGS, the police test, or a custom [start, inc])
+   chosen on the phone, saved and shown by the app if it's open (a
+   "beeptest" event "settings"). Each one that isn't valid is left as it
+   was. The police test is on 15m: with it the course is 15m, and another
+   course on its own (as the app's Course) is the standard speeds. A custom
    course or speeds are kept as cm and cp too, for the app's menu. */
 function save(e) {
   var s = S.readJSON(SETTINGS, 1) || {}, b = require("beeptest");
   var m = b.course(e.m), p = b.prog(e.p);
   if (m) {
     s.m = m;
-    if (m != 15 && m != 20) s.cm = m;
+    if (m != 15 && m != 20 && p !== b.POLICE) s.cm = m;
   }
   if (typeof e.gps == "boolean") s.gps = e.gps;
   if (p !== undefined) {
     s.p = p;
     if (typeof p == "object") s.cp = p;
-  }
+  } else if (m && m != 15 && s.p === b.POLICE) s.p = 0;
+  if (s.p === b.POLICE) s.m = 15;
   S.writeJSON(SETTINGS, s);
   Bangle.emit("beeptest", { type: "settings" });
 }
