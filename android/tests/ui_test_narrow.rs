@@ -130,6 +130,11 @@ fn the_test_page_fits_small_phones_with_large_text() {
         harness.get_by_label("GPS 10.4 km/h");
         // The whole test's ring: 10 levels (Settings' default).
         harness.get_by_label_contains(" of 10, shuttle ");
+        // The level, the shuttle and the seconds are in the box under the
+        // rings, not in them.
+        harness.get_by_label("Level");
+        harness.get_by_label("Shuttle");
+        harness.get_by_label_contains(" s to the beep");
         nothing_overlaps(&harness, width, &case("running"));
 
         platform::dispatch(Input::Test(run::Input::Stop { cancel: false }));

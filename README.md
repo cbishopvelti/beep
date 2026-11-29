@@ -207,7 +207,7 @@ sync with the watch:
 <p>
 <img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/results.png" width="240" alt="Results on the phone: a progress chart and a card per result">
 <img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/result.png" width="240" alt="A result on the phone: the heart rate chart with the levels, and a row per level">
-<img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/test-running.png" width="240" alt="The Test page during a test: the rings with the level and shuttle, the heart rate and speed">
+<img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/test-running.png" width="240" alt="The Test page during a test: the three rings, and under them the level and shuttle, the heart rate and speed">
 </p>
 
 It needs Android 8 or later. It syncs with Beep Test 0.0.5 or later on the watch, which it can
@@ -269,14 +269,14 @@ on the watch, and it says so if the watch hasn't the room, or if the watch didn'
 
 Open **Test** from the menu. The big ring is **Start**; under it are the test it will run
 (**Change** goes to Settings) and how it stands with the watch. Tap Start, put the phone
-down where you can see it, and run. The outer ring fills over one shuttle and drains over the next, turn about, reaching full or
-empty at each beep, the
-inner one has a segment for each shuttle of the level, and the innermost one is the whole test, a segment for
+down where you can see it, and run. There are three rings, all as thick. The outer one is the level, with a segment for each of its
+shuttles. The middle one is the shuttle you're running: it fills over one shuttle and drains over
+the next, turn about, reaching full or empty at each beep. The innermost one is the whole test, a segment for
 each level: the levels you've run are filled, and the one you're running fills as you run its shuttles. It
 shows 10 levels (or as many as **Levels on the test ring** in Settings says), and when you get past them it
 adds a segment for each new level and shares the circle out again, up to all the test's levels (21, the police
-test's 13). In the middle are the level, the shuttle and the seconds to the
-next beep, big enough to read from the line. Under the rings are your heart rate, the level's
+test's 13). The rings have nothing written in them while you run. The box under them has the level, the
+shuttle and the seconds to the next beep, then your heart rate, the level's
 speed (and your GPS speed, if the watch records it), the distance and the time. **Stop & save**
 ends the test and keeps it; **Cancel** throws it away (once it has started, it asks first). When it's over the page
 shows your result, with **See the result** and **New test**.
