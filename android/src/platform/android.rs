@@ -18,7 +18,7 @@
 //!   `ThemeStub`), the safe area ([`status_bar_px`], [`nav_bar_px`]) and the
 //!   density, as blink's. The back key reaches the UI as egui's
 //!   `Key::BrowserBack` (the manifest keeps predictive back off for that);
-//!   on Results, [`leave`] moves the app to the background.
+//!   on Test, [`leave`] moves the app to the background.
 //! - The phone's test: [`beep`] plays a cue (`Beeper.play`, tones made
 //!   once and kept, on the media volume) and [`keep_screen_on`] sets the
 //!   window's `FLAG_KEEP_SCREEN_ON` (`Beeper.screen`, on the UI thread;
@@ -66,7 +66,7 @@ struct Jvm {
 static JVM: OnceLock<Jvm> = OnceLock::new();
 /// The activity, from `android_main`. There's one per process:
 /// `MainActivity` ends the process when it's destroyed, since winit can't
-/// run a second event loop in it (back on Results only moves the app to
+/// run a second event loop in it (back on Test only moves the app to
 /// the background, [`leave`]).
 static ACTIVITY: Mutex<Option<GlobalRef>> = Mutex::new(None);
 

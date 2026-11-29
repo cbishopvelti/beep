@@ -62,6 +62,8 @@ fn pulling_down_from_the_top_syncs_where_sync_now_is_and_only_then() {
         .with_size([411.0, 1200.0])
         .with_step_dt(1.0 / 60.0)
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
+    // (The app opens on Test, which has no Sync watch.)
+    harness.state_mut().open(Page::Results);
     harness.run_steps(3);
     watch_answers();
     harness.run_steps(3);

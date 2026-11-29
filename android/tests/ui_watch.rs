@@ -256,10 +256,13 @@ fn the_menu_the_watch_settings_and_the_theme() {
     watch_says(&[]);
     harness.run_steps(3);
 
-    // Back goes to Results; a test starting on the watch shows there.
+    // Back goes to Test, the page the app opens on. A test starting on the
+    // watch shows on Results.
     harness.key_press(egui::Key::BrowserBack);
     harness.run_steps(3);
-    assert_eq!(harness.state().page(), &Page::Results);
+    assert_eq!(harness.state().page(), &Page::Test);
+    harness.state_mut().open(Page::Results);
+    harness.run_steps(3);
     assert!(
         harness
             .query_by_label("A test is running on the watch")

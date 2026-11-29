@@ -197,7 +197,11 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             app.open(Page::Settings);
             app.show_levels(20, p);
         }
-        "menu" => app.open_menu(),
+        "results" => app.open(Page::Results),
+        "menu" => {
+            app.open(Page::Results);
+            app.open_menu();
+        }
         "test" | "test-countdown" => app.open(Page::Test),
         // The newest result with its log, as if the watch had just run it
         // with the page open.

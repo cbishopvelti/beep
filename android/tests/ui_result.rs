@@ -25,7 +25,8 @@ fn store() -> Arc<Store> {
 
 fn harness() -> (Arc<Store>, Harness<'static, App>) {
     let store = store();
-    let app = App::new(store.clone());
+    let mut app = App::new(store.clone());
+    app.open(Page::Results);
     let mut harness = Harness::builder()
         .with_size([411.0, 2400.0])
         .build_state(|ctx, app: &mut App| app.show(ctx), app);
@@ -95,8 +96,9 @@ fn open_a_result_share_it_go_back_and_delete_one() {
         .collect();
     assert!(exported.iter().any(|f| f.ends_with(".csv")), "{exported:?}");
 
-    // The back key: back to Results. There it leaves the app (Android
-    // moves it to the background), and Escape does nothing.
+    // The back key: back to Results, then to Test, the page the app opens
+    // on. There it leaves the app (Android moves it to the background), and
+    // Escape does nothing.
     let left = platform::left();
     harness.key_press(egui::Key::BrowserBack);
     harness.run_steps(2);
@@ -104,12 +106,18 @@ fn open_a_result_share_it_go_back_and_delete_one() {
     assert_eq!(platform::left(), left, "back to Results doesn't leave");
     harness.key_press(egui::Key::BrowserBack);
     harness.run_steps(2);
-    assert_eq!(harness.state().page(), &Page::Results);
-    assert_eq!(platform::left(), left + 1, "back on Results leaves");
+    assert_eq!(harness.state().page(), &Page::Test);
+    assert_eq!(platform::left(), left, "back to Test doesn't leave");
+    harness.key_press(egui::Key::BrowserBack);
+    harness.run_steps(2);
+    assert_eq!(harness.state().page(), &Page::Test);
+    assert_eq!(platform::left(), left + 1, "back on Test leaves");
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
-    assert_eq!(harness.state().page(), &Page::Results);
+    assert_eq!(harness.state().page(), &Page::Test);
     assert_eq!(platform::left(), left + 1, "Escape doesn't");
+    harness.state_mut().open(Page::Results);
+    harness.run_steps(2);
 
     // Delete, asked first: Cancel keeps it.
     harness.get_by_label_contains(&card).click();
@@ -201,7 +209,8 @@ fn a_result_on_other_speeds_says_them_and_has_its_own_best() {
 #[test]
 fn back_from_a_result_is_where_the_list_was() {
     let store = store();
-    let app = App::new(store.clone());
+    let mut app = App::new(store.clone());
+    app.open(Page::Results);
     let mut harness = Harness::builder()
         .with_size([411.0, 800.0])
         .build_state(|ctx, app: &mut App| app.show(ctx), app);
@@ -269,7 +278,8 @@ fn the_progress_legend_keeps_clear_of_its_units_on_a_narrow_screen() {
     }
     assert!(labels.len() >= 3, "{labels:?}");
     for width in [411.0, 320.0] {
-        let app = App::new(store.clone());
+        let mut app = App::new(store.clone());
+        app.open(Page::Results);
         let mut harness = Harness::builder()
             .with_size([width, 1200.0])
             .build_state(|ctx, app: &mut App| app.show(ctx), app);

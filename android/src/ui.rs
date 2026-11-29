@@ -48,10 +48,11 @@
 //!
 //! **The back key** (Android's, which reaches egui as `Key::BrowserBack`;
 //! Escape on the desktop) undoes the last step ([`App::back`]): the menu or
-//! a pop-up closes first, then a result goes back to Results, then Watch or
-//! Settings goes back to Results. On Results Android's back moves the app
-//! to the background ([`crate::platform::leave`]): winit reports every key
-//! as handled, so Android wouldn't do it itself.
+//! a pop-up closes first, then a result goes back to Results, then
+//! Results, Watch or Settings goes back to Test, the page the app opens
+//! on. On Test Android's back moves the app to the background
+//! ([`crate::platform::leave`]): winit reports every key as handled, so
+//! Android wouldn't do it itself.
 //!
 //! **Gestures**, as blink's. The menu (the header's button) slides out over
 //! a scrim; a tap on the scrim or on the button shuts it, and so does a drag
@@ -108,8 +109,8 @@ pub enum Page {
 }
 
 impl Page {
-    /// The pages the menu offers, in order, Test first (a result opens
-    /// from Results; the app still opens on Results).
+    /// The pages the menu offers, in order, Test first: the page the app
+    /// opens on (a result opens from Results).
     pub const MENU: [Page; 4] = [Page::Test, Page::Results, Page::Watch, Page::Settings];
 
     /// What the header and the menu call it.
@@ -142,8 +143,10 @@ pub enum Back {
     /// Closes the pop-up showing (Delete's confirm, Cancel's on the Test
     /// page, the watch picker, the levels).
     Dialog,
-    /// Goes back to Results.
+    /// Goes back from a result to Results.
     ToResults,
+    /// Goes back to Test, the page the app opens on.
+    ToTest,
 }
 
 /// The pop-ups a page can have open.
@@ -264,7 +267,7 @@ impl App {
         let themer = settings::Themer::new(&store);
         App {
             store,
-            page: Page::Results,
+            page: Page::Test,
             view: View::default(),
             dialog: None,
             result: result::State::default(),
@@ -326,18 +329,20 @@ impl App {
         self.dialog = Some(Dialog::Levels { m, p });
     }
 
-    /// What the back key would do now; `None` on Results with nothing open,
-    /// where Android's back moves the app to the background
-    /// ([`crate::platform::leave`]) and Escape does nothing.
+    /// What the back key would do now; `None` on Test (the page the app
+    /// opens on) with nothing open, where Android's back moves the app to
+    /// the background ([`crate::platform::leave`]) and Escape does nothing.
     pub fn back_step(&self) -> Option<Back> {
         if self.menu_open {
             Some(Back::Menu)
         } else if self.dialog.is_some() {
             Some(Back::Dialog)
-        } else if self.page != Page::Results {
-            Some(Back::ToResults)
         } else {
-            None
+            match self.page {
+                Page::Test => None,
+                Page::Result(_) => Some(Back::ToResults),
+                _ => Some(Back::ToTest),
+            }
         }
     }
 
@@ -348,6 +353,7 @@ impl App {
             Some(Back::Menu) => self.menu_open = false,
             Some(Back::Dialog) => self.close_dialog(),
             Some(Back::ToResults) => self.open(Page::Results),
+            Some(Back::ToTest) => self.open(Page::Test),
             None => return false,
         }
         true
@@ -437,7 +443,7 @@ impl App {
         self.tell_test_page();
 
         // Android's back key, or Escape on the desktop (only when there's
-        // somewhere to go back to). Back on Results leaves the app.
+        // somewhere to go back to). Back on Test leaves the app.
         if self.back_step().is_some() {
             let pressed = ctx.input_mut(|i| {
                 i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack)
@@ -998,10 +1004,11 @@ mod tests {
     }
 
     #[test]
-    fn back_closes_what_is_open_first_then_goes_back_to_results() {
+    fn back_closes_what_is_open_first_then_goes_back_to_test() {
         let (_dir, mut app) = app();
-        // On Results with nothing open it's Android's (which closes the
-        // app).
+        // The app opens on Test, where with nothing open the back key is
+        // Android's (which moves the app to the background).
+        assert_eq!(app.page, Page::Test);
         assert_eq!(app.back_step(), None);
         assert!(!app.back());
 
@@ -1017,12 +1024,13 @@ mod tests {
         assert_eq!(app.back_step(), Some(Back::ToResults));
         assert!(app.back());
         assert_eq!(app.page, Page::Results);
-        assert_eq!(app.back_step(), None);
 
-        for page in [Page::Test, Page::Watch, Page::Settings] {
+        for page in [Page::Results, Page::Watch, Page::Settings] {
             app.open(page);
+            assert_eq!(app.back_step(), Some(Back::ToTest));
             assert!(app.back());
-            assert_eq!(app.page, Page::Results);
+            assert_eq!(app.page, Page::Test);
+            assert_eq!(app.back_step(), None);
         }
     }
 
