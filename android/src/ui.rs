@@ -565,6 +565,7 @@ impl App {
         // Whatever a page dispatched shows from the next frame.
         self.reload();
         heart::offer(self);
+        heart::track(self);
         self.tell_test_page();
     }
 

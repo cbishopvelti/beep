@@ -203,7 +203,14 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         app.dialog = None;
     }
     ui.add_space(4.0);
-    let tapped = rings(ui, &s, s.phase == Phase::Ready && settled);
+    let tapped = {
+        // The rings' colours: the heart rate through the test, as a
+        // percentage of the runner's own (`ui/heart.rs`).
+        let (trail, heart) = (&app.heart.trail, &app.view.heart);
+        rings(ui, &s, s.phase == Phase::Ready && settled, &|t| {
+            trail.color_at(heart, t)
+        })
+    };
     ui.add_space(8.0);
     match s.phase {
         Phase::Ready => {
@@ -496,7 +503,12 @@ pub(crate) fn done_words(r: &Finished, here: bool) -> (String, bool) {
 
 /// The rings, as wide as the page allows, centred: true when the ring was
 /// tapped while `tappable` (ready: the ring is Start).
-fn rings(ui: &mut egui::Ui, s: &Snapshot, tappable: bool) -> bool {
+fn rings(
+    ui: &mut egui::Ui,
+    s: &Snapshot,
+    tappable: bool,
+    hr: &dyn Fn(f64) -> Option<Color32>,
+) -> bool {
     let d = ring_size(ui.available_width());
     let sense = if s.phase == Phase::Ready {
         Sense::click()
@@ -541,8 +553,30 @@ fn rings(ui: &mut egui::Ui, s: &Snapshot, tappable: bool) -> bool {
         );
     }
     arc(&painter, c, r_out, 0.0, 1.0, outer_w, track, false);
+    // While it runs, each part of a ring is in the colour of the heart
+    // rate when it was run (`hr`, by seconds into the test), where one was
+    // heard: `began` is when the part at a fraction of a turn was.
+    let running = s.phase == Phase::Running;
+    let paint = |r: f32, a0: f32, a1: f32, width: f32, round: bool, began: &dyn Fn(f32) -> f64| {
+        if running {
+            let at = |turn: f32| hr(began(turn));
+            super::heart::arc(&painter, c, r, a0, a1, width, color, round, at);
+        } else {
+            arc(&painter, c, r, a0, a1, width, color, round);
+        }
+    };
+    // When the shuttle being run began. The outer ring was filled over
+    // this shuttle, or over the one before and is draining now.
+    let began = s.t - (s.dur - s.left);
+    let filled_from = if s.total.is_multiple_of(2) {
+        began
+    } else {
+        began - s.dur
+    };
     let (from, to) = outer_arc(s);
-    arc(&painter, c, r_out, from, to, outer_w, color, true);
+    paint(r_out, from, to, outer_w, true, &|turn| {
+        filled_from + f64::from(turn) * s.dur
+    });
     // The level's shuttles, a segment each.
     let (n, run, into) = segments(s);
     let gap = (4.0 / (r_in * TAU)).min(0.3 / n as f32);
@@ -559,7 +593,11 @@ fn rings(ui: &mut egui::Ui, s: &Snapshot, tappable: bool) -> bool {
         };
         // The shuttle being run fills its segment in the same colour as
         // the ones run: no paler shade for it.
-        arc(&painter, c, r_in, a0, filled, inner_w, color, false);
+        // (Its shuttle began `run - i` shuttles before this one.)
+        let shuttle_began = began - f64::from(run.saturating_sub(i)) * s.dur;
+        paint(r_in, a0, filled, inner_w, false, &|turn| {
+            shuttle_began + f64::from((turn - a0) / (a1 - a0)) * s.dur
+        });
     }
     // In the middle.
     for line in centre(s) {

@@ -93,13 +93,17 @@ impl Heart {
     /// maximum when no resting rate is set. `None` with no maximum. Below
     /// resting is 0; above the maximum goes past 100.
     pub fn percent(&self, bpm: u32) -> Option<u32> {
+        Some(self.percent_of(f64::from(bpm))?.round() as u32)
+    }
+
+    /// [`Heart::percent`], unrounded, of a rate between two readings.
+    pub fn percent_of(&self, bpm: f64) -> Option<f64> {
         let max = f64::from(self.max?);
         let min = self.min.map_or(0.0, f64::from);
         if max <= min {
             return None;
         }
-        let share = (f64::from(bpm) - min) / (max - min);
-        Some((share * 100.0).round().clamp(0.0, 999.0) as u32)
+        Some(((bpm - min) / (max - min) * 100.0).clamp(0.0, 999.0))
     }
 }
 

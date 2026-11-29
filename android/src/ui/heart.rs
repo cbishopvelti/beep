@@ -5,6 +5,11 @@
 //!   run through the numbers). Setting the age sets the other two from it;
 //!   either can then be changed. What the steppers gathered is saved when
 //!   the finger lifts (or the page is left).
+//! - **The rings' colours** on the Test page: the heart rate through the
+//!   test is kept as it's heard ([`Trail`], by seconds into the test), and
+//!   each part of a ring is drawn in the colour of the heart rate when it
+//!   was run ([`arc`]): a continuous range through the zones' colours
+//!   ([`ring_color`]), each zone's own colour at its middle.
 //! - The pop-up ([`dialog`]): "Update to 192" takes the rate seen, "Keep
 //!   185" keeps the saved one and isn't asked again for that rate. It isn't
 //!   opened while a test counts down or runs, or over the menu or another
@@ -13,7 +18,8 @@
 use super::{App, Dialog, card, dialog, status};
 use crate::heart::{self, AGE, GAP, Heart, MAX, MIN};
 use crate::platform;
-use egui::{Color32, RichText, Sense, Vec2};
+use egui::{Color32, Pos2, RichText, Sense, Vec2};
+use std::f32::consts::TAU;
 
 /// The age, and the rates, the steppers start from when none is set.
 pub const FIRST_AGE: u32 = 30;
@@ -23,6 +29,8 @@ const FIRST_MAX: u32 = 190;
 #[derive(Debug, Default)]
 pub(crate) struct State {
     draft: Option<Heart>,
+    /// The heart rate through the test that's running.
+    pub trail: Trail,
 }
 
 impl State {
@@ -46,6 +54,184 @@ pub(crate) fn zone_color(ui: &egui::Ui, zone: u8) -> Color32 {
         3 => status::green_text(ui),
         4 => status::amber_text(ui),
         _ => super::RED,
+    }
+}
+
+/// The rings' colours: each zone's own at its middle (zone 1's at 55%, zone
+/// 5's at 95%), and "below zone 1" at 45% and under.
+const RING_STOPS: [(f32, Color32); 6] = [
+    (45.0, Color32::from_rgb(0x8a, 0x8f, 0x98)),
+    (55.0, Color32::from_rgb(0x7a, 0x8a, 0xa6)),
+    (65.0, super::ACCENT),
+    (75.0, super::GREEN),
+    (85.0, super::AMBER),
+    (95.0, super::RED),
+];
+
+/// The colour of a heart rate `percent` on the rings: a continuous range
+/// through the zones' colours.
+pub(crate) fn ring_color(percent: f32) -> Color32 {
+    let (first, last) = (RING_STOPS[0], RING_STOPS[RING_STOPS.len() - 1]);
+    if percent.is_nan() || percent <= first.0 {
+        return first.1;
+    }
+    for pair in RING_STOPS.windows(2) {
+        let ((p0, c0), (p1, c1)) = (pair[0], pair[1]);
+        if percent <= p1 {
+            return c0.lerp_to_gamma(c1, (percent - p0) / (p1 - p0));
+        }
+    }
+    last.1
+}
+
+/// How far apart two readings can be and still be joined, and how far from
+/// one a time can be and still take it, s.
+const JOIN_S: f32 = 8.0;
+const NEAR_S: f32 = 4.0;
+/// The least time between two readings kept, s.
+const EVERY_S: f32 = 0.25;
+
+/// The heart rate through the running test: (seconds into the test, bpm),
+/// in order, as the Test page's snapshot gave them.
+#[derive(Debug, Default)]
+pub(crate) struct Trail {
+    samples: Vec<(f32, f32)>,
+}
+
+impl Trail {
+    /// Notes the heart rate `bpm` at `t` s into the test that's `running`.
+    /// A countdown, or a time before the last one (another test), starts
+    /// it afresh.
+    pub fn record(&mut self, running: bool, t: f64, bpm: Option<u32>) {
+        let t = t as f32;
+        if !running || self.samples.last().is_some_and(|l| t < l.0 - 1.0) {
+            self.samples.clear();
+        }
+        if let Some(bpm) = bpm
+            && running
+            && self.samples.last().is_none_or(|l| t - l.0 >= EVERY_S)
+        {
+            self.samples.push((t, bpm as f32));
+        }
+    }
+
+    /// The heart rate at `t` s into the test: between the readings either
+    /// side when they're close, else the nearest when that's close; `None`
+    /// where none was heard (the phone was elsewhere, or the watch lost).
+    pub fn bpm_at(&self, t: f64) -> Option<f32> {
+        let t = t as f32;
+        let i = self.samples.partition_point(|s| s.0 <= t);
+        let before = i.checked_sub(1).map(|i| self.samples[i]);
+        let after = self.samples.get(i).copied();
+        match (before, after) {
+            (Some(a), Some(b)) if b.0 - a.0 <= JOIN_S => {
+                Some(a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0).max(1e-3))
+            }
+            (a, b) => [a, b]
+                .into_iter()
+                .flatten()
+                .filter(|s| (s.0 - t).abs() <= NEAR_S)
+                .min_by(|x, y| (x.0 - t).abs().total_cmp(&(y.0 - t).abs()))
+                .map(|s| s.1),
+        }
+    }
+
+    /// The ring's colour for `t` s into the test, with the rates `heart`:
+    /// `None` with no maximum set or no heart rate heard about then.
+    pub fn color_at(&self, heart: &Heart, t: f64) -> Option<Color32> {
+        let percent = heart.percent_of(f64::from(self.bpm_at(t)?))?;
+        Some(ring_color(percent as f32))
+    }
+}
+
+impl App {
+    /// Fills the running test's heart rate trail with a made-up climb from
+    /// 95 bpm to `bpm` now, `t` s in (the desktop's screenshots use it: its
+    /// pretend watch joins a test part-way, with nothing heard before).
+    pub fn demo_heart_trail(&mut self, t: f64, bpm: u32) {
+        let trail = &mut self.heart.trail;
+        trail.samples.clear();
+        let mut at = 0.0;
+        while at < t {
+            let share = (at / t).powf(0.7) as f32;
+            trail
+                .samples
+                .push((at as f32, 95.0 + (bpm as f32 - 95.0) * share));
+            at += 1.0;
+        }
+    }
+}
+
+/// Keeps the trail of the test that's counting down or running, whichever
+/// page is open.
+pub(super) fn track(app: &mut App) {
+    if platform::test_active() {
+        let s = platform::test_snapshot(&app.view.watch, &app.view.settings);
+        let running = s.phase == crate::run::Phase::Running;
+        app.heart.trail.record(running, s.t, s.bpm);
+    }
+}
+
+/// An arc of the ring of radius `r` around `c`, from `a0` to `a1` of a turn
+/// past twelve o'clock, clockwise, `width` thick, with round ends when
+/// `round`: each part in `color_at`'s colour for its place (the fraction of
+/// a turn), or `plain` where that's `None`. One mesh, its colours blended
+/// between points a couple of points apart, with soft edges.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn arc(
+    painter: &egui::Painter,
+    c: Pos2,
+    r: f32,
+    a0: f32,
+    a1: f32,
+    width: f32,
+    plain: Color32,
+    round: bool,
+    color_at: impl Fn(f32) -> Option<Color32>,
+) {
+    let span = a1 - a0;
+    if span <= 0.0005 {
+        return;
+    }
+    let n = ((span * TAU * r / 2.0).ceil() as usize).clamp(2, 720);
+    let feather = 1.0 / painter.ctx().pixels_per_point();
+    let half = width / 2.0;
+    // Across the stroke: clear, the colour, the colour, clear.
+    let radii = [r + half + feather, r + half, r - half, r - half - feather];
+    let mut mesh = egui::Mesh::default();
+    let mut ends = [plain; 2];
+    for i in 0..=n {
+        let turn = a0 + span * i as f32 / n as f32;
+        let color = color_at(turn).unwrap_or(plain);
+        if i == 0 {
+            ends[0] = color;
+        }
+        ends[1] = color;
+        let a = TAU * turn - TAU / 4.0;
+        let dir = Vec2::new(a.cos(), a.sin());
+        for (k, radius) in radii.into_iter().enumerate() {
+            let shade = if k == 0 || k == 3 {
+                Color32::TRANSPARENT
+            } else {
+                color
+            };
+            mesh.colored_vertex(c + radius * dir, shade);
+        }
+        if i > 0 {
+            let at = (i as u32 - 1) * 4;
+            for k in 0..3 {
+                let (p, q) = (at + k, at + 4 + k);
+                mesh.add_triangle(p, q, p + 1);
+                mesh.add_triangle(p + 1, q, q + 1);
+            }
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    if round {
+        for (turn, color) in [(a0, ends[0]), (a1, ends[1])] {
+            let a = TAU * turn - TAU / 4.0;
+            painter.circle_filled(c + r * Vec2::new(a.cos(), a.sin()), half, color);
+        }
     }
 }
 
@@ -306,6 +492,71 @@ fn repeats(ui: &egui::Ui, response: &egui::Response) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rings_colour_is_each_zones_at_its_middle_and_blends_between() {
+        assert_eq!(ring_color(65.0), crate::ui::ACCENT);
+        assert_eq!(ring_color(75.0), crate::ui::GREEN);
+        assert_eq!(ring_color(85.0), crate::ui::AMBER);
+        assert_eq!(ring_color(95.0), crate::ui::RED);
+        assert_eq!(ring_color(130.0), crate::ui::RED);
+        assert_eq!(ring_color(0.0), ring_color(45.0));
+        assert_eq!(ring_color(f32::NAN), ring_color(45.0));
+        // Between two zones' middles: between their colours, and never a
+        // jump from one percent to the next.
+        let mid = ring_color(80.0);
+        assert_eq!(mid, crate::ui::GREEN.lerp_to_gamma(crate::ui::AMBER, 0.5));
+        let mut last = ring_color(40.0);
+        for p in 400..1000 {
+            let c = ring_color(p as f32 / 10.0);
+            let far = (0..3)
+                .map(|i| (i32::from(c.to_array()[i]) - i32::from(last.to_array()[i])).abs())
+                .max()
+                .unwrap();
+            assert!(far <= 3, "{p}: {last:?} to {c:?}");
+            last = c;
+        }
+    }
+
+    #[test]
+    fn the_trail_gives_the_heart_rate_at_a_time() {
+        let mut t = Trail::default();
+        assert_eq!(t.bpm_at(10.0), None);
+        // The countdown keeps nothing.
+        t.record(false, -2.0, Some(90));
+        assert_eq!(t.bpm_at(-2.0), None);
+        t.record(true, 10.0, Some(100));
+        t.record(true, 10.1, Some(140)); // too soon after: left out
+        t.record(true, 12.0, Some(120));
+        t.record(true, 13.0, None);
+        t.record(true, 40.0, Some(160));
+        assert_eq!(t.bpm_at(10.0), Some(100.0));
+        assert_eq!(t.bpm_at(11.0), Some(110.0));
+        assert_eq!(t.bpm_at(12.0), Some(120.0));
+        // Past a reading with none close after: the nearest, while close.
+        assert_eq!(t.bpm_at(15.0), Some(120.0));
+        assert_eq!(t.bpm_at(25.0), None);
+        assert_eq!(t.bpm_at(37.0), Some(160.0));
+        assert_eq!(t.bpm_at(43.0), Some(160.0));
+        assert_eq!(t.bpm_at(50.0), None);
+        assert_eq!(t.bpm_at(7.0), Some(100.0));
+        // Its colour: 120 of 60 to 180 is 50%; none without a maximum.
+        let heart = Heart {
+            age: None,
+            min: Some(60),
+            max: Some(180),
+        };
+        assert_eq!(t.color_at(&heart, 12.0), Some(ring_color(50.0)));
+        assert_eq!(t.color_at(&Heart::default(), 12.0), None);
+        assert_eq!(t.color_at(&heart, 25.0), None);
+        // Another test (its time starts again): afresh.
+        t.record(true, 0.5, Some(95));
+        assert_eq!(t.bpm_at(12.0), None);
+        assert_eq!(t.bpm_at(0.5), Some(95.0));
+        // And a countdown clears it.
+        t.record(false, -3.0, None);
+        assert_eq!(t.bpm_at(0.5), None);
+    }
 
     #[test]
     fn the_age_line_gives_both_rates() {

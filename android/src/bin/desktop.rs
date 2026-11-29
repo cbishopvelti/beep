@@ -124,6 +124,11 @@ fn main() -> eframe::Result {
             } else {
                 None
             };
+            // With the runner's heart set, the rings of the running test
+            // get a heart rate for the part before this window opened.
+            if running && page != "test-done" && std::env::var_os("BEEP_HEART").is_some() {
+                app.demo_heart_trail(mid_level(), 150);
+            }
             Ok(Box::new(Desktop {
                 app,
                 fake,
