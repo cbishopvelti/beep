@@ -275,14 +275,19 @@ on the watch, and it says so if the watch hasn't the room, or if the watch didn'
 
 Open **Test** from the menu. The big ring is **Start**; under it are the test it will run
 (**Change** goes to Settings) and how it stands with the watch. Tap Start, put the phone
-down where you can see it, and run. There are three rings, all as thick. The outer one is the level, with a segment for each of its
+down where you can see it, and run. There are three rings: two thin ones and, inside them, a wide one. The outer one is the level, with a segment for each of its
 shuttles. The middle one is the shuttle you're running: it fills over one shuttle and drains over
 the next, turn about, reaching full or empty at each beep. The innermost one is the whole test, a segment for
 each level: the levels you've run are filled, and the one you're running fills as you run its shuttles. It
 shows 10 levels (or as many as **Levels on the test ring** in Settings says), and when you get past them it
 adds a segment for each new level and shares the circle out again, up to all the test's levels (21, the police
 test's 13). Each segment has its number in it: the shuttle's on the outer ring, the level's on the
-innermost. The rings have nothing else written in them while you run, but for the UK police test, which
+innermost. While you run, with a watch that hears your heart and your maximum heart rate set in Settings,
+the rings are in the colour of the heart rate zone you were in as you ran each part, one colour a zone, and
+the wide ring is as high as your heart rate was: a fifth of its width at half your maximum or less, all of it at
+your maximum, so it draws your heart rate through the test round the circle. Four thin dotted lines across
+it are where zones 2, 3, 4 and 5 begin (60, 70, 80 and 90% of your maximum): the ring changes colour as its top
+crosses one. The rings have nothing else written in them while you run, but for the UK police test, which
 names its roles' standards on them (a segment's number is left out where a name or its tick is) (with **Role levels on the rings** on in Settings, as it is at
 first): on the innermost ring each standard has a tick where the test reaches it (5.4 for every officer,
 5.7 for dog handlers and the mounted branch, 6.3 for the support units, 7.6 for firearms officers,
