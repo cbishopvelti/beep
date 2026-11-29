@@ -75,7 +75,7 @@ async function exchange(h) {
   setUp(h);
   await h.connect();
   await h.wait(3500);
-  await h.gb({ t: "beeptest-sync", police: 1, del: [C], n: N });
+  await h.gb({ t: "beeptest-sync", police: 1, presets: 5, del: [C], n: N });
   let from = ours(h).length;
   await h.gb({ t: "beeptest-get", f: "beeptest.json", at: 0 });
   await untilEnd(h, "beeptest.json", from);
@@ -153,7 +153,7 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
     ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"], ["18", "true", "8.5+0.25"],
     ["18", "true", "8.5+0.25"], ["18", "true", "8.5+0.25"]], "the course and speeds, and the ones set");
   assert.eq(states.map(e => e.run), ["", "", "", "", L1, "", "", L2, ""], "the tests running");
-  assert(states.every(e => e.live == "1" && e.police == "1"), "a watch with the live link and the police test");
+  assert(states.every(e => e.live == "1" && e.police == "1" && e.presets == "5"), "a watch with the live link, the police test and 5 presets");
   assert.eq(states.map(e => e.n), ["", N, "", "", "", "", "", "", ""], "only the sync's answer echoes its n");
   // the live events: idle when the Test page opens; the first test from its
   // countdown (t from -3) until it's cancelled; idle again (the page's
@@ -286,6 +286,9 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
   assert(has(m => m.t == "beeptest-set" && Array.isArray(m.p) && m.m != 20 && m.m != 15), "a set with a custom course and speeds");
   assert(has(m => m.t == "beeptest-set" && m.p === 3 && m.m === 15) && has(m => m.t == "beeptest-start" && m.p === 3 && m.m === 15),
     "a set and a start with the police test, on 15 m");
+  assert(has(m => m.t == "beeptest-set" && m.p === 4) && has(m => m.t == "beeptest-start" && m.p === 4),
+    "a set and a start with 8.5, 9.0, 9.5... (p 4)");
+  assert(has(m => m.t == "beeptest-sync" && m.police === 1 && m.presets === 5), "a sync saying the presets the phone knows");
   assert(!h.eval(`require("beeptest").active()`), "the tests it started stopped");
   assert(!h.log.some(l => /GB Unknown/.test(l)), "none reached Android Integration");
   assert.eq(h.errors, []);

@@ -16,17 +16,19 @@ use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, TextStyle, Vec2, p
 /// The 15 m course's line on the standard speeds (the 20 m one is the
 /// accent): an orange that reads on both themes.
 pub const COURSE_15: Color32 = Color32::from_rgb(0xe8, 0x7a, 0x2e);
-/// The lines on the other speed progressions, by progression (1, then 2):
-/// on 20 m a violet and a teal, on 15 m a magenta and an olive, all
-/// reading on both themes and apart from the accent, the orange and the
-/// heart rate's red.
-const OTHER_20: [Color32; 2] = [
+/// The lines on the other speed progressions, by progression (1, 2, then
+/// 4): on 20 m a violet, a teal and a cyan, on 15 m a magenta, an olive and
+/// a gold, all reading on both themes and apart from the accent, the orange
+/// and the heart rate's red.
+const OTHER_20: [Color32; 3] = [
     Color32::from_rgb(0x8e, 0x5c, 0xe0),
     Color32::from_rgb(0x1f, 0xa5, 0x9a),
+    Color32::from_rgb(0x00, 0x9c, 0xc8),
 ];
-const OTHER_15: [Color32; 2] = [
+const OTHER_15: [Color32; 3] = [
     Color32::from_rgb(0xc8, 0x4c, 0xb4),
     Color32::from_rgb(0x9a, 0x8a, 0x1c),
+    Color32::from_rgb(0xc0, 0x8c, 0x00),
 ];
 /// The UK police test's line (always on 15 m): a police blue.
 const POLICE: Color32 = Color32::from_rgb(0x2b, 0x4f, 0xb8);
@@ -47,6 +49,8 @@ pub fn series_color(m: u32, p: Prog) -> Color32 {
         (_, p) if p.is_police() => POLICE,
         (20, Prog::Preset(i @ (1 | 2))) => OTHER_20[i as usize - 1],
         (15, Prog::Preset(i @ (1 | 2))) => OTHER_15[i as usize - 1],
+        (20, Prog::Preset(4)) => OTHER_20[2],
+        (15, Prog::Preset(4)) => OTHER_15[2],
         (15, Prog::Preset(_)) => COURSE_15,
         (20, Prog::Preset(_)) => super::ACCENT,
         (m, p) => {
@@ -121,8 +125,9 @@ pub struct Series {
 /// The progress chart's lines: one for each course and speed progression
 /// that has results (results compare only with results of the same course
 /// and speeds), 20 m first, then 15 m, then the other courses, shortest
-/// first; on each the standard speeds first, then the other presets, then
-/// custom speeds; each line oldest first.
+/// first; on each the standard speeds first, then the other presets (in
+/// the order Settings shows them, by speed: [`Prog`]'s order), then custom
+/// speeds; each line oldest first.
 pub fn progress_series(results: &[TestResult]) -> Vec<Series> {
     let rank = |m: u32| match m {
         20 => 0,
@@ -640,7 +645,7 @@ mod tests {
         }
         let all: Vec<Color32> = [20, 15]
             .into_iter()
-            .flat_map(|m| (0..3).map(move |p| series_color(m, Prog::Preset(p))))
+            .flat_map(|m| [0, 1, 2, 4].map(move |p| series_color(m, Prog::Preset(p))))
             .chain([series_color(15, Prog::POLICE)])
             .collect();
         for (i, c) in all.iter().enumerate() {
@@ -684,6 +689,23 @@ mod tests {
         assert_eq!(series[police - 1].p, pr(1), "after 15 m on the presets");
         assert_eq!(series[police].points, vec![(10_000_000, 7 + 8 + 8 + 8 + 4)]);
         assert_eq!(series_label(15, Prog::POLICE), "15 m, UK police test");
+        // 8.5, 9.0, 9.5... (4): its own line and colour, shown before 8.5,
+        // 9.5, 10.0... (2), as Settings has them, and counted on its own
+        // tables (9.4 is 8 + 8 + 8 + 9 + 9 + 10 + 10 + 11 + 4 on 20 m).
+        let mut r = on(11_000_000, 20, 0, 9, 4);
+        r.entry.p = pr(4);
+        more.push(r);
+        let series = progress_series(&more);
+        let keys: Vec<(u32, Prog)> = series.iter().map(|s| (s.m, s.p)).collect();
+        assert_eq!(
+            &keys[..4],
+            [(20, pr(0)), (20, pr(4)), (20, pr(2)), (20, custom)]
+        );
+        assert_eq!(
+            series[1].points,
+            vec![(11_000_000, 8 + 8 + 8 + 9 + 9 + 10 + 10 + 11 + 4)]
+        );
+        assert_eq!(series_label(20, pr(4)), "20 m, 8.5, 9.0, 9.5... km/h");
         for (m, p) in keys {
             assert_ne!(series_color(m, p), HEART);
         }

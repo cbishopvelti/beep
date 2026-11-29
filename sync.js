@@ -19,7 +19,7 @@ var S = require("Storage");
 var HISTORY = "beeptest.json";
 var SETTINGS = "beeptest.settings.json";
 var STATE = "beeptest.state.json";
-var SYNC = "beeptest.sync.json"; // {del: the logs of results deleted on the watch, newest last; police: 1 once a phone said it knows p 3}
+var SYNC = "beeptest.sync.json"; // {del: the logs of results deleted on the watch, newest last; police: 1 once a phone said it knows p 3; presets: the most presets a phone said it knows}
 var PACKAGE = "com.cbishopvelti.beep";
 var ACTION = PACKAGE + ".WATCH";
 var LOG = /^beeptest\.\d+\.csv$/;
@@ -84,6 +84,13 @@ function synced() {
   return r && typeof r == "object" ? r : {};
 }
 
+/* How many presets (p 0 to this - 1) a phone has said it knows: the most
+   a beeptest-sync's presets said, at least 4 once one said police 1 (the
+   phone app that came with 0.0.8 says only that), else the first 3. */
+function known(r) {
+  return Math.max(r.presets || 0, r.police ? 4 : 3);
+}
+
 function tombstones() {
   var r = synced();
   return Array.isArray(r.del) ? r.del : [];
@@ -95,11 +102,13 @@ function tombstones() {
    fetches it only when it changed), what was deleted on the watch, n: the
    n of the beeptest-sync this answers (digits; "" when it answers none),
    so the phone can tell its answer from a state sent unasked, live "1":
-   this watch app has the live link (beeptest-live and the rest), and
-   police "1": it has the UK police 15m test (p 3). Its p 3 is left out
-   until a phone has said it knows it (beeptest-sync's police): a phone app
-   from before it refuses a whole state with a p it doesn't know, and one
-   without p reads as a watch with only the standard speeds. */
+   this watch app has the live link (beeptest-live and the rest), police
+   "1": it has the UK police 15m test (p 3), and presets: how many presets
+   it has (p 0 to presets - 1; "5" from 0.0.9). A preset p is left out
+   until a phone has said it knows it (beeptest-sync's presets, or police
+   for p 3): a phone app from before it refuses a whole state with a p it
+   doesn't know, and one without p reads as a watch with only the standard
+   speeds. */
 function state(n) {
   if (!connected()) return;
   var s = settings(), h = history(), b = require("beeptest");
@@ -113,9 +122,10 @@ function state(n) {
     hist: h === undefined ? "0:0" : h.length + ":" + crc(h),
     del: tombstones().join(","),
     n: typeof n == "string" && n.length <= 20 && /^\d+$/.test(n) ? n : "",
-    p: s.p === b.POLICE && !synced().police ? undefined : b.progText(s.p),
+    p: typeof s.p == "number" && s.p >= known(synced()) ? undefined : b.progText(s.p),
     live: "1",
-    police: "1"
+    police: "1",
+    presets: String(b.PROGS.length)
   });
 }
 
@@ -197,14 +207,14 @@ function get(f, at) {
 
 /* beeptest-sync: deletes the results the phone deleted (their history
    entries and logs; never the running test's), then answers state,
-   echoing the sync's n. police 1: the phone knows the police test, kept
-   for good (written once). */
-function sync(del, n, police) {
-  var run = running(), r;
-  if (police === 1 && !(r = synced()).police) {
-    r.police = 1;
-    S.writeJSON(SYNC, r);
-  }
+   echoing the sync's n. police 1: the phone knows the police test;
+   presets: how many presets it knows (a whole number). Each kept for good,
+   written only when it says more than before. */
+function sync(del, n, police, presets) {
+  var run = running(), r = synced(), w;
+  if (police === 1 && !r.police) w = r.police = 1;
+  if (typeof presets == "number" && presets == Math.floor(presets) && presets > (r.presets || 0) && presets < 100) w = r.presets = presets;
+  if (w) S.writeJSON(SYNC, r);
   var names = (Array.isArray(del) ? del : []).filter(function (f) {
     return typeof f == "string" && LOG.test(f) && f != run;
   });
@@ -223,7 +233,7 @@ function sync(del, n, police) {
 }
 
 /* The course (5 to 100 m), GPS speed and speed progression (an index
-   into the engine's PROGS, the police test, or a custom [start, inc])
+   into the engine's PROGS: speeds, the police test, or a custom [start, inc])
    chosen on the phone, saved and shown by the app if it's open (a
    "beeptest" event "settings"). Each one that isn't valid is left as it
    was. The police test is on 15m: with it the course is 15m, and another
@@ -380,7 +390,7 @@ function deleted(f) {
 
 // A message from the phone ({t:"beeptest-..."}, from the boot file's GB())
 function msg(e) {
-  if (e.t == "beeptest-sync") sync(e.del, e.n, e.police);
+  if (e.t == "beeptest-sync") sync(e.del, e.n, e.police, e.presets);
   else if (e.t == "beeptest-get") get(e.f, e.at);
   else if (e.t == "beeptest-set") set(e);
   else if (e.t == "beeptest-live") liveMsg(e.on);

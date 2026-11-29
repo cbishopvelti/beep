@@ -26,12 +26,12 @@ function fmtDate(ms) {
 }
 
 // A test's speeds when they aren't the standard ones (p in its result, as
-// lib.js writes it): a preset as its first two levels, "8, 8.5 km/h", the
-// UK police 15 m test (3), or custom speeds as the first and the increase a
-// level, "8.5 +0.25 km/h"
+// lib.js writes it): a preset as its first two levels, "8, 8.5 km/h"
+// (4 is "8.5, 9 km/h"), the UK police 15 m test (3), or custom speeds as
+// the first and the increase a level, "8.5 +0.25 km/h"
 function fmtSpeeds(p) {
   if (Array.isArray(p)) return p[0] + " +" + p[1] + " km/h";
-  return ["", "8, 8.5 km/h", "8.5, 9.5 km/h", "UK police test"][p] || "";
+  return ["", "8, 8.5 km/h", "8.5, 9.5 km/h", "UK police test", "8.5, 9 km/h"][p] || "";
 }
 
 // running: the log of the test in progress on the watch, if any

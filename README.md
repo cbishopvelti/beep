@@ -73,14 +73,15 @@ button press may only wake it: press again for the menu.
 
 ## Courses and timings
 
-**Speeds** in the menu picks one of three progressions, or the UK police test
-([below](#the-uk-police-15-m-test)). Each progression has 21 levels, and after level 2 every
-level adds 0.5 km/h:
+**Speeds** in the menu picks one of four progressions, or the UK police test
+([below](#the-uk-police-15-m-test)), in this order. Each progression has 21 levels, and after
+level 2 every level adds 0.5 km/h:
 
 | Speeds | Levels 1, 2, 3... | Level 21 | |
 |---|---|---|---|
 | **8, 9** (default) | 8.0, 9.0, 9.5... km/h | 18.5 km/h | The standard beep test |
 | **8, 8.5** | 8.0, 8.5, 9.0... km/h | 18.0 km/h | Léger & Lambert's original 1982 test |
+| **8.5, 9** | 8.5, 9.0, 9.5... km/h | 18.5 km/h | From watch app 0.0.9 |
 | **8.5, 9.5** | 8.5, 9.5, 10.0... km/h | 19.0 km/h | |
 
 With the default speeds, both courses use the standard tables below. Each level lasts
@@ -101,6 +102,8 @@ is the rule the standard 20 m table follows:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 20 m, 8, 8.5 | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 |
 | 15 m, 8, 8.5 | 9 | 10 | 11 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 |
+| 20 m, 8.5, 9 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 16 |
+| 15 m, 8.5, 9 | 10 | 11 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 | 21 |
 | 20 m, 8.5, 9.5 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 16 | 16 |
 | 15 m, 8.5, 9.5 | 10 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 | 21 | 22 |
 
@@ -288,8 +291,8 @@ next beep on. Pressing Back leaves the test running: Results says so, with the w
 **Settings**, under **Beep test**:
 
 * **Distance**: 20 m, 15 m, or **Other**, any length from 5 to 50 m with **-** and **+**.
-* **Speeds**: the three on the watch (8, 9; 8, 8.5; 8.5, 9.5 km/h for the first two levels),
-  **UK police (15 m)** ([the police test](#the-uk-police-15-m-test)), or **Custom**: the
+* **Speeds**: the four on the watch, in order of speed (8, 9; 8, 8.5; 8.5, 9; 8.5, 9.5 km/h
+  for the first two levels), **UK police (15 m)** ([the police test](#the-uk-police-15-m-test)), or **Custom**: the
   starting speed (4 to 14 km/h) and how much faster each level gets (0 to 2 km/h). Under them
   are the first levels these give, and how long all 21 take. The police test fixes Distance at
   15 m (shown, not a choice, with why), and its preview gives its first levels, all 13, and
@@ -298,10 +301,11 @@ next beep on. Pressing Back leaves the test running: Results says so, with the w
 
 They're the watch's settings too: a change goes to the watch straight away, and the section
 says "not on the watch yet" until the watch has it. A change made on the watch shows on the
-phone. A watch app too old for another distance, custom speeds or the police test (one before
-0.0.8) says so, with the button to update it; until then such a test is the phone's alone. The
-other way round, a phone app from before the police test sees a watch set to it as on the
-standard speeds (15 m), and can't follow or list a police test until it's updated. The **Watch** page shows the watch's settings in a line.
+phone. A watch app too old for another distance, custom speeds, the police test (one before
+0.0.8) or 8.5, 9 (one before 0.0.9) says so, with the button to update it; until then such a
+test is the phone's alone. The other way round, a phone app from before the police test sees a
+watch set to it as on the standard speeds (15 m), and one from before 8.5, 9 a watch set to that
+as on the standard speeds too; neither can follow or list such a test until it's updated. The **Watch** page shows the watch's settings in a line.
 
 ### What syncs and when
 

@@ -1445,7 +1445,7 @@ mod tests {
         );
         // A watch with it would have been asked.
         let mut w = T::new(true);
-        w.watch.police = true;
+        w.watch.presets = 4;
         w.settings = t.settings;
         assert_eq!(
             w.snap().watch,

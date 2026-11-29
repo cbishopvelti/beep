@@ -48,7 +48,7 @@ from Bangle.js" for a printed line that starts with `{`
 
 | `t` | Fields | What the watch does |
 | --- | --- | --- |
-| `beeptest-sync` | `del`: log file names of results deleted on the phone (may be absent); `n`: a string of digits (at most 20) naming this sync (may be absent); `police`: 1, this phone app knows the UK police test, `p` 3 (from the phone app that has it; may be absent) | Deletes each named result (its history entry and its log; never the running test's), then answers `state`, echoing `n`. `police` 1 is kept for good in `beeptest.sync.json` (written once): from then on `state` carries `p` 3 (below). |
+| `beeptest-sync` | `del`: log file names of results deleted on the phone (may be absent); `n`: a string of digits (at most 20) naming this sync (may be absent); `police`: 1, this phone app knows the UK police test, `p` 3 (from the phone app that has it; may be absent); `presets`: how many presets this phone app knows, `p` 0 to `presets` - 1 (5 from the phone app with 8.5, 9.0, 9.5..., `p` 4; may be absent) | Deletes each named result (its history entry and its log; never the running test's), then answers `state`, echoing `n`. `police` 1 and the most `presets` said are kept for good in `beeptest.sync.json` (written when they say more than before): from then on `state` carries a `p` below that many (below). |
 | `beeptest-get` | `f`: file name, `at`: byte offset to start from (default 0) | Sends that file from `at` as `log` pieces, then `logend`. `f` is a log (`beeptest.<digits>.csv`, a StorageFile) or `beeptest.json` (the history). One transfer at a time: a new `get` replaces one in progress (which ends without a `logend`). While a test is running it answers `busy` instead, since reading storage must not delay the cues, and a test that starts during a transfer stops it with `busy` too. A file that isn't there (or any other name) answers `logend` with `len` `-1`. |
 | `beeptest-set` | `m`: the course, a whole number of metres from 5 to 100; `gps`: true or false; `p`: the speeds, in their JSON form (below: a preset's index, or `[start, inc]`); each optional | Saves them to `beeptest.settings.json` (each one that isn't valid is left as it was; a custom course or speeds are kept as `cm` and `cp` too; `p` 3, the police test, makes `m` 15 whatever `m` says, and an `m` other than 15 without a `p` takes the police test back to `p` 0), emits `Bangle.emit("beeptest", {type: "settings"})` so an open app shows them, then answers `state`. |
 | `beeptest-live` | `on`: true or false | True: the phone shows its Test page. Answers `live` now, then sends `live` on every change (a test armed, started, stopped, cancelled, ended) and every second while a test counts down or runs. The phone says it again every 5 s; the watch stops 15 s after the last, on `"on":false` (no answer), or when the phone disconnects. With no test nothing periodic is sent. Anything but true or false is ignored. |
@@ -70,7 +70,7 @@ is sent when no phone is connected (`NRF.getSecurityStatus().connected`).
 
 | `event` | Extras | When |
 | --- | --- | --- |
-| `state` | `v` (the version installed, from `beeptest.info`), `m` (the course, `"20"`, `"15"`, `"18"`...), `gps` (`"true"` or `"false"`), `run` (the log file name of the test running or counting down, or `""`), `hist` (`"<length>:<crc>"` of the history as the phone gets it, `"0:0"` when there's none), `del` (log file names of results deleted on the watch, comma-separated, newest last, at most 30; `""` when none), `n` (the `n` of the `beeptest-sync` this answers; `""` in any other `state`, and for an `n` that isn't 1 to 20 digits), `p` (the speeds in their text form, `"0"` or `"8.5+0.25"`, read as the app reads them: the standard ones, `"0"`, unless the setting is valid; the police test's `"3"` only once a phone has said `police` in a `beeptest-sync`, and left out before that), `live` (`"1"`: this watch app has the live link and takes any course and custom speeds; from 0.0.7) and `police` (`"1"`: it takes the UK police test, `p` 3; from 0.0.8) | The answer to `beeptest-sync` and `beeptest-set`. Also sent unasked when a test is armed or starts, ends or is cancelled, when a result is deleted on the watch, when Course, Speeds or GPS speed is changed on the watch, 3 s after a phone connects (after Android Integration's own hello), and half a second after a `load()` that cut a transfer off (below). |
+| `state` | `v` (the version installed, from `beeptest.info`), `m` (the course, `"20"`, `"15"`, `"18"`...), `gps` (`"true"` or `"false"`), `run` (the log file name of the test running or counting down, or `""`), `hist` (`"<length>:<crc>"` of the history as the phone gets it, `"0:0"` when there's none), `del` (log file names of results deleted on the watch, comma-separated, newest last, at most 30; `""` when none), `n` (the `n` of the `beeptest-sync` this answers; `""` in any other `state`, and for an `n` that isn't 1 to 20 digits), `p` (the speeds in their text form, `"0"` or `"8.5+0.25"`, read as the app reads them: the standard ones, `"0"`, unless the setting is valid; a preset past the first three only once a phone has said it knows it in a `beeptest-sync` (`presets`, or `police` for `p` 3), and left out before that), `live` (`"1"`: this watch app has the live link and takes any course and custom speeds; from 0.0.7), `police` (`"1"`: it takes the UK police test, `p` 3; from 0.0.8) and `presets` (how many presets it takes, `p` 0 to `presets` - 1: `"5"` from 0.0.9, with 8.5, 9.0, 9.5..., `p` 4) | The answer to `beeptest-sync` and `beeptest-set`. Also sent unasked when a test is armed or starts, ends or is cancelled, when a result is deleted on the watch, when Course, Speeds or GPS speed is changed on the watch, 3 s after a phone connects (after Android Integration's own hello), and half a second after a `load()` that cut a transfer off (below). |
 | `live` | `st` (`"run"`: a test counting down or running; `"idle"`: none), `f` (`run`: the test's log file name, its identity; `idle`: the test that just ended, on the one event sent when it ends, else `""`). `run` only: `m` (`"18"`), `p` (text form), `gps` (`"true"` or `"false"`), `t` (seconds since the test's start when this was sent, 2 decimals, negative in the countdown: `"-2.31"`, `"83.07"`), `bpm` (heart rate now, rounded; `"0"` when there's none, as at the start of a countdown until the sensor gives one: a test doesn't take the last one's reading), `gs` (GPS speed, km/h with 1 decimal, whatever the GPS says; `""` with no fix or GPS speed off; the phone shows none for one it can't use, 1000 km/h or more). `idle` only: `end` (`"saved"` or `"cancelled"` on the event sent when a test ends, with its `f`; else `""`) | While the live link is on (`beeptest-live`): the answer to `beeptest-live`, `-start` and `-stop`; when a test is armed, starts (at 0), is stopped, cancelled or ends (from the watch or the phone); and every second while one counts down or runs. |
 | `log` | `f`, `at` (where this piece starts in the file), `crc` (`E.CRC32` of `d`), `d` (the piece: up to 1000 bytes of the file, as text) | A piece of the file asked for, in order, one per 50 ms timer tick so the watch stays responsive. |
 | `logend` | `f`, `len` (the file's length in bytes, or `-1` if it isn't there) | After the last piece. Also `-1` when the file being sent is deleted (on the watch, or by a sync). A transfer stops with nothing sent when the phone disconnects. |
@@ -92,8 +92,9 @@ form: the phone reads it, and `beeplog.js` (so the TCX and CSV) ignores it.
 
 **Courses and speeds.** A test is its course `m`, a whole number of metres
 from 5 to 100, and its speeds `p`: one of `lib.js`'s presets (`PROGS`: 0,
-the standard 8, 9, 9.5... km/h; 1, 8, 8.5, 9...; 2, 8.5, 9.5, 10...), 3,
-the UK police 15 m test (`POLICE`, below), or custom, `[start, inc]`: `start` km/h at level 1 (3 to 25) and `inc` more at
+the standard 8, 9, 9.5... km/h; 1, 8, 8.5, 9...; 2, 8.5, 9.5, 10...; 3,
+the UK police 15 m test, `POLICE`, below; 4, 8.5, 9, 9.5..., from 0.0.9),
+or custom, `[start, inc]`: `start` km/h at level 1 (3 to 25) and `inc` more at
 each level (0 to 5), so level `l` is `start + inc * (l - 1)`. Each is
 rounded to 2 decimals (`Math.round(x * 100) / 100`, and -0 is 0) before
 it's checked. There are 21 levels. Shuttles per level are `lib.js`'s
@@ -119,7 +120,14 @@ wants it. Levels 1 to 5 are the College of Policing's (5.4, 35 shuttles,
 525 m, 215.1 s, is the standard for officers); 6 to 13 are the commonly
 published table, unconfirmed. Its results are compared only with each
 other (the phone's chart gives it its own line and colour). The text form
-is `"3"`, the JSON `3`; a valid preset is 0 to 3.
+is `"3"`, the JSON `3`; a valid preset is 0 to 4.
+
+A preset keeps its index for good (results, logs and both sides' settings
+have it), so a new one goes on the end of `PROGS` (and `tables.rs`
+`PROGRESSIONS`), and `PROGS.length` is how many there are. The watch's
+Speeds menu and the phone's Settings show them by their speeds, not their
+index (`app.js` `speeds`, `tables.rs` `SHOWN`): 8, 9 / 8, 8.5 / 8.5, 9 /
+8.5, 9.5 / the police test, then the custom speeds.
 Where `p` travels as text (`state`'s and `live`'s `p`, the log's start
 line) a preset is its index (`"0"`) and custom speeds `<start>+<inc>` with
 the numbers as JavaScript's `String()` writes them (`"8.5+0.25"`,
@@ -133,19 +141,25 @@ in its `state`) takes only 20 or 15 m and a preset, and doesn't know the
 live link: the phone sends it none of that. One from before 0.0.8 (no
 `police`) doesn't know `p` 3, which it would take as the standard speeds:
 the phone sends it only the 15 m, says on Settings that the watch app is
-too old for the police test, and runs a police test alone. One from before the Speeds
+too old for the police test, and runs a police test alone. One from before 0.0.9 (no
+`presets`, or fewer than 5) doesn't know `p` 4 either: the same goes for that. One from before the Speeds
 setting has no `p` in its `state` and ignores one (the phone shows its
 Speeds choice only when the watch's `state` has a `p`), and a phone from
 before the speeds reads results as if on the standard ones. A phone app
 from before the police test refuses a whole `state` with a `p` it doesn't
-know, so all syncing would stop while the watch is on the police test: the
-watch leaves `p` out of `state` while it's on the police test until a phone
-has said `police` in a `beeptest-sync` (the phone app with the police test
-says it in every one), which such a phone reads as a watch with only the
-standard speeds. It still refuses the `live` events of a police test (it
-can't follow one) and skips police results in the history (they come on the
-first sync after the phone app is updated that fetches the history again:
-after the watch's next test or delete).
+know, so all syncing would stop while the watch is on the police test (or
+on `p` 4 with a phone from before that): the watch leaves `p` out of
+`state` while it's on a preset the phone hasn't said it knows. The phone
+says how many presets it knows in every `beeptest-sync` (`presets`, and
+`police` 1 for a 0.0.8 watch, which reads only that); a phone that says
+only `police` 1 (the police build) knows `p` 0 to 3, and one that says
+neither 0 to 2. Such a phone reads a `state` without `p` as a watch with
+only the standard speeds. It still refuses the `live` events of a test on
+a preset it doesn't know (it can't follow one) and skips those results in
+the history (they come on the first sync after the phone app is updated
+that fetches the history again: after the watch's next test or delete).
+The next preset needs no new flag: it goes on the end of `PROGS` and
+`PROGRESSIONS`, and the two counts carry it.
 
 **The live link.** The phone says `beeptest-live` every 5 s while its Test
 page shows or a test counts down or runs there, as long as the app is on
@@ -187,7 +201,7 @@ counting down.
 
 Deleting a result on the watch (its Results menu, or Delete on the App
 Loader's download page) records the log's file name in `beeptest.sync.json`
-(`{"del":[...]}`, the last 30, with `"police":1` once a phone said it), which is what `state`'s `del` reports. A delete
+(`{"del":[...]}`, the last 30, with `"police":1` and `"presets":5` once a phone said them), which is what `state`'s `del` reports. A delete
 the phone asked for isn't recorded there. The Results menu finds the result
 to delete by its file name in the history as it is then, since the phone may
 have deleted others while the menu was open.
@@ -329,7 +343,7 @@ exactly the lines the script sent, follow both tests on the watch's
 timeline, and end with the second's result and log stored.
 `phone-lines.txt` has one of each line the phone sends, `beeptest-live`
 (on and off), `-set` and `-start` (the standard speeds, custom speeds on
-18 m, and the police test, `p` 3)
+18 m, the police test, `p` 3, and 8.5, 9.0, 9.5..., `p` 4)
 and `-stop` (and with `cancel`) included, in an order the watch can
 follow: `tests/fixtures.test.js` checks what each does (the settings
 taken, the countdown's first `live` with `t` at minus `cd`, the stop
@@ -346,7 +360,7 @@ time it runs the exchange at): change one and change the other.
 adb shell "am broadcast -a com.banglejs.uart.tx --es line 'GB({\"t\":\"beeptest-sync\"})'"
 # Does the phone app hear the watch? (as if the watch said state, with no history)
 adb shell "am broadcast -a com.cbishopvelti.beep.WATCH -p com.cbishopvelti.beep --es event state \
-  --es v 0.0.8 --es m 20 --es gps false --es run '' --es hist 0:0 --es del '' --es n '' --es p 0 --es live 1 --es police 1"
+  --es v 0.0.9 --es m 20 --es gps false --es run '' --es hist 0:0 --es del '' --es n '' --es p 0 --es live 1 --es police 1 --es presets 5"
 # Start a test on the watch from the phone's side, 5 s ahead, and stop it
 adb shell "am broadcast -a com.banglejs.uart.tx --es line 'GB({\"t\":\"beeptest-start\",\"m\":18,\"p\":[8.5,0.25],\"gps\":false,\"cd\":5})'"
 adb shell "am broadcast -a com.banglejs.uart.tx --es line 'GB({\"t\":\"beeptest-stop\"})'"

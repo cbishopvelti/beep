@@ -15,7 +15,9 @@ var COUNTDOWN = 3;
 /* The settings: m the course, p the speeds (an index into bt.PROGS,
    bt.POLICE, the UK police test, always on 15m, or custom [start, inc]),
    gps; cm and cp the last custom course and speeds the phone set, which
-   Course and Speeds offer after the standard ones */
+   Course and Speeds offer after the standard ones. Speeds lists the presets
+   by their speeds, not their index (a new one has the next index): 8, 9 /
+   8, 8.5 / 8.5, 9 / 8.5, 9.5, then the police test */
 var settings, courses, speeds;
 function readSettings() {
   var s = settings = storage.readJSON(SETTINGS, 1) || {};
@@ -28,7 +30,7 @@ function readSettings() {
   if (typeof bt.prog(s.cp) != "object") delete s.cp;
   courses = [20, 15];
   if (s.cm) courses.push(s.cm);
-  speeds = [0, 1, 2, bt.POLICE];
+  speeds = [0, 1, 4, 2, bt.POLICE];
   if (s.cp) speeds.push(bt.prog(s.cp));
 }
 readSettings();
@@ -265,7 +267,7 @@ function showMenu(stopAt) {
         }
       },
       "Speeds": {
-        value: typeof settings.p == "object" ? speeds.length - 1 : settings.p,
+        value: typeof settings.p == "object" ? speeds.length - 1 : speeds.indexOf(settings.p),
         min: 0, max: speeds.length - 1,
         format: function (v) { return fmtProg(speeds[v]); },
         // (and the police test sets the course to 15m)

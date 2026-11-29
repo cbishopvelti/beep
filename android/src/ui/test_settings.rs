@@ -6,7 +6,8 @@
 //!
 //! - **Distance**: 20 m, 15 m, or Other, with a stepper ([`OTHER_COURSE`],
 //!   1 m a step).
-//! - **Speeds**: the watch's presets ("8, 9" is the standard test), the
+//! - **Speeds**: the watch's presets in order of speed ("8, 9" is the
+//!   standard test, then "8, 8.5", "8.5, 9", "8.5, 9.5"), the
 //!   UK police 15 m test ([`POLICE_CHIP`]: it fixes Distance at 15 m,
 //!   shown with why, until another Speeds frees it), or Custom with two
 //!   steppers, **Starting speed** ([`START`]) and **Increase per level**
@@ -20,8 +21,9 @@
 //! watch one `beeptest-set`, not ten. What isn't on the watch yet says so;
 //! a course other than 20 or 15 m, or custom speeds, with a watch whose app
 //! is too old for them (its `state` has no `live`) says that, with the
-//! update button, and the engine doesn't send them; so does the police
-//! test with a watch whose app hasn't got it (no `police`, before 0.0.8).
+//! update button, and the engine doesn't send them; so does a preset the
+//! watch's app hasn't got (the police test before 0.0.8, 8.5, 9.0, 9.5...
+//! before 0.0.9: its `state`'s presets).
 
 use super::chip::{self, Choice};
 use super::status;
@@ -131,6 +133,19 @@ pub(crate) fn preview(m: u32, p: Prog) -> Vec<String> {
     lines
 }
 
+/// The Speeds chips' words for the presets, in the order they're shown
+/// ([`tables::SHOWN`], by speed): "8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5",
+/// [`POLICE_CHIP`]. Custom comes after them.
+pub fn speeds_chips() -> Vec<String> {
+    tables::SHOWN
+        .iter()
+        .map(|&i| match Prog::Preset(i) {
+            p if p.is_police() => POLICE_CHIP.to_string(),
+            p => p.short(),
+        })
+        .collect()
+}
+
 /// What isn't on the watch yet, for the line that says so: "The distance
 /// and speeds", or `None` when everything is.
 pub(crate) fn pending_words(p: Pending) -> Option<String> {
@@ -227,26 +242,21 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         ui.add_space(2.0);
-        // Speeds.
-        let mut chips: Vec<Choice> = (0..tables::PROGRESSIONS.len() as u32)
-            .map(Prog::Preset)
-            .map(|choice| Choice {
-                text: choice.short(),
-                on: p == choice,
+        // Speeds: the presets in order of speed, then Custom.
+        let mut chips: Vec<Choice> = speeds_chips()
+            .into_iter()
+            .zip(tables::SHOWN)
+            .map(|(text, i)| Choice {
+                text,
+                on: p == Prog::Preset(i),
             })
             .collect();
-        chips.push(Choice {
-            text: POLICE_CHIP.into(),
-            on: p.is_police(),
-        });
         chips.push(Choice {
             text: "Custom".into(),
             on: p.is_custom(),
         });
-        let presets = tables::PROGRESSIONS.len();
         match chip::choices(ui, "Speeds", &chips) {
-            Some(i) if i < presets => set_p = Prog::preset(i as u32),
-            Some(i) if i == presets => set_p = Some(Prog::POLICE),
+            Some(i) if i < tables::SHOWN.len() => set_p = Prog::preset(tables::SHOWN[i]),
             Some(_) if !p.is_custom() => {
                 set_p = st
                     .custom
@@ -518,6 +528,14 @@ mod tests {
     }
 
     #[test]
+    fn the_speeds_chips_are_in_order_of_speed() {
+        assert_eq!(
+            speeds_chips(),
+            ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", POLICE_CHIP]
+        );
+    }
+
+    #[test]
     fn what_isnt_on_the_watch_yet_is_named() {
         let none = Pending::default();
         assert_eq!(pending_words(none), None);
@@ -571,10 +589,21 @@ mod tests {
             "0.0.7 has the live link, not the police test"
         );
         let newer = WatchState {
-            police: true,
+            presets: 4,
             ..new.clone()
         };
         assert!(!too_old(&newer, &police));
         assert!(!too_old(&newer, &other));
+        // 8.5, 9.0, 9.5...: 0.0.9's (presets 5), not the police build's.
+        let p4 = TestSettings {
+            p: Prog::Preset(4),
+            ..TestSettings::default()
+        };
+        assert!(too_old(&old, &p4) && too_old(&new, &p4) && too_old(&newer, &p4));
+        let newest = WatchState {
+            presets: 5,
+            ..newer.clone()
+        };
+        assert!(!too_old(&newest, &p4) && !too_old(&newest, &police));
     }
 }

@@ -115,13 +115,14 @@ pub fn parse(text: &str) -> Log {
                 out.tz_offset = or(plus(2), 0.0);
                 out.course = or(plus(3), 20.0);
                 let n = plus(4);
-                out.progression = if n == 1.0 || n == 2.0 || n == 3.0 {
-                    Prog::Preset(n as u32)
-                } else {
-                    p.get(4)
-                        .and_then(|s| Prog::parse_text(s))
-                        .unwrap_or_default()
-                };
+                out.progression =
+                    if n.fract() == 0.0 && (1.0..f64::from(crate::tables::PRESETS)).contains(&n) {
+                        Prog::Preset(n as u32)
+                    } else {
+                        p.get(4)
+                            .and_then(|s| Prog::parse_text(s))
+                            .unwrap_or_default()
+                    };
             }
             // the watch's clock was set by this much (s) during the test
             "clock" => out.start_ms += plus(1) * 1000.0,
@@ -975,11 +976,14 @@ mod tests {
         );
         assert_eq!(to_tcx(&log, 0.0), to_tcx(&parse(LOG), 0.0));
         assert_eq!(to_csv(&log), to_csv(&parse(LOG)));
-        for odd in ["4", "1.5", "x", "", "-1", "0x1", "2+1", "8.5+", "0x3"] {
+        for odd in [
+            "5", "1.5", "x", "", "-1", "0x1", "2+1", "8.5+", "0x3", "4", "0x4",
+        ] {
             let p = parse(&format!("start,0,0,20,{odd}\n")).progression;
             let want = match odd {
                 "0x1" => 1,
                 "0x3" => 3,
+                "4" | "0x4" => 4,
                 _ => 0,
             };
             assert_eq!(p, Prog::Preset(want), "{odd:?}");

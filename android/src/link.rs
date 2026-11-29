@@ -227,16 +227,21 @@ pub fn json_str(s: &str) -> String {
     out
 }
 
-/// `\x10GB({"t":"beeptest-sync","police":1,"del":[...],"n":"..."})\n`:
+/// `\x10GB({"t":"beeptest-sync","police":1,"presets":5,"del":[...],"n":"..."})\n`:
 /// asks the watch to delete the results named in `del` (log file names)
 /// and answer `state`, which echoes `n` (a string of digits that tells this
 /// sync's answer from any other `state`). `del` is left out when there are
-/// none, and `n` when it's `None`. `police` says this phone knows the UK
-/// police test, `p` 3: a watch app (0.0.8 on) puts its `p` 3 in `state`
-/// only once a phone has said so, since a phone app from before it refuses
-/// a whole `state` with a `p` it doesn't know.
+/// none, and `n` when it's `None`. `presets` says how many presets this
+/// phone knows ([`tables::PRESETS`]), and `police` that it knows the UK
+/// police test, `p` 3 (for 0.0.8, which reads only that): a watch app puts
+/// a preset's `p` in `state` only once a phone has said it knows it, since
+/// a phone app from before it refuses a whole `state` with a `p` it doesn't
+/// know.
 pub fn sync_line(del: &[String], n: Option<&str>) -> String {
-    let mut json = String::from("{\"t\":\"beeptest-sync\",\"police\":1");
+    let mut json = format!(
+        "{{\"t\":\"beeptest-sync\",\"police\":1,\"presets\":{}",
+        tables::PRESETS
+    );
     if !del.is_empty() {
         let names: Vec<String> = del.iter().map(|f| json_str(f)).collect();
         json.push_str(&format!(",\"del\":[{}]", names.join(",")));
@@ -332,9 +337,12 @@ pub struct State {
     /// The watch app can do the live link (`live` `"1"`, from 0.0.7): the
     /// Test page in step with it, any course and custom speeds.
     pub live: bool,
-    /// The watch app has the UK police 15 m test (`police` `"1"`, from
-    /// 0.0.8): progression [`crate::tables::POLICE`].
-    pub police: bool,
+    /// How many presets the watch app has (`p` 0 to this - 1,
+    /// [`crate::tables::watch_presets`]): its `presets` (from 0.0.9, `"5"`:
+    /// 8.5, 9.0, 9.5... too), else 4 for one that says `police` `"1"`
+    /// (0.0.8: the UK police 15 m test, [`crate::tables::POLICE`]), else 3.
+    /// A `presets` that isn't 1 to 3 digits is none.
+    pub presets: u32,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -485,8 +493,9 @@ fn shown(s: &str) -> String {
 ///   extras it doesn't need are ignored;
 /// - `f`, `run` (unless `""`) or a name in `del` that isn't a log name
 ///   ([`is_log_name`]; `f` may also be [`HISTORY`]);
-/// - `m` not `"20"` or `"15"`, `gps` not `"true"` or `"false"`, `p` (when
-///   there is one) not `"0"`, `"1"` or `"2"`, `hist` not
+/// - `m` not a course (5 to 100), `gps` not `"true"` or `"false"`, `p`
+///   (when there is one) not a progression's text form ([`Prog::parse_text`]:
+///   a preset `"0"` to `"4"`, or custom speeds), `hist` not
 ///   `"<length>:<crc>"`, `n` (when there is one) not `""` or at most
 ///   [`MAX_NONCE_DIGITS`] digits, `at` or `crc` not an unsigned decimal (`crc` at
 ///   most 0xFFFFFFFF), `len` not one or `"-1"`;
@@ -577,7 +586,15 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 del,
                 n,
                 live: extras.get("live").is_some_and(|l| l == "1"),
-                police: extras.get("police").is_some_and(|l| l == "1"),
+                presets: tables::watch_presets(
+                    extras
+                        .get("presets")
+                        .filter(|n| {
+                            (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+                        })
+                        .and_then(|n| n.parse().ok()),
+                    extras.get("police").is_some_and(|l| l == "1"),
+                ),
             }))
         }
         "live" => match get("st")? {
@@ -858,15 +875,15 @@ mod tests {
     fn the_lines_are_exactly_these() {
         assert_eq!(
             sync_line(&[], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into(), "beeptest.22.csv".into()], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into()], Some("1781400000050")),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
         );
         assert_eq!(
             get_line(HISTORY, 0),
@@ -1034,7 +1051,7 @@ mod tests {
                 del: vec!["beeptest.1781085600.csv".into(), "beeptest.2.csv".into()],
                 n: None,
                 live: false,
-                police: false,
+                presets: 3,
             }))
         );
         let mut s = state();
@@ -1068,6 +1085,30 @@ mod tests {
             panic!()
         };
         assert_eq!((st.m, st.p, st.live), (18, Prog::custom(8.5, 0.25), true));
+        // How many presets it has: 0.0.8 says police, 0.0.9 presets 5 (and
+        // its p 4, 8.5, 9.0, 9.5..., reads); a presets that isn't digits is
+        // none.
+        assert_eq!(st.presets, 3);
+        live.insert("police".into(), "1".into());
+        let presets = |e: &BTreeMap<String, String>| match parse_event(e) {
+            Ok(WatchEvent::State(st)) => st.presets,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(presets(&live), 4);
+        live.insert("p".into(), "4".into());
+        live.insert("presets".into(), "5".into());
+        assert_eq!(presets(&live), 5);
+        let WatchEvent::State(st) = parse_event(&live).unwrap() else {
+            panic!()
+        };
+        assert_eq!(st.p, Some(Prog::Preset(4)));
+        for bad in ["", "x", "-5", "5.0", "1234"] {
+            live.insert("presets".into(), bad.into());
+            assert_eq!(presets(&live), 4, "{bad:?}");
+        }
+        live.insert("p".into(), "5".into());
+        assert!(parse_event(&live).is_err(), "a preset the phone hasn't got");
+        live.insert("p".into(), "8.5+0.25".into());
         for m in ["5", "100", "17"] {
             live.insert("m".into(), m.into());
             assert!(parse_event(&live).is_ok(), "{m}");
@@ -1183,7 +1224,7 @@ mod tests {
             with("v", &"9".repeat(33)),
             with("v", "0.0.6\n"),
             with("v", "\u{e9}"),
-            with("p", "4"),
+            with("p", "5"),
             with("p", "-1"),
             with("p", "1.0"),
             with("p", " 1"),
@@ -1374,7 +1415,7 @@ mod tests {
             {"t":2,"m":20,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0,"f":"beeptest.1781344800.csv"},
             {"t":3,"m":20,"p":2,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.7.csv"},
             {"t":3,"m":15,"p":0,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.8.csv"},
-            {"t":3,"m":20,"p":4,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.9.csv"},
+            {"t":3,"m":20,"p":5,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.9.csv"},
             {"t":3,"m":20,"p":1.4,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.10.csv"},
             {"t":3,"m":20,"p":"1","l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.11.csv"},
             {"t":3,"m":20,"p":-1,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.12.csv"},
@@ -1539,7 +1580,7 @@ mod tests {
             live(&[("f", "../x")]),
             live(&[("f", "beepphone.1.csv")]),
             live(&[("m", "4")]),
-            live(&[("p", "4")]),
+            live(&[("p", "5")]),
             live(&[("gps", "")]),
             live(&[("t", "")]),
             live(&[("t", "1e3")]),

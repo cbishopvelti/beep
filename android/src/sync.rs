@@ -342,14 +342,15 @@ fn course_ok(m: u32, live: bool) -> bool {
     live || tables::COURSES.contains(&m)
 }
 
-/// Whether a watch can take progression `p`: a speeds preset any can (one
-/// without the Speeds setting ignores it), custom speeds need the live
-/// link, the police test needs `police` (0.0.8 on).
-fn prog_ok(p: Prog, live: bool, police: bool) -> bool {
-    if p.is_police() {
-        police
-    } else {
-        live || !p.is_custom()
+/// Whether a watch can take progression `p`: one of the first three
+/// presets any can (one without the Speeds setting ignores it), custom
+/// speeds need the live link, a preset past those needs the watch to have
+/// it (`presets`, [`State::presets`]: the police test from 0.0.8, 8.5, 9.0,
+/// 9.5... from 0.0.9).
+fn prog_ok(p: Prog, live: bool, presets: u32) -> bool {
+    match p {
+        Prog::Preset(i) if i >= tables::CLASSIC_PRESETS => i < presets,
+        _ => live || !p.is_custom(),
     }
 }
 
@@ -556,7 +557,7 @@ impl Engine {
         let line = (
             m.filter(|m| course_ok(*m, watch.live)),
             gps,
-            p.filter(|p| prog_ok(*p, watch.live, watch.police)),
+            p.filter(|p| prog_ok(*p, watch.live, watch.presets)),
         );
         if line != (None, None, None) {
             out.lines.push(link::set_line(line.0, line.1, line.2));
@@ -616,7 +617,7 @@ impl Engine {
                 (pending.m, pending.p) = (false, false);
             }
         }
-        let (m_ok, p_ok) = (course_ok(set.m, s.live), prog_ok(set.p, s.live, s.police));
+        let (m_ok, p_ok) = (course_ok(set.m, s.live), prog_ok(set.p, s.live, s.presets));
         let m = if tables::is_course(s.m) {
             field(&mut pending.m, &mut set.m, s.m, before.m, given_up, m_ok)
         } else {
@@ -714,7 +715,7 @@ impl Engine {
             gps: Some(s.gps),
             p: s.p,
             live: s.live,
-            police: s.police,
+            presets: s.presets,
             run: s.run.clone(),
             heard: Some(now_ms.div_euclid(1000)),
         };
@@ -1088,7 +1089,7 @@ mod tests {
             del: del.iter().map(|s| s.to_string()).collect(),
             n: n.map(str::to_string),
             live: false,
-            police: false,
+            presets: 3,
         }))
     }
 
@@ -2117,10 +2118,66 @@ mod tests {
     }
 
     fn says_police(m: u32, p: Option<Prog>, police: bool) -> Input {
+        says_presets(m, p, if police { 4 } else { 3 })
+    }
+
+    /// A `state` from a watch with the live link and `presets` presets (3
+    /// before 0.0.8, 4 with the police test, 5 from 0.0.9).
+    fn says_presets(m: u32, p: Option<Prog>, presets: u32) -> Input {
         let Input::Watch(WatchEvent::State(s)) = says(m, false, p, true) else {
             unreachable!()
         };
-        Input::Watch(WatchEvent::State(State { police, ..s }))
+        Input::Watch(WatchEvent::State(State { presets, ..s }))
+    }
+
+    /// 8.5, 9.0, 9.5... (preset 4) goes only to a watch that says it has
+    /// five presets (0.0.9's `presets`): to the police build (0.0.8, police
+    /// only) it stays the phone's, pending, and the course still goes; on
+    /// any course; and chosen on the watch, it's the phone's too.
+    #[test]
+    fn preset_4_goes_only_to_a_watch_with_five_presets() {
+        let mut t = T::new();
+        let p4 = Prog::Preset(4);
+        t.go(says_police(20, Some(Prog::STANDARD), true));
+        assert_eq!(
+            t.go(set(Some(18), Some(p4), None, None)),
+            [link::set_line(Some(18), None, None)]
+        );
+        let (s, pending) = t.store.test_settings_pending();
+        assert_eq!((s.m, s.p, pending.m, pending.p), (18, p4, true, true));
+        assert!(!t.store.watch_state().takes(18, p4));
+        // The course is done; the speeds stay pending, however often it says.
+        for _ in 0..3 {
+            let lines = t.go(says_police(18, Some(Prog::STANDARD), true));
+            assert!(
+                lines.iter().all(|l| !l.contains("beeptest-set")),
+                "{lines:?}"
+            );
+        }
+        let (s, pending) = t.store.test_settings_pending();
+        assert_eq!((s.m, s.p, pending.m, pending.p), (18, p4, false, true));
+        // The watch updated to 0.0.9: now it goes, and is done.
+        let lines = t.go(says_presets(18, Some(Prog::STANDARD), 5));
+        assert_eq!(lines, [link::set_line(None, None, Some(p4))]);
+        t.go(says_presets(18, Some(p4), 5));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(t.store.watch_state().presets, 5);
+        // Another course on its own keeps it (it isn't tied to one).
+        assert_eq!(
+            t.go(set(Some(15), None, None, None)),
+            [link::set_line(Some(15), None, None)]
+        );
+        assert_eq!(t.store.test_settings().p, p4);
+        t.go(says_presets(15, Some(p4), 5));
+        // Chosen on the watch: the phone's too.
+        t.go(says_presets(15, Some(Prog::Preset(2)), 5));
+        assert_eq!(t.store.test_settings().p, Prog::Preset(2));
+        t.go(says_presets(20, Some(p4), 5));
+        assert_eq!(
+            (t.store.test_settings().m, t.store.test_settings().p),
+            (20, p4)
+        );
+        assert!(!t.store.test_settings_pending().1.any());
     }
 
     /// The UK police test: choosing it fixes the course at 15 m (another
@@ -2153,7 +2210,7 @@ mod tests {
         assert_eq!(lines, [link::set_line(None, None, Some(police))]);
         t.go(says_police(15, Some(police), true));
         assert!(!t.store.test_settings_pending().1.any());
-        assert!(t.store.watch_state().police);
+        assert_eq!(t.store.watch_state().presets, 4);
         // A course on its own: the standard speeds again, both to the watch.
         assert_eq!(
             t.go(set(Some(20), None, None, None)),

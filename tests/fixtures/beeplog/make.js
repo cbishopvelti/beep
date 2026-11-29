@@ -116,6 +116,9 @@ const LOGS = {
   // line's fifth field is "3"), to its end after level 13 (13.12), on its
   // own table.
   police: test({ start: 1781604000000, tz: -60, m: 15, prog: 3, dur: 620, seed: 10 }),
+  // A 20 m test on 8.5, 9.0, 9.5... (progression 4, as from 0.0.9: the
+  // start line's fifth field is "4"), on its tables (8 shuttles in level 1).
+  speeds4: test({ start: 1781690400000, tz: 0, m: 20, prog: 4, dur: 130, seed: 11 }),
   // The watch stopped before it wrote the end (no result).
   unfinished: test({ start: 1781000000000, tz: -120, m: 15, dur: 45, unfinished: true, seed: 5 }),
   // Readings below 50% confidence, which min50 leaves out.
@@ -190,12 +193,14 @@ console.log(`wrote ${Object.keys(LOGS).length} logs and what beeplog.js makes of
    row is [t, level, shuttle, total, shuttleStart, nextAt, done, result
    level, result shuttle]. A table's p is the progression as JSON has it:
    a preset's index, or a custom [start, inc]. The courses and progressions:
-   20 and 15 m on each preset; other courses on the standard speeds (no
-   table, so the rule for the other presets); custom speeds on 20, 15 and
-   18 m; the police test (3, its own table, always 15 m) on 15 m, and set
-   to 20 m, which is the same test. */
+   20 and 15 m on each preset of speeds (no table but the standard speeds',
+   so the rule for the others); 18 m on 8.5, 9.0, 9.5... (4); other courses
+   on the standard speeds; custom speeds on 20, 15 and 18 m; the police test
+   (3, its own table, always 15 m) on 15 m, and set to 20 m, which is the
+   same test. */
 const CASES = [];
-for (const m of [20, 15]) T.PROGS.forEach((_, i) => CASES.push([m, i]));
+for (const m of [20, 15]) T.PROGS.forEach((s, i) => { if (s) CASES.push([m, i]); });
+CASES.push([18, 4]);
 for (const m of [15, 20]) CASES.push([m, T.POLICE]);
 for (const m of [10, 18, 25, 40]) CASES.push([m, 0]);
 for (const m of [20, 15, 18])

@@ -86,6 +86,7 @@ fn phone_lines() -> String {
         link::set_line(Some(18), Some(false), Some(custom())),
         link::set_line(Some(40), None, Some(Prog::custom(10.0, 0.0).unwrap())),
         link::set_line(Some(15), Some(false), Some(Prog::POLICE)),
+        link::set_line(Some(20), None, Some(Prog::Preset(4))),
         // In an order the watch's test can follow: each stop ends the
         // test started just before (the first after its start, so it's
         // saved; the second in its countdown, cancelled).
@@ -94,9 +95,12 @@ fn phone_lines() -> String {
         link::stop_line(false),
         link::start_line(18, custom(), true, link::COUNTDOWN),
         link::stop_line(true),
-        // The police test, saved after its start.
+        // The police test, saved after its start; 8.5, 9.0, 9.5... on
+        // 18 m, cancelled in its countdown.
         link::start_line(15, Prog::POLICE, false, link::COUNTDOWN),
         link::stop_line(false),
+        link::start_line(18, Prog::Preset(4), false, link::COUNTDOWN),
+        link::stop_line(true),
         link::live_line(false),
     ]
     .concat()
@@ -222,10 +226,10 @@ fn watch_lines_txt_leaves_the_exchanges_results_stored() {
         engine.progress()
     );
     check_exchange_stored(&store, &events);
-    // Every state from a watch with the live link and the police test, as
-    // 0.0.8 is.
+    // Every state from a watch with the live link and all five presets
+    // (the police test, 8.5, 9.0, 9.5...), as 0.0.9 is.
     assert!(events.iter().all(|e| match e {
-        Input::Watch(WatchEvent::State(s)) => s.live && s.police,
+        Input::Watch(WatchEvent::State(s)) => s.live && s.presets == 5,
         _ => true,
     }));
 }
@@ -329,7 +333,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     let w = store.watch_state();
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run),
-        (Some("0.0.8"), Some(15), Some(true), None)
+        (Some("0.0.9"), Some(15), Some(true), None)
     );
     // The speeds: the exchange sets p 1, which a watch without the Speeds
     // setting ignores (its states have no p), and one with it says.
@@ -392,7 +396,10 @@ fn watch_lines_txt_live_events_are_read_as_the_watch_meant_them() {
                 let keys: Vec<&str> = e.keys().map(String::as_str).collect();
                 assert_eq!(keys, ["end", "event", "f", "st"]);
             }
-            "state" => assert_eq!((x("live"), x("police"), x("p")), ("1", "1", "8.5+0.25")),
+            "state" => assert_eq!(
+                (x("live"), x("police"), x("presets"), x("p")),
+                ("1", "1", "5", "8.5+0.25")
+            ),
             _ => {}
         }
     }
@@ -816,7 +823,7 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
             _ => None,
         })
         .collect();
-    assert!(states.iter().all(|s| s.live && s.police));
+    assert!(states.iter().all(|s| s.live && s.presets == 5));
     let states: Vec<(u32, bool, Option<Prog>, Option<&str>)> = states
         .iter()
         .map(|s| (s.m, s.gps, s.p, s.run.as_deref()))
@@ -887,5 +894,5 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
         Some(B)
     );
     let w = store.watch_state();
-    assert_eq!((w.m, w.p, w.live, w.police), (Some(15), pol, true, true));
+    assert_eq!((w.m, w.p, w.live, w.presets), (Some(15), pol, true, 5));
 }

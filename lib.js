@@ -13,9 +13,12 @@ var HISTORY = "beeptest.json";
 //   1: 8.0, 8.5, 9.0... Leger & Lambert's original (1982)
 //   2: 8.5, 9.5, 10.0...
 //   3: the UK police 15m test (POLICE): a table of its own, always 15m
+//   4: 8.5, 9.0, 9.5...
 // or a custom one, [start, inc]: start km/h at level 1, inc more each level.
 // Each level lasts about a minute, so shorter courses need more shuttles per level.
-var PROGS = [[8, 9], [8, 8.5], [8.5, 9.5]];
+// A preset keeps its index for good (results, logs and the phone have it):
+// a new one goes on the end, and PROGS.length is how many there are.
+var PROGS = [[8, 9], [8, 8.5], [8.5, 9.5], 0, [8.5, 9]];
 var LEVELS = 21, POLICE = 3;
 // Shuttles per level for progression 0; the others are worked out from the speeds
 var TESTS = {
@@ -37,7 +40,7 @@ var POLICE_T = {
 function course(m) {
   return typeof m == "number" && m == Math.floor(m) && m >= 5 && m <= 100 ? m : undefined;
 }
-// A speed progression: a preset (an index into PROGS, or POLICE) or a
+// A speed progression: a preset (an index into PROGS: a pair, or POLICE) or a
 // custom [start, inc] (each rounded to 2 decimals; start 3 to 25, inc 0 to
 // 5), else undefined
 function prog(p) {

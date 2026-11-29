@@ -41,16 +41,48 @@ pub fn is_course(m: u32) -> bool {
     (MIN_COURSE..=MAX_COURSE).contains(&m)
 }
 
-/// The preset speed progressions, by index: the speed of level 1, then of
-/// level 2, km/h; every level after adds 0.5. `lib.js` `PROGS`.
+/// The presets, by index (`lib.js` `PROGS`): the speed of level 1, then of
+/// level 2, km/h, every level after adding 0.5; or `None` for the UK police
+/// test ([`POLICE`]), which isn't speeds but a table.
 ///
 /// - 0: 8.0, 9.0, 9.5... the standard 20 m beep test (the default, and all
 ///   a watch from before the Speeds setting has);
 /// - 1: 8.0, 8.5, 9.0... Leger & Lambert's original (1982);
-/// - 2: 8.5, 9.5, 10.0...
+/// - 2: 8.5, 9.5, 10.0...;
+/// - 3: the UK police test;
+/// - 4: 8.5, 9.0, 9.5... (a watch app has it from 0.0.9).
 ///
-/// Preset 3 is the UK police test ([`POLICE`]), which isn't speeds.
-pub const PROGRESSIONS: [[f64; 2]; 3] = [[8.0, 9.0], [8.0, 8.5], [8.5, 9.5]];
+/// A preset keeps its index for good (results, logs and the watch's
+/// settings have it): a new one goes on the end, and the phone says how
+/// many it knows ([`PRESETS`]) in every `beeptest-sync`.
+pub const PROGRESSIONS: [Option<[f64; 2]>; 5] = [
+    Some([8.0, 9.0]),
+    Some([8.0, 8.5]),
+    Some([8.5, 9.5]),
+    None,
+    Some([8.5, 9.0]),
+];
+
+/// The standard speeds: preset 0's.
+const STANDARD_PAIR: [f64; 2] = [8.0, 9.0];
+
+/// How many presets there are (0 to 4): what the phone's `beeptest-sync`
+/// says it knows (`presets`), and what a watch app from 0.0.9 says it has.
+pub const PRESETS: u32 = PROGRESSIONS.len() as u32;
+
+/// The presets a watch app had before it said how many it has: 0 to 2 (and
+/// with `police` `"1"`, 0.0.8's, the police test too: [`watch_presets`]).
+pub const CLASSIC_PRESETS: u32 = 3;
+
+/// The presets in the order the phone's Settings and the watch's Speeds
+/// menu show them: by their speeds, not their index. 8, 9 / 8, 8.5 /
+/// 8.5, 9 / 8.5, 9.5, then the police test (then, on the phone, Custom).
+pub const SHOWN: [u32; 5] = [0, 1, 4, 2, POLICE];
+
+/// The speeds of preset `i`, if it is one of speeds.
+fn pair(i: u32) -> Option<[f64; 2]> {
+    PROGRESSIONS.get(i as usize).copied().flatten()
+}
 
 /// The levels in every table but the police test's.
 pub const LEVELS: u32 = 21;
@@ -95,9 +127,9 @@ pub const POLICE_STANDARD: (u32, u32) = (5, 4);
 pub const START_RANGE: (f64, f64) = (3.0, 25.0);
 pub const INC_RANGE: (f64, f64) = (0.0, 5.0);
 
-/// Whether `p` is a preset: one of [`PROGRESSIONS`], or [`POLICE`].
+/// Whether `p` is a preset: an index into [`PROGRESSIONS`].
 pub fn is_progression(p: u32) -> bool {
-    (p as usize) < PROGRESSIONS.len() || p == POLICE
+    p < PRESETS
 }
 
 /// A speed progression: one of the watch's presets ([`PROGRESSIONS`], by
@@ -117,8 +149,9 @@ pub fn is_progression(p: u32) -> bool {
 ///
 /// Made through [`Prog::preset`], [`Prog::custom`] or one of the parsers, a
 /// `Prog` is always valid (a preset that exists, finite custom speeds in
-/// range), so it is `Eq` and `Ord` (presets first, by index, then custom
-/// ones by start and increase), and can key a map.
+/// range), so it is `Eq` and `Ord` (presets first, in the order they're
+/// shown, [`SHOWN`], then custom ones by start and increase), and can key
+/// a map.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Prog {
     /// An index into [`PROGRESSIONS`], or [`POLICE`].
@@ -131,8 +164,11 @@ impl Eq for Prog {}
 
 impl Ord for Prog {
     fn cmp(&self, other: &Self) -> Ordering {
+        // A preset by where it's shown (one that isn't, after), then its
+        // index.
+        let rank = |i: u32| SHOWN.iter().position(|&s| s == i).unwrap_or(usize::MAX);
         match (self, other) {
-            (Prog::Preset(a), Prog::Preset(b)) => a.cmp(b),
+            (Prog::Preset(a), Prog::Preset(b)) => rank(*a).cmp(&rank(*b)).then(a.cmp(b)),
             (Prog::Preset(_), Prog::Custom { .. }) => Ordering::Less,
             (Prog::Custom { .. }, Prog::Preset(_)) => Ordering::Greater,
             (Prog::Custom { start: a, inc: b }, Prog::Custom { start: c, inc: d }) => {
@@ -232,12 +268,12 @@ impl Prog {
         }
     }
 
-    /// Reads the text form: exactly `"0"`, `"1"`, `"2"` or `"3"`, or
-    /// `<start>+<inc>` with plain decimals (digits, maybe a point and
-    /// digits) in range. Anything else is `None`.
+    /// Reads the text form: exactly a preset's index (`"0"` to `"4"`, one
+    /// digit), or `<start>+<inc>` with plain decimals (digits, maybe a
+    /// point and digits) in range. Anything else is `None`.
     pub fn parse_text(s: &str) -> Option<Prog> {
-        match s {
-            "0" | "1" | "2" | "3" => Prog::preset(s.parse().ok()?),
+        match s.as_bytes() {
+            [d] if d.is_ascii_digit() => Prog::preset(u32::from(d - b'0')),
             _ => {
                 let (a, b) = s.split_once('+')?;
                 Prog::custom(decimal(a)?, decimal(b)?)
@@ -289,10 +325,7 @@ impl Prog {
         match self {
             Prog::Preset(POLICE) => "Police 15m".into(),
             Prog::Preset(i) => {
-                let [a, b] = PROGRESSIONS
-                    .get(i as usize)
-                    .copied()
-                    .unwrap_or(PROGRESSIONS[0]);
+                let [a, b] = pair(i).unwrap_or(STANDARD_PAIR);
                 format!("{a}, {b}")
             }
             Prog::Custom { start, inc } => format!(
@@ -313,20 +346,27 @@ impl fmt::Display for Prog {
 
 /// Whether a watch app from before the live link (0.0.7) can run a test on
 /// an `m` metre course with progression `p`: 15 or 20 m, on one of the
-/// speeds presets (not the police test, which came with 0.0.8).
+/// first three presets (not the police test, which came with 0.0.8, or 8.5,
+/// 9.0, 9.5..., with 0.0.9).
 pub fn is_classic(m: u32, p: Prog) -> bool {
-    COURSES.contains(&m) && !p.is_custom() && !p.is_police()
+    COURSES.contains(&m) && matches!(p, Prog::Preset(i) if i < CLASSIC_PRESETS)
+}
+
+/// How many presets a watch app has, from its `state`: its `presets` (from
+/// 0.0.9), else 4 with `police` `"1"` (0.0.8), else [`CLASSIC_PRESETS`].
+pub fn watch_presets(presets: Option<u32>, police: bool) -> u32 {
+    presets.unwrap_or(if police { POLICE + 1 } else { CLASSIC_PRESETS })
 }
 
 /// Whether a watch app can run a test on an `m` metre course with
 /// progression `p`: `live`, its `state` said it has the live link (0.0.7
-/// on: any course, custom speeds), and `police` that it has the police test
-/// (0.0.8 on).
-pub fn watch_takes(m: u32, p: Prog, live: bool, police: bool) -> bool {
-    if p.is_police() {
-        police
-    } else {
-        live || is_classic(m, p)
+/// on: any course, custom speeds), and `presets` how many presets it has
+/// ([`watch_presets`]: the police test from 0.0.8, 8.5, 9.0, 9.5... from
+/// 0.0.9). Every preset past the first three came after the live link.
+pub fn watch_takes(m: u32, p: Prog, live: bool, presets: u32) -> bool {
+    match p {
+        Prog::Preset(i) if i >= CLASSIC_PRESETS => i < presets,
+        _ => live || is_classic(m, p),
     }
 }
 
@@ -379,7 +419,8 @@ pub fn shuttles(m: u32, p: Prog) -> Vec<u32> {
         return POLICE_TABLE.iter().map(|&(n, _)| n).collect();
     }
     let m = course(m);
-    let standard = matches!(p, Prog::Preset(i) if i != 1 && i != 2);
+    // (A preset lib.js hasn't got is the standard one.)
+    let standard = matches!(p, Prog::Preset(i) if i == 0 || pair(i).is_none());
     match m {
         20 if standard => SHUTTLES_20.to_vec(),
         15 if standard => SHUTTLES_15.to_vec(),
@@ -399,7 +440,7 @@ pub fn speed(level: u32, p: Prog) -> f64 {
     match p {
         Prog::Preset(POLICE) => 15.0 * 3.6 / police_time(level),
         Prog::Preset(i) => {
-            let s = PROGRESSIONS.get(i as usize).unwrap_or(&PROGRESSIONS[0]);
+            let s = pair(i).unwrap_or(STANDARD_PAIR);
             if level == 1 {
                 s[0]
             } else {
@@ -788,7 +829,7 @@ mod tests {
         // Any other course has its own shuttles, by the rule.
         assert_ne!(shuttles(17, pr(1)), shuttles(20, pr(1)));
         assert_ne!(shuttles(17, pr(0)), SHUTTLES_20);
-        assert!(is_progression(2) && is_progression(3) && !is_progression(4));
+        assert!(is_progression(2) && is_progression(3) && is_progression(4) && !is_progression(5));
         assert_eq!(speeds_text(pr(0)), "8.0, 9.0, 9.5... km/h");
         assert_eq!(speeds_text(pr(1)), "8.0, 8.5, 9.0... km/h");
         assert_eq!(speeds_text(pr(2)), "8.5, 9.5, 10.0... km/h");
@@ -803,11 +844,13 @@ mod tests {
         assert_eq!(Prog::default(), Prog::STANDARD);
         assert_eq!(Prog::preset(2), Some(pr(2)));
         assert_eq!(Prog::preset(3), Some(Prog::POLICE));
-        assert_eq!(Prog::preset(4), None);
+        assert_eq!(Prog::preset(4), Some(pr(4)));
+        assert_eq!(Prog::preset(5), None);
         for (p, text, json) in [
             (pr(0), "0", "0"),
             (pr(2), "2", "2"),
             (Prog::POLICE, "3", "3"),
+            (pr(4), "4", "4"),
             (custom(8.5, 0.25), "8.5+0.25", "[8.5,0.25]"),
             (custom(10.0, 0.0), "10+0", "[10,0]"),
             (custom(8.0, 0.5), "8+0.5", "[8,0.5]"),
@@ -830,7 +873,8 @@ mod tests {
         // Out of range, or malformed: none.
         for bad in [
             "",
-            "4",
+            "5",
+            "9",
             "-1",
             "01",
             "1.0",
@@ -854,7 +898,7 @@ mod tests {
             assert_eq!(Prog::parse_text(bad), None, "{bad:?}");
         }
         for bad in [
-            "4",
+            "5",
             "-1",
             "1.5",
             "\"1\"",
@@ -873,7 +917,7 @@ mod tests {
         }
         let one: Value = serde_json::from_str("1.0").unwrap();
         assert_eq!(Prog::from_json(&one), Some(pr(1)));
-        assert!(!pr(4).is_valid() && pr(3).is_valid());
+        assert!(!pr(5).is_valid() && pr(3).is_valid() && pr(4).is_valid());
         assert!(
             !Prog::Custom {
                 start: 8.123,
@@ -889,13 +933,17 @@ mod tests {
             .is_valid()
         );
         assert_eq!(pr(1).short(), "8, 8.5");
+        assert_eq!(pr(4).short(), "8.5, 9");
         assert_eq!(custom(8.5, 0.25).short(), "8.5 +0.25");
-        // Presets first, then custom ones in order.
+        // Presets first, as they're shown (by speed), then custom ones in
+        // order.
         let mut all = vec![
             custom(9.0, 0.5),
             pr(2),
             custom(8.5, 1.0),
+            pr(3),
             pr(0),
+            pr(4),
             custom(8.5, 0.25),
         ];
         all.sort();
@@ -903,7 +951,9 @@ mod tests {
             all,
             [
                 pr(0),
+                pr(4),
                 pr(2),
+                pr(3),
                 custom(8.5, 0.25),
                 custom(8.5, 1.0),
                 custom(9.0, 0.5)
@@ -912,6 +962,7 @@ mod tests {
         // What a watch without the live link can run.
         assert!(is_classic(20, pr(2)) && is_classic(15, pr(0)));
         assert!(!is_classic(18, pr(0)) && !is_classic(20, custom(8.0, 0.5)));
+        assert!(!is_classic(20, pr(4)) && !is_classic(15, Prog::POLICE));
         assert!(is_course(5) && is_course(100) && !is_course(4) && !is_course(101));
     }
 
@@ -956,6 +1007,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 8.5, 9.0, 9.5... (preset 4): its speeds, and its shuttles by the
+    /// rule on any course, worked out here (and every shuttle against
+    /// lib.js in `tests/tables.rs`).
+    #[test]
+    fn preset_4_is_8_5_then_9_then_half_a_km_h_a_level() {
+        let p = pr(4);
+        assert_eq!(PROGRESSIONS[4], Some([8.5, 9.0]));
+        assert_eq!(
+            [1, 2, 3, 4, 20, 21].map(|l| speed(l, p)),
+            [8.5, 9.0, 9.5, 10.0, 18.0, 18.5]
+        );
+        // 20 m at 8.5 km/h is 8.47 s a shuttle: 7 is 59.3 s, so 8; at
+        // 18.5, 3.89 s: 15 is 58.4 s, so 16. 15 m at 8.5: 6.35 s, 9 is
+        // 57.2 s, so 10; at 9, 6 s, where 10 is a minute exactly (11); at
+        // 18.5, 2.92 s (21).
+        let (n20, n15) = (shuttles(20, p), shuttles(15, p));
+        assert_eq!((n20.len(), &n20[..3], n20[20]), (21, &[8, 8, 8][..], 16));
+        assert_eq!((n15.len(), &n15[..3], n15[20]), (21, &[10, 11, 11][..], 21));
+        assert_ne!(n20, SHUTTLES_20, "not the standard speeds' table");
+        for m in [20, 15, 18, 5, 100] {
+            for (l, &n) in (1..).zip(&shuttles(m, p)) {
+                let secs = f64::from(m) * 3.6 / speed(l, p);
+                assert_eq!(shuttle_time(m, l, p), secs);
+                assert_eq!(n, (60.0 / secs).floor() as u32 + 1, "{m} m level {l}");
+            }
+            assert_eq!(course_for(m, p), m);
+        }
+        assert_eq!(levels(p), 21);
+        assert_eq!(position(20, 1e9, p).total, 248);
+        assert_eq!(position(15, 1e9, p).total, 327);
+        assert_eq!(speeds_text(p), "8.5, 9.0, 9.5... km/h");
+        // Which watch app can run it: one that says it has 5 presets (0.0.9).
+        assert_eq!(watch_presets(Some(5), true), 5);
+        assert_eq!(watch_presets(None, true), 4);
+        assert_eq!(watch_presets(None, false), 3);
+        assert!(watch_takes(20, p, true, 5) && watch_takes(18, p, true, 9));
+        assert!(!watch_takes(20, p, true, 4) && !watch_takes(20, p, false, 3));
+        assert!(watch_takes(15, Prog::POLICE, true, 5));
+        // Shown in order of speed, every preset once.
+        assert_eq!(
+            SHOWN.map(|i| pr(i).short()),
+            ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", "Police 15m"]
+        );
+        let mut all = SHOWN;
+        all.sort();
+        assert_eq!(all, [0, 1, 2, 3, 4]);
+        assert_eq!(SHOWN.len() as u32, PRESETS);
     }
 
     #[test]
@@ -1097,11 +1197,16 @@ mod tests {
         // Which watch can run it: one that says police (0.0.8).
         assert!(p.is_police() && !p.is_custom() && !Prog::STANDARD.is_police());
         assert!(!is_classic(15, p));
-        assert!(watch_takes(15, p, true, true));
-        assert!(!watch_takes(15, p, true, false) && !watch_takes(15, p, false, false));
-        assert!(watch_takes(18, Prog::STANDARD, true, false));
-        assert!(watch_takes(20, Prog::STANDARD, false, false));
-        assert!(!watch_takes(18, Prog::STANDARD, false, false));
+        let (old, live, police) = (
+            watch_presets(None, false),
+            watch_presets(None, false),
+            watch_presets(None, true),
+        );
+        assert!(watch_takes(15, p, true, police));
+        assert!(!watch_takes(15, p, true, live) && !watch_takes(15, p, false, old));
+        assert!(watch_takes(18, Prog::STANDARD, true, live));
+        assert!(watch_takes(20, Prog::STANDARD, false, old));
+        assert!(!watch_takes(18, Prog::STANDARD, false, old));
     }
 
     #[test]
