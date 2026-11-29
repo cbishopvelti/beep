@@ -6,8 +6,9 @@
    throws (then there's no file for it).
 
    It also writes tests/fixtures/tables.json, lib.js's tables (position
-   and result) over every shuttle of each course and speed progression
-   (android/tests/tables.rs holds src/tables.rs to it).
+   and result) over every shuttle of a set of courses and speed
+   progressions, presets and custom (android/tests/tables.rs holds
+   src/tables.rs to it).
 
    Run: node tests/fixtures/beeplog/make.js
    Run it again after a change to beeplog.js or lib.js's tables, then the
@@ -20,7 +21,7 @@ const BeepLog = require("../../../beeplog.js");
 const DIR = __dirname;
 const lib = fs.readFileSync(path.join(DIR, "../../../lib.js"), "utf8");
 const T = new Function(lib.slice(lib.indexOf("/*TABLES_START*/"), lib.indexOf("/*TABLES_END*/")) +
-  "return { position: position, result: result, PROGS: typeof PROGS == \"undefined\" ? undefined : PROGS };")();
+  "return { position: position, result: result, PROGS: PROGS, progText: progText };")();
 
 // The same numbers every run (mulberry32).
 function rng(seed) {
@@ -37,14 +38,16 @@ function fmtNum(v, dp) { return isNaN(v) ? "" : v.toFixed(dp); }
 /* A test's log as lib.js writes it: a sample a second for `dur` s on an
    m metre course, the heart rate climbing, then the end line. With o.p,
    the start line has the fifth field a watch with the Speeds setting
-   writes (the progression), which beeplog.js ignores. */
+   writes (the progression), which beeplog.js ignores. With o.prog (a
+   progression as lib.js has it: 1, or custom [8.5, 0.25]), the samples
+   are on its tables and the start line has it as lib.js writes it. */
 function test(o) {
   var r = rng(o.seed || 1), s = "start," + o.start + "," + (o.tz || 0) + "," + o.m +
-    (o.p !== undefined ? "," + o.p : "") + "\n";
+    (o.prog !== undefined ? "," + T.progText(o.prog) : o.p !== undefined ? "," + o.p : "") + "\n";
   var hrMax = 0, hrSum = 0, hrN = 0, p, t;
   for (t = 0; t <= o.dur; t += 1) {
     if (o.clockAt && t == o.clockAt) s += "clock," + o.clock.toFixed(3) + "\n";
-    p = T.position(o.m, t);
+    p = T.position(o.m, t, o.prog);
     var f = (t - p.shuttleStart) / (p.nextAt - p.shuttleStart);
     if (!(f > 0)) f = 0;
     if (f > 1) f = 1;
@@ -62,8 +65,8 @@ function test(o) {
   }
   if (o.after) for (var a = 1; a <= o.after; a++) s += (o.dur + a).toFixed(1) + ",150,90,9,9,9999.0\n";
   if (!o.unfinished) {
-    p = T.position(o.m, o.dur);
-    var res = T.result(o.m, p);
+    p = T.position(o.m, o.dur, o.prog);
+    var res = T.result(o.m, p, o.prog);
     s += "end," + o.dur.toFixed(1) + "," + res.l + "," + res.s + "," + p.total * o.m + "," + hrMax + "," +
       (hrN ? Math.round(hrSum / hrN) : 0) + "\n";
   }
@@ -105,6 +108,10 @@ const LOGS = {
   // the Speeds setting): the same files as without it. (The samples are on
   // the standard tables; what's checked is that the field changes nothing.)
   speeds: test({ start: 1781431200000, tz: -60, m: 20, p: 2, dur: 100, seed: 8 }),
+  // A test on an 18 m course with custom speeds (8.5 km/h, then 0.25 more a
+  // level), as from 0.0.7: the start line's fifth field is "8.5+0.25", and
+  // the samples are on that course and those speeds' tables.
+  custom: test({ start: 1781517600000, tz: -60, m: 18, prog: [8.5, 0.25], dur: 150, gps: true, seed: 9 }),
   // The watch stopped before it wrote the end (no result).
   unfinished: test({ start: 1781000000000, tz: -120, m: 15, dur: 45, unfinished: true, seed: 5 }),
   // Readings below 50% confidence, which min50 leaves out.
@@ -174,25 +181,30 @@ for (const name of Object.keys(LOGS)) {
 fs.writeFileSync(path.join(DIR, "expected.json"), JSON.stringify(expected, null, 1) + "\n");
 console.log(`wrote ${Object.keys(LOGS).length} logs and what beeplog.js makes of them in ${path.relative(process.cwd(), DIR) || "."}`);
 
-/* lib.js's tables: for each course and speed progression (only the
-   standard one, 0, with an engine from before the Speeds setting), the
-   position at the start of every shuttle and past the end, and the result
-   there. A row is [t, level, shuttle, total, shuttleStart, nextAt, done,
-   result level, result shuttle]. */
+/* lib.js's tables: for each course and speed progression, the position at
+   the start of every shuttle and past the end, and the result there. A
+   row is [t, level, shuttle, total, shuttleStart, nextAt, done, result
+   level, result shuttle]. A table's p is the progression as JSON has it:
+   a preset's index, or a custom [start, inc]. The courses and progressions:
+   20 and 15 m on each preset; other courses on the standard speeds (no
+   table, so the rule for the other presets); custom speeds on 20, 15 and
+   18 m. */
+const CASES = [];
+for (const m of [20, 15]) T.PROGS.forEach((_, i) => CASES.push([m, i]));
+for (const m of [10, 18, 25, 40]) CASES.push([m, 0]);
+for (const m of [20, 15, 18])
+  for (const prog of [[8, 0.5], [8.5, 0.25], [6, 1], [10, 0]]) CASES.push([m, prog]);
 const tables = [];
-for (const m of [20, 15]) {
-  const progs = T.PROGS ? T.PROGS.map((_, i) => i) : [0];
-  for (const prog of progs) {
-    const rows = [];
-    const row = t => {
-      const p = T.position(m, t, prog), r = T.result(m, p, prog);
-      rows.push([t, p.level, p.shuttle, p.total, p.shuttleStart, p.nextAt, p.done ? 1 : 0, r.l, r.s]);
-      return p;
-    };
-    for (let t = 0, p; !(p = row(t)).done; t = p.nextAt);
-    row(1e9);
-    tables.push({ m: m, p: prog, rows: rows });
-  }
+for (const [m, prog] of CASES) {
+  const rows = [];
+  const row = t => {
+    const p = T.position(m, t, prog), r = T.result(m, p, prog);
+    rows.push([t, p.level, p.shuttle, p.total, p.shuttleStart, p.nextAt, p.done ? 1 : 0, r.l, r.s]);
+    return p;
+  };
+  for (let t = 0, p; !(p = row(t)).done; t = p.nextAt);
+  row(1e9);
+  tables.push({ m: m, p: prog, rows: rows });
 }
 fs.writeFileSync(path.join(DIR, "../tables.json"),
   "[\n" + tables.map(g => JSON.stringify({ m: g.m, p: g.p, rows: [] }).replace("[]}", "[\n" +

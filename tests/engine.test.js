@@ -257,3 +257,206 @@ test("GPS: logs speed and position, off again after", async h => {
   assert(rows.some(r => r[6] == "8.3" && r[7] == "51.500000" && r[8] == "-0.120000"), "a fix");
   assert(rows.some(r => r[6] == "" && r[7] == ""), "no fix leaves them empty");
 });
+
+// ---------- any course, custom speeds ----------
+
+/* The shuttles per level of a course and progression, worked out here
+   from the rule (the fewest that make a level last over a minute) */
+function rule(m, speeds) {
+  return speeds.map(v => Math.floor(60 / (m * 3.6 / v)) + 1);
+}
+const levels = (start, inc) => Array.from({ length: 21 }, (_, i) => start + inc * i);
+
+test("custom speeds: start + inc a level, and the tables they make", async h => {
+  const sp = p => h.eval(`[1,2,3,21].map(function(l){return ${BT}.speed(l,${JSON.stringify(p)})})`);
+  assert.eq(sp([8.5, 0.25]), [8.5, 8.75, 9, 13.5]);
+  assert.eq(sp([10, 0]), [10, 10, 10, 10]);
+  assert.eq(sp([6, 1]), [6, 7, 8, 26]);
+  // known values: 20 m at 8.5 km/h is 8.47 s a shuttle, so 8 a minute
+  assert.eq(h.eval(`${BT}.shuttles(20,[8.5,0.25]).slice(0,4)`), [8, 8, 8, 8]);
+  assert.eq(h.eval(`${BT}.shuttles(18,[10,0])`), new Array(21).fill(10), "18 m at 10 km/h: 6.48 s, 10 a level");
+  for (const [m, p] of [[20, [8.5, 0.25]], [15, [6, 1]], [18, [10, 0]], [40, [8, 0.5]], [5, [14, 2]]])
+    assert.eq(h.eval(`${BT}.shuttles(${m},${JSON.stringify(p)})`), rule(m, levels(p[0], p[1])), `${m} m, ${p}`);
+  for (const p of [[8.5, 0.25], [6, 1]])
+    for (let l = 1; l <= 21; l++) {
+      const d = timeAt(h, 18, l + 1, 0, JSON.stringify(p)) - timeAt(h, 18, l, 0, JSON.stringify(p));
+      assert(d > 60 && d < 70, `18 m, ${p}, level ${l} lasts ${d}s`);
+    }
+});
+
+test("any course: the standard speeds by the rule, 20 and 15 m by their tables", async h => {
+  const std = levels(8, 0.5).map((v, i) => i == 0 ? 8 : 9 + 0.5 * (i - 1));
+  for (const m of [5, 10, 18, 25, 40, 100])
+    assert.eq(h.eval(`${BT}.shuttles(${m},0)`), rule(m, std), m + " m");
+  assert.eq(h.eval(`${BT}.shuttles(20,0)`), h.eval(`${BT}.TESTS[20]`));
+  assert.eq(h.eval(`${BT}.shuttles(15,0)`), h.eval(`${BT}.TESTS[15]`));
+  assert.eq(h.eval(`${BT}.shuttleTime(18,1,0)`), 18 * 3.6 / 8);
+});
+
+test("courses and speeds: what's valid, and the text form", async h => {
+  const course = m => h.eval(`${BT}.course(${JSON.stringify(m)})`);
+  assert.eq([5, 18, 100].map(course), [5, 18, 100]);
+  assert.eq([4, 101, 17.5, "18", null, -20].map(course), [null, null, null, null, null, null]);
+  const prog = p => h.eval(`${BT}.prog(${JSON.stringify(p)})`);
+  assert.eq([0, 1, 2].map(prog), [0, 1, 2]);
+  assert.eq([3, -1, 1.5, "1", true, null].map(prog), [null, null, null, null, null, null]);
+  assert.eq(prog([8.5, 0.25]), [8.5, 0.25]);
+  assert.eq(prog([8.504, 0.255]), [8.5, 0.26], "rounded to 2 decimals");
+  assert.eq(prog([2.996, 0]), [3, 0], "rounded, then checked");
+  assert.eq(prog([8, -0.004]), [8, 0]);
+  for (const p of [[2.99, 0], [25.01, 0], [8, -0.01], [8, 5.01], [8], [8, 0.5, 1], ["8", 0.5], [8, null], {}, "8.5+0.25"])
+    assert.eq(prog(p), null, JSON.stringify(p));
+  const text = p => h.eval(`${BT}.progText(${JSON.stringify(p)})`);
+  assert.eq([0, 1, 2, [8.5, 0.25], [10, 0], [8, 0.5], [12.75, 1.25]].map(text), ["0", "1", "2", "8.5+0.25", "10+0", "8+0.5", "12.75+1.25"]);
+});
+
+test("a test on a custom course and speeds: the log, the status and the result", async h => {
+  const p = [8.5, 0.25];
+  startAgo(h, 18, timeAt(h, 18, 4, 3, JSON.stringify(p)) + 1, { p: JSON.stringify(p) });
+  const st = h.eval('require("Storage").readJSON("beeptest.state.json")');
+  assert.eq([st.m, st.p], [18, p]);
+  assert(/^start,\d+,-?\d+,18,8\.5\+0\.25$/.test(readFile(h, st.file).split("\n")[0]), "the start line: " + readFile(h, st.file).split("\n")[0]);
+  const s = h.eval(`${BT}.status()`);
+  assert.eq([s.m, s.level, s.shuttle, s.p, s.speed, s.shuttles], [18, 4, 3, p, 9.25, rule(18, [9.25])[0]]);
+  await h.load(); // resumed by the boot file
+  assert.eq(h.eval(`${BT}.status().level`), 4);
+  const res = h.eval(`${BT}.stop(false)`);
+  assert.eq([res.m, res.p, res.l, res.s], [18, p, 4, 3]);
+  assert.eq(hist(h)[0].p, p, "the history keeps it as JSON");
+});
+
+test("a bad course or speeds when starting: 20 m, the standard speeds", async h => {
+  h.tx(`${BT}.start(17.5,{p:[99,0]})`);
+  assert.eq(h.eval(`[${BT}.status().m,${BT}.status().p]`), [20, 0]);
+});
+
+test("extreme custom tables (5 m at up to 125 km/h) work out without holding the watch up", async h => {
+  const n = h.eval(`${BT}.shuttles(5,[25,5])`);
+  assert.eq(n[20], 417, "level 21: 0.144 s a shuttle");
+  const t0 = Date.now();
+  for (let i = 0; i < 4; i++) h.eval(`${BT}.position(5,${300 * i + 0.5},[25,5]).level`);
+  assert.eq(h.eval(`${BT}.position(5,1e9,[25,5]).done`), true);
+  assert.eq(h.eval(`${BT}.shuttles(100,[3,0])`), new Array(21).fill(1), "100 m at 3 km/h: one 2 minute shuttle a level");
+  assert(Date.now() - t0 < 5000, "quick");
+});
+
+// ---------- a start in the future: the countdown ----------
+
+test("a start 3 s ahead: state and log at once, sensors on, a buzz a second, the level cue at 0", async h => {
+  spyBuzz(h);
+  const t0 = h.eval("getTime()");
+  h.tx(`${BT}.start(20,{gps:true,start:Date.now()+3000})`);
+  const st = h.eval('require("Storage").readJSON("beeptest.state.json")');
+  assert.near(st.start - t0, 3, 0.01, "starts in 3 s");
+  assert(h.eval(`${BT}.active()`), "active in its countdown");
+  assert.eq([h.eval("HRM_USERS"), h.eval("GPS_USERS")], [{ beeptest: 1 }, { beeptest: 1 }], "sensors on already");
+  assert.near(h.eval(`${BT}.status().t`), -3, 0.01);
+  assert.eq(readFile(h, st.file).split("\n").filter(l => l), [readFile(h, st.file).split("\n")[0]], "only the start line");
+  assert(/^start,\d+,-?\d+,20,0$/.test(readFile(h, st.file).split("\n")[0]));
+  h.tx('Bangle.emit("HRM",{bpm:190,confidence:90})'); // not counted: before the start
+  await h.wait(2500);
+  const s = h.eval(`${BT}.status()`);
+  assert.eq([s.level, s.shuttle, s.dist, s.total], [1, 0, 0, 0], "at the start line");
+  assert.near(s.t, -0.5, 0.01);
+  assert.eq(readFile(h, st.file).split("\n").filter(l => /^\d/.test(l)), [], "no samples before 0");
+  h.tx('Bangle.emit("HRM",{bpm:120,confidence:90})');
+  await h.wait(10000);
+  const buzz = h.eval("BUZZ").map(([t, l]) => [Math.round((t - st.start) * 100) / 100, l]);
+  // (the emulator's timers fire up to 10 ms late)
+  const count = buzz.filter(b => b[1] == 100).map(b => b[0]);
+  assert.eq(count.length, 3, "a short buzz each second before: " + count);
+  count.forEach((t, i) => assert.near(t, i - 3, 0.015, "countdown buzz " + i));
+  assert.near(buzz.filter(b => b[1] == 250)[0][0], 0, 0.015, "the level cue at 0");
+  assert.eq(buzz.filter(b => b[1] == 250).length, 3);
+  assert.near(buzz.filter(b => b[1] == 300)[0][0], 9, 0.015, "the first shuttle 9 s after the start");
+  const rows = readFile(h, st.file).split("\n").filter(l => /^-?\d/.test(l));
+  assert.eq(rows[0].split(",")[0], "0.0", "the first sample at 0");
+  assert(rows.every(r => +r.split(",")[0] >= 0), "none before 0");
+  const res = h.eval(`${BT}.stop(false)`);
+  assert.eq([res.max, res.avg, res.l, res.s], [120, 120, 1, 1], "the heart rate from the start on");
+  assert.near(res.t / 1000, st.start, 0.001, "the result's time is the start");
+});
+
+test("cancel in the countdown: nothing saved, log gone, sensors off, no more buzzes", async h => {
+  h.tx(`${BT}.start(20,{gps:true,start:Date.now()+3000})`);
+  await h.wait(1500);
+  spyBuzz(h);
+  h.tx(`${BT}.cancel()`);
+  await h.wait(5000);
+  assert(!h.eval(`${BT}.active()`));
+  assert.eq(h.eval("BUZZ"), []);
+  assert.eq(hist(h), []);
+  assert.eq(h.eval(`require("Storage").list(/^beeptest\\.\\d+\\.csv/)`), []);
+  assert.eq([h.eval("HRM_USERS"), h.eval("GPS_USERS")], [{}, {}]);
+});
+
+test("stop before 0 is a cancel: no result", async h => {
+  h.tx('global.EV=[];Bangle.on("beeptest",function(e){EV.push(e.type)})');
+  h.tx(`${BT}.start(20,{start:Date.now()+3000})`);
+  await h.wait(1000);
+  assert.eq(h.eval(`${BT}.stop(false)`), null);
+  await h.wait(10);
+  assert(!h.eval(`${BT}.active()`));
+  assert.eq(hist(h), []);
+  assert.eq(h.eval(`require("Storage").list(/^beeptest\\.\\d+\\.csv/)`), []);
+  assert.eq(h.eval("EV"), ["start", "cancel"]);
+});
+
+test("an app change in the countdown: it carries on counting down, and starts at 0", async h => {
+  h.tx(`${BT}.start(20,{start:Date.now()+5000})`);
+  const t0 = h.eval('require("Storage").readJSON("beeptest.state.json").start');
+  await h.wait(1500);
+  await h.load(); // the clock: the boot file resumes it
+  spyBuzz(h);
+  assert(h.eval(`global.beepTest&&beepTest.active()`), "resumed");
+  assert(h.eval(`${BT}.status().t`) < 0, "still counting down");
+  assert.eq(h.eval("HRM_USERS"), { beeptest: 1 });
+  await h.wait(12000);
+  const buzz = h.eval("BUZZ").map(([t, l]) => [Math.round((t - t0) * 100) / 100, l]);
+  const count = buzz.filter(b => b[1] == 100).map(b => b[0]);
+  assert.eq(count.length, 3, "the rest of the countdown: " + count);
+  count.forEach((t, i) => assert.near(t, i - 3, 0.015, "countdown buzz " + i));
+  assert.near(buzz.filter(b => b[1] == 250)[0][0], 0, 0.015, "the level cue at 0");
+  assert.eq(hist(h), [], "not closed off");
+  const f = h.eval(`${BT}.status().f`);
+  assert.eq(readFile(h, f).split("\n")[1].split(",")[0], "0.0", "samples from 0");
+});
+
+test("an app change just before 0: the start is cued on the other side, and logged at 0", async h => {
+  h.tx(`${BT}.start(20,{start:Date.now()+3000})`);
+  await h.wait(2950);
+  await h.load(); // the start goes by while it loads
+  assert(h.eval(`${BT}.status().t`) > 0, "started meanwhile");
+  assert(h.eval(`${BT}.active()`), "running");
+  const f = h.eval(`${BT}.status().f`);
+  const rows = readFile(h, f).split("\n").filter(l => /^\d/.test(l));
+  assert.eq(rows[0].split(",").slice(0, 1), ["0.0"], "a sample at 0");
+  spyBuzz(h);
+  await h.wait(9500);
+  assert.eq(h.eval("BUZZ.filter(function(b){return b[1]==300}).length"), 1, "the first shuttle cued");
+});
+
+test("watch off through the end of a countdown: no test is left to find", async h => {
+  h.tx(`${BT}.start(20,{start:Date.now()+3000})`);
+  await h.wait(1000);
+  await h.load();
+  switchedOff(h, 60);
+  await h.load();
+  assert(!h.eval(`global.beepTest&&beepTest.active()`), "not resumed");
+  assert.eq(hist(h), [], "nothing saved");
+});
+
+test("the clock set in the countdown doesn't move the start", async h => {
+  h.tx('global.OFF=0;(function(g){global.getTime=function(){return g()+OFF}})(getTime);global.setTime=function(t){OFF+=t-getTime()}');
+  h.tx(`${BT}.start(20,{start:Date.now()+3000})`);
+  spyBuzz(h);
+  await h.wait(1000);
+  h.tx("setTime(getTime()+3600)");
+  assert.near(h.eval(`${BT}.status().t`), -2, 0.01, "still 2 s to go");
+  await h.wait(2000);
+  assert.near(h.eval(`${BT}.status().t`), 0, 0.01);
+  await h.wait(1000);
+  assert.eq(h.eval("BUZZ.filter(function(b){return b[1]==250}).length"), 3, "started on time");
+  assert.eq(h.eval("BUZZ.filter(function(b){return b[1]==100}).length"), 2, "the rest of the countdown");
+  h.tx(`${BT}.cancel()`);
+});

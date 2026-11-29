@@ -26,7 +26,8 @@ test("tap starts a 3 s countdown, then the test", async h => {
   await open(h);
   tap(h);
   assert.eq(h.eval("view"), "countdown");
-  assert(!h.eval(`${BT}.active()`), "not started yet");
+  // the engine counts down to a start 3 s ahead (as for a start from the phone)
+  assert.near(h.eval(`${BT}.status().t`), -3, 0.01, "not started yet");
   await h.wait(2900);
   assert.eq(h.eval("view"), "countdown", "still counting at 2.9 s");
   await h.wait(200);
@@ -291,4 +292,87 @@ test("the watch locks as usual during a test, and redraws less when locked", asy
   h.tx("Bangle.setLocked(true)");
   const locked = await draws();
   assert(unlocked >= 14 && locked <= 5, `draws in 4 s: ${unlocked} unlocked, ${locked} locked`);
+});
+
+// ---------- any course, custom speeds (set on the phone) ----------
+
+const CUSTOM = { m: 18, cm: 18, p: [8.5, 0.25], cp: [8.5, 0.25] };
+
+test("menu: Course offers the custom course after 20m and 15m, Speeds the custom speeds after the presets", async h => {
+  h.tx(`require("Storage").writeJSON("beeptest.settings.json",${JSON.stringify(CUSTOM)})`);
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Course.max,MENU.Course.value,MENU.Course.format(MENU.Course.value)]"), [2, 2, "18m"]);
+  assert.eq(h.eval("[0,1,2].map(MENU.Course.format)"), ["20m", "15m", "18m"]);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value]"), [3, 3]);
+  assert.eq(h.eval("[0,1,2,3].map(MENU.Speeds.format)"), ["8, 9", "8, 8.5", "8.5, 9.5", "8.5 +0.25"]);
+  // a standard course and speeds chosen: the custom ones stay on offer
+  h.tx("MENU.Course.onchange(0);MENU.Speeds.onchange(1)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, cm: 18, p: 1, cp: [8.5, 0.25] });
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Course.max,MENU.Course.value,MENU.Speeds.max,MENU.Speeds.value]"), [2, 0, 3, 1]);
+  h.tx("MENU.Course.onchange(2);MENU.Speeds.onchange(3)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), CUSTOM);
+});
+
+test("menu: no custom course or speeds until the phone sets them", async h => {
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:15,p:2,cm:20,cp:[99,0]})');
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Course.max,MENU.Speeds.max]"), [1, 2]);
+});
+
+test("a custom course and speeds: the start screen, countdown, running screen and result say them", async h => {
+  h.tx(`require("Storage").writeJSON("beeptest.settings.json",${JSON.stringify(CUSTOM)})`);
+  await open(h);
+  spyDraw(h);
+  h.tx("showReady()");
+  let drawn = h.eval("DRAWN");
+  for (const s of ["18m", "8.5, 8.75, 9.0... km/h"]) assert(drawn.includes(s), `start screen: ${s}: ${drawn}`);
+  tap(h);
+  drawn = h.eval("DRAWN");
+  for (const s of ["Get ready 18m", "3"]) assert(drawn.includes(s), `countdown: ${s}: ${drawn}`);
+  await h.wait(1000);
+  assert(h.eval("DRAWN").includes("2"), "the next second");
+  await h.wait(2100 + 1000 * h.eval(`${BT}.shuttleTime(18,1,[8.5,0.25])`));
+  assert.eq(h.eval("view"), "run");
+  h.tx("DRAWN=[];drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["1", "2/8", "8.5", "18m", "18m"]) assert(drawn.includes(s), `running: ${s}: ${drawn}`);
+  h.tx(`${BT}.cancel()`);
+  startAgo(h, 18, timeAt(h, 18, 2, 1, "[8.5,0.25]") + 1, { p: "[8.5,0.25]" });
+  await open(h);
+  spyDraw(h);
+  h.tx("drawRun()");
+  assert(h.eval("DRAWN").includes("8.75"), "level 2's 8.75 km/h: " + h.eval("DRAWN"));
+  press(h, 150);
+  h.tx('DRAWN=[];MENU["Stop & save"]()');
+  drawn = h.eval("DRAWN");
+  assert(drawn.some(s => /level \. shuttle +\(18m\)/.test(s)), "result: " + drawn);
+  assert(drawn.includes("8.5, 8.75, 9.0... km/h"), "result's speeds: " + drawn);
+});
+
+test("countdown: an app change (a long press) keeps it, and the app shows it again", async h => {
+  await open(h);
+  tap(h);
+  await h.wait(500);
+  await h.load(); // the clock
+  assert(h.eval(`${BT}.status().t`) < 0, "still counting down at the clock");
+  await h.load("beeptest.app.js");
+  assert.eq(h.eval("view"), "countdown");
+  await h.wait(3000);
+  assert.eq(h.eval("view"), "run");
+});
+
+test("countdown: the screen changes number on the second, locked or not", async h => {
+  await open(h);
+  tap(h);
+  const t0 = h.eval(`${BT}.status().t`);
+  await h.wait(400);
+  h.tx("Bangle.setLocked(true)"); // redraws a second apart from here, -2.6 or so
+  assert(h.eval("Bangle.isLocked()"), "locked");
+  spyDraw(h);
+  await h.wait(Math.round((-1 - t0) * 1000) - 400 + 30); // just past -1
+  assert.eq(h.eval("DRAWN.filter(function(s){return /^\\d$/.test(s)})").pop(), "1");
 });

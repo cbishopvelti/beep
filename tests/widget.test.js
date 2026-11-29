@@ -65,3 +65,16 @@ test("goes away when the test ends", async h => {
   assert.eq(h.eval("WIDGETS.beeptest.width"), 0);
   void BT;
 });
+
+test("in a countdown: the seconds to the start", async h => {
+  h.tx(`${BT}.start(20,{start:Date.now()+5000})`);
+  await h.load();
+  assert.eq(h.eval("WIDGETS.beeptest.width"), 30);
+  spyDraw(h);
+  await h.wait(1100);
+  assert(h.eval("DRAWN").some(s => /^in [1-4]$/.test(s)), "widget text: " + h.eval("DRAWN"));
+  await h.wait(4000);
+  spyDraw(h);
+  await h.wait(1100);
+  assert(h.eval("DRAWN").includes("1.1"), "then the level and shuttle: " + h.eval("DRAWN"));
+});
