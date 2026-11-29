@@ -4,7 +4,7 @@
 //! of Policing recommends them in its job-related fitness standards
 //! (<https://www.college.police.uk/support-forces/health-safety-welfare/job-related-fitness-standards>).
 //! The Test page names them on its rings, where each is reached, when
-//! Settings' "Role levels on the rings" is on (`crate::ui::ring_text`),
+//! Settings' "Police role levels on the rings" is on (`crate::ui::ring_text`),
 //! green once achieved, and the phone rings a bell as the test completes
 //! each (`crate::run::Cue::Role`).
 //!

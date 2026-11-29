@@ -8,7 +8,7 @@
 //! | `logs/<f>` | A result's log, complete. |
 //! | `logs/<f>.part` | A log still arriving: the bytes so far, appended a piece at a time. |
 //! | `watch.json` | What the watch last said ([`WatchState`]: version, course, GPS, speeds, whether it has the live link, running test, when), and the direct link's setting (`crate::watch_ble::Settings`), each owner writing only its own keys ([`update_json`]). |
-//! | `test.json` | The phone's test settings ([`TestSettings`]: course, speeds, GPS speed, Beep on the phone, Levels on the test ring, Role levels on the rings) and which of them are still to go to the watch ([`Pending`]). |
+//! | `test.json` | The phone's test settings ([`TestSettings`]: course, speeds, GPS speed, Beep on the phone, Levels on the test ring, Police role levels on the rings) and which of them are still to go to the watch ([`Pending`]). |
 //! | `app.json` | The theme ([`Theme`]). |
 //! | `health/` | When the watch was last heard from and last synced (`crate::health`). |
 //! | `exports/` | TCX and CSV files made to share ([`Store::export`]); Android's share sheet reads them through the `FileProvider`. |
@@ -438,14 +438,16 @@ pub struct TestSettings {
     /// Levels on the test ring (Settings' stepper, 10 by default; the
     /// phone's alone).
     pub ring: RingLevels,
-    /// Role levels on the rings (Settings' switch, shown with the UK police
-    /// test, on by default; the phone's alone): the Test page's rings name
-    /// the standard each police role needs (`crate::police`). In
-    /// `test.json` as `"roles"`.
+    /// Police role levels on the rings (Settings' switch, with any speeds;
+    /// off at first, turned on by choosing the UK police test: `crate::sync`;
+    /// the phone's alone): the Test page's rings name the standard each
+    /// police role needs (`crate::police`). In `test.json` as `"labels"`;
+    /// a file from before has `"roles"`, the switch as it was when only the
+    /// police test showed it: it's read as on with that test alone.
     pub roles: bool,
-    /// Bell at each role's level (Settings' switch, under Role levels on
-    /// the rings, on by default; the phone's alone): a bell as the police
-    /// test completes each standard (`crate::run::Cue::Role`), while
+    /// Bell at each role's level (Settings' switch, under Police role levels
+    /// on the rings, on by default; the phone's alone): a bell as the test
+    /// completes each standard (`crate::run::Cue::Role`), while
     /// `roles` is on. In `test.json` as `"bell"`.
     pub bell: bool,
     /// Say at each new level (Settings' three switches, all on by default;
@@ -461,7 +463,7 @@ impl Default for TestSettings {
             gps: false,
             beep: true,
             ring: RingLevels::default(),
-            roles: true,
+            roles: false,
             bell: true,
             say: Say::default(),
         }
@@ -1400,20 +1402,27 @@ impl Store {
     pub fn test_settings_pending(&self) -> (TestSettings, Pending) {
         let v = read_object(&self.test_path());
         let d = TestSettings::default();
+        let p = v.get("p").and_then(Prog::from_json).unwrap_or(d.p);
+        // The switch as it was before it was shown with any speeds: on at
+        // first, and with the police test alone.
+        let old_roles = || v.get("roles").and_then(Value::as_bool).unwrap_or(true) && p.is_police();
         let mut settings = TestSettings {
             m: v.get("m")
                 .and_then(Value::as_u64)
                 .and_then(|m| u32::try_from(m).ok())
                 .filter(|m| tables::is_course(*m))
                 .unwrap_or(d.m),
-            p: v.get("p").and_then(Prog::from_json).unwrap_or(d.p),
+            p,
             gps: v.get("gps").and_then(Value::as_bool).unwrap_or(d.gps),
             beep: v.get("beep").and_then(Value::as_bool).unwrap_or(d.beep),
             ring: v
                 .get("ring")
                 .and_then(RingLevels::from_json)
                 .unwrap_or(d.ring),
-            roles: v.get("roles").and_then(Value::as_bool).unwrap_or(d.roles),
+            roles: v
+                .get("labels")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(old_roles),
             bell: v.get("bell").and_then(Value::as_bool).unwrap_or(d.bell),
             say: v.get("say").map_or(d.say, Say::from_json),
         };
@@ -1445,7 +1454,8 @@ impl Store {
             o.insert("gps".into(), s.gps.into());
             o.insert("beep".into(), s.beep.into());
             o.insert("ring".into(), s.ring.json());
-            o.insert("roles".into(), s.roles.into());
+            o.insert("labels".into(), s.roles.into());
+            o.remove("roles");
             o.insert("bell".into(), s.bell.into());
             o.insert("say".into(), s.say.json());
             o.insert(
@@ -2436,32 +2446,54 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let path = dir.path().join("test.json");
-        // On at first, and in a settings file from before the setting.
-        assert!(TestSettings::default().roles && store.test_settings().roles);
+        // Off at first.
+        assert!(!TestSettings::default().roles && !store.test_settings().roles);
+        // A settings file from before the setting: on with the police test
+        // (as the switch was at first), off with any other.
         std::fs::write(&path, r#"{"m":15,"p":3,"gps":false,"beep":true,"ring":12}"#).unwrap();
         let s = store.test_settings();
         assert_eq!(
             (s.p, s.ring, s.roles),
             (Prog::POLICE, RingLevels::Levels(12), true)
         );
-        // Off, saved and read back beside the rest, and on again.
-        for roles in [false, true, false] {
-            store
-                .save_test_settings(&TestSettings { roles, ..s }, Pending::default())
-                .unwrap();
-            assert_eq!(store.test_settings(), TestSettings { roles, ..s });
-        }
-        let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(raw["roles"], false);
-        // What isn't true or false is on.
-        for bad in [
-            r#""roles":0"#,
-            r#""roles":"false""#,
-            r#""roles":null"#,
-            r#""roles":[]"#,
+        std::fs::write(&path, r#"{"m":20,"p":0}"#).unwrap();
+        assert!(!store.test_settings().roles);
+        // From before it was shown with any speeds: its "roles", with the
+        // police test alone.
+        for (file, on) in [
+            (r#"{"m":15,"p":3,"roles":true}"#, true),
+            (r#"{"m":15,"p":3,"roles":false}"#, false),
+            (r#"{"m":20,"p":0,"roles":true}"#, false),
+            (r#"{"m":15,"p":3,"roles":null}"#, true),
+            (r#"{"m":20,"p":0,"roles":"true"}"#, false),
         ] {
-            std::fs::write(&path, format!("{{{bad}}}")).unwrap();
-            assert!(store.test_settings().roles, "{bad}");
+            std::fs::write(&path, file).unwrap();
+            assert_eq!(store.test_settings().roles, on, "{file}");
+        }
+        // Off and on, saved and read back beside the rest, with any speeds,
+        // as "labels" (the old "roles" gone).
+        std::fs::write(&path, r#"{"m":15,"p":3,"roles":true}"#).unwrap();
+        for p in [Prog::POLICE, Prog::STANDARD] {
+            for roles in [false, true, false, true] {
+                let set = TestSettings { p, roles, ..s };
+                store.save_test_settings(&set, Pending::default()).unwrap();
+                assert_eq!(store.test_settings(), set);
+                let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                assert_eq!(
+                    (&raw["labels"], raw.get("roles")),
+                    (&Value::from(roles), None)
+                );
+            }
+        }
+        // What isn't true or false is as if it weren't there.
+        for (bad, p, on) in [
+            (r#""labels":0"#, 0, false),
+            (r#""labels":"true""#, 0, false),
+            (r#""labels":null"#, 3, true),
+            (r#""labels":[],"roles":false"#, 3, false),
+        ] {
+            std::fs::write(&path, format!("{{\"p\":{p},{bad}}}")).unwrap();
+            assert_eq!(store.test_settings().roles, on, "{bad}");
         }
     }
 
@@ -2487,7 +2519,7 @@ mod tests {
         }
         let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
-            (&raw["bell"], &raw["roles"]),
+            (&raw["bell"], &raw["labels"]),
             (&json!(false), &json!(false))
         );
         // What isn't true or false is on.

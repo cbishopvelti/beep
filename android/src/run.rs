@@ -18,8 +18,9 @@
 //! time left in it, speed, distance) is worked out from the tables
 //! (`crate::tables`) at each frame, and so are the cues: each shuttle's
 //! start, each level's (two beeps), the end, each whole second of the
-//! countdown, and on the UK police test the end of each shuttle that is a
-//! role's standard (a bell: [`Cue::Role`]), each once, when the frame that
+//! countdown, and the end of each shuttle that is a UK police role's
+//! standard (a bell: [`Cue::Role`]; on other tests at the same level and
+//! shuttle, as the rings' labels are), each once, when the frame that
 //! passes it comes. One that comes more than [`LATE_S`] late (the app was
 //! in the background) isn't played. With each level's cue from level 2 on
 //! comes what there is to say of it ([`NewLevel`]: its number, its speed,
@@ -124,8 +125,10 @@ pub enum Cue {
     Level,
     /// The end of the test: one long beep.
     End,
-    /// On the UK police test, a shuttle that is a role's standard
-    /// completed (`crate::police`): a bell, once a standard however many
+    /// A shuttle that is a police role's standard completed
+    /// (`crate::police`; on another test than the police test, the same
+    /// level and shuttle, or the level's end for one past its shuttles): a
+    /// bell, once a standard however many
     /// roles share it. It comes with that instant's shuttle or level cue,
     /// after it.
     Role,
@@ -133,7 +136,7 @@ pub enum Cue {
 
 impl Cue {
     /// Whether the phone plays it with `settings`: a beep with Beep on the
-    /// phone, the bell with Role levels on the rings and Bell at each
+    /// phone, the bell with Police role levels on the rings and Bell at each
     /// role's level (whether the phone beeps or not: the watch may be
     /// doing the buzzing).
     pub fn plays(self, settings: &TestSettings) -> bool {
@@ -1166,20 +1169,22 @@ impl Run {
 
 /// Which of [`tables::boundaries`] of a test on `m` m with speeds `p` end
 /// a shuttle that is a police role's standard (`crate::police::labels`,
-/// one a standard): none but on the UK police test.
+/// one a standard), with any speeds: on another test than the police
+/// test, the same level and shuttle of its table (the level's end for one
+/// past its shuttles), as the Test page's labels.
 fn role_boundaries(m: u32, p: Prog) -> Vec<usize> {
-    if !p.is_police() {
-        return Vec::new();
-    }
-    let tab = tables::shuttles(m, p);
-    crate::police::labels()
+    let tab = tables::shuttles(tables::course_for(m, p), p);
+    let mut out: Vec<usize> = crate::police::labels()
         .iter()
         .filter(|l| l.level >= 1 && l.level as usize <= tab.len())
         .map(|l| {
-            let before: u32 = tab[..l.level as usize - 1].iter().sum();
-            (before + l.shuttle) as usize
+            let i = l.level as usize - 1;
+            let before: u32 = tab[..i].iter().sum();
+            (before + l.shuttle.min(tab[i])) as usize
         })
-        .collect()
+        .collect();
+    out.dedup();
+    out
 }
 
 /// The name of the log of a test the phone ran alone that started at
@@ -1762,7 +1767,8 @@ mod tests {
             let roles = rest.iter().filter(|c| c.1 == Cue::Role).count();
             assert_eq!(roles, 6, "{late} s late, following");
         }
-        // The standard test, custom speeds and a table of your own: none.
+        // The standard test, custom speeds and a table of your own: at the
+        // same levels and shuttles (in the levels they have).
         for (m, p) in [
             (20, Prog::STANDARD),
             (15, Prog::STANDARD),
@@ -1776,7 +1782,9 @@ mod tests {
             let len = tables::test_length(m, p);
             let cues = t.frames(1003.0 + len + 0.5, 0.1);
             assert_eq!(cues.last().unwrap().1, Cue::End, "{m} {p:?}");
-            assert!(cues.iter().all(|c| c.1 != Cue::Role), "{m} {p:?}");
+            let bells = cues.iter().filter(|c| c.1 == Cue::Role).count();
+            let want = if tables::levels(p) >= 10 { 10 } else { 0 };
+            assert_eq!(bells, want, "{m} {p:?}");
         }
     }
 
@@ -1849,7 +1857,9 @@ mod tests {
                 }
             }
         }
-        assert!(Cue::Role.plays(&TestSettings::default()));
+        // Off at first with the roles; the bell's own switch on.
+        let d = TestSettings::default();
+        assert!(!Cue::Role.plays(&d) && Cue::Role.plays(&TestSettings { roles: true, ..d }));
     }
 
     #[test]

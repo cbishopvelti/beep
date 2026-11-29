@@ -1,8 +1,8 @@
 //! Settings' "Bell at each role's level" (`egui_kittest`, no pixels, the
 //! demo data) on a 320 dp phone with text at 1.5 and on 411 dp: absent
-//! until Speeds is the UK police test, there once it is (on, at first),
-//! right under Role levels on the rings and its line, inside the card;
-//! gone while Role levels on the rings is off, and with other speeds.
+//! while Police role levels on the rings is off, there once the UK police
+//! test turns that on (on, at first), right under it and its line, inside
+//! the card; gone while it's off again, and kept with other speeds.
 //! Switching it off is saved at once, sends the watch nothing, leaves Beep
 //! on the phone and the roles as they were, and a new App reads it back.
 //! (When the bell rings is `run.rs`'s own tests', and which settings let it
@@ -17,7 +17,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 const BELL: &str = "Bell at each role's level";
-const ROLES: &str = "Role levels on the rings";
+const ROLES: &str = "Police role levels on the rings";
 const UNDER: &str = "The Test page's rings name the level each police role needs";
 const POLICE: &str = "UK police (15 m)";
 
@@ -39,7 +39,7 @@ fn on(harness: &Harness<'_, App>, label: &str) -> bool {
 }
 
 #[test]
-fn the_bell_at_each_roles_level_with_the_police_test() {
+fn the_bell_at_each_roles_level() {
     let dir = tempfile::tempdir().unwrap();
     ui::demo::fill(dir.path(), health::now_s(), false).unwrap();
     let store = platform::open(dir.path()).unwrap();
@@ -54,14 +54,14 @@ fn the_bell_at_each_roles_level_with_the_police_test() {
             gps: None,
             beep: None,
         });
-        platform::dispatch(Input::SetRoles(true));
+        platform::dispatch(Input::SetRoles(false));
         platform::dispatch(Input::SetBell(true));
         let mut h = harness(width);
 
-        // Not there with other speeds.
+        // Not there with the roles off.
         assert!(h.query_by_label(BELL).is_none(), "{}", case("standard"));
-        // There, on, once the police test is chosen: under the roles'
-        // switch and its line, inside the card.
+        // There, on, once the police test is chosen (which turns the roles
+        // on): under the roles' switch and its line, inside the card.
         h.get_by_label(POLICE).click();
         h.run_steps(3);
         assert_eq!(store.test_settings().p, Prog::POLICE);
@@ -112,7 +112,7 @@ fn the_bell_at_each_roles_level_with_the_police_test() {
         h.run_steps(3);
         assert!(store.test_settings().bell && on(&h, BELL));
 
-        // Role levels on the rings off: the bell's switch goes, its setting
+        // Police role levels on the rings off: the bell's switch goes, its setting
         // kept; back with them.
         h.get_by_label(ROLES).click();
         h.run_steps(3);
@@ -123,11 +123,11 @@ fn the_bell_at_each_roles_level_with_the_police_test() {
         h.run_steps(3);
         assert!(on(&h, BELL), "{}", case("roles on again"));
 
-        // Other speeds: gone, and kept.
+        // Other speeds: still there with the roles, and kept.
         h.get_by_label("8, 9").click();
         h.run_steps(3);
-        assert!(h.query_by_label(BELL).is_none(), "{}", case("8, 9 again"));
-        assert!(store.test_settings().bell);
+        assert!(on(&h, BELL), "{}", case("8, 9 again"));
+        assert!(store.test_settings().bell && store.test_settings().roles);
         drop(h);
     }
 }
