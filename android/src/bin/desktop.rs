@@ -47,7 +47,9 @@
 //!   past 5.4), `result-edit` (`result` with the score editor open, a
 //!   level down and two shuttles up from the recorded score, not yet
 //!   Done) or `result-edited` (`result` with that score saved, on a watch
-//!   that keeps edits, 0.0.11, not synced yet).
+//!   that keeps edits, 0.0.11, not synced yet), or `settings-heart`
+//!   (Settings with the maximum heart rate's box tapped: with
+//!   `BEEP_KEYBOARD=<px>`, a keyboard that tall is pretended).
 //! - `BEEP_HEART`: the runner's heart, saved as Settings would: an age
 //!   (`35`: both rates from it), or `min,max` (`60,150`: with the demo's
 //!   results past 150, the question whether to update it opens).
@@ -207,6 +209,10 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
     match page {
         "watch" => app.open(Page::Watch),
         "settings" => app.open(Page::Settings),
+        "settings-heart" => {
+            app.open(Page::Settings);
+            app.focus_heart_box("Maximum heart rate, bpm");
+        }
         "settings-custom" => {
             platform::dispatch(Input::SetTest {
                 m: Some(18),
@@ -505,6 +511,16 @@ impl eframe::App for Desktop {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
         ctx.request_repaint_after(Duration::from_millis(100));
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.app.raw_input_hook(ctx, raw_input);
+        // A screenshot's window (under xvfb-run, with no window manager)
+        // never has focus, and egui takes it from a field in a window
+        // without it: a box shown tapped keeps it as on the phone.
+        if self.shot.is_some() {
+            raw_input.focused = true;
+        }
     }
 }
 

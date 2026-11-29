@@ -27,6 +27,7 @@
 pub mod beeplog;
 pub mod health;
 pub mod heart;
+pub mod ime;
 pub mod link;
 pub mod platform;
 pub mod police;
