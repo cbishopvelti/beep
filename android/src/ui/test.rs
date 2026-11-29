@@ -63,7 +63,7 @@ use crate::run::{self, Finished, Phase, Snapshot, WatchLine};
 use crate::store::{Entry, RingLevels};
 use crate::sync::Input;
 use crate::tables::{self, Prog};
-use egui::{Align2, Color32, FontFamily, FontId, Pos2, RichText, Sense, Shape, Stroke, Vec2};
+use egui::{Color32, FontFamily, FontId, Pos2, RichText, Sense, Shape, Stroke, Vec2};
 use std::f32::consts::TAU;
 
 /// The rings' widest, points.
@@ -717,7 +717,25 @@ fn rings(
         w: g.w,
         seg: Segments::new(levels.0, g.r_test, SEGMENT_GAP),
     };
+    // What's written in the middle, laid out first: the innermost ring's
+    // labels, inside it, keep clear of it.
+    let middle: Vec<(Pos2, std::sync::Arc<egui::Galley>)> = centre(s)
+        .into_iter()
+        .map(|line| {
+            let font = if line.bold {
+                FontId::new(d * line.size, FontFamily::Name(BOLD.into()))
+            } else {
+                FontId::proportional(d * line.size)
+            };
+            let color = if line.weak { weak } else { text };
+            (
+                Pos2::new(c.x, c.y + d * line.dy),
+                painter.layout_no_wrap(line.text, font, color),
+            )
+        })
+        .collect();
     let size = ring_text::font_size(g.w);
+    let spoke_size = ring_text::spoke_font_size(g.room);
     let labels = if roles && s.p.is_police() {
         let font = FontId::proportional(size.unwrap_or(ring_text::FONT_MIN));
         let height = painter.fonts_mut(|f| f.row_height(&font));
@@ -727,7 +745,28 @@ fn rings(
             height,
             edges: &edges,
         };
-        ring_text::place(true, s.p, s.level, outer, inner, &measure)
+        let font = FontId::proportional(spoke_size.unwrap_or(ring_text::FONT_MIN));
+        let height = painter.fonts_mut(|f| f.row_height(&font));
+        let edges = |t: &str| painter.fonts_mut(|f| ring_text::edges(f, t, font.clone()));
+        let spoke = ring_text::Measure {
+            size: spoke_size,
+            height,
+            edges: &edges,
+        };
+        let avoid: Vec<egui::Rect> = middle
+            .iter()
+            .map(|(at, galley)| {
+                // (Where its ink is: a line's box is taller than its text.)
+                let min = *at - galley.size() / 2.0;
+                galley.mesh_bounds.translate(min - c)
+            })
+            .collect();
+        let middle = ring_text::Middle {
+            room: g.room,
+            font: &spoke,
+            avoid: &avoid,
+        };
+        ring_text::place(true, s.p, s.level, outer, inner, &measure, &middle)
     } else {
         ring_text::Labels::default()
     };
@@ -802,25 +841,23 @@ fn rings(
     ring_text::paint(&painter, c, (outer.r, outer.w), &labels.outer, size, &|t| {
         under(outer, level_fill, &level_span, &closed, t)
     });
-    let closed = ring_text::closed_gaps(inner.seg, &labels.inner);
-    paint(inner, test_fill, &test_span, &closed);
-    ring_text::paint(&painter, c, (inner.r, inner.w), &labels.inner, size, &|t| {
-        under(inner, test_fill, &test_span, &closed, t)
-    });
+    // The whole test's ring has nothing written on it: its labels are
+    // inside it, so none of its gaps is closed.
+    paint(inner, test_fill, &test_span, &[]);
+    ring_text::paint_spokes(
+        &painter,
+        c,
+        (inner.r, inner.w),
+        &labels.inner,
+        spoke_size,
+        &|t| under(inner, test_fill, &test_span, &[], t),
+        text,
+        weak,
+    );
     // In the middle.
-    for line in centre(s) {
-        let font = if line.bold {
-            FontId::new(d * line.size, FontFamily::Name(BOLD.into()))
-        } else {
-            FontId::proportional(d * line.size)
-        };
-        painter.text(
-            Pos2::new(c.x, c.y + d * line.dy),
-            Align2::CENTER_CENTER,
-            line.text,
-            font,
-            if line.weak { weak } else { text },
-        );
+    for (at, galley) in middle {
+        let min = at - galley.size() / 2.0;
+        painter.galley(min, galley, text);
     }
     tappable && response.clicked()
 }
