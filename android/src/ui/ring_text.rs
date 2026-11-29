@@ -34,8 +34,10 @@
 //! reached), and its label inside the circle, as a spoke ([`spokes`]):
 //!
 //! - **How**: the text along the radius, from just inside the ring towards
-//!   the centre, read from the centre out on the right half and from the
-//!   ring in on the left half (never upside down), in the room's
+//!   the centre, read from the centre out when its mark is on the right
+//!   half and from the ring in on the left half (never upside down, but
+//!   for the little one turned across six or twelve o'clock is), in the
+//!   room's
 //!   [`SPOKE_FONT`]; a thin line from the tick to where the text starts.
 //! - **Apart**: standards a shuttle or two apart would be written over one
 //!   another, so spokes too close are turned apart, each as little as it
@@ -391,7 +393,8 @@ pub struct Spoke {
     pub outer: f32,
     /// The text's line height.
     pub height: f32,
-    /// Read from the ring in (on the left half), not from the centre out.
+    /// Read from the ring in (its mark is on the left half), not from the
+    /// centre out.
     pub flipped: bool,
 }
 
@@ -544,7 +547,10 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
                 inner: outer - width(&text),
                 outer,
                 height: font.height,
-                flipped: turn.rem_euclid(1.0) > 0.5,
+                // (By its mark's side, not where it was turned to: one
+                // nudged across six o'clock reads the way its neighbours
+                // do.)
+                flipped: m.at.rem_euclid(1.0) > 0.5,
                 text,
             }
         })
@@ -1222,6 +1228,18 @@ mod tests {
             for s in &spokes {
                 assert!((s.turn - s.at).abs() <= SPOKE_SHIFT + 1e-4, "{s:?}");
             }
+            // Each reads the way its mark's side of the ring does, wherever
+            // it was turned to: 5.8's, just before six o'clock and turned
+            // past it, still from the centre out, as 5.7's beside it.
+            for s in &spokes {
+                assert_eq!(s.flipped, s.at > 0.5, "{s:?}");
+            }
+            assert!(
+                spokes[2].at < 0.5 && spokes[2].turn > 0.5,
+                "{:?}",
+                spokes[2]
+            );
+            assert!(!spokes[2].flipped && !spokes[1].flipped);
             assert_eq!(spokes[8].turn, spokes[8].at, "ARV");
             assert_eq!(spokes[9].turn, spokes[9].at, "DI AFO");
             // 5.7's and 5.8's, a shuttle apart on the ring, are turned
