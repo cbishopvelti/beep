@@ -27,7 +27,8 @@
 //! `s` and `d` stay as they were), with `"ep":true` while that edit (or,
 //! with no `el`, its removal) hasn't been seen on the watch yet.
 //! `p` is the speed progression's JSON form ([`crate::tables::Prog::json`]:
-//! a preset's index, or `[start, inc]`). A result kept before the phone
+//! a preset's index, `[start, inc]`, or a custom table's string,
+//! `"t8.5x7;9x8"`). A result kept before the phone
 //! knew the speed progressions has no `p`, which reads as 0 (the standard
 //! speeds, all the watch had then).
 //!

@@ -42,11 +42,16 @@
 //! - **Apart**: standards a shuttle or two apart would be written over one
 //!   another, so spokes too close are turned apart, each as little as it
 //!   takes, the nearer the centre they reach the more. When that would take
-//!   one more than [`SPOKE_SHIFT`] from its mark, all are cut shorter (a
-//!   character at a time, as on the ring) until it doesn't.
+//!   one more than [`SPOKE_SHIFT`] from its mark, all are cut to fewer
+//!   whole roles (the first one cut by characters only when it alone
+//!   doesn't fit) until it doesn't.
 //! - **The middle**: a spoke stops short of whatever is written in the
 //!   middle (Start, the countdown, the score: `avoid`), and of the centre
-//!   itself ([`SPOKE_KEEP`]).
+//!   itself ([`SPOKE_KEEP`]), each spoke's room for that taken before they
+//!   are turned apart, so they are spread by the lengths they're drawn at.
+//!   What the middle leaves is as many of its roles, from the first, as fit
+//!   whole, or nothing but its tick when not even the first does (a few
+//!   letters of a role, "AF" beside "DI AFO", would read as another).
 //!
 //! **The numbers** ([`numbers`]), with any test: each segment of the outer
 //! ring has its shuttle's number in its middle, and each of the innermost
@@ -502,17 +507,28 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
             (font.edges)(t).last().copied().unwrap_or(0.0)
         }
     };
-    // As long as they can be, then shorter until none is turned far from
-    // its mark.
+    // As long as they can be, each stopping short of the middle's text at
+    // its mark, then shorter until none is turned far from its mark.
     let mut len = if font.size.is_some() {
         (outer - keep).max(0.0)
     } else {
         0.0
     };
+    let rooms: Vec<f32> = at
+        .iter()
+        .map(|&a| spoke_room(a, outer, keep, font.height, avoid))
+        .collect();
     let (mut texts, turn) = loop {
         let texts: Vec<String> = marks
             .iter()
-            .map(|m| fit_roles(&m.text, len, font.edges))
+            .zip(&rooms)
+            .map(|(m, &room)| {
+                if room < len {
+                    whole_roles(&m.text, room, font.edges)
+                } else {
+                    fit_roles(&m.text, len, font.edges)
+                }
+            })
             .collect();
         let inner: Vec<f32> = texts.iter().map(|t| outer - width(t)).collect();
         let need = |i: usize, j: usize| {
@@ -533,12 +549,14 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
         }
         len -= size / 2.0;
     };
-    // Each stops short of the middle's text (shorter never brings two
-    // nearer each other).
+    // Each stops short of the middle's text where it was turned to (shorter
+    // never brings two nearer each other).
     for (text, &turn) in texts.iter_mut().zip(&turn) {
         if !text.is_empty() {
             let room = spoke_room(turn, outer, keep, font.height, avoid);
-            *text = fit_roles(text, room, font.edges);
+            if width(text) > room {
+                *text = whole_roles(text, room, font.edges);
+            }
         }
     }
     marks
@@ -651,13 +669,25 @@ pub fn numbers(ring: Ring, font: &Measure<'_>, taken: &[(f32, f32)]) -> Vec<Numb
 /// along a spoke: as many of its roles, from the first, as fit whole; when
 /// not even the first does, that one cut as [`fit`] cuts.
 fn fit_roles(text: &str, room: f32, edges: &dyn Fn(&str) -> Vec<f32>) -> String {
+    let whole = whole_roles(text, room, edges);
+    if whole.is_empty() {
+        fit(text.split(", ").next().unwrap_or(text), room, edges)
+    } else {
+        whole
+    }
+}
+
+/// `text` (roles with ", " between them) as it fits in `room` points: as
+/// many of its roles, from the first, as fit whole; empty when not even
+/// the first does.
+fn whole_roles(text: &str, room: f32, edges: &dyn Fn(&str) -> Vec<f32>) -> String {
     let width = |t: &str| edges(t).last().copied().unwrap_or(0.0);
     let mut ends: Vec<usize> = text.match_indices(", ").map(|(i, _)| i).collect();
     ends.push(text.len());
-    match ends.iter().rev().find(|&&end| width(&text[..end]) <= room) {
-        Some(&end) => text[..end].to_string(),
-        None => fit(&text[..ends[0]], room, edges),
-    }
+    ends.iter()
+        .rev()
+        .find(|&&end| width(&text[..end]) <= room)
+        .map_or_else(String::new, |&end| text[..end].to_string())
 }
 
 /// The gaps of `seg` (by number, [`Segments`]) that written text in
@@ -1280,10 +1310,11 @@ mod tests {
                         // Written, from its first role: whole roles, or
                         // the first one cut.
                         assert!(!s.text.is_empty(), "{case}: {}", m.text);
-                        let whole =
-                            m.text == s.text || m.text.starts_with(&format!("{}, ", s.text));
                         let first = m.text.split(", ").next().unwrap();
-                        assert!(whole || first.starts_with(s.text.as_str()), "{case}: {s:?}");
+                        assert!(
+                            is_whole_roles(&s.text, &m.text) || first.starts_with(s.text.as_str()),
+                            "{case}: {s:?}"
+                        );
                         // Near its mark.
                         assert!((s.turn - s.at).abs() <= 2.0 * SPOKE_SHIFT, "{case}: {s:?}");
                         // Inside the ring, clear of it and of the centre.
@@ -1389,9 +1420,15 @@ mod tests {
         }
     }
 
+    /// Whether a spoke's `text` is whole roles of its mark's `label`, from
+    /// the first.
+    fn is_whole_roles(text: &str, label: &str) -> bool {
+        label == text || label.starts_with(&format!("{text}, "))
+    }
+
     /// A spoke stops short of what's written in the middle; one that would
-    /// be cut inside its first role keeps that role's first letters; too
-    /// small a ring: ticks alone.
+    /// be cut inside its first role is its tick alone; too small a ring:
+    /// ticks alone.
     #[test]
     fn a_spoke_stops_at_the_middles_text() {
         let edges = |t: &str| (0..=t.chars().count()).map(|i| i as f32 * 6.0).collect();
@@ -1413,22 +1450,27 @@ mod tests {
         assert_eq!((free.outer, free.inner), (93.0, 93.0 - 42.0));
         let two = &spokes(100.0, &[mark("Officer, CBRN, Diver")], &font, &[])[0];
         assert_eq!(two.text, "Officer, CBRN");
-        // Something written from the centre to 60 out: 33 points less a
-        // little, five characters.
+        // Something written from the centre to 45 out: 48 points less a
+        // little, room for "Officer" (42).
+        let avoid = [Rect::from_min_max(
+            Pos2::new(-45.0, -10.0),
+            Pos2::new(45.0, 10.0),
+        )];
+        let cut = &spokes(100.0, &[mark(long)], &font, &avoid)[0];
+        assert_eq!(cut.text, "Officer");
+        assert!(cut.inner > 45.0);
+        for p in cut.corners(Pos2::ZERO) {
+            assert!(!avoid[0].contains(p), "{p:?}");
+        }
+        // To 60 out: 33 points, five characters, "Offic" would read as
+        // something else: the tick alone.
         let avoid = [Rect::from_min_max(
             Pos2::new(-60.0, -10.0),
             Pos2::new(60.0, 10.0),
         )];
         let cut = &spokes(100.0, &[mark(long)], &font, &avoid)[0];
-        assert!(
-            cut.text.len() < 7 && "Officer".starts_with(cut.text.as_str()),
-            "{cut:?}"
-        );
-        assert!(cut.text.len() >= 4, "{cut:?}");
-        assert!(cut.inner > 60.0);
-        for p in cut.corners(Pos2::ZERO) {
-            assert!(!avoid[0].contains(p), "{p:?}");
-        }
+        assert_eq!((cut.text.as_str(), cut.turn), ("", 0.25));
+        assert_eq!(cut.inner, cut.outer);
         // Text all the way out to the ring there: the tick alone.
         let avoid = [Rect::from_min_max(
             Pos2::new(-99.0, -10.0),

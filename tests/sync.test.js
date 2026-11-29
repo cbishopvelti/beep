@@ -1397,6 +1397,38 @@ test("edit: taken while a test runs, its cues on time; the running test's own re
   assert.eq(h.errors, []);
 });
 
+test("edit: taken while a table test runs, for results on another course and table, keeps the running test's table", async h => {
+  const { T3, T21 } = TABLES;
+  const hist = threeResults(h);
+  Object.assign(hist[1], { m: 18, p: T3 });
+  h.tx(`require("Storage").writeJSON("beeptest.json",${JSON.stringify(hist)})`);
+  await h.connect();
+  spyBuzz(h);
+  const t0 = h.eval("getTime()");
+  h.tx(`${BT}.start(20,{p:${JSON.stringify(T21)}})`);
+  await h.wait(4000);
+  const kept = h.eval(`${BT}.kept()`);
+  assert.eq(kept, ["20/" + T21, T21], "the running test's table kept");
+  // B, 18 m on T3: level 2's 3rd shuttle is 7 + 3 shuttles, 180 m; A, the
+  // standard test on 20 m: 7 + 8 + 8 + 9 + 2 = 34 shuttles, 680 m
+  await h.gb({ t: "beeptest-edit", f: B, l: 2, s: 3 });
+  assert.eq(h.eval(`${BT}.kept()`), kept, "still the running test's, after an edit on a table");
+  await h.gb({ t: "beeptest-edit", f: A, l: 5, s: 2 });
+  assert.eq(h.eval(`${BT}.kept()`), kept, "still the running test's, after an edit on the standard test");
+  // a score T3 hasn't got is refused, as ever
+  await h.gb({ t: "beeptest-edit", f: B, l: 4, s: 1 });
+  assert.eq([history(h)[1].el, history(h)[1].es, history(h)[1].ed], [2, 3, 180]);
+  assert.eq([history(h)[0].el, history(h)[0].es, history(h)[0].ed], [5, 2, 680]);
+  await h.wait(24000);
+  const each = 20 * 3.6 / 8.05;
+  const buzz = h.eval("BUZZ").map(b => +(b[0] - t0).toFixed(2));
+  const cues = buzz.filter(t => t > 1).slice(0, 3);
+  assert(cues.length == 3 && cues.every((t, i) => Math.abs(t - (i + 1) * each) < 0.03),
+    "shuttle cues every " + each.toFixed(2) + " s, T21's 8.05 km/h: " + buzz);
+  assert.eq(h.eval(`${BT}.kept()`), kept);
+  assert.eq(h.errors, []);
+});
+
 test("sync: edit 1 kept in beeptest.sync.json for good; a phone without it syncs as ever", async h => {
   const hist = threeResults(h);
   await h.connect();

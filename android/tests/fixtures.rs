@@ -319,7 +319,7 @@ fn watch_lines_txt_leaves_the_exchanges_results_stored() {
     check_exchange_stored(&store, &events);
     // Every state from a watch with the live link and all five presets
     // (the police test, 8.5, 9.0, 9.5...), custom tables and edits, as
-    // 0.0.11 is.
+    // 0.0.11 on is.
     assert!(events.iter().all(|e| match e {
         Input::Watch(WatchEvent::State(s)) => s.live && s.presets == 5 && s.table && s.edit,
         _ => true,
@@ -425,7 +425,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     let w = store.watch_state();
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run),
-        (Some("0.0.11"), Some(15), Some(true), None)
+        (Some("0.0.12"), Some(15), Some(true), None)
     );
     // The speeds: the exchange sets p 1, which a watch without the Speeds
     // setting ignores (its states have no p), and one with it says.

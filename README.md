@@ -141,13 +141,16 @@ too, after the standard ones (as `18m` and `8.5 +0.25`). On those, as on any cou
 than 20 m and 15 m with the default speeds, each level has the fewest shuttles that take
 over a minute. With custom speeds the phone's Levels table can be changed level by level
 too (a level's speed and its shuttles, a level added or the last taken off, 1 to 21 levels):
-that makes a table of your own, and every later level starts that much later.
+that makes a table of your own, and every later level starts that much later. A table goes
+up to 25 km/h, so with custom speeds that pass it the levels past it are dimmed and a change
+keeps only the levels before them.
 
 **Custom tables** are made in the phone app too, from its Levels with Speeds on Custom: each
 level's own speed and number of shuttles, from 1 to 21 levels (1 to 99 shuttles a level, 3 to
 25 km/h), on any course. The watch runs the table as it is, level by level, and the test ends
 after its last level. **Speeds** offers the last table the phone set as **Table**, after the
-others; the start, running and result screens say "Custom table", and Results lists such a
+others; the start, countdown and result screens say "Custom table" (the running screen shows
+each level's km/h), and Results lists such a
 result as `table` (where it would give the course), as short as a police one. Tables are made
 on the phone only (from watch app 0.0.10).
 
@@ -259,7 +262,8 @@ back as soon as it's free.
 Connect to the watch first (above: through Gadgetbridge, **Allow Intents** must be on, since
 the watch says how the update went that way). Then on the app's **Watch** page, the **Watch
 app** row says which Beep Test the watch has and which the app has, with a button:
-**Install Beep Test 0.0.8** when the watch has never said (an older Beep Test, or none),
+**Install Beep Test** and the version the app carries (say **Install Beep Test 0.0.12**) when
+the watch has never said (an older Beep Test, or none),
 **Update the watch app** when the app has a newer one, or **Send it again**. Keep the app open
 while it goes (a minute or two): the watch shows "Updating Beep Test", then starts again with
 your results and settings as they were, and the app says "Installed" and syncs. A lost line is
@@ -284,7 +288,8 @@ first): on the innermost ring each standard has a tick where the test reaches it
 5.7 for dog handlers and the mounted branch, 6.3 for the support units, 7.6 for firearms officers,
 up to 10.5 for dynamic intervention), with its name inside the circle, written along the line from
 the centre out to its tick (the first of the roles that share a standard, where there isn't room
-for them all); and on the outer ring the standards of the level you're
+for them all, and only the tick where Start, the countdown or the score leaves no room for a
+whole name); and on the outer ring the standards of the level you're
 running sit at the end of their shuttle, each a tick across the ring and its name written round
 it, cut short where the next one starts. The box under them has the level, the
 shuttle and the seconds to the next beep, then your heart rate, the level's

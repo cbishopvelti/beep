@@ -544,6 +544,23 @@ test("custom table: the cache of level starts follows whichever course and progr
   assert.eq(want[2].slice(0, 2), [2, 4], "the standard 20 m test: 2.4 at 100 s");
 });
 
+test("counts: a test's course and shuttles as courseFor() and shuttles() give them, the tables kept left as they were", async h => {
+  const { T3, T21 } = TABLES;
+  h.eval(`${BT}.shuttles(18,${q(T21)})`);
+  const kept = h.eval(`${BT}.kept()`);
+  assert.eq(kept, ["18/" + T21, T21]);
+  for (const [m, p] of [[20, T3], [18, T3], [7, T21], [20, 0], [15, 0], [20, 3], [18, 4], [18, [8.5, 0.25]],
+    [20, undefined], [20, "t8.50x7"], [200, 1]]) {
+    const got = h.eval(`${BT}.counts(${m},${q(p)})`);
+    assert.eq(h.eval(`${BT}.kept()`), kept, `${m} ${q(p)} leaves the kept tables`);
+    const want = h.eval(`(function(b){var p=b.prog(${q(p)})||0,m=b.courseFor(${m},p);return {m:m,n:b.shuttles(m,p)};})(${BT})`);
+    assert.eq(got, want, `${m} ${q(p)}`);
+    h.eval(`${BT}.shuttles(18,${q(T21)})`);
+  }
+  // the kept table's own counts, from it
+  assert.eq(h.eval(`${BT}.counts(18,${q(T21)}).n.length`), 21);
+});
+
 test("custom table: a test on one keeps it in its state, log, status and result, and resumes", async h => {
   const t = TABLES.T21, at = tableAt(18, t);
   startAgo(h, 18, at[3] + 2 * 18 * 3.6 / 9.7 + 1, { p: q(t) });

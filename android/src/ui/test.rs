@@ -37,11 +37,14 @@
 //! done, it is the levels reached.
 //!
 //! With the UK police test, and Settings' "Role levels on the rings" on,
-//! the police roles' standards are written on the outer ring (those of the
-//! level it shows) and the innermost (those of the levels it shows), in
-//! every state: a tick at each, its name in the ring's band, the gaps
-//! between segments closed under the text (`ui/ring_text.rs`). The rings
-//! of every other test are drawn as they always were.
+//! the police roles' standards are marked on the rings in every state
+//! (`ui/ring_text.rs`). On the outer ring, those of the level it shows: a
+//! tick at each and its name in the ring's band, the gaps between segments
+//! closed under the text. On the innermost, those of the levels it shows:
+//! a tick at each, and its name inside the circle as a spoke
+//! (`ring_text::spokes`, `ring_text::paint_spokes`) that keeps clear of
+//! what's written in the middle ([`avoid`]), none of that ring's gaps
+//! closed. The rings of every other test are drawn as they always were.
 //!
 //! The rings are drawn with the painter (thick polylines, straight ends), as
 //! large as the page is wide (up to [`RING_MAX`]; their widths and radii
@@ -836,18 +839,14 @@ fn rings(
     };
     // What's written in the middle, laid out first: the innermost ring's
     // labels, inside it, keep clear of it.
-    let middle: Vec<(Pos2, std::sync::Arc<egui::Galley>)> = centre(s)
-        .into_iter()
+    let lines = centre(s);
+    let middle: Vec<(Pos2, std::sync::Arc<egui::Galley>)> = lines
+        .iter()
         .map(|line| {
-            let font = if line.bold {
-                FontId::new(d * line.size, FontFamily::Name(BOLD.into()))
-            } else {
-                FontId::proportional(d * line.size)
-            };
             let color = if line.weak { weak } else { text };
             (
                 Pos2::new(c.x, c.y + d * line.dy),
-                painter.layout_no_wrap(line.text, font, color),
+                painter.layout_no_wrap(line.text.clone(), line.font(d), color),
             )
         })
         .collect();
@@ -870,14 +869,9 @@ fn rings(
             height,
             edges: &edges,
         };
-        let avoid: Vec<egui::Rect> = middle
-            .iter()
-            .map(|(at, galley)| {
-                // (Where its ink is: a line's box is taller than its text.)
-                let min = *at - galley.size() / 2.0;
-                galley.mesh_bounds.translate(min - c)
-            })
-            .collect();
+        let avoid = avoid(d, &lines, &mut |t, font| {
+            painter.layout_no_wrap(t, font, text)
+        });
         let middle = ring_text::Middle {
             room: g.room,
             font: &spoke,
@@ -1016,6 +1010,46 @@ pub(crate) struct Centre {
     pub size: f32,
     pub bold: bool,
     pub weak: bool,
+    /// The other texts the line shows in turn (the countdown's numbers):
+    /// the spokes keep clear of them all ([`avoid`]), so they don't change
+    /// as it counts.
+    pub reserve: Vec<String>,
+}
+
+impl Centre {
+    /// Its font on a ring `d` across.
+    pub fn font(&self, d: f32) -> FontId {
+        if self.bold {
+            FontId::new(d * self.size, FontFamily::Name(BOLD.into()))
+        } else {
+            FontId::proportional(d * self.size)
+        }
+    }
+}
+
+/// What the innermost ring's spokes keep clear of, around the ring's
+/// centre: the ink of each of the middle's `lines` (a line's box is taller
+/// than its text) on a ring `d` across, laid out by `layout`; for a line
+/// with others it shows in turn (`reserve`), the ink of them all.
+pub(crate) fn avoid(
+    d: f32,
+    lines: &[Centre],
+    layout: &mut dyn FnMut(String, FontId) -> std::sync::Arc<egui::Galley>,
+) -> Vec<egui::Rect> {
+    lines
+        .iter()
+        .map(|line| {
+            std::iter::once(&line.text)
+                .chain(&line.reserve)
+                .map(|t| {
+                    let galley = layout(t.clone(), line.font(d));
+                    let min = Vec2::new(0.0, d * line.dy) - galley.size() / 2.0;
+                    galley.mesh_bounds.translate(min)
+                })
+                .reduce(|a, b| a.union(b))
+                .unwrap_or(egui::Rect::NOTHING)
+        })
+        .collect()
 }
 
 /// What the ring says in its middle (nothing while a test runs).
@@ -1026,6 +1060,7 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
         size,
         bold,
         weak,
+        reserve: Vec::new(),
     };
     match s.phase {
         Phase::Ready => vec![
@@ -1040,13 +1075,18 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
         ],
         Phase::Countdown => vec![
             line("Get ready".into(), -0.2, 0.07, false, true),
-            line(
-                countdown_number(s.left).to_string(),
-                0.02,
-                0.34,
-                true,
-                false,
-            ),
+            Centre {
+                reserve: (1..=countdown_number(s.countdown))
+                    .map(|n| n.to_string())
+                    .collect(),
+                ..line(
+                    countdown_number(s.left).to_string(),
+                    0.02,
+                    0.34,
+                    true,
+                    false,
+                )
+            },
         ],
         // Nothing while it runs: the rings are the picture, and the level,
         // the shuttle and the seconds are in the box under them
@@ -1293,6 +1333,114 @@ mod tests {
             ..snap(Phase::Running)
         };
         assert_eq!(shuttle_words(&last), "8/8");
+    }
+
+    /// The police roles' spokes around the middle's text, as the page lays
+    /// them out, at the phone's sizes: each is whole roles of its label,
+    /// from the first, or its tick alone, never a few letters of a role
+    /// ("AF" beside "DI AFO"); and in the countdown they're the same for
+    /// every number.
+    #[test]
+    fn the_spokes_around_the_middle_are_whole_roles_and_stay_as_it_counts() {
+        let ctx = egui::Context::default();
+        super::super::apply_theme(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let police = |phase| Snapshot {
+            p: Prog::POLICE,
+            m: 15,
+            level: 1,
+            speed: tables::speed(1, Prog::POLICE),
+            ..snap(phase)
+        };
+        let done = |score: Score, unheard| Snapshot {
+            result: Some(Finished {
+                m: 15,
+                p: Prog::POLICE,
+                score,
+                dist: 0,
+                dur: 0.0,
+                f: None,
+                on_phone: false,
+                completed: false,
+                unheard,
+            }),
+            ..police(Phase::Done)
+        };
+        let count = |left: f64| Snapshot {
+            left,
+            countdown: 3.0,
+            ..police(Phase::Countdown)
+        };
+        let middles = [
+            ("Ready", police(Phase::Ready)),
+            ("3", count(2.5)),
+            ("2", count(1.5)),
+            ("1", count(0.5)),
+            (
+                "13.10",
+                done(
+                    Score {
+                        level: 13,
+                        shuttle: 10,
+                    },
+                    false,
+                ),
+            ),
+            (
+                "7.6",
+                done(
+                    Score {
+                        level: 7,
+                        shuttle: 6,
+                    },
+                    false,
+                ),
+            ),
+            ("--", done(Score::default(), true)),
+        ];
+        // (At 240 dp, without room kept for the widest number, "Air
+        // support" came and went as it counted.)
+        for d in [240.0, 288.0, 340.0] {
+            let g = geometry(d);
+            let size = ring_text::spoke_font_size(g.room);
+            let font = FontId::proportional(size.unwrap_or(ring_text::FONT_MIN));
+            let height = ctx.fonts_mut(|f| f.row_height(&font));
+            let edges = |t: &str| ctx.fonts_mut(|f| ring_text::edges(f, t, font.clone()));
+            let measure = ring_text::Measure {
+                size,
+                height,
+                edges: &edges,
+            };
+            for levels in [7, 9, 10, 11, 12, 13] {
+                let marks = ring_text::inner_marks(Segments::new(levels, g.r_test, SEGMENT_GAP));
+                let mut counted: Vec<Vec<String>> = Vec::new();
+                for (what, s) in &middles {
+                    let lines = centre(s);
+                    let avoid = avoid(d, &lines, &mut |t, f| {
+                        ctx.fonts_mut(|fonts| fonts.layout_no_wrap(t, f, Color32::WHITE))
+                    });
+                    let spokes = ring_text::spokes(g.room, &marks, &measure, &avoid);
+                    let case = format!("{d} dp, {levels} levels, {what}");
+                    assert_eq!(spokes.len(), marks.len(), "{case}");
+                    let mut sorted: Vec<&ring_text::Mark> = marks.iter().collect();
+                    sorted.sort_by(|a, b| a.at.total_cmp(&b.at));
+                    for (sp, m) in spokes.iter().zip(sorted) {
+                        let whole = sp.text.is_empty()
+                            || m.text == sp.text
+                            || m.text.starts_with(&format!("{}, ", sp.text));
+                        assert!(whole, "{case}: {:?} of {:?}", sp.text, m.text);
+                    }
+                    if s.phase == Phase::Countdown {
+                        counted.push(spokes.into_iter().map(|s| s.text).collect());
+                    }
+                }
+                // The same for 3, 2 and 1.
+                assert!(
+                    counted.windows(2).all(|w| w[0] == w[1]),
+                    "{d} dp, {levels} levels: {counted:?}"
+                );
+            }
+        }
     }
 
     /// Each line of the middle, at its longest, inside the innermost ring
