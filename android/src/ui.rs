@@ -2,23 +2,26 @@
 //! touch targets, cards, and a menu that slides out from the header (and
 //! that a finger pulls shut). The pages:
 //!
-//! - **Results** (`ui/results.rs`, the first page): a card a result, newest
+//! - **Results** (`ui/results.rs`): a card a result, newest
 //!   first, the progress chart above, the running-test banner, the sync
 //!   button and what the sync is doing (and pull down to sync).
 //! - **A result** (`ui/result.rs`, from tapping a card): the summary, the
 //!   heart rate chart with the levels marked, a row per level, Share TCX
-//!   and Share CSV, Delete.
-//! - **Test** (`ui/test.rs`): a beep test on the phone, in step with the
-//!   watch when it can be: the rings that count down the shuttle and fill
-//!   with the level's shuttles and the test's levels, the heart rate and
-//!   the speed.
+//!   and Share CSV, Delete; Edit by the score, to correct it
+//!   (`ui/result_edit.rs`), and with a score edited, Back to the recorded
+//!   score.
+//! - **Test** (`ui/test.rs`, the page the app opens on): a beep test on
+//!   the phone, in step with the watch when it can be: the rings that
+//!   count down the shuttle and fill with the level's shuttles and the
+//!   test's levels, the heart rate and the speed.
 //! - **Watch** (`ui/watch.rs`): how the watch is connected, when it was last
 //!   heard from and synced, its app's version, Sync watch (or pull down to
 //!   sync), and its settings in a line, with a link to Settings.
 //! - **Settings** (`ui/settings.rs`): the test's settings ("Beep test",
 //!   `ui/test_settings.rs`: distance, speeds, GPS speed, Beep on the phone,
-//!   Levels on the test ring, Role levels on the rings), the theme, the
-//!   direct link with its picker, the app's version.
+//!   Levels on the test ring, Role levels on the rings), the heart rate
+//!   ("Heart rate", `ui/heart.rs`), the theme, the direct link with its
+//!   picker, the app's version.
 //!
 //! What the pages draw from, without reaching into the engine:
 //!
@@ -36,8 +39,8 @@
 //! - [`crate::watch_ble::settings`], `status()` and `found_watches()` for
 //!   the direct link;
 //! - and for what the user does, [`crate::platform::dispatch`] with
-//!   [`crate::sync::Input`] `SyncNow`, `Delete(f)`, `SetTest`, `SetRing`,
-//!   `SetRoles` and `Test`
+//!   [`crate::sync::Input`] `SyncNow`, `Delete(f)`, `Edit`, `SetTest`,
+//!   `SetRing`, `SetRoles` and `Test`
 //!   (Start, Stop, New, and the Test page showing or not: `Page(true)` when
 //!   it opens and `Page(false)` when it goes, which drives the watch's
 //!   `live` events).

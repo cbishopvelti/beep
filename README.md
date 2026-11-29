@@ -149,7 +149,8 @@ keeps only the levels before them.
 level's own speed and number of shuttles, from 1 to 21 levels (1 to 99 shuttles a level, 3 to
 25 km/h), on any course. The watch runs the table as it is, level by level, and the test ends
 after its last level. **Speeds** offers the last table the phone set as **Table**, after the
-others; the start, running and result screens say "Custom table", and Results lists such a
+others; the start, countdown and result screens say "Custom table" (the running screen shows
+each level's km/h), and Results lists such a
 result as `table` (where it would give the course), as short as a police one. Tables are made
 on the phone only (from watch app 0.0.10).
 
@@ -261,7 +262,8 @@ back as soon as it's free.
 Connect to the watch first (above: through Gadgetbridge, **Allow Intents** must be on, since
 the watch says how the update went that way). Then on the app's **Watch** page, the **Watch
 app** row says which Beep Test the watch has and which the app has, with a button:
-**Install Beep Test 0.0.8** when the watch has never said (an older Beep Test, or none),
+**Install Beep Test** and the version the app carries (say **Install Beep Test 0.0.12**) when
+the watch has never said (an older Beep Test, or none),
 **Update the watch app** when the app has a newer one, or **Send it again**. Keep the app open
 while it goes (a minute or two): the watch shows "Updating Beep Test", then starts again with
 your results and settings as they were, and the app says "Installed" and syncs. A lost line is

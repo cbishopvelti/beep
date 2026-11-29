@@ -14,7 +14,7 @@
 //! Test (none of which has the sync module) or none at all.
 //!
 //! **How it gets there.** Bluetooth loses bytes now and then, and the update
-//! is ~33 kB, so the code is a set-up line, base64 pieces (each with its
+//! is ~50 kB, so the code is a set-up line, base64 pieces (each with its
 //! CRC, written to one spare file, `beeptest.upd`) and a last line that
 //! installs only if every piece arrived. The watch answers `updated`
 //! ([`crate::link::Updated`]): installed (`ok`), the lines to send again

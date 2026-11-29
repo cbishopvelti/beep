@@ -262,7 +262,7 @@ counting down.
 
 Deleting a result on the watch (its Results menu, or Delete on the App
 Loader's download page) records the log's file name in `beeptest.sync.json`
-(`{"del":[...]}`, the last 30, with `"police":1` and `"presets":5` once a phone said them), which is what `state`'s `del` reports. A delete
+(`{"del":[...]}`, the last 30, with `"police":1`, `"presets":5`, `"table":1` and `"edit":1` once a phone said them), which is what `state`'s `del` reports. A delete
 the phone asked for isn't recorded there. The Results menu finds the result
 to delete by its file name in the history as it is then, since the phone may
 have deleted others while the menu was open.
@@ -293,8 +293,8 @@ it has, what it checks) is in `android/README.md`.
 ### Updating the watch app
 
 The phone app carries the Beep Test of its own commit and can put it on the
-watch (its Watch page, the Watch app row: "Install Beep Test 0.0.8" when the
-watch has never said which it has, "Update the watch app" when it has an
+watch (its Watch page, the Watch app row: "Install Beep Test &lt;version&gt;",
+the version it carries, when the watch has never said which it has, "Update the watch app" when it has an
 older one, "Send it again" when it has the same). It works over either link,
 on a watch with any earlier Beep Test or none, as blink's update does.
 

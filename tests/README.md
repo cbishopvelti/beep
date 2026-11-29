@@ -22,8 +22,7 @@ node tests/run.js --grep=cancel            # tests whose name contains "cancel"
 BEEP_TEST_TIME=2026-06-15T23:58:00Z npm test   # run at another time of day
 ```
 
-The whole suite takes about 30 seconds (half of it the sweep of lost bytes
-in `update.test.js`).
+The whole suite takes about 75 seconds.
 
 Set `BANGLE_DIR` if the emulator isn't in `/opt/bangle`. GitHub Actions runs
 the same on every pull request (`.github/workflows/test.yml`).
