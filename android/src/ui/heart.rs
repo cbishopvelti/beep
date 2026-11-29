@@ -174,6 +174,13 @@ impl Trail {
         })
     }
 
+    /// SPIKE: how high in a ring's band the heart rate at `t` s is drawn,
+    /// 0 (its inner edge) to 1: 45% of the maximum to 100%.
+    pub fn height_at(&self, heart: &Heart, t: f64) -> Option<f32> {
+        let percent = heart.percent_of(f64::from(self.bpm_at(t)?))? as f32;
+        Some(((percent - 45.0) / 55.0).clamp(0.0, 1.0))
+    }
+
     /// The ring's colour for `t` s into the test, with the rates `heart`:
     /// `None` with no maximum set or no heart rate heard about then.
     pub fn color_at(&self, heart: &Heart, t: f64) -> Option<Color32> {
@@ -192,9 +199,15 @@ impl App {
         let mut at = 0.0;
         while at < t {
             let share = (at / t).powf(0.7) as f32;
+            // SPIKE: a heart's ripple, so the line isn't a ruled curve.
+            let ripple = if std::env::var_os("BEEP_RING_LINE").is_some() {
+                (3.0 * (at / 21.0).sin() + 1.5 * (at / 8.0).sin()) as f32
+            } else {
+                0.0
+            };
             trail
                 .samples
-                .push((at as f32, 95.0 + (bpm as f32 - 95.0) * share));
+                .push((at as f32, 95.0 + (bpm as f32 - 95.0) * share + ripple));
             at += 1.0;
         }
     }
@@ -271,6 +284,102 @@ pub(crate) fn arc(
             painter.circle_filled(c + r * Vec2::new(a.cos(), a.sin()), half, color);
         }
     }
+}
+
+/// SPIKE: the heart rate as a line within the band of the ring of radius
+/// `r`, `width` thick, from `a0` to `a1` of a turn: `height_at` (0 at the
+/// band's inner edge, 1 at its outer) for each place, broken where it's
+/// `None`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn line(
+    painter: &egui::Painter,
+    c: Pos2,
+    r: f32,
+    a0: f32,
+    a1: f32,
+    width: f32,
+    lane: f32,
+    ink: Color32,
+    height_at: impl Fn(f32) -> Option<f32>,
+) {
+    let span = a1 - a0;
+    if span <= 0.0005 {
+        return;
+    }
+    let stroke = egui::Stroke::new((width * 0.09).clamp(1.5, 2.5), ink);
+    let pad = stroke.width / 2.0 + (width * 0.1).max(1.5);
+    let (r, width) = (r + lane / 2.0, width - lane);
+    let n = ((span * TAU * r / 2.0).ceil() as usize).clamp(2, 720);
+    let mut run: Vec<Pos2> = Vec::new();
+    let mut flush = |run: &mut Vec<Pos2>| {
+        if run.len() > 1 {
+            painter.add(egui::Shape::line(std::mem::take(run), stroke));
+        }
+        run.clear();
+    };
+    for i in 0..=n {
+        let turn = a0 + span * i as f32 / n as f32;
+        match height_at(turn) {
+            Some(h) => {
+                let radius = r - width / 2.0 + pad + (width - 2.0 * pad) * h;
+                let a = TAU * turn - TAU / 4.0;
+                run.push(c + radius * Vec2::new(a.cos(), a.sin()));
+            }
+            None => flush(&mut run),
+        }
+    }
+    flush(&mut run);
+}
+
+/// SPIKE: the heart rate as the band's own height: the ring of radius `r`
+/// filled from its inner edge up to `height_at` of its `width`, in
+/// `color_at`'s colour; its whole width in `plain` where no rate was heard.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn area(
+    painter: &egui::Painter,
+    c: Pos2,
+    r: f32,
+    a0: f32,
+    a1: f32,
+    width: f32,
+    plain: Color32,
+    color_at: impl Fn(f32) -> Option<Color32>,
+    height_at: impl Fn(f32) -> Option<f32>,
+) {
+    let span = a1 - a0;
+    if span <= 0.0005 {
+        return;
+    }
+    let n = ((span * TAU * r / 2.0).ceil() as usize).clamp(2, 720);
+    let feather = 1.0 / painter.ctx().pixels_per_point();
+    let inner = r - width / 2.0;
+    let mut mesh = egui::Mesh::default();
+    for i in 0..=n {
+        let turn = a0 + span * i as f32 / n as f32;
+        let color = color_at(turn).unwrap_or(plain);
+        // A fifth of the band at the least, so a low rate still shows.
+        let top = inner + width * height_at(turn).map_or(1.0, |h| 0.2 + 0.8 * h);
+        let radii = [top + feather, top, inner, inner - feather];
+        let a = TAU * turn - TAU / 4.0;
+        let dir = Vec2::new(a.cos(), a.sin());
+        for (k, radius) in radii.into_iter().enumerate() {
+            let shade = if k == 0 || k == 3 {
+                Color32::TRANSPARENT
+            } else {
+                color
+            };
+            mesh.colored_vertex(c + radius * dir, shade);
+        }
+        if i > 0 {
+            let at = (i as u32 - 1) * 4;
+            for k in 0..3 {
+                let (p, q) = (at + k, at + 4 + k);
+                mesh.add_triangle(p, q, p + 1);
+                mesh.add_triangle(p + 1, q, q + 1);
+            }
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// What the age gives, in a line.

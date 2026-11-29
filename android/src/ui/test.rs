@@ -109,7 +109,33 @@ impl State {
 
 /// The ring's size for a page `width` wide.
 pub(crate) fn ring_size(width: f32) -> f32 {
-    width.clamp(120.0, RING_MAX)
+    width.clamp(120.0, spike_f32("BEEP_RING_MAX", RING_MAX))
+}
+
+/// SPIKE: a number from the environment, for trying the rings' sizes.
+fn spike_f32(name: &str, or: f32) -> f32 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(or)
+}
+
+/// SPIKE: how the heart rate is drawn in the rings (`BEEP_RING_LINE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trace {
+    None,
+    Line,
+    Area,
+    Centre,
+}
+
+fn spike_trace() -> Trace {
+    match std::env::var("BEEP_RING_LINE").as_deref() {
+        Ok("line") => Trace::Line,
+        Ok("area") => Trace::Area,
+        Ok("centre") => Trace::Centre,
+        _ => Trace::None,
+    }
 }
 
 /// The test's course and speeds: "20 m · 8.0, 9.0, 9.5... km/h".
@@ -324,9 +350,21 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         // percentage of the runner's own (`ui/heart.rs`).
         let (trail, heart) = (&app.heart.trail, &app.view.heart);
         let roles = app.view.settings.roles;
-        rings(ui, &s, n, s.phase == Phase::Ready && settled, roles, &|t| {
-            trail.color_at(heart, t)
-        })
+        let series: Vec<(f64, f64, Option<Color32>)> = trail
+            .series()
+            .into_iter()
+            .map(|(t, bpm)| (t, bpm, trail.color_at(heart, t)))
+            .collect();
+        rings(
+            ui,
+            &s,
+            n,
+            s.phase == Phase::Ready && settled,
+            roles,
+            &|t| trail.color_at(heart, t),
+            &|t| trail.height_at(heart, t),
+            &series,
+        )
     };
     ui.add_space(8.0);
     match s.phase {
@@ -755,6 +793,8 @@ fn rings(
     tappable: bool,
     roles: bool,
     hr: &dyn Fn(f64) -> Option<Color32>,
+    height: &dyn Fn(f64) -> Option<f32>,
+    series: &[(f64, f64, Option<Color32>)],
 ) -> bool {
     let d = ring_size(ui.available_width());
     let sense = if s.phase == Phase::Ready {
@@ -803,10 +843,33 @@ fn rings(
     // rate when it was run (`hr`, by seconds into the test), where one was
     // heard: `at` is when the part at a fraction of a turn was.
     let running = s.phase == Phase::Running;
+    let trace = spike_trace();
+    // SPIKE: on a wide band, its numbers keep to the inner edge and the
+    // heart rate's line to the rest.
+    let number_lane = 13.0_f32;
+    let ink = match std::env::var("BEEP_RING_INK").as_deref() {
+        Ok("dark") => text,
+        _ => visuals.panel_fill,
+    };
     let progress = |r: f32, a0: f32, a1: f32, w: f32, round: bool, at: &dyn Fn(f32) -> f64| {
         if running {
             let color_at = |turn: f32| hr(at(turn));
-            super::heart::arc(&painter, c, r, a0, a1, w, color, round, color_at);
+            let height_at = |turn: f32| height(at(turn));
+            let on = match std::env::var("BEEP_RING_LINE_ON").as_deref() {
+                Ok("test") => r == g.r_test,
+                Ok("level") => r == g.r_test || r == g.r_level,
+                _ => true,
+            };
+            if trace == Trace::Area && on {
+                super::heart::area(&painter, c, r, a0, a1, w, color, color_at, height_at);
+            } else {
+                super::heart::arc(&painter, c, r, a0, a1, w, color, round, color_at);
+            }
+            if trace == Trace::Line && on {
+                // The numbers' lane is the band's inner edge.
+                let lane = if w >= 22.0 { number_lane } else { 0.0 };
+                super::heart::line(&painter, c, r, a0, a1, w, lane, ink, height_at);
+            }
         } else {
             arc(&painter, c, r, a0, a1, w, color, round);
         }
@@ -834,7 +897,7 @@ fn rings(
     };
     let inner = ring_text::Ring {
         r: g.r_test,
-        w: g.w,
+        w: g.w_test,
         seg: Segments::new(levels.0, g.r_test, SEGMENT_GAP),
     };
     // What's written in the middle, laid out first: the innermost ring's
@@ -850,7 +913,7 @@ fn rings(
             )
         })
         .collect();
-    let size = ring_text::font_size(g.w);
+    let size = ring_text::font_size(g.w.min(spike_f32("BEEP_RING_FONT_W", 15.0)));
     let spoke_size = ring_text::spoke_font_size(g.room);
     let ring_font = FontId::proportional(size.unwrap_or(ring_text::FONT_MIN));
     let ring_height = painter.fonts_mut(|f| f.row_height(&ring_font));
@@ -962,10 +1025,15 @@ fn rings(
     ring_text::paint(&painter, c, (outer.r, outer.w), &labels.outer, size, &|t| {
         under(outer, level_fill, &level_span, &closed, t)
     });
+    let outer_numbers_r = if trace == Trace::Line && outer.w >= 22.0 {
+        outer.r - outer.w / 2.0 + number_lane / 2.0 + 1.0
+    } else {
+        outer.r
+    };
     ring_text::paint_glyphs(
         &painter,
         c,
-        outer.r,
+        outer_numbers_r,
         shuttle_numbers.iter().flat_map(|n| &n.glyphs),
         size,
         &|t| under(outer, level_fill, &level_span, &closed, t),
@@ -974,10 +1042,15 @@ fn rings(
     // The whole test's ring has no label written on it: its labels are
     // inside it, so none of its gaps is closed.
     paint(inner, test_fill, &test_span, &[]);
+    let inner_numbers_r = if trace != Trace::None && trace != Trace::Centre && inner.w >= 22.0 {
+        inner.r - inner.w / 2.0 + number_lane / 2.0 + 1.0
+    } else {
+        inner.r
+    };
     ring_text::paint_glyphs(
         &painter,
         c,
-        inner.r,
+        inner_numbers_r,
         level_numbers.iter().flat_map(|n| &n.glyphs),
         size,
         &|t| under(inner, test_fill, &test_span, &[], t),
@@ -993,6 +1066,52 @@ fn rings(
         text,
         weak,
     );
+    // SPIKE: the heart rate so far as a graph in the middle.
+    if trace == Trace::Centre && running && series.len() > 1 {
+        let half_w = g.room * 0.78;
+        let half_h = g.room * 0.42;
+        let t1 = series[series.len() - 1].0.max(1.0);
+        let (lo, hi) = series
+            .iter()
+            .fold((f64::INFINITY, 0.0_f64), |(lo, hi), p| (lo.min(p.1), hi.max(p.1)));
+        let (lo, hi) = (lo - 5.0, (hi + 5.0).max(lo + 20.0));
+        let at = |p: &(f64, f64, Option<Color32>)| {
+            Pos2::new(
+                c.x - half_w + 2.0 * half_w * (p.0 / t1) as f32,
+                c.y + half_h - 2.0 * half_h * ((p.1 - lo) / (hi - lo)) as f32,
+            )
+        };
+        painter.line_segment(
+            [
+                Pos2::new(c.x - half_w, c.y + half_h + 3.0),
+                Pos2::new(c.x + half_w, c.y + half_h + 3.0),
+            ],
+            Stroke::new(1.0, track),
+        );
+        for pair in series.windows(2) {
+            painter.line_segment(
+                [at(&pair[0]), at(&pair[1])],
+                Stroke::new(3.0, pair[1].2.unwrap_or(color)),
+            );
+        }
+        let last = &series[series.len() - 1];
+        painter.circle_filled(at(last), 4.5, last.2.unwrap_or(color));
+        let font = FontId::proportional(11.0);
+        painter.text(
+            Pos2::new(c.x - half_w, c.y - half_h - 6.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("{} bpm", hi.round()),
+            font.clone(),
+            weak,
+        );
+        painter.text(
+            Pos2::new(c.x - half_w, c.y + half_h + 6.0),
+            egui::Align2::LEFT_TOP,
+            format!("{}", lo.round()),
+            font,
+            weak,
+        );
+    }
     // In the middle.
     for (at, galley) in middle {
         let min = at - galley.size() / 2.0;
@@ -1116,6 +1235,8 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
 pub(crate) struct Geometry {
     /// How thick each of the three is: all the same.
     pub w: f32,
+    /// SPIKE: how thick the whole test's ring is.
+    pub w_test: f32,
     /// How far apart they are.
     pub gap: f32,
     /// The outer ring: the level, a segment a shuttle.
@@ -1134,18 +1255,23 @@ pub(crate) struct Geometry {
 /// enough that the text in the middle (Start, the countdown, the score)
 /// keeps its size.
 pub(crate) fn geometry(d: f32) -> Geometry {
-    let w = (d * RING_W).round().max(3.0);
-    let gap = (d * RING_GAP).round().max(2.0);
+    let w = (d * spike_f32("BEEP_RING_W", RING_W)).round().max(3.0);
+    let gap = (d * spike_f32("BEEP_RING_GAP", RING_GAP)).round().max(2.0);
     let r_level = d / 2.0 - 1.0 - w / 2.0;
     let r_shuttle = r_level - w - gap;
-    let r_test = r_shuttle - w - gap;
+    let w_test = std::env::var("BEEP_RING_W_TEST")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .map_or(w, |f| (d * f).round().max(3.0));
+    let r_test = r_shuttle - w / 2.0 - gap - w_test / 2.0;
     Geometry {
         w,
+        w_test,
         gap,
         r_level,
         r_shuttle,
         r_test,
-        room: r_test - w / 2.0,
+        room: r_test - w_test / 2.0,
     }
 }
 
@@ -1689,7 +1815,7 @@ mod tests {
             assert_eq!((gap_out, gap_in), (g.gap, g.gap), "{d}: {g:?}");
             assert!(g.gap >= 2.0 && g.gap <= g.w / 2.0, "{d}: {g:?}");
             assert!(g.w >= 3.0, "{d}: {g:?}");
-            assert_eq!(g.room, g.r_test - g.w / 2.0);
+            assert_eq!(g.room, g.r_test - g.w_test / 2.0);
             // 21 segments of the whole test's ring: each a good deal longer
             // than the gap between them.
             let each = g.r_test * TAU / 21.0;
