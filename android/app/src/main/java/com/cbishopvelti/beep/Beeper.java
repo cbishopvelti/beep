@@ -33,7 +33,13 @@ import java.util.Locale;
  * are over (the level's two beeps, and the bell when it comes with them),
  * a new one cutting one still being said short. Without a voice ready
  * (none installed, none for any language, still starting) nothing is
- * said, and that's logged once.
+ * said, and that's logged once. The test ending ({@link #screen} off) or
+ * the app leaving the screen ({@link #hush}) drops a line still waiting
+ * and stops one being said, as the beeps stop with the app's frames.
+ *
+ * The engine's calls go to its own process and can take a while, so
+ * they're made without the lock {@link #play} takes: a cue is never kept
+ * waiting on the voice.
  */
 public final class Beeper {
     private Beeper() {}
@@ -67,6 +73,8 @@ public final class Beeper {
     /** The pause between the cues just played and what's said after them. */
     private static final long SAY_AFTER_MS = 150;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    /** What the line waiting to be said is posted under, on {@link #MAIN}. */
+    private static final Object LINE = new Object();
 
     /** By cue: 0 a countdown tick, 1 a shuttle, 2 a level, 3 the end, 4 a role's bell. */
     private static final AudioTrack[] TRACKS = new AudioTrack[5];
@@ -128,12 +136,18 @@ public final class Beeper {
                 }
                 told = false;
                 voiceReady = false;
-                try {
-                    voice = new TextToSpeech(app, Beeper::ready);
-                } catch (RuntimeException e) {
-                    voice = null;
-                    once("voice: " + e);
-                }
+            }
+            // Only the main thread makes or lets go of it, and its ready
+            // comes on the main thread too, after this.
+            TextToSpeech made;
+            try {
+                made = new TextToSpeech(app, Beeper::ready);
+            } catch (RuntimeException e) {
+                once("voice: " + e);
+                return;
+            }
+            synchronized (Beeper.class) {
+                voice = made;
             }
         });
     }
@@ -143,22 +157,30 @@ public final class Beeper {
      * it, else in its own default voice, on the media volume as the tones
      * do. No engine, or no voice at all, leaves it not ready.
      */
-    private static synchronized void ready(int status) {
-        if (status != TextToSpeech.SUCCESS || voice == null) {
+    private static void ready(int status) {
+        TextToSpeech engine;
+        synchronized (Beeper.class) {
+            engine = voice;
+        }
+        if (status != TextToSpeech.SUCCESS || engine == null) {
             once("voice: the text to speech engine didn't start (" + status + ")");
             return;
         }
         try {
-            voice.setAudioAttributes(attributes(AudioAttributes.CONTENT_TYPE_SPEECH));
-            boolean uk = voice.isLanguageAvailable(Locale.UK) >= TextToSpeech.LANG_AVAILABLE
-                    && voice.setLanguage(Locale.UK) >= TextToSpeech.LANG_AVAILABLE;
-            if (!uk && voice.getDefaultVoice() == null && voice.getVoice() == null) {
+            engine.setAudioAttributes(attributes(AudioAttributes.CONTENT_TYPE_SPEECH));
+            boolean uk = engine.isLanguageAvailable(Locale.UK) >= TextToSpeech.LANG_AVAILABLE
+                    && engine.setLanguage(Locale.UK) >= TextToSpeech.LANG_AVAILABLE;
+            if (!uk && engine.getDefaultVoice() == null && engine.getVoice() == null) {
                 once("voice: the text to speech engine has no voice");
                 return;
             }
-            voiceReady = true;
         } catch (RuntimeException e) {
             once("voice: " + e);
+            return;
+        }
+        synchronized (Beeper.class) {
+            // Not if it was let go meanwhile.
+            voiceReady = voice == engine;
         }
     }
 
@@ -166,7 +188,8 @@ public final class Beeper {
      * Says {@code text} once the cues just played are over (the Rust side
      * plays them first), cutting short whatever is still being said. Never
      * waits on the engine: without a voice ready it says nothing (and
-     * starts one, should there be none, for the next).
+     * starts one, should there be none, for the next). A line still
+     * waiting is dropped for it.
      */
     public static synchronized void say(Context context, final String text) {
         if (voice == null) {
@@ -175,17 +198,25 @@ public final class Beeper {
             return;
         }
         long wait = Math.max(0, quietAt - SystemClock.uptimeMillis()) + SAY_AFTER_MS;
-        MAIN.postDelayed(() -> speak(text), wait);
+        MAIN.removeCallbacksAndMessages(LINE);
+        MAIN.postAtTime(() -> speak(text), LINE, SystemClock.uptimeMillis() + wait);
     }
 
-    /** Says {@code text} now, if the voice is ready. */
-    private static synchronized void speak(String text) {
-        if (voice == null || !voiceReady) {
-            once("voice: not ready: nothing said");
-            return;
+    /** Says {@code text} now, if the voice is ready and the test still on. */
+    private static void speak(String text) {
+        TextToSpeech engine;
+        synchronized (Beeper.class) {
+            if (!kept) {
+                return;
+            }
+            if (voice == null || !voiceReady) {
+                once("voice: not ready: nothing said");
+                return;
+            }
+            engine = voice;
         }
         try {
-            if (voice.speak(text, TextToSpeech.QUEUE_FLUSH, null, "level") != TextToSpeech.SUCCESS) {
+            if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "level") != TextToSpeech.SUCCESS) {
                 once("voice: couldn't say it");
             }
         } catch (RuntimeException e) {
@@ -193,8 +224,35 @@ public final class Beeper {
         }
     }
 
+    /**
+     * The app has left the screen (src/platform/android/ui_loop.rs): what
+     * the test was about to say, or is saying, isn't said.
+     */
+    public static void hush() {
+        MAIN.post(Beeper::silence);
+    }
+
+    /**
+     * On the main thread, where lines are said: drops the line waiting and
+     * stops the one being said.
+     */
+    private static void silence() {
+        MAIN.removeCallbacksAndMessages(LINE);
+        TextToSpeech engine;
+        synchronized (Beeper.class) {
+            engine = voice;
+        }
+        if (engine != null) {
+            try {
+                engine.stop();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "voice: " + e);
+            }
+        }
+    }
+
     /** Logs why the voice says nothing, the first time only for this engine. */
-    private static void once(String why) {
+    private static synchronized void once(String why) {
         if (!told) {
             told = true;
             Log.w(TAG, why);
@@ -203,9 +261,9 @@ public final class Beeper {
 
     /**
      * Keeps the screen on (a test is counting down or running), or lets it
-     * go off again and, a little later (the end's tone has played), lets the
-     * tones and the voice go. While on, the volume keys set the media volume, which the
-     * cues play on.
+     * go off again, hushing the voice ({@link #silence}), and, a little later
+     * (the end's tone has played), lets the tones and the voice go. While on,
+     * the volume keys set the media volume, which the cues play on.
      */
     public static void screen(final Activity activity, final boolean on) {
         synchronized (Beeper.class) {
@@ -218,31 +276,37 @@ public final class Beeper {
             } else {
                 activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 activity.setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE);
+                silence();
                 activity.getWindow().getDecorView().postDelayed(Beeper::release, RELEASE_MS);
             }
         });
     }
 
     /** Lets the tones and the voice go, unless a test has started again since. */
-    private static synchronized void release() {
-        if (kept) {
-            return;
-        }
-        for (int i = 0; i < TRACKS.length; i++) {
-            if (TRACKS[i] != null) {
-                TRACKS[i].release();
-                TRACKS[i] = null;
+    private static void release() {
+        TextToSpeech engine;
+        synchronized (Beeper.class) {
+            if (kept) {
+                return;
             }
+            for (int i = 0; i < TRACKS.length; i++) {
+                if (TRACKS[i] != null) {
+                    TRACKS[i].release();
+                    TRACKS[i] = null;
+                }
+            }
+            engine = voice;
+            voice = null;
+            voiceReady = false;
         }
-        if (voice != null) {
+        MAIN.removeCallbacksAndMessages(LINE);
+        if (engine != null) {
             try {
-                voice.shutdown();
+                engine.shutdown();
             } catch (RuntimeException e) {
                 Log.w(TAG, "voice: " + e);
             }
-            voice = null;
         }
-        voiceReady = false;
     }
 
     /** The cue's sound, 16-bit mono samples. */

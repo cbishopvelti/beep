@@ -36,9 +36,9 @@ The pages, from the menu (from the desktop build with demo data; more in `screen
 | `src/health.rs` | When the watch was last heard from and last synced (files in `health/`), how long ago that was in words, and times in the phone's time zone. |
 | `src/watch_ble.rs` | The direct link to the watch, without Gadgetbridge (Settings, off by default): the setting (in `watch.json`), what Settings and Watch say about it, and the bytes on the wire (writes in MTU-sized pieces with the watch's XON/XOFF, what it prints read back a line at a time, the clock line). See "The watch without Gadgetbridge" below. |
 | `src/platform/mod.rs` | The process's one store, sync engine and watch app updater: every input goes through `platform::dispatch`, which runs it under one lock and sends the lines it returns (the sync's wait while an update is on its way), plays the test's cues (each only with the settings that let it: `run::Cue::plays`), then says each new level as Say at each new level has it (`say`), and keeps the screen on while it runs, getting the voice ready as it starts when there's anything to say (`ready_voice`). The monotonic clock the test keeps (`mono_s`). The desktop's versions of the platform calls (they log; the tests read back the lines, cues, what's said, the voice and the screen). |
-| `src/platform/android.rs` | Android over JNI: sending a line (the Gadgetbridge broadcast, or the direct link), `WatchReceiver`'s broadcast (which needs no UI: the process may have started just for it), `BootReceiver`, the share sheet, the theme and the system bars, the back key on Test (`leave`), the safe area, the density and the font size, the test's cues (`Beeper.play`'s numbers, the roles' bell 4), what's said at each new level (`Beeper.say`, and `Beeper.voice` to start the voice) and keeping the screen on (`Beeper`), and the logcat tag (`LOG_TAG`). |
+| `src/platform/android.rs` | Android over JNI: sending a line (the Gadgetbridge broadcast, or the direct link), `WatchReceiver`'s broadcast (which needs no UI: the process may have started just for it), `BootReceiver`, the share sheet, the theme and the system bars, the back key on Test (`leave`), the safe area, the density and the font size, the test's cues (`Beeper.play`'s numbers, the roles' bell 4), what's said at each new level (`Beeper.say`, `Beeper.voice` to start the voice, and `Beeper.hush` as the app leaves the screen) and keeping the screen on (`Beeper`), and the logcat tag (`LOG_TAG`). |
 | `src/platform/android/ble.rs` | The direct link's Bluetooth calls, ported from blink's: the GATT connection to the watch's UART service (`WatchGatt` reports it), the scan for watches (`WatchScan`) for the picker and to find the watch again after Bluetooth restarts, whether Location is off where scanning needs it, and `WatchService`, the foreground service that keeps it while the app is closed. |
-| `src/platform/android/ui_loop.rs` | blink's event loop wrapper, which lets the loop sleep while the app is in the background (eframe 0.33 would otherwise spin a CPU core), and syncs when the app comes back to the front (and tells the direct link, which starts a scan begun in the background again). |
+| `src/platform/android/ui_loop.rs` | blink's event loop wrapper, which lets the loop sleep while the app is in the background (eframe 0.33 would otherwise spin a CPU core), and syncs when the app comes back to the front (and tells the direct link, which starts a scan begun in the background again); leaving hushes the phone's test (`hush`). |
 | `src/ui.rs` | The shell around the pages, as blink's: the theme and fonts (the text sizes times the phone's font size setting, up to 1.3), the cards and buttons, the header and the slide-out menu (a tap on the scrim shuts it, and so does a drag to the left, which it follows: let go past a third of its width or with a flick and it shuts, else it springs back open; `DrawerMotion`, with blink's tests), the back key (the menu, then a pop-up, then a result back to Results, then back to Test, the page the app opens on; on Test it moves the app to the background, `platform::leave`), the safe area, and `Input::Opened` and `Input::Tick` for the sync engine. |
 | `src/ui/results.rs` | Results: the running-test banner, what the sync is doing with Sync watch, the progress chart, and a card per result, newest first, with "★ Best" on the best of each course and speed progression, "Edited · recorded 8.1" under an edited score, and the speeds on a card that ran other than the standard ones. With no results, how to connect the watch, and the button that puts Beep Test on it. |
 | `src/ui/result.rs` | A result: the summary (with Edit by the score, and once edited "Edited. Recorded: 8.1" with Back to the recorded score), the heart rate chart with the levels, the levels table, the "<50%" option, Share TCX and Share CSV, and Delete (asks first). A log that hasn't arrived, or that the watch doesn't have, gets a card saying why instead. |
@@ -88,7 +88,7 @@ The pages, from the menu (from the desktop build with demo data; more in `screen
 | `app/src/main/java/com/cbishopvelti/beep/WatchScan.java` | The scan for watches while Settings' picker is open, and while the direct link looks for the watch it waits for: each named device's address, name and signal to Rust. |
 | `app/src/main/java/com/cbishopvelti/beep/WatchService.java` | The foreground service that keeps the direct link while the app is closed; tells Rust when it starts and stops. |
 | `app/src/main/java/com/cbishopvelti/beep/ThemeStub.java` | Sets the status and navigation bar icons dark or light, on Android's UI thread. |
-| `app/src/main/java/com/cbishopvelti/beep/Beeper.java` | The test's cues (sine tones made once into static `AudioTrack`s, a track a cue, on the media volume: no permission; the police roles' bell two struck notes after half a second's silence, so it follows the beeps it comes with), what's said at each new level (Android's `TextToSpeech`, started as the test starts and let go with the tones, English, the UK's voice if it has one, on the media volume, after the cues just played), and the screen kept on while a test runs (`FLAG_KEEP_SCREEN_ON`, on the UI thread). |
+| `app/src/main/java/com/cbishopvelti/beep/Beeper.java` | The test's cues (sine tones made once into static `AudioTrack`s, a track a cue, on the media volume: no permission; the police roles' bell two struck notes after half a second's silence, so it follows the beeps it comes with), what's said at each new level (Android's `TextToSpeech`, started as the test starts and let go with the tones, English, the UK's voice if it has one, on the media volume, after the cues just played, never once the test has ended or the app has left the screen; its engine's calls are made without the lock the cues take), and the screen kept on while a test runs (`FLAG_KEEP_SCREEN_ON`, on the UI thread). |
 | `app/src/main/java/com/cbishopvelti/beep/MainActivity.java` | The `NativeActivity` the launcher opens; its `onDestroy` ends the process (see "The Java side" below). |
 | `app/` | The Gradle project that packages `libbeep_android.so` into an APK: the manifest (whose `<queries>` names Gadgetbridge, and the text to speech service, which Android 11+ binds only for an app that says so), the icons, `res/xml/file_paths.xml` for the share sheet, and `debug.keystore`. |
 | `screenshots/` | The pages on the desktop with the demo data (Results, a result, Watch, Settings with other speeds and distance, Settings with the UK police test, every level of the standard test and of the police test, a table of your own in Settings and in Levels, a level being changed, a result's score being edited and edited, and Results in the dark theme; the Test page ready, counting down, running and done, and running in the dark theme and on a 360 dp phone with large text, and running the UK police test with its roles' standards on the rings, 5.4's green; the Watch app row, before and while installing, on a 360 dp phone with large text). |
@@ -528,7 +528,10 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
   engine, or no voice, nothing is said (logged once).
   The cues and what's said come from the UI's frames, so only while the app is on screen (the
   screen is kept on while a test counts down or runs); a cue more than 0.5 s late is dropped
-  rather than played late, and what's said with it too.
+  rather than played late, and what's said with it too. A line still waiting for its beeps, or
+  being said, is dropped when the test ends (Stop & save, Cancel, the watch's stop) or the app
+  leaves the screen (`ui_loop`'s `suspended`, `Beeper.hush`), so it's never said over the end's
+  tone nor from the background.
   Inputs from outside the UI (the watch's events, the link) never play one themselves: the end's
   beep that a `live` brings waits for the next frame, and is dropped if that's more than 0.5 s
   later. Back mid-test leaves it running: Results shows a banner, for the phone's own test too,
@@ -568,7 +571,7 @@ Each stub's native methods and the Rust functions they land in (names as JNI man
 | `WatchScan` (a `ScanCallback`) | `nativeFound(String address, String name, int rssi)` | `platform/android/ble.rs` |
 | `WatchService` (a foreground `Service`) | `nativeStarted(Service)`, `nativeStopped()` | `platform/android/ble.rs` |
 | `ThemeStub` | none: Rust calls its static `lightBars(Activity, boolean)` | `platform/android.rs` |
-| `Beeper` | none: Rust calls its static `play(int cue)` (0 a countdown tick, 1 a shuttle, 2 a level, 3 the end, 4 a police role's bell), `voice(Context)` (starts the text to speech engine), `say(Context, String)` (says a new level once the cues just played are over) and `screen(Activity, boolean)` | `platform/android.rs` |
+| `Beeper` | none: Rust calls its static `play(int cue)` (0 a countdown tick, 1 a shuttle, 2 a level, 3 the end, 4 a police role's bell), `voice(Context)` (starts the text to speech engine), `say(Context, String)` (says a new level once the cues just played are over), `hush()` (the app has left the screen: drops the line waiting and stops the one being said) and `screen(Activity, boolean)` (off also hushes the voice) | `platform/android.rs` |
 | `MainActivity` (the `NativeActivity`, the manifest's launcher) | none: its `onDestroy` ends the process | none |
 
 **Why `MainActivity`.** `NativeActivity.onDestroy` blocks Android's main thread until
@@ -652,8 +655,8 @@ What was checked without them:
   Android method and field the Rust calls (85 calls, and since then the direct link's search for
   the watch, `getRemoteLeDevice`, `LocationManager` and `Configuration.fontScale`) was checked by
   name, signature and static-ness against that jar's classes. Only `FileProvider.getUriForFile`, which is androidx's,
-  wasn't (its documented signature is used). `Beeper.say` and `Beeper.voice`, and the
-  `TextToSpeech` calls they make, compile against that jar too, and their descriptors are the
+  wasn't (its documented signature is used). `Beeper.say`, `Beeper.voice` and `Beeper.hush`, and the
+  `TextToSpeech` and `Handler` calls they make, compile against that jar too, and their descriptors are the
   ones `platform/android.rs` calls.
 
 What to check first on a phone, in this order (the app's logcat, [above](#building), shows what it does):
@@ -713,7 +716,9 @@ What to check first on a phone, in this order (the app's logcat, [above](#buildi
    heart rate's colours. **Not yet on a phone** either: the voice at each new level ("Level 2. 9
    kilometres an hour. Heart rate 152."), heard in English, at the media volume, from the first
    new level of a test (the engine started as it counted down); after the level's two beeps,
-   not over them, nor late for the level; each of Settings' three switches leaving its part out,
+   not over them, nor late for the level; nothing said once Stop & save or Cancel is pressed
+   just after a level begins, nor after Home there; the countdown's ticks and the start's beeps
+   on time while the engine starts; each of Settings' three switches leaving its part out,
    and nothing with all off; the heart rate near what the result's levels table later shows for
    the level before; and a phone with no text to speech engine (or one with no voice) saying
    nothing, logging it once, and the test going on as ever.

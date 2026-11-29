@@ -45,7 +45,10 @@
 //! counts down or runs ([`keep_screen_on`]), getting the voice ready as it
 //! starts when any of those three is on ([`ready_voice`]: it goes with the
 //! tones once the test is over). The cues and what's said come only from
-//! the UI's frames, so only while the app is on screen. The test's lines (`beeptest-live`, `-start`,
+//! the UI's frames, so only while the app is on screen; a line still
+//! waiting for its cues to end, or being said, is dropped as the test ends
+//! (`Beeper.screen` off) or the app leaves the screen (on Android,
+//! `android/ui_loop.rs`'s `suspended`, `Beeper.hush`). The test's lines (`beeptest-live`, `-start`,
 //! `-stop`) are held back during an update like the sync's: the test goes
 //! on, by the phone's clock.
 //!
