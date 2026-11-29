@@ -438,9 +438,11 @@ change on one side that the other doesn't expect fails a test:
   (`BEEP_BLESS=1 node tests/run.js tests/fixtures.test.js` at the repo root). `tests/fixtures.rs`
   feeds it through `link.rs` and the sync engine and checks the results and logs it leaves (one of
   them on speed progression 1, as an engine with the Speeds setting writes it). After the exchange
-  (from the first `live` event, or `state` with `live`) comes a test started from the phone on
-  18 m with custom speeds: `tests/fixtures.rs` checks each event as the phone reads it, and that
-  the phone's test follows the watch's timeline through it. The exchange's
+  (its first 21 lines) comes the live link: two tests started from the phone on 18 m with custom
+  speeds, one cancelled, one saved. `tests/fixtures.rs` checks each event as the phone reads it,
+  then replays the whole file through the engine with the phone's own inputs: it must send
+  exactly the lines the watch's script sent, follow the watch's timeline, and end with the saved
+  test's result and log. The exchange's
   `beeptest-sync` carries the `n` the phone's engine gives its sync at the time the test runs it
   (`N` on both sides).
 - `update-watch.txt`: what the watch printed for an update that lost lines 3 and 10 and corrupted

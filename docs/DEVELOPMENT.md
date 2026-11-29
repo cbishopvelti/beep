@@ -71,7 +71,7 @@ is sent when no phone is connected (`NRF.getSecurityStatus().connected`).
 | `event` | Extras | When |
 | --- | --- | --- |
 | `state` | `v` (the version installed, from `beeptest.info`), `m` (the course, `"20"`, `"15"`, `"18"`...), `gps` (`"true"` or `"false"`), `run` (the log file name of the test running or counting down, or `""`), `hist` (`"<length>:<crc>"` of the history as the phone gets it, `"0:0"` when there's none), `del` (log file names of results deleted on the watch, comma-separated, newest last, at most 30; `""` when none), `n` (the `n` of the `beeptest-sync` this answers; `""` in any other `state`, and for an `n` that isn't 1 to 20 digits), `p` (the speeds in their text form, `"0"` or `"8.5+0.25"`, read as the app reads them: the standard ones, `"0"`, unless the setting is valid) and `live` (`"1"`: this watch app has the live link and takes any course and custom speeds; from 0.0.7) | The answer to `beeptest-sync` and `beeptest-set`. Also sent unasked when a test is armed or starts, ends or is cancelled, when a result is deleted on the watch, when Course, Speeds or GPS speed is changed on the watch, 3 s after a phone connects (after Android Integration's own hello), and half a second after a `load()` that cut a transfer off (below). |
-| `live` | `st` (`"run"`: a test counting down or running; `"idle"`: none), `f` (`run`: the test's log file name, its identity; `idle`: the test that just ended, on the one event sent when it ends, else `""`). `run` only: `m` (`"18"`), `p` (text form), `gps` (`"true"` or `"false"`), `t` (seconds since the test's start when this was sent, 2 decimals, negative in the countdown: `"-2.31"`, `"83.07"`), `bpm` (heart rate now, rounded; `"0"` when there's none), `gs` (GPS speed, km/h with 1 decimal; `""` with no fix or GPS speed off). `idle` only: `end` (`"saved"` or `"cancelled"` on the event sent when a test ends, with its `f`; else `""`) | While the live link is on (`beeptest-live`): the answer to `beeptest-live`, `-start` and `-stop`; when a test is armed, starts (at 0), is stopped, cancelled or ends (from the watch or the phone); and every second while one counts down or runs. |
+| `live` | `st` (`"run"`: a test counting down or running; `"idle"`: none), `f` (`run`: the test's log file name, its identity; `idle`: the test that just ended, on the one event sent when it ends, else `""`). `run` only: `m` (`"18"`), `p` (text form), `gps` (`"true"` or `"false"`), `t` (seconds since the test's start when this was sent, 2 decimals, negative in the countdown: `"-2.31"`, `"83.07"`), `bpm` (heart rate now, rounded; `"0"` when there's none, as at the start of a countdown until the sensor gives one: a test doesn't take the last one's reading), `gs` (GPS speed, km/h with 1 decimal, whatever the GPS says; `""` with no fix or GPS speed off; the phone shows none for one it can't use, 1000 km/h or more). `idle` only: `end` (`"saved"` or `"cancelled"` on the event sent when a test ends, with its `f`; else `""`) | While the live link is on (`beeptest-live`): the answer to `beeptest-live`, `-start` and `-stop`; when a test is armed, starts (at 0), is stopped, cancelled or ends (from the watch or the phone); and every second while one counts down or runs. |
 | `log` | `f`, `at` (where this piece starts in the file), `crc` (`E.CRC32` of `d`), `d` (the piece: up to 1000 bytes of the file, as text) | A piece of the file asked for, in order, one per 50 ms timer tick so the watch stays responsive. |
 | `logend` | `f`, `len` (the file's length in bytes, or `-1` if it isn't there) | After the last piece. Also `-1` when the file being sent is deleted (on the watch, or by a sync). A transfer stops with nothing sent when the phone disconnects. |
 | `busy` | `f` | A `beeptest-get` while a test is running: nothing is sent; ask again after the next `state` (which comes when the test ends). |
@@ -266,16 +266,28 @@ The version in `watch-lines.txt`'s `state` lines is `metadata.json`'s, so
 a new watch version means writing it again too. The exchange's history has
 one result (B) as an engine with speed progressions writes it (`p` 1 in its
 entry, and on its log's start line) and the others as one without them, so
-the phone reads both. Its second half is the live link with the app open:
-an 18 m course and custom speeds set, the Test page opened, a test started
-from the phone 3 s ahead and cancelled from it 2 s in, another started at
-once and stopped and saved 9 s in (`live` every second), then the new
-history and that test's log fetched. For that half the watch's clock is
-set to a fixed time (`T0`), so its file names and times are the same in
-every run. `phone-lines.txt` has one of each line the phone sends,
-`beeptest-live`, `-start` and `-stop` included; the watch reads numbers in
-any JSON spelling (`8.0`, `0.50`), so the phone's builder may write them
-either way.
+the phone reads both. Its second half (from line 22) is the live link with
+the app open, and only lines the phone sends, in the order and at about the
+times it sends them: an 18 m course and custom speeds set, the Test page
+opened, a test started from the phone 3 s ahead and cancelled from it just
+under 2 s in, the page's repeat, GPS turned on, another test started 3 s
+ahead with a GPS fix and stopped and saved 9 s in (`live` every second,
+and at once for each repeat), then the new history and that test's log
+fetched, and the page closed. For that half the watch's clock is set to a
+fixed time (`T0`), so its file names and times are the same in every run.
+`android/tests/fixtures.rs` reads each of its events back to the values
+the watch meant (`t` with 2 decimals, `p` as text, `gs`), and replays the
+whole file through the phone's engine with the phone's own inputs (the
+settings, the Test page, Start, Cancel, Stop & save): the phone must send
+exactly the lines the script sent, follow both tests on the watch's
+timeline, and end with the second's result and log stored.
+`phone-lines.txt` has one of each line the phone sends, `beeptest-live`
+(on and off), `-start` (the standard speeds, and custom speeds on 18 m)
+and `-stop` (and with `cancel`) included, in an order the watch can
+follow: `tests/fixtures.test.js` checks what each does (the settings
+taken, the countdown's first `live` with `t` at minus `cd`, the stop
+saving and the cancel not). The watch reads numbers in any JSON spelling
+(`8.0`, `0.50`), so the phone's builder may write them either way.
 Its `beeptest-sync` carries the `n` the phone gives the sync it sends in
 answer to the first `state` (`android/tests/fixtures.rs` `N`, from the
 time it runs the exchange at): change one and change the other.
@@ -291,8 +303,10 @@ adb shell "am broadcast -a com.cbishopvelti.beep.WATCH -p com.cbishopvelti.beep 
 # Start a test on the watch from the phone's side, 5 s ahead, and stop it
 adb shell "am broadcast -a com.banglejs.uart.tx --es line 'GB({\"t\":\"beeptest-start\",\"m\":18,\"p\":[8.5,0.25],\"gps\":false,\"cd\":5})'"
 adb shell "am broadcast -a com.banglejs.uart.tx --es line 'GB({\"t\":\"beeptest-stop\"})'"
-# What the phone app made of it (a refused event says why)
-adb logcat -s beep
+# What the phone app made of it (a refused event says why); the tag is
+# android/src/platform/android.rs LOG_TAG, and a panic shows under RustPanic,
+# stdout and stderr under android-activity
+adb logcat -s beep RustPanic android-activity
 ```
 
 On the watch, with the Web IDE connected instead,

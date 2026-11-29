@@ -287,6 +287,7 @@ exports.start = function (m, opts) {
   var start = opts.start ? opts.start / 1000 : getTime();
   st = { start: start, m: m, file: "beeptest." + Math.floor(start) + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: prog(opts.p) || 0 };
   gps.speed = gps.lat = gps.lon = NaN;
+  hr.bpm = hr.conf = 0; // (the last test's reading isn't this one's)
   S.writeJSON(STATE, st);
   log = S.open(st.file, "w");
   write("start," + Math.round(start * 1000) + "," + new Date().getTimezoneOffset() + "," + m + "," + progText(st.p) + "\n");

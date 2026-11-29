@@ -18,7 +18,7 @@
 const fs = require("fs");
 const path = require("path");
 const { test, skip, assert } = require("./harness");
-const { PACKAGE, ours, untilEnd, makeLog } = require("./helpers");
+const { BT, PACKAGE, ours, untilEnd, makeLog } = require("./helpers");
 
 const WATCH_LINES = path.join(__dirname, "fixtures", "watch-lines.txt");
 const PHONE_LINES = path.join(__dirname, "fixtures", "phone-lines.txt");
@@ -47,7 +47,7 @@ function setUp(h) {
 const T0 = 1781517600;
 /* The live part's test logs: the first is cancelled in its countdown (and
    erased), the second saved, then fetched as the phone would */
-const L1 = "beeptest.1781517603.csv", L2 = "beeptest.1781517605.csv";
+const L1 = "beeptest.1781517603.csv", L2 = "beeptest.1781517608.csv";
 
 /* The exchange: the phone connects (state, unasked); a sync deleting C,
    with the n the phone gives it (state, echoing it); the history fetched; A fetched whole; B from 0, then, after two
@@ -56,11 +56,15 @@ const L1 = "beeptest.1781517603.csv", L2 = "beeptest.1781517605.csv";
    Then the live link, with the app open: an 18 m course and custom speeds
    set (state); the phone's Test page opens (live, idle); a test started
    from the phone 3 s ahead (live and state), a heart rate, live every
-   second through the countdown and the start, cancelled from the phone 2 s
-   in (live idle "cancelled", state); another started at once (cd 0), run
-   for 9 s and stopped from the phone (live idle "saved", state with the
-   new history); its history and log fetched; the Test page closed (no
-   answer). */
+   second through the countdown and the start, cancelled from the phone
+   just under 2 s in (live idle "cancelled", state); the page's repeat
+   (live, idle) 5 s after it opened; GPS turned on (state); another test
+   started as the phone starts them (cd 3), with a GPS fix, the page's
+   repeats every 5 s answered at once, stopped from the phone 9 s in (live idle "saved", state with
+   the new history); its history and log fetched; the Test page closed (no
+   answer). Only lines the phone sends (android/src/link.rs), so the
+   phone's tests (android/tests/fixtures.rs) can replay it as it would
+   come. */
 async function exchange(h) {
   setUp(h);
   await h.connect();
@@ -88,16 +92,19 @@ async function exchange(h) {
   await h.gb({ t: "beeptest-live", on: true });
   await h.gb(start);
   h.tx('Bangle.emit("HRM",{bpm:150,confidence:90})');
-  await h.wait(4950);
+  await h.wait(4850);
   await h.gb({ t: "beeptest-stop", cancel: true });
   await h.gb({ t: "beeptest-live", on: true });
-  start.cd = 0;
+  await h.gb({ t: "beeptest-set", gps: true });
+  start.gps = true;
   await h.gb(start);
-  h.tx('Bangle.emit("HRM",{bpm:162,confidence:90})');
-  await h.wait(4000);
+  h.tx('Bangle.emit("HRM",{bpm:162,confidence:90});Bangle.emit("GPS",{fix:1,speed:11.34,lat:51.5,lon:-0.12})');
+  await h.wait(4800);
   await h.gb({ t: "beeptest-live", on: true });
   h.tx('Bangle.emit("HRM",{bpm:171,confidence:90})');
   await h.wait(4950);
+  await h.gb({ t: "beeptest-live", on: true });
+  await h.wait(2000);
   await h.gb({ t: "beeptest-stop" });
   from = ours(h).length;
   await h.gb({ t: "beeptest-get", f: "beeptest.json", at: 0 });
@@ -115,17 +122,17 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
   const ev = lines.map(l => JSON.parse(l).extra);
   // what the exchange is meant to show, so a change to it is noticed
   const states = ev.filter(e => e.event == "state");
-  assert.eq(states.length, 8, "eight states");
+  assert.eq(states.length, 9, "nine states");
   assert.eq(ev[1].del, D, "the deletion on the watch");
   assert(!ev[1].hist.startsWith("0:"), "a history");
   assert.eq(ev.filter(e => e.event == "logend").map(e => e.f), ["beeptest.json", A, B, "beeptest.json", L2]);
   assert.eq(ev.filter(e => e.f == B && e.event == "log").map(e => e.at).slice(0, 3), ["0", "1000", "2000"]);
   assert.eq(states.map(e => [e.m, e.gps, e.p]), [["20", "false", "0"], ["20", "false", "0"], ["15", "true", "1"],
-    ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"],
-    ["18", "false", "8.5+0.25"]], "the course and speeds, and the ones set");
-  assert.eq(states.map(e => e.run), ["", "", "", "", L1, "", L2, ""], "the tests running");
+    ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"], ["18", "true", "8.5+0.25"],
+    ["18", "true", "8.5+0.25"], ["18", "true", "8.5+0.25"]], "the course and speeds, and the ones set");
+  assert.eq(states.map(e => e.run), ["", "", "", "", L1, "", "", L2, ""], "the tests running");
   assert(states.every(e => e.live == "1"), "a watch with the live link");
-  assert.eq(states.map(e => e.n), ["", N, "", "", "", "", "", ""], "only the sync's answer echoes its n");
+  assert.eq(states.map(e => e.n), ["", N, "", "", "", "", "", "", ""], "only the sync's answer echoes its n");
   // the live events: idle when the Test page opens; the first test from its
   // countdown (t from -3) until it's cancelled; idle again (the page's
   // repeat); the second from its start until it's stopped and saved
@@ -135,8 +142,10 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
     { event: "live", st: "idle", f: L2, end: "saved" }]);
   const run = f => live.filter(e => e.st == "run" && e.f == f);
   assert.eq(run(L1)[0], { event: "live", st: "run", f: L1, m: "18", p: "8.5+0.25", gps: "false", t: "-3.00", bpm: "0", gs: "" });
-  assert(run(L1).length >= 6 && run(L2).length >= 9, "every second: " + run(L1).length + ", " + run(L2).length);
-  assert.eq(run(L2)[0].t, "0.00", "started at once");
+  assert(run(L1).length >= 5 && run(L2).length >= 12, "every second: " + run(L1).length + ", " + run(L2).length);
+  assert.eq(run(L2)[0], { event: "live", st: "run", f: L2, m: "18", p: "8.5+0.25", gps: "true", t: "-3.00", bpm: "0", gs: "" });
+  assert.eq(run(L2).slice(1).map(e => e.gs).filter(g => g != "11.3"), [], "GPS speed, 1 decimal, once there's a fix");
+  for (const r of live.filter(e => e.st == "run")) assert(/^-?\d+\.\d\d$/.test(r.t), "t with 2 decimals: " + r.t);
   for (const r of [run(L1), run(L2)])
     for (let i = 1; i < r.length; i++) assert(r[i].t - r[i - 1].t <= 1.05, "a second apart: " + r.map(e => e.t));
   assert.eq(run(L2).slice(-1)[0].bpm, "171", "the heart rate");
@@ -177,12 +186,18 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
     "beeptest-stop": ["live", "state"]
   };
   const seen = {};
+  // p's text form, as state and live carry it: "1", "8.5+0.25"
+  const text = p => Array.isArray(p) ? p[0] + "+" + p[1] : String(p);
+  let started; // the test the last beeptest-start began, as its first live said
   for (const line of lines) {
     assert(/^\x10GB\(.*\)$/.test(line), "a GB() line: " + JSON.stringify(line));
     assert(/^[\x20-\x7e]*$/.test(line.slice(1)), "ASCII only, as Gadgetbridge sends ISO-8859-1: " + JSON.stringify(line));
     const m = JSON.parse(line.slice(4, -1));
     assert(/^beeptest-/.test(m.t), "a Beep Test message: " + m.t);
     seen[m.t] = 1;
+    // A Stop & save after the start (one in the countdown is a cancel)
+    if (m.t == "beeptest-stop" && !m.cancel)
+      for (let i = 0; i < 100 && !(h.eval(`(${BT}.status()||{t:-1}).t`) >= 0.5); i++) await h.wait(100);
     const from = ours(h).length;
     h.emu.tx(line + "\n");
     await h.wait(50);
@@ -194,18 +209,47 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
       assert(got.length && got.every(e => want.includes(e)), `${m.t} answered with ${want}: ${got}`);
       if (want[0] == "live") assert(got.includes("live"), `${m.t} answered with live: ${got}`);
     }
+    const state = sent.filter(e => e.event == "state").pop(), live = sent.filter(e => e.event == "live");
+    if (m.t == "beeptest-set" || m.t == "beeptest-start") {
+      // the settings it carries, taken (state says them back)
+      if (m.m !== undefined) assert.eq(state.m, String(m.m), "the course: " + line);
+      if (m.gps !== undefined) assert.eq(state.gps, String(m.gps), "GPS: " + line);
+      if (m.p !== undefined) assert.eq(state.p, text(m.p), "the speeds: " + line);
+      assert.eq(state.live, "1", "a watch with the live link");
+    }
+    if (m.t == "beeptest-live" && m.on === true) assert.eq(live, [{ event: "live", st: "idle", f: "", end: "" }], "no test yet");
     if (m.t == "beeptest-start") {
       assert(got.includes("state"), "and state: " + got);
-      assert(sent.some(e => e.event == "live" && e.st == "run" && e.m == String(m.m)), "the test started: " + JSON.stringify(sent));
+      // its countdown, from cd seconds before the start, with the line's settings
+      assert.eq(live.length, 1, "one live: " + JSON.stringify(live));
+      started = live[0].f;
+      assert(/^beeptest\.\d+\.csv$/.test(started), "the test's log: " + started);
+      assert.eq(live[0], { event: "live", st: "run", f: started, m: String(m.m), p: text(m.p), gps: String(m.gps),
+        t: (-m.cd).toFixed(2), bpm: "0", gs: "" }, "the test started: " + line);
+      assert.eq(state.run, started, "state says it's running");
       // the app opens, to show the countdown
       for (let i = 0; i < 50 && h.eval("global.__FILE__") != "beeptest.app.js"; i++) await h.wait(50);
       assert.eq(h.eval("global.__FILE__"), "beeptest.app.js", "the app opened");
       await h.wait(200);
     }
+    if (m.t == "beeptest-stop") {
+      // stopped and saved, or cancelled (no result)
+      assert.eq(live, [{ event: "live", st: "idle", f: started, end: m.cancel ? "cancelled" : "saved" }], "the test ended: " + line);
+      assert.eq(state && state.run, "", "and state says none runs");
+      const saved = h.eval('(require("Storage").readJSON("beeptest.json",1)||[]).map(function(e){return e.f})');
+      assert.eq(saved.includes(started), !m.cancel, "a result only when saved");
+    }
     if (m.t == "beeptest-sync" || m.t == "beeptest-set") assert.eq(sent[0].n, m.n || "", `${m.t}'s state echoes its n`);
   }
   for (const t of ["beeptest-sync", "beeptest-get", "beeptest-set", "beeptest-live", "beeptest-start", "beeptest-stop"])
     assert(seen[t], "a " + t + " line");
+  // and every kind of the new ones the phone sends
+  const has = f => lines.some(l => f(JSON.parse(l.slice(4, -1))));
+  assert(has(m => m.t == "beeptest-live" && m.on === true) && has(m => m.t == "beeptest-live" && m.on === false), "live on and off");
+  assert(has(m => m.t == "beeptest-start" && m.p === 0) && has(m => m.t == "beeptest-start" && Array.isArray(m.p) && m.m != 20 && m.m != 15),
+    "a start with the standard speeds, and one with custom speeds on another course");
+  assert(has(m => m.t == "beeptest-stop" && !m.cancel) && has(m => m.t == "beeptest-stop" && m.cancel === true), "stop and cancel");
+  assert(has(m => m.t == "beeptest-set" && Array.isArray(m.p) && m.m != 20 && m.m != 15), "a set with a custom course and speeds");
   assert(!h.eval(`require("beeptest").active()`), "the tests it started stopped");
   assert(!h.log.some(l => /GB Unknown/.test(l)), "none reached Android Integration");
   assert.eq(h.errors, []);

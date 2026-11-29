@@ -12,12 +12,14 @@
 //!   the exchange carried. A watch whose engine has no speed progressions
 //!   (before its Speeds setting) prints its states without `p`, and one
 //!   with them with `p`: this test takes either, and checks the phone
-//!   kept what the watch said. After the exchange, from the first `live`
-//!   event or `state` with `live`, comes a test started from the phone:
-//!   the watch's answers to `beeptest-live` and `beeptest-start` (18 m,
-//!   custom speeds 8.5 +0.25, GPS), two `live` events while it runs and
-//!   the one when it's saved. Fed to the phone's test as they would come,
-//!   the phone must follow the watch's timeline.
+//!   kept what the watch said. After the exchange (its first [`EXCHANGE`]
+//!   lines) comes the live link, with only lines the phone sends: two
+//!   tests started from the phone on 18 m with custom speeds 8.5 +0.25, the
+//!   first cancelled just after its start, the second with GPS, stopped
+//!   and saved, its result and log fetched. Each event must read back to
+//!   the values the watch meant, and replayed through the engine with the
+//!   phone's own inputs, the phone must send exactly the lines the watch's
+//!   script sent, follow the watch's timeline and store the result.
 //! - `update-watch.txt` is what the watch printed for an update from the
 //!   phone that lost lines 3 and 10 and corrupted line 20 (the watch's
 //!   `tests/update.test.js` makes it): fed to the updater, the first
@@ -49,8 +51,13 @@ const D: &str = "beeptest.1781085600.csv";
 /// runs it): the exchange's own sync carries it (`tests/fixtures.test.js`
 /// `N`), so the watch's answer echoes it.
 const N: &str = "1781400000050";
-/// The test started from the phone, after the exchange.
-const T: &str = "beeptest.1781431200.csv";
+/// How many of the watch's lines are the sync exchange; the live part
+/// follows (`tests/fixtures.test.js` `exchange`).
+const EXCHANGE: usize = 21;
+/// The live part's tests, both started from the phone: the first cancelled
+/// from the phone just after its start, the second stopped and saved.
+const L1: &str = "beeptest.1781517603.csv";
+const L2: &str = "beeptest.1781517608.csv";
 
 /// The custom speeds the fixtures use: 8.5 km/h, 0.25 more each level.
 fn custom() -> Prog {
@@ -76,12 +83,15 @@ fn phone_lines() -> String {
         link::set_line(Some(15), Some(true), Some(Prog::Preset(1))),
         link::set_line(Some(18), Some(false), Some(custom())),
         link::set_line(Some(40), None, Some(Prog::custom(10.0, 0.0).unwrap())),
+        // In an order the watch's test can follow: each stop ends the
+        // test started just before (the first after its start, so it's
+        // saved; the second in its countdown, cancelled).
         link::live_line(true),
-        link::live_line(false),
         link::start_line(20, Prog::STANDARD, false, link::COUNTDOWN),
-        link::start_line(18, custom(), true, link::COUNTDOWN),
         link::stop_line(false),
+        link::start_line(18, custom(), true, link::COUNTDOWN),
         link::stop_line(true),
+        link::live_line(false),
     ]
     .concat()
 }
@@ -121,34 +131,29 @@ fn phone_lines_txt_is_what_the_phone_sends() {
 
 /// The watch's lines, as the phone would get them: each read off the
 /// console ([`link::extras_from_line`]) and checked ([`link::parse_event`]).
-/// The sync exchange, and the live part after it (from the first `live`
-/// event or `state` with `live`).
+/// The sync exchange (the first [`EXCHANGE`]), and the live part after it.
 fn watch_events() -> (Vec<Input>, Vec<Input>) {
-    let all = all_watch_events();
-    let live = all
+    let all: Vec<Input> = watch_extras()
         .iter()
-        .position(|e| {
-            matches!(
-                e,
-                Input::Watch(WatchEvent::Live(_))
-                    | Input::Watch(WatchEvent::State(link::State { live: true, .. }))
-            )
+        .map(|extras| {
+            let event = link::parse_event(extras)
+                .unwrap_or_else(|why| panic!("refused ({why}): {extras:?}"));
+            Input::Watch(event)
         })
-        .unwrap_or(all.len());
-    let (exchange, live) = all.split_at(live);
+        .collect();
+    assert!(all.len() > EXCHANGE, "a live part after the exchange");
+    let (exchange, live) = all.split_at(EXCHANGE);
     (exchange.to_vec(), live.to_vec())
 }
 
-fn all_watch_events() -> Vec<Input> {
+/// The extras of each of the watch's lines, as Gadgetbridge would give them.
+fn watch_extras() -> Vec<std::collections::BTreeMap<String, String>> {
     let text = std::fs::read(fixture("watch-lines.txt")).expect("tests/fixtures/watch-lines.txt");
     let text: String = text.iter().map(|&b| char::from(b)).collect();
     text.lines()
         .map(|line| {
-            let extras = link::extras_from_line(line)
-                .unwrap_or_else(|| panic!("not a message for the phone: {line:.80}"));
-            let event = link::parse_event(&extras)
-                .unwrap_or_else(|why| panic!("refused ({why}): {line:.80}"));
-            Input::Watch(event)
+            link::extras_from_line(line)
+                .unwrap_or_else(|| panic!("not a message for the phone: {line:.80}"))
         })
         .collect()
 }
@@ -171,37 +176,11 @@ fn pieces_of(events: &[Input], f: &str) -> Vec<u8> {
 #[test]
 fn watch_lines_txt_leaves_the_exchanges_results_stored() {
     let (events, _) = watch_events();
-    assert_eq!(events.len(), 21);
+    assert_eq!(events.len(), EXCHANGE);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
-    // Before the exchange: the phone had C, and the user deleted it there.
-    let c = Entry {
-        f: C.into(),
-        t: 1_781_172_000_000,
-        m: 20,
-        p: Prog::STANDARD,
-        l: 1,
-        s: 3,
-        d: 60,
-        dur: 30,
-        max: 139,
-        avg: 120,
-    };
-    store
-        .merge_history(std::slice::from_ref(&c), Hist { len: 1, crc: 1 })
-        .unwrap();
-    assert!(store.delete(C).unwrap());
-
     let mut engine = Engine::new();
-    let mut now = 1_781_400_000_000;
-    let mut sent = Vec::new();
-    // The app opens: the sync deleting C, as in the exchange.
-    sent.extend(engine.handle(&store, Input::Opened, now).lines);
-    assert_eq!(sent, vec![link::sync_line(&[C.into()], None)]);
-    for event in events.iter().cloned() {
-        now += 50;
-        sent.extend(engine.handle(&store, event, now).lines);
-    }
+    let (_, sent) = run_exchange(&store, &mut engine, &events);
     // What the phone asked for along the way: C's delete again after the
     // first state (sent unasked, on connecting, so it says nothing about
     // C), with an n; the history after the second, which echoes it; then
@@ -220,7 +199,50 @@ fn watch_lines_txt_leaves_the_exchanges_results_stored() {
         "{:?}",
         engine.progress()
     );
+    check_exchange_stored(&store, &events);
+    // Every state from a watch with the live link, as 0.0.7 is.
+    assert!(events.iter().all(|e| match e {
+        Input::Watch(WatchEvent::State(s)) => s.live,
+        _ => true,
+    }));
+}
 
+/// The phone's side of the exchange: the phone had C and the user deleted
+/// it there; the app opens (a sync deleting C) and the watch's lines come,
+/// 50 ms apart. The time after the last, ms, and the lines sent.
+fn run_exchange(store: &Store, engine: &mut Engine, events: &[Input]) -> (i64, Vec<String>) {
+    let c = Entry {
+        f: C.into(),
+        t: 1_781_172_000_000,
+        m: 20,
+        p: Prog::STANDARD,
+        l: 1,
+        s: 3,
+        d: 60,
+        dur: 30,
+        max: 139,
+        avg: 120,
+    };
+    store
+        .merge_history(std::slice::from_ref(&c), Hist { len: 1, crc: 1 })
+        .unwrap();
+    assert!(store.delete(C).unwrap());
+
+    let mut now = 1_781_400_000_000;
+    let mut sent = Vec::new();
+    // The app opens: the sync deleting C, as in the exchange.
+    sent.extend(engine.handle(store, Input::Opened, now).lines);
+    assert_eq!(sent, vec![link::sync_line(&[C.into()], None)]);
+    for event in events.iter().cloned() {
+        now += 50;
+        sent.extend(engine.handle(store, event, now).lines);
+    }
+    (now, sent)
+}
+
+/// What the exchange (`events`) left stored: A and B with their logs, C and
+/// D tombstones, the watch's history and settings as it last said.
+fn check_exchange_stored(store: &Store, events: &[Input]) {
     let results = store.results();
     let names: Vec<&str> = results.iter().map(|r| r.entry.f.as_str()).collect();
     assert_eq!(names, vec![A, B]);
@@ -256,7 +278,7 @@ fn watch_lines_txt_leaves_the_exchanges_results_stored() {
         assert_eq!(store.log_state(f), LogState::Complete, "{f}");
         let bytes = std::fs::read(store.log_path(f)).unwrap();
         assert_eq!(bytes.len(), len, "{f}");
-        assert_eq!(bytes, pieces_of(&events, f), "{f}");
+        assert_eq!(bytes, pieces_of(events, f), "{f}");
         assert_eq!(store.part_len(f), 0);
     }
     let a = store.log(A).unwrap();
@@ -284,7 +306,7 @@ fn watch_lines_txt_leaves_the_exchanges_results_stored() {
     let w = store.watch_state();
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run),
-        (Some("0.0.6"), Some(15), Some(true), None)
+        (Some("0.0.7"), Some(15), Some(true), None)
     );
     // The speeds: the exchange sets p 1, which a watch without the Speeds
     // setting ignores (its states have no p), and one with it says.
@@ -314,36 +336,45 @@ fn watch_lines_txt_leaves_the_exchanges_results_stored() {
     assert_eq!(ns, [Some(""), Some(N), Some("")]);
 }
 
-/// `input` handled at `s` seconds (the monotonic clock and the wall
-/// clock alike), the live link's lines (and `beeptest-set`'s) it sent kept
-/// in `sent`; the watch's state and the test settings after.
-fn go(
-    engine: &mut Engine,
-    store: &Store,
-    sent: &mut Vec<String>,
-    input: Input,
-    s: f64,
-) -> (
-    beep_android::store::WatchState,
-    beep_android::store::TestSettings,
-) {
-    let out = engine.handle(store, input, (s * 1000.0).round() as i64);
-    sent.extend(out.lines.into_iter().filter(|l| {
-        [
-            "beeptest-live",
-            "beeptest-start",
-            "beeptest-stop",
-            "beeptest-set",
-        ]
-        .iter()
-        .any(|t| l.contains(t))
-    }));
-    (store.watch_state(), store.test_settings())
-}
-
 #[test]
-fn watch_lines_txt_has_a_test_started_from_the_phone() {
+fn watch_lines_txt_live_events_are_read_as_the_watch_meant_them() {
+    let extras = watch_extras();
     let (_, events) = watch_events();
+    // Byte for byte, as the watch writes them: t with 2 decimals (negative
+    // in the countdown), gs with 1 or none, p's text form, bpm a whole
+    // number.
+    for e in &extras[EXCHANGE..] {
+        let x = |k: &str| e.get(k).map(String::as_str).unwrap_or("?");
+        match x("event") {
+            "live" if x("st") == "run" => {
+                let t = x("t");
+                let (whole, part) = t.trim_start_matches('-').split_once('.').unwrap();
+                assert!(
+                    !whole.is_empty()
+                        && part.len() == 2
+                        && t.bytes()
+                            .all(|b| b == b'-' || b == b'.' || b.is_ascii_digit()),
+                    "t {t}"
+                );
+                let gs = x("gs");
+                assert!(
+                    gs.is_empty() || gs.split_once('.').is_some_and(|(_, d)| d.len() == 1),
+                    "gs {gs}"
+                );
+                assert_eq!((x("m"), x("p")), ("18", custom().text().as_str()));
+                assert!(x("bpm").bytes().all(|b| b.is_ascii_digit()), "bpm");
+            }
+            "live" => {
+                // idle: only these
+                let keys: Vec<&str> = e.keys().map(String::as_str).collect();
+                assert_eq!(keys, ["end", "event", "f", "st"]);
+            }
+            "state" => assert_eq!((x("live"), x("p")), ("1", "8.5+0.25")),
+            _ => {}
+        }
+    }
+    assert_eq!(custom().text(), "8.5+0.25");
+
     let watch: Vec<&WatchEvent> = events
         .iter()
         .map(|e| match e {
@@ -351,147 +382,330 @@ fn watch_lines_txt_has_a_test_started_from_the_phone() {
             _ => unreachable!(),
         })
         .collect();
-    let run = |t: f64, bpm: u32, gs: Option<f64>| {
-        WatchEvent::Live(Live::Run(LiveRun {
-            f: T.into(),
-            m: 18,
-            p: custom(),
-            gps: true,
-            t,
-            bpm,
-            gs,
-        }))
-    };
-    let states: Vec<&link::State> = watch
+    type Said<'a> = (u32, bool, Option<Prog>, Option<&'a str>, bool);
+    let states: Vec<Said> = watch
         .iter()
         .filter_map(|w| match w {
-            WatchEvent::State(s) => Some(s),
+            WatchEvent::State(s) => Some((s.m, s.gps, s.p, s.run.as_deref(), s.live)),
             _ => None,
         })
         .collect();
-    let lives: Vec<&WatchEvent> = watch
-        .iter()
-        .copied()
-        .filter(|w| matches!(w, WatchEvent::Live(_)))
-        .collect();
-    // A watch with the live link says so, and its settings as the start
-    // set them: any course, custom speeds.
-    assert_eq!(states.len(), 2);
-    assert!(states.iter().all(|s| s.live));
+    let c = Some(custom());
     assert_eq!(
-        (states[0].m, states[0].p, states[0].run.as_deref()),
-        (15, Some(Prog::Preset(1)), None)
-    );
-    assert_eq!(
-        (
-            states[1].m,
-            states[1].gps,
-            states[1].p,
-            states[1].run.as_deref()
-        ),
-        (18, true, Some(custom()), Some(T))
-    );
-    assert_eq!(
-        lives,
+        states,
         [
-            &WatchEvent::Live(Live::Idle { f: None, end: None }),
-            &run(-2.31, 0, None),
-            &run(83.07, 152, Some(11.3)),
-            &WatchEvent::Live(Live::Idle {
-                f: Some(T.into()),
-                end: Some(Ended::Saved),
-            }),
+            // the set: any course, custom speeds
+            (18, false, c, None, true),
+            // the first test started, then cancelled
+            (18, false, c, Some(L1), true),
+            (18, false, c, None, true),
+            // GPS on, the second test started, then saved
+            (18, true, c, None, true),
+            (18, true, c, Some(L2), true),
+            (18, true, c, None, true),
         ]
     );
+    let run = |f: &str, gps: bool, t: f64, bpm: u32, gs: Option<f64>| {
+        Live::Run(LiveRun {
+            f: f.into(),
+            m: 18,
+            p: custom(),
+            gps,
+            t,
+            bpm,
+            gs,
+        })
+    };
+    let idle = |f: Option<&str>, end: Option<Ended>| Live::Idle {
+        f: f.map(String::from),
+        end,
+    };
+    let g = Some(11.3);
+    let lives: Vec<&Live> = watch
+        .iter()
+        .filter_map(|w| match w {
+            WatchEvent::Live(l) => Some(l),
+            _ => None,
+        })
+        .collect();
+    let want = [
+        idle(None, None),
+        run(L1, false, -3.0, 0, None),
+        run(L1, false, -2.0, 150, None),
+        run(L1, false, -1.0, 150, None),
+        run(L1, false, 0.0, 150, None),
+        run(L1, false, 1.0, 150, None),
+        idle(Some(L1), Some(Ended::Cancelled)),
+        idle(None, None),
+        // No heart rate until the sensor gives one, nor GPS speed: the
+        // last test's aren't this one's.
+        run(L2, true, -3.0, 0, None),
+        run(L2, true, -2.0, 162, g),
+        run(L2, true, -1.0, 162, g),
+        run(L2, true, 0.0, 162, g),
+        run(L2, true, 1.0, 162, g),
+        // the answer to the page's repeat, at once
+        run(L2, true, 1.85, 162, g),
+        run(L2, true, 2.0, 171, g),
+        run(L2, true, 3.0, 171, g),
+        run(L2, true, 4.0, 171, g),
+        run(L2, true, 5.0, 171, g),
+        run(L2, true, 6.0, 171, g),
+        run(L2, true, 6.85, 171, g),
+        run(L2, true, 7.0, 171, g),
+        run(L2, true, 8.0, 171, g),
+        idle(Some(L2), Some(Ended::Saved)),
+    ];
+    assert_eq!(lives, want.iter().collect::<Vec<_>>());
+}
 
-    // Through the phone, as they would come: the Test page opens on a
-    // watch with live, the settings change, Start; the watch's answers.
+/// The phone, as `watch_lines_txt_has_tests_started_from_the_phone` drives
+/// it: the engine and the store, the time (s, the monotonic clock and the
+/// wall clock alike), and what it sent and played.
+struct Phone<'a> {
+    store: &'a Store,
+    engine: Engine,
+    sent: Vec<String>,
+    cues: Vec<(f64, run::Cue)>,
+}
+
+impl Phone<'_> {
+    fn go(&mut self, s: f64, input: Input) {
+        let out = self
+            .engine
+            .handle(self.store, input, (s * 1000.0).round() as i64);
+        self.sent.extend(out.lines);
+        self.cues.extend(out.cues.into_iter().map(|c| (s, c)));
+    }
+
+    /// Frames every 50 ms from `from` to before `to`, as the Test page's.
+    fn frames(&mut self, from: f64, to: f64) {
+        let mut s = from;
+        while s < to - 1e-9 {
+            self.go(s, Input::Test(run::Input::Frame));
+            s += 0.05;
+        }
+    }
+
+    fn snap(&self, s: f64) -> run::Snapshot {
+        self.engine
+            .test_snapshot(s, &self.store.watch_state(), &self.store.test_settings())
+    }
+
+    fn take_cues(&mut self) -> Vec<run::Cue> {
+        self.cues.drain(..).map(|(_, c)| c).collect()
+    }
+}
+
+/// The live part through the phone, as it would come: after the exchange
+/// (A and B stored), Settings set an 18 m course with custom speeds, the
+/// Test page opens, Start; the watch's test is followed, its countdown's
+/// estimates the earliest; Cancel just after the start; GPS turned on, Start
+/// again, Stop & save 9 s in; the watch's result and log come through the
+/// sync; the Test page closes. What the phone sends is exactly what the
+/// watch's test sent the emulator for these lines.
+#[test]
+fn watch_lines_txt_has_tests_started_from_the_phone() {
+    let (exchange, events) = watch_events();
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     let mut engine = Engine::new();
-    let mut sent = Vec::new();
-    let mut it = events.iter().cloned();
-    go(&mut engine, &store, &mut sent, it.next().unwrap(), 1000.0);
-    go(
-        &mut engine,
-        &store,
-        &mut sent,
-        Input::Test(run::Input::Page(true)),
-        1000.0,
-    );
-    go(&mut engine, &store, &mut sent, it.next().unwrap(), 1000.05);
-    go(
-        &mut engine,
-        &store,
-        &mut sent,
+    let (end_ms, _) = run_exchange(&store, &mut engine, &exchange);
+    check_exchange_stored(&store, &exchange);
+    let mut phone = Phone {
+        store: &store,
+        engine,
+        sent: Vec::new(),
+        cues: Vec::new(),
+    };
+    let p0 = (end_ms / 1000 + 10) as f64;
+    let mut it = events.into_iter();
+    let mut next = |phone: &mut Phone, at: f64| phone.go(p0 + at, it.next().unwrap());
+    // The live part's events as numbered in watch-lines.txt (22 on).
+
+    // Settings: 18 m, custom speeds, no GPS.
+    phone.go(
+        p0,
         Input::SetTest {
             m: Some(18),
             p: Some(custom()),
+            gps: Some(false),
+            beep: None,
+        },
+    );
+    next(&mut phone, 0.05); // 22 state
+    assert!(!store.test_settings_pending().1.any(), "the watch has them");
+    phone.go(p0 + 0.10, Input::Test(run::Input::Page(true)));
+    next(&mut phone, 0.15); // 23 live idle
+    let snap = phone.snap(p0 + 0.15);
+    assert_eq!(
+        (snap.phase, snap.watch, snap.m, snap.p, snap.gps),
+        (Phase::Ready, WatchLine::InStep, 18, custom(), false)
+    );
+    phone.go(p0 + 0.20, Input::Test(run::Input::Start));
+    assert_eq!(
+        phone.take_cues(),
+        [run::Cue::Tick],
+        "the countdown's first second"
+    );
+    assert_eq!(phone.snap(p0 + 0.25).watch, WatchLine::Joining);
+    next(&mut phone, 0.30); // 24 state, L1 running
+    // 25-29: live, a second apart, 0.05 s late but one 0.02 s (the earliest
+    // wins: the start is 3.32 s on)
+    let ts = [-3.0, -2.0, -1.0, 0.0, 1.0];
+    let late = [0.05, 0.06, 0.02, 0.08, 0.05];
+    let mut at = 0.30;
+    for (t, d) in ts.iter().zip(late) {
+        let recv = 3.30 + t + d;
+        phone.frames(p0 + at + 0.05, p0 + recv);
+        next(&mut phone, recv);
+        at = recv;
+        if *t == -3.0 {
+            let snap = phone.snap(p0 + recv);
+            assert_eq!(
+                (snap.phase, snap.watch, snap.anchored, snap.from_phone),
+                (Phase::Countdown, WatchLine::InStep, true, true)
+            );
+            assert!((snap.t + 3.0).abs() < 1e-6, "{}", snap.t);
+        }
+    }
+    let snap = phone.snap(p0 + 5.0);
+    assert!((snap.t - (5.0 - 3.32)).abs() < 1e-6, "{}", snap.t);
+    assert_eq!(
+        (snap.phase, snap.bpm, snap.gps_speed),
+        (Phase::Running, Some(150), None)
+    );
+    // the countdown's seconds and the start, each once
+    assert_eq!(
+        phone.take_cues(),
+        [run::Cue::Tick, run::Cue::Tick, run::Cue::Level]
+    );
+    // Cancel, just under 2 s in; the page's repeat is due with it.
+    phone.go(p0 + 5.10, Input::Test(run::Input::Stop { cancel: true }));
+    assert_eq!(phone.snap(p0 + 5.10).phase, Phase::Ready);
+    next(&mut phone, 5.15); // 30 state, none running
+    next(&mut phone, 5.20); // 31 live idle L1 cancelled
+    next(&mut phone, 5.25); // 32 live idle (the repeat's answer)
+    assert_eq!(phone.snap(p0 + 5.25).phase, Phase::Ready);
+
+    // GPS on, Start again.
+    phone.go(
+        p0 + 5.30,
+        Input::SetTest {
+            m: None,
+            p: None,
             gps: Some(true),
             beep: None,
         },
-        1000.1,
     );
-    go(
-        &mut engine,
-        &store,
-        &mut sent,
-        Input::Test(run::Input::Start),
-        1000.2,
-    );
-    // The state and the countdown's live, in the order the watch sent them.
-    go(&mut engine, &store, &mut sent, it.next().unwrap(), 1000.3);
-    go(&mut engine, &store, &mut sent, it.next().unwrap(), 1000.35);
-    let (watch, settings) = go(&mut engine, &store, &mut sent, it.next().unwrap(), 1085.83);
+    next(&mut phone, 5.35); // 33 state, GPS on
+    phone.go(p0 + 5.40, Input::Test(run::Input::Start));
+    next(&mut phone, 5.50); // 34 state, L2 running
+    // 35-48: the watch's start 8.55 s on, each 0.05 s late; the page's repeats are
+    // due 10.10 and 15.10 s on, answered at once (1.85 and 6.85).
+    let origin = 8.55;
+    let mut at = 5.50;
+    for t in [
+        -3.0, -2.0, -1.0, 0.0, 1.0, 1.85, 2.0, 3.0, 4.0, 5.0, 6.0, 6.85, 7.0, 8.0,
+    ] {
+        let recv = origin + t + 0.05;
+        phone.frames(p0 + at + 0.05, p0 + recv);
+        next(&mut phone, recv);
+        at = recv;
+    }
+    // (the phone puts the start at 8.60: it can't know the delay)
+    let snap = phone.snap(p0 + origin + 0.05 + 8.1);
     assert_eq!(
-        sent,
-        [
-            link::live_line(true),
-            link::set_line(Some(18), Some(true), Some(custom())),
-            link::start_line(18, custom(), true, link::COUNTDOWN),
-            // Its repeat, due with the first input 5 s on.
-            link::live_line(true),
-        ]
-    );
-    assert!(!store.test_settings_pending().1.any(), "the watch has them");
-    assert!(watch.live);
-    // The watch's timeline: started 2.31 s after the countdown's live came
-    // (1002.66), the earliest estimate; then 83.17 s in.
-    let snap = engine.test_snapshot(1085.83, &watch, &settings);
-    assert_eq!(
-        (snap.phase, snap.watch, snap.anchored, snap.from_phone),
+        (snap.phase, snap.watch, snap.anchored, snap.gps),
         (Phase::Running, WatchLine::InStep, true, true)
     );
-    assert!((snap.t - 83.17).abs() < 1e-6, "{}", snap.t);
+    assert!((snap.t - 8.1).abs() < 1e-6, "{}", snap.t);
+    // 18 m at 8.5 km/h: 7.62 s a shuttle, the first done
     assert_eq!(
-        (
-            snap.m,
-            snap.p,
-            snap.level,
-            snap.shuttle,
-            snap.total,
-            snap.dist
-        ),
-        (18, custom(), 2, 2, 10, 180)
+        (snap.level, snap.shuttle, snap.total, snap.dist, snap.speed),
+        (1, 1, 1, 18, 8.5)
     );
-    assert_eq!(snap.speed, 8.75);
-    assert_eq!((snap.bpm, snap.gps_speed), (Some(152), Some(11.3)));
-    // Saved on the watch: done, its result to come through the sync.
-    let (watch, settings) = go(&mut engine, &store, &mut sent, it.next().unwrap(), 1090.0);
-    assert!(it.next().is_none());
-    let snap = engine.test_snapshot(1090.0, &watch, &settings);
-    assert_eq!(snap.phase, Phase::Done);
-    let done = snap.result.unwrap();
+    assert_eq!((snap.bpm, snap.gps_speed), (Some(171), Some(11.3)));
+    let cues = phone.take_cues();
+    assert_eq!(
+        cues,
+        [
+            run::Cue::Tick,
+            run::Cue::Tick,
+            run::Cue::Tick,
+            run::Cue::Level,
+            run::Cue::Shuttle
+        ]
+    );
+    // Stop & save, 9 s in: done at once, the watch's result to come.
+    phone.go(
+        p0 + origin + 8.9,
+        Input::Test(run::Input::Stop { cancel: false }),
+    );
+    let done = phone.snap(p0 + origin + 8.9).result.unwrap();
     assert_eq!(
         (
             done.f.as_deref(),
             done.on_phone,
             done.completed,
-            done.score.text()
+            done.score.text(),
+            done.dist
         ),
-        (Some(T), false, false, "2.3".to_string())
+        (Some(L2), false, false, "1.1".to_string(), 18)
     );
-    assert!(store.results().is_empty());
+    assert_eq!(phone.take_cues(), [run::Cue::End]);
+    // 49 state (none running, a new history), 50 live idle L2 saved, then
+    // the history and L2's log, asked for
+    let mut at = origin + 9.0;
+    for _ in 49..=54 {
+        next(&mut phone, at);
+        at += 0.05;
+    }
+    assert_eq!(phone.snap(p0 + at).phase, Phase::Done);
+    phone.go(p0 + at, Input::Test(run::Input::Page(false)));
+
+    // Exactly the lines the watch's test sent the emulator, in order (and
+    // nothing else).
+    assert_eq!(
+        phone.sent,
+        [
+            link::set_line(Some(18), Some(false), Some(custom())),
+            link::live_line(true),
+            link::start_line(18, custom(), false, link::COUNTDOWN),
+            link::stop_line(true),
+            link::live_line(true),
+            link::set_line(None, Some(true), None),
+            link::start_line(18, custom(), true, link::COUNTDOWN),
+            link::live_line(true),
+            link::live_line(true),
+            link::stop_line(false),
+            link::get_line(HISTORY, 0),
+            link::get_line(L2, 0),
+            link::live_line(false),
+        ]
+    );
+    // The watch's result, stored with its log; L1 never was.
+    let results = store.results();
+    let names: Vec<&str> = results.iter().map(|r| r.entry.f.as_str()).collect();
+    assert_eq!(names, [L2, A, B]);
+    let e = &results[0].entry;
+    assert_eq!(
+        (e.t, e.m, e.p, e.l, e.s, e.d, e.dur, e.max),
+        (1_781_517_608_150, 18, custom(), 1, 1, 18, 9, 171)
+    );
+    assert!(!e.on_phone());
+    assert_eq!(store.log_state(L2), LogState::Complete);
+    let log = store.log(L2).unwrap();
+    assert_eq!((log.course, log.progression), (18.0, custom()));
+    let w = store.watch_state();
+    assert_eq!(
+        (w.m, w.gps, w.p, w.live),
+        (Some(18), Some(true), Some(custom()), true)
+    );
+    let set = store.test_settings();
+    assert_eq!((set.m, set.p, set.gps), (18, custom(), true));
+    assert!(!store.test_settings_pending().1.any());
+    assert!(it.next().is_none());
 }
 
 #[test]

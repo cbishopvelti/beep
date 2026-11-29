@@ -662,6 +662,10 @@ test("live: a test counting down and running, every second, with its course, spe
   for (let i = 1; i < t.length; i++) assert(t[i] > t[i - 1] && t[i] - t[i - 1] <= 1.05, "a second apart: " + t);
   assert(run.every(e => /^-?\d+\.\d\d$/.test(e.t)), "2 decimals");
   assert.eq([lastLive(h).bpm, lastLive(h).gs], ["150", "8.5"]);
+  // whatever the GPS says, 1 decimal (the phone shows none it can't use)
+  h.tx('Bangle.emit("GPS",{fix:1,speed:1234.56,lat:51.5,lon:-0.1})');
+  await h.wait(1000);
+  assert.eq(lastLive(h).gs, "1234.6", "a GPS glitch");
   h.tx('Bangle.emit("GPS",{fix:0,speed:NaN,lat:NaN,lon:NaN})');
   await h.wait(1000);
   assert.eq(lastLive(h).gs, "", "no fix");

@@ -258,7 +258,7 @@ pub fn get_line(f: &str, at: u64) -> String {
 /// watch's course, GPS setting and speed progression (its JSON form,
 /// `[8.5,0.25]` for custom speeds); each is left out when `None`. A watch
 /// without the Speeds setting ignores `p`; one without the live link
-/// (0.0.7) can't take a course other than 20 or 15 or custom speeds, which
+/// (from before 0.0.7) can't take a course other than 20 or 15 or custom speeds, which
 /// the phone doesn't send it.
 pub fn set_line(m: Option<u32>, gps: Option<bool>, p: Option<Prog>) -> String {
     let mut json = String::from("{\"t\":\"beeptest-set\"");
@@ -597,14 +597,12 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                     .then(|| unsigned(bpm))
                     .flatten()
                     .ok_or_else(|| bad("bpm", bpm))? as u32;
-                let gs = match extras.get("gs").map(String::as_str) {
-                    None | Some("") => None,
-                    Some(gs) => Some(
-                        signed_decimal(gs)
-                            .filter(|v| (0.0..1000.0).contains(v))
-                            .ok_or_else(|| bad("gs", gs))?,
-                    ),
-                };
+                // A GPS speed the phone can't show (a glitch of the GPS,
+                // 1000 km/h or more) is none: the rest of the event stands.
+                let gs = extras
+                    .get("gs")
+                    .and_then(|gs| signed_decimal(gs))
+                    .filter(|v| (0.0..1000.0).contains(v));
                 Ok(WatchEvent::Live(Live::Run(LiveRun {
                     f: f.to_string(),
                     m,
@@ -1476,13 +1474,25 @@ mod tests {
                 Prog::custom(8.5, 0.25).unwrap()
             )
         );
-        // No gs at all is none.
+        // No gs at all is none, and so is one the phone can't show (the
+        // watch sends whatever its GPS says, toFixed(1)): the event stands.
         let mut no_gs = live(&[]);
         no_gs.remove("gs");
-        assert!(matches!(
-            parse_event(&no_gs),
-            Ok(WatchEvent::Live(Live::Run(LiveRun { gs: None, .. })))
-        ));
+        for e in [
+            no_gs,
+            live(&[("gs", "1234.5")]),
+            live(&[("gs", "-1.0")]),
+            live(&[("gs", "x")]),
+        ] {
+            let Ok(WatchEvent::Live(Live::Run(r))) = parse_event(&e) else {
+                panic!("{e:?}")
+            };
+            assert_eq!((r.gs, r.t), (None, -2.31), "{e:?}");
+        }
+        let Ok(WatchEvent::Live(Live::Run(r))) = parse_event(&live(&[("gs", "999.9")])) else {
+            panic!()
+        };
+        assert_eq!(r.gs, Some(999.9));
         // Idle: the end of a test names it, any other has nothing.
         let idle = |f: &str, end: &str| {
             map(&[
@@ -1535,8 +1545,6 @@ mod tests {
             live(&[("bpm", "-1")]),
             live(&[("bpm", "1000")]),
             live(&[("bpm", "72.5")]),
-            live(&[("gs", "-1.0")]),
-            live(&[("gs", "x")]),
             idle("x", ""),
             idle("", "maybe"),
             map(&[("event", "live")]),

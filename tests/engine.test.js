@@ -390,6 +390,20 @@ test("cancel in the countdown: nothing saved, log gone, sensors off, no more buz
   assert.eq([h.eval("HRM_USERS"), h.eval("GPS_USERS")], [{}, {}]);
 });
 
+test("a test straight after another: no heart rate or GPS speed until the sensors give one", async h => {
+  h.tx(`${BT}.start(18,{gps:true,start:Date.now()+3000})`);
+  h.tx('Bangle.emit("HRM",{bpm:150,confidence:90});Bangle.emit("GPS",{fix:1,speed:9.1,lat:51.5,lon:-0.12})');
+  await h.wait(500);
+  assert.eq([h.eval(`${BT}.status().bpm`), h.eval(`${BT}.status().gpsSpeed`)], [150, 9.1]);
+  h.tx(`${BT}.cancel()`);
+  h.tx(`${BT}.start(18,{gps:true,start:Date.now()+3000})`);
+  const i = h.eval(`${BT}.info()`);
+  assert.eq([i.bpm, i.gs], [0, null], "the last test's readings aren't this one's");
+  h.tx('Bangle.emit("HRM",{bpm:152,confidence:90})');
+  assert.eq(h.eval(`${BT}.info().bpm`), 152);
+  h.tx(`${BT}.cancel()`);
+});
+
 test("stop before 0 is a cancel: no result", async h => {
   h.tx('global.EV=[];Bangle.on("beeptest",function(e){EV.push(e.type)})');
   h.tx(`${BT}.start(20,{start:Date.now()+3000})`);
