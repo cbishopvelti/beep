@@ -99,7 +99,8 @@
 //!
 //! **The test settings** ([`crate::store::TestSettings`]: course, speeds,
 //! GPS speed, Beep on the phone) are the phone's, set on its Settings page
-//! ([`Input::SetTest`]), and the watch's: a change goes to the watch at once
+//! ([`Input::SetTest`]; Levels on the test ring with [`Input::SetRing`], the
+//! phone's alone, as Beep on the phone is), and the watch's: a change goes to the watch at once
 //! with `beeptest-set`, and stays *pending* ([`crate::store::Pending`]) until
 //! a `state` says the watch has it, so one made while the watch is away
 //! goes when it's back (each `state` sends what's still pending, at most
@@ -115,7 +116,7 @@
 use crate::health;
 use crate::link::{self, HISTORY, Hist, MAX_HISTORY, MAX_LOG, Piece, State, WatchEvent};
 use crate::run::{self, Clock, Cue, Run};
-use crate::store::{LogState, Store, TestSettings, WatchState};
+use crate::store::{LogState, RingLevels, Store, TestSettings, WatchState};
 use crate::tables::{self, Prog};
 use std::collections::BTreeMap;
 
@@ -175,6 +176,9 @@ pub enum Input {
         gps: Option<bool>,
         beep: Option<bool>,
     },
+    /// The user changed Settings' "Levels on the test ring": saved with
+    /// the test settings, the phone's alone (nothing goes to the watch).
+    SetRing(RingLevels),
     /// For the phone's test (`crate::run`): Start, Stop, the Test page
     /// showing, a frame.
     Test(run::Input),
@@ -393,6 +397,7 @@ impl Engine {
             Input::Test(t) => self.test_fresh(store, t, now, &mut out),
             Input::LinkLost => self.test_fresh(store, run::Input::Link(false), now, &mut out),
             Input::SetTest { m, p, gps, beep } => self.set_test(store, m, p, gps, beep, &mut out),
+            Input::SetRing(ring) => self.set_ring(store, ring, &mut out),
             Input::Opened | Input::SyncNow => self.ask(store, now_ms, &mut out),
             Input::LinkConnected => {
                 self.ask(store, now_ms, &mut out);
@@ -563,6 +568,21 @@ impl Engine {
             out.lines.push(link::set_line(line.0, line.1, line.2));
             self.set_tries = 1;
         }
+    }
+
+    /// Levels on the test ring ([`Input::SetRing`]): saved, with what's
+    /// pending for the watch as it was.
+    fn set_ring(&mut self, store: &Store, ring: RingLevels, out: &mut Output) {
+        let (mut set, pending) = store.test_settings_pending();
+        if set.ring == ring {
+            return;
+        }
+        set.ring = ring;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
     }
 
     /// The pending test settings, on a `state` from the watch (`before` is
@@ -2047,6 +2067,20 @@ mod tests {
         assert!(t.go(set(None, None, None, Some(false))).is_empty());
         assert!(!t.store.test_settings().beep);
         assert!(!t.store.test_settings_pending().1.any());
+        // So are the levels on the test ring: nothing sent, nothing made
+        // pending, kept as the watch's settings come.
+        assert!(t.go(Input::SetRing(RingLevels::Best)).is_empty());
+        assert_eq!(t.store.test_settings().ring, RingLevels::Best);
+        assert!(!t.store.test_settings_pending().1.any());
+        t.go(says(15, true, Some(Prog::Preset(1)), false));
+        assert_eq!(t.store.test_settings().ring, RingLevels::Best);
+        t.go(set(Some(20), None, None, None));
+        t.go(Input::SetRing(RingLevels::Levels(12)));
+        let (s, pending) = t.store.test_settings_pending();
+        assert_eq!((s.m, s.ring), (20, RingLevels::Levels(12)));
+        assert!(pending.m, "the course still pending");
+        t.go(says(20, true, Some(Prog::Preset(1)), false));
+        assert_eq!(t.store.test_settings().ring, RingLevels::Levels(12));
 
         // A change made while the watch is away goes when it's back.
         t.go(set(None, None, Some(false), None));

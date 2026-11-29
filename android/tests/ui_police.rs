@@ -165,7 +165,12 @@ fn the_police_test_in_settings_and_on_the_test_page() {
             "Levels",
             WHY,
         ] {
-            let r = harness.get_by_label_contains(line).rect();
+            // (The Levels button by its whole name: "Levels on the test
+            // ring" has the word too.)
+            let r = match line {
+                "Levels" => harness.get_by_label(line).rect(),
+                _ => harness.get_by_label_contains(line).rect(),
+            };
             assert!(
                 r.right() <= right + 0.5,
                 "{}: {line} {r:?}",
@@ -238,7 +243,7 @@ fn the_police_test_in_settings_and_on_the_test_page() {
         ]));
         harness.run_steps(3);
         assert_eq!(phase(), Phase::Running);
-        harness.get_by_label_contains("Level 5, shuttle 5/9, ");
+        harness.get_by_label_contains("Level 5 of 10, shuttle 5/9, ");
         harness.get_by_label("9.8 km/h");
         harness.get_by_label("♥ 176 bpm");
         nothing_overlaps(&harness, width, &case("Test page, running"));

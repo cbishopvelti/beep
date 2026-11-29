@@ -1,6 +1,6 @@
 //! The Settings page, as blink's: the test's settings ("Beep test",
-//! `ui/test_settings.rs`: distance, speeds, GPS speed, Beep on the phone),
-//! the theme, light, dark or the phone's
+//! `ui/test_settings.rs`: distance, speeds, GPS speed, Beep on the phone,
+//! Levels on the test ring), the theme, light, dark or the phone's
 //! (`Store::theme`, applied each frame by [`Themer`], with
 //! `platform::system_dark` and `platform::light_bars` for the status bar's
 //! icons); "Connect to the watch directly, without Gadgetbridge" with the

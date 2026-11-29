@@ -16,6 +16,11 @@
 //!   officers too), with the **Levels** button, which opens every level in
 //!   a pop-up (`ui/levels.rs`).
 //! - **Record GPS speed** (the watch's) and **Beep on the phone**.
+//! - **Levels on the test ring** ([`ring_row`]): how many levels the Test
+//!   page's innermost ring shows, 1 to 21 (10 at first), or below 1
+//!   **My best**, the highest level reached so far, with the number that
+//!   gives beside it ("My best (7)"). The phone's alone, like Beep on the
+//!   phone: saved at once with `Input::SetRing`, never sent to the watch.
 //!
 //! A stepper's taps are gathered for [`HOLD_S`] after the last before
 //! they're dispatched (or when the page is left), so ten taps send the
@@ -30,7 +35,7 @@ use super::chip::{self, Choice};
 use super::{App, card, toggle};
 use super::{levels, status};
 use crate::platform;
-use crate::store::{Pending, TestSettings, WatchState};
+use crate::store::{Pending, RingLevels, TestSettings, WatchState};
 use crate::sync::Input;
 use crate::tables::{self, Prog};
 use egui::{RichText, Sense, Vec2};
@@ -159,6 +164,15 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let (mut gps_changed, mut beep_changed) = (false, false);
     let watch = app.view.watch.clone();
     let mut show_levels = false;
+    // My best's levels, as the ring shows them (no more than the test has).
+    let best = super::test::ring_levels(
+        RingLevels::Best,
+        app.view.results.iter().map(|r| &r.entry),
+        m,
+        p,
+    )
+    .min(tables::levels(p));
+    let mut ring = None;
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         // Distance: fixed with the police test.
@@ -262,6 +276,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(2.0);
         gps_changed = toggle::show(ui, &mut gps, "Record GPS speed on the watch").changed();
         beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
+        ring = ring_row(ui, stored.ring, best);
         // How it stands with the watch.
         let set = TestSettings { m, p, ..stored };
         if too_old(&watch, &set) {
@@ -322,9 +337,42 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             beep,
         });
     }
+    if let Some(ring) = ring {
+        platform::dispatch(Input::SetRing(ring));
+        // Shown now, so a quick second tap steps on from it.
+        app.view.settings.ring = ring;
+    }
     if show_levels {
         app.show_levels(m, p);
     }
+}
+
+/// Levels on the test ring: a stepper from My best (`best` levels) up to
+/// 21, and a word on what it is. The new setting, when it was stepped.
+fn ring_row(ui: &mut egui::Ui, ring: RingLevels, best: u32) -> Option<RingLevels> {
+    let value = match ring {
+        RingLevels::Best => format!("My best ({best})"),
+        RingLevels::Levels(n) => n.to_string(),
+    };
+    let dir = stepper(
+        ui,
+        "Levels on the test ring",
+        &value,
+        ("Fewer levels", ring != RingLevels::Best),
+        ("More levels", ring != RingLevels::Levels(RingLevels::MAX)),
+    );
+    ui.add(
+        egui::Label::new(
+            RichText::new(
+                "How many levels the Test page's innermost ring shows: it adds one for each \
+                 level you get past them. My best: your highest level so far.",
+            )
+            .small()
+            .weak(),
+        )
+        .wrap(),
+    );
+    (dir != 0).then(|| ring.step(dir)).filter(|&r| r != ring)
 }
 
 /// Distance while the police test is chosen: 15 m, not a choice, and why.
