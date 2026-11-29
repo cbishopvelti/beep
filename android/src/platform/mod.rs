@@ -33,6 +33,16 @@
 //! at all), so nothing lands between two of the update's lines, and when it
 //! ends (installed, a little later, once the watch has reloaded) it syncs.
 //!
+//! **The phone's test** ([`crate::run`], inside the engine): the UI
+//! dispatches [`crate::sync::Input::Test`] for Start, Stop and the Test
+//! page, and a `Frame` on every frame while [`test_active`]. Each dispatch
+//! gives the engine the monotonic clock ([`mono_s`]) beside the wall clock,
+//! plays the cues it returns ([`beep`], when the test settings' "Beep on
+//! the phone" is on) and keeps the screen on while a test counts down or
+//! runs ([`keep_screen_on`]). The test's lines (`beeptest-live`, `-start`,
+//! `-stop`) are held back during an update like the sync's: the test goes
+//! on, by the phone's clock.
+//!
 //! **How the UI hears of it.** [`generation`] goes up whenever an input
 //! changed what the pages show ([`crate::sync::Output::changed`]), or the
 //! direct link's status changed ([`changed`]): the UI compares it each
@@ -42,13 +52,15 @@
 //! whichever thread the input came on.
 
 use crate::link::{self, WatchEvent};
-use crate::store::Store;
+use crate::run::{Clock, Snapshot};
+use crate::store::{Store, TestSettings, WatchState};
 use crate::sync::{Engine, Input, Output, Progress};
 use crate::watch_app::{self, Update, Updater};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 #[cfg(target_os = "android")]
 pub mod android;
@@ -60,6 +72,8 @@ static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
 static UPDATE: Mutex<Option<Updater>> = Mutex::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static REPAINT: Mutex<Option<egui::Context>> = Mutex::new(None);
+/// Whether [`keep_screen_on`] was last told on.
+static SCREEN_ON: AtomicBool = AtomicBool::new(false);
 
 /// The process's one store, opened on `files_dir` the first time (the
 /// activity and the broadcast receivers run in the same process and share
@@ -90,11 +104,15 @@ pub fn dispatch(input: Input) {
     let Some(store) = store() else {
         return log::error!("input before the store opened: {input:?}");
     };
-    let changed = {
+    let (changed, cues, active) = {
         let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
         let engine = engine.get_or_insert_with(Engine::new);
         let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_ms();
+        let clock = Clock {
+            mono: mono_s(),
+            wall_ms: now,
+        };
         // The update's turn first: its answer, or the waits.
         let mut sync = false;
         if let Some(u) = update.as_mut() {
@@ -118,9 +136,11 @@ pub fn dispatch(input: Input) {
             Input::Opened | Input::SyncNow | Input::LinkConnected | Input::SetWatch { .. }
         );
         let mut changed = false;
+        let mut cues = Vec::new();
         if !(updating && only_asks) {
-            let output = engine.handle(&store, input, now);
+            let output = engine.handle_at(&store, input, clock);
             changed = send(&output, updating);
+            cues = output.cues;
         }
         // The update is over: sync (any round started meanwhile had its
         // lines held back), unless it installed and the watch's own state
@@ -129,14 +149,42 @@ pub fn dispatch(input: Input) {
             .as_ref()
             .is_some_and(|u| matches!(u.status(), Update::Installed { .. }));
         if sync && !updating && !(installed && engine.progress().active()) {
-            changed |= send(&engine.handle(&store, Input::SyncNow, now), false);
+            changed |= send(&engine.handle_at(&store, Input::SyncNow, clock), false);
         }
-        changed
+        (changed, cues, engine.test_active())
     };
     if changed {
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
+    if !cues.is_empty() && store.test_settings().beep {
+        for cue in cues {
+            beep(cue);
+        }
+    }
+    if SCREEN_ON.swap(active, Ordering::Relaxed) != active {
+        keep_screen_on(active);
+    }
     repaint();
+}
+
+/// The phone's test now, for the Test page ([`crate::run::Run::snapshot`]):
+/// `watch` and `settings` as the page last loaded them from the store.
+pub fn test_snapshot(watch: &WatchState, settings: &TestSettings) -> Snapshot {
+    let now = mono_s();
+    match ENGINE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some(engine) => engine.test_snapshot(now, watch, settings),
+        None => Engine::new().test_snapshot(now, watch, settings),
+    }
+}
+
+/// A test is counting down or running: the UI dispatches a
+/// `Input::Test(run::Input::Frame)` every frame, and draws every frame.
+pub fn test_active() -> bool {
+    ENGINE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(Engine::test_active)
 }
 
 /// Sends the engine's lines, unless an update is on its way (then they're
@@ -266,14 +314,22 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+/// The monotonic clock, seconds since the process first asked: the time
+/// the phone's test keeps ([`crate::run::Clock::mono`]), which a change of
+/// the wall clock doesn't move.
+pub fn mono_s() -> f64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
 /// Whether this device can connect to the watch itself
 /// ([`crate::watch_ble`]): the phone can, the desktop has no Bluetooth link.
 pub const HAS_BLUETOOTH: bool = cfg!(target_os = "android");
 
 #[cfg(target_os = "android")]
 pub use android::{
-    density, font_scale, keep_watch, leave, light_bars, nav_bar_px, send_line, share_file,
-    status_bar_px, system_dark,
+    beep, density, font_scale, keep_screen_on, keep_watch, leave, light_bars, nav_bar_px,
+    send_line, share_file, status_bar_px, system_dark,
 };
 
 #[cfg(target_os = "android")]
@@ -317,6 +373,54 @@ pub fn take_sent() -> Vec<String> {
 
 #[cfg(all(not(target_os = "android"), debug_assertions))]
 static SENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Plays a cue of the phone's test (Android: `Beeper`, through the media
+/// volume). The desktop logs it, and its debug builds keep it for
+/// [`take_beeps`].
+#[cfg(not(target_os = "android"))]
+pub fn beep(cue: crate::run::Cue) {
+    log::info!("beep: {cue:?}");
+    #[cfg(debug_assertions)]
+    {
+        let mut beeps = BEEPS.lock().unwrap_or_else(|e| e.into_inner());
+        if beeps.len() >= 100 {
+            beeps.remove(0);
+        }
+        beeps.push(cue);
+    }
+}
+
+/// What [`beep`] played since the last call, the last 100 (the desktop's
+/// debug builds only, for the tests).
+#[cfg(not(target_os = "android"))]
+pub fn take_beeps() -> Vec<crate::run::Cue> {
+    #[cfg(debug_assertions)]
+    return std::mem::take(&mut *BEEPS.lock().unwrap_or_else(|e| e.into_inner()));
+    #[cfg(not(debug_assertions))]
+    Vec::new()
+}
+
+#[cfg(all(not(target_os = "android"), debug_assertions))]
+static BEEPS: Mutex<Vec<crate::run::Cue>> = Mutex::new(Vec::new());
+
+/// Keeps the screen on, or lets it go off again (Android: the window's
+/// `FLAG_KEEP_SCREEN_ON`, through `Beeper.screen`). [`dispatch`] calls it
+/// when a test starts counting down and when it's over. The desktop logs
+/// it; [`screen_kept_on`] says the last.
+#[cfg(not(target_os = "android"))]
+pub fn keep_screen_on(on: bool) {
+    log::info!("screen kept on: {on}");
+    KEPT_ON.store(on, Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "android"))]
+static KEPT_ON: AtomicBool = AtomicBool::new(false);
+
+/// What [`keep_screen_on`] was last told (the desktop only, for the tests).
+#[cfg(not(target_os = "android"))]
+pub fn screen_kept_on() -> bool {
+    KEPT_ON.load(Ordering::Relaxed)
+}
 
 /// Offers the file at `path` (in the store's `exports/`) to other apps
 /// with the share sheet (Android, through the `FileProvider`). On the

@@ -15,8 +15,9 @@
 //! What the log holds (`lib.js`):
 //!
 //! - `start,<ms>,<tz offset min>,<course m>,<progression>`: first. The
-//!   progression (the Speeds setting's index, [`crate::tables::PROGRESSIONS`])
-//!   came with that setting: a log from before it has four fields.
+//!   progression (its text form, [`crate::tables::Prog::text`]: a preset's
+//!   index, or custom speeds as `8.5+0.25`) came with the Speeds setting: a
+//!   log from before it has four fields.
 //!   `beeplog.js` ignores it (so the TCX and CSV do too); [`parse`] reads it
 //!   into [`Log::progression`].
 //! - `<t s>,<bpm>,<confidence>,<level>,<shuttle>,<distance m>` and, with GPS,
@@ -28,6 +29,7 @@
 //! Beside the port, what the result page draws: a row per level
 //! ([`level_rows`]) and the heart rate over the test ([`hr_series`]).
 
+use crate::tables::Prog;
 use std::ops::Range;
 
 /// A test's log, as `beeplog.js` `parse` reads it.
@@ -40,10 +42,12 @@ pub struct Log {
     pub tz_offset: f64,
     /// The course, metres (20 when absent).
     pub course: f64,
-    /// The speed progression the test ran (the start line's fifth field): 0,
-    /// 1 or 2; 0 when absent (a log from before the Speeds setting) or
-    /// anything else. Not in `beeplog.js`, which doesn't read it.
-    pub progression: u32,
+    /// The speed progression the test ran (the start line's fifth field):
+    /// preset 1 or 2 where `+s` reads it as one, custom speeds in their text
+    /// form; the standard speeds when absent (a log from before the Speeds
+    /// setting) or anything else. Not in `beeplog.js`, which doesn't read
+    /// it.
+    pub progression: Prog,
     /// The samples up to the end (none after `end.t`), in time order
     /// (a stable sort, so equal times keep the log's order).
     pub samples: Vec<Sample>,
@@ -93,7 +97,7 @@ pub fn parse(text: &str) -> Log {
         start_ms: 0.0,
         tz_offset: 0.0,
         course: 20.0,
-        progression: 0,
+        progression: Prog::STANDARD,
         samples: Vec::new(),
         end: None,
     };
@@ -110,8 +114,14 @@ pub fn parse(text: &str) -> Log {
                 out.start_ms = plus(1);
                 out.tz_offset = or(plus(2), 0.0);
                 out.course = or(plus(3), 20.0);
-                let p = plus(4);
-                out.progression = if p == 1.0 || p == 2.0 { p as u32 } else { 0 };
+                let n = plus(4);
+                out.progression = if n == 1.0 || n == 2.0 {
+                    Prog::Preset(n as u32)
+                } else {
+                    p.get(4)
+                        .and_then(|s| Prog::parse_text(s))
+                        .unwrap_or_default()
+                };
             }
             // the watch's clock was set by this much (s) during the test
             "clock" => out.start_ms += plus(1) * 1000.0,
@@ -473,7 +483,7 @@ fn js_max(a: f64, b: f64) -> f64 {
 /// `x` rounded to `digits` places, a half going up (away from zero: the
 /// sign is set aside first, so -0.04 gives "-0.0"); "NaN"; and
 /// [`js_number`] from 1e21 up.
-fn to_fixed(x: f64, digits: u32) -> String {
+pub fn to_fixed(x: f64, digits: u32) -> String {
     let digits = digits.min(6);
     if x.is_nan() {
         return "NaN".into();
@@ -948,16 +958,16 @@ mod tests {
         // The speed progression after the course: read, and nothing else
         // changes (beeplog.js ignores it). Without one, or one the phone
         // doesn't know, the standard speeds.
-        assert_eq!(parse(LOG).progression, 0);
+        assert_eq!(parse(LOG).progression, Prog::STANDARD);
         let with = LOG.replacen("-60,20\n", "-60,20,2\n", 1);
         let log = parse(&with);
-        assert_eq!(log.progression, 2);
+        assert_eq!(log.progression, Prog::Preset(2));
         // (Debug, since a NaN isn't equal to itself.)
         assert_eq!(
             format!(
                 "{:?}",
                 Log {
-                    progression: 0,
+                    progression: Prog::STANDARD,
                     ..log.clone()
                 }
             ),
@@ -965,10 +975,17 @@ mod tests {
         );
         assert_eq!(to_tcx(&log, 0.0), to_tcx(&parse(LOG), 0.0));
         assert_eq!(to_csv(&log), to_csv(&parse(LOG)));
-        for odd in ["3", "1.5", "x", "", "-1", "0x1"] {
+        for odd in ["3", "1.5", "x", "", "-1", "0x1", "2+1", "8.5+"] {
             let p = parse(&format!("start,0,0,20,{odd}\n")).progression;
-            assert_eq!(p, if odd == "0x1" { 1 } else { 0 }, "{odd:?}");
+            let want = if odd == "0x1" { 1 } else { 0 };
+            assert_eq!(p, Prog::Preset(want), "{odd:?}");
         }
+        // Custom speeds on any course.
+        let log = parse("start,1781344800000,-60,18,8.5+0.25\n0.0,0,0,1,0,0.0\n");
+        assert_eq!(
+            (log.course, log.progression),
+            (18.0, Prog::custom(8.5, 0.25).unwrap())
+        );
         // A start a Date can't hold.
         let bad = parse("start,abc\n0,1,2,3,4,5\n");
         assert_eq!(to_tcx(&bad, 0.0), Err("Invalid time value".into()));

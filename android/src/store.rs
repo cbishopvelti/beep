@@ -4,10 +4,11 @@
 //!
 //! | File | What |
 //! | --- | --- |
-//! | `results.json` | Every result (the watch's history entries, by log file name `f`), the tombstones of deleted ones, and the watch's history as last fetched whole (its `len:crc` and the names it listed, in its order). |
+//! | `results.json` | Every result (the watch's history entries, by log file name `f`, and the tests the phone ran alone), the tombstones of deleted ones, and the watch's history as last fetched whole (its `len:crc` and the names it listed, in its order). |
 //! | `logs/<f>` | A result's log, complete. |
 //! | `logs/<f>.part` | A log still arriving: the bytes so far, appended a piece at a time. |
-//! | `watch.json` | What the watch last said ([`WatchState`]: version, course, GPS, speeds, running test, when), and the direct link's setting (`crate::watch_ble::Settings`), each owner writing only its own keys ([`update_json`]). |
+//! | `watch.json` | What the watch last said ([`WatchState`]: version, course, GPS, speeds, whether it has the live link, running test, when), and the direct link's setting (`crate::watch_ble::Settings`), each owner writing only its own keys ([`update_json`]). |
+//! | `test.json` | The phone's test settings ([`TestSettings`]: course, speeds, GPS speed, Beep on the phone) and which of them are still to go to the watch ([`Pending`]). |
 //! | `app.json` | The theme ([`Theme`]). |
 //! | `health/` | When the watch was last heard from and last synced (`crate::health`). |
 //! | `exports/` | TCX and CSV files made to share ([`Store::export`]); Android's share sheet reads them through the `FileProvider`. |
@@ -22,8 +23,16 @@
 //! ```
 //!
 //! with `"nolog":true` on a result whose log the watch said it hasn't got.
-//! A result kept before the phone knew the speed progressions has no `p`,
-//! which reads as 0 (the standard speeds, all the watch had then).
+//! `p` is the speed progression's JSON form ([`crate::tables::Prog::json`]:
+//! a preset's index, or `[start, inc]`). A result kept before the phone
+//! knew the speed progressions has no `p`, which reads as 0 (the standard
+//! speeds, all the watch had then).
+//!
+//! **Tests the phone ran alone** (no watch: `crate::run`) are results too
+//! ([`Store::add_phone_result`]): an entry and a log in the watch's CSV
+//! format, named `beepphone.<start s>.csv` ([`crate::link::is_phone_log_name`])
+//! so no name of the watch's is ever one of them. They never go to the
+//! watch: deleting one needs no tombstone, and the sync never asks for one.
 //! The tombstones are a list, oldest deletion first, so `beeptest-sync`
 //! names them in that order. An entry that doesn't read (a hand edit) is
 //! left out; a `results.json` that doesn't read at all reads as empty, and
@@ -57,6 +66,7 @@
 
 use crate::beeplog;
 use crate::link::{self, Hist};
+use crate::tables::{self, Prog};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
@@ -74,11 +84,11 @@ pub struct Entry {
     pub f: String,
     /// When the test started, ms since 1970.
     pub t: i64,
-    /// The course, metres (20 or 15).
+    /// The course, metres.
     pub m: u32,
-    /// The speed progression, an index into
-    /// [`crate::tables::PROGRESSIONS`]: 0, 1 or 2.
-    pub p: u32,
+    /// The speed progression: a preset (an index into
+    /// [`crate::tables::PROGRESSIONS`]) or custom speeds.
+    pub p: Prog,
     /// The result, `l.s`: the last fully completed shuttle.
     pub l: u32,
     pub s: u32,
@@ -106,12 +116,18 @@ impl Entry {
     /// The speeds it ran, "8.0, 8.5, 9.0... km/h", when they aren't the
     /// standard ones (as the watch's result screen says them).
     pub fn speeds(&self) -> Option<String> {
-        (self.p != 0).then(|| crate::tables::speeds_text(self.p))
+        (self.p != Prog::STANDARD).then(|| crate::tables::speeds_text(self.p))
+    }
+
+    /// Whether the phone ran it alone, without the watch (so with no heart
+    /// rate): its log is `beepphone.<digits>.csv`.
+    pub fn on_phone(&self) -> bool {
+        link::is_phone_log_name(&self.f)
     }
 
     fn to_json(&self, nolog: bool) -> Value {
         let mut v = json!({
-            "f": self.f, "t": self.t, "m": self.m, "p": self.p, "l": self.l, "s": self.s,
+            "f": self.f, "t": self.t, "m": self.m, "p": self.p.json(), "l": self.l, "s": self.s,
             "d": self.d, "dur": self.dur, "max": self.max, "avg": self.avg,
         });
         if nolog {
@@ -125,14 +141,16 @@ impl Entry {
         Some(Entry {
             f: v["f"]
                 .as_str()
-                .filter(|f| link::is_log_name(f))?
+                .filter(|f| link::is_result_name(f))?
                 .to_string(),
             t: v["t"].as_i64()?,
             m: small("m")?,
             // Absent in a results.json from before the speeds: the standard.
             p: match v.get("p") {
-                None => 0,
-                Some(_) => small("p").filter(|p| crate::tables::is_progression(*p))?,
+                None => Prog::STANDARD,
+                // A whole number (not 1.0) or custom speeds.
+                Some(p) if p.is_u64() || p.is_array() => Prog::from_json(p)?,
+                Some(_) => return None,
             },
             l: small("l")?,
             s: small("s")?,
@@ -212,9 +230,9 @@ impl Merged {
 }
 
 /// What the watch last said in a `state` event, kept in `watch.json`
-/// (keys `version`, `m`, `gps`, `p`, `run`, `heard`). All `None` until it
-/// has said anything; `p` stays `None` while the watch's app has no Speeds
-/// setting (its `state` has no `p`).
+/// (keys `version`, `m`, `gps`, `p`, `live`, `run`, `heard`). All `None`
+/// (and `live` false) until it has said anything; `p` stays `None` while
+/// the watch's app has no Speeds setting (its `state` has no `p`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WatchState {
     /// The watch app's version.
@@ -223,14 +241,60 @@ pub struct WatchState {
     pub m: Option<u32>,
     /// Whether the watch records GPS speed.
     pub gps: Option<bool>,
-    /// The watch's speed progression (0, 1 or 2), when it has the Speeds
-    /// setting.
-    pub p: Option<u32>,
+    /// The watch's speed progression, when it has the Speeds setting.
+    pub p: Option<Prog>,
+    /// Its last `state` said it has the live link (`live` `"1"`, 0.0.7 on):
+    /// the phone may send it `beeptest-live`, `-start` and `-stop`, a course
+    /// other than 20 or 15, and custom speeds.
+    pub live: bool,
     /// The running test's log file name, while one runs.
     pub run: Option<String>,
     /// When the phone got that `state`, Unix seconds. (`crate::health`'s
     /// watch time is the last message of any kind.)
     pub heard: Option<i64>,
+}
+
+/// The phone's test settings (`test.json`): the course and speeds its own
+/// tests run, and the watch's too (they go to it with `beeptest-set`), the
+/// watch's GPS speed setting, and whether the phone beeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TestSettings {
+    /// The course, metres ([`crate::tables::is_course`]).
+    pub m: u32,
+    pub p: Prog,
+    /// The watch records GPS speed.
+    pub gps: bool,
+    /// Beep on the phone (Settings' switch, on by default; the phone's
+    /// alone).
+    pub beep: bool,
+}
+
+impl Default for TestSettings {
+    fn default() -> TestSettings {
+        TestSettings {
+            m: 20,
+            p: Prog::STANDARD,
+            gps: false,
+            beep: true,
+        }
+    }
+}
+
+/// Which of the [`TestSettings`] were changed on the phone and haven't been
+/// seen on the watch yet (`test.json`'s `pending`): they go to the watch
+/// when it's there, and a `state` saying them clears them
+/// (`crate::sync`'s "pending set").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Pending {
+    pub m: bool,
+    pub p: bool,
+    pub gps: bool,
+}
+
+impl Pending {
+    pub fn any(self) -> bool {
+        self.m || self.p || self.gps
+    }
 }
 
 /// Which theme to show (`app.json`, key `theme`).
@@ -425,6 +489,10 @@ impl Store {
         self.dir.join("app.json")
     }
 
+    fn test_path(&self) -> PathBuf {
+        self.dir.join("test.json")
+    }
+
     /// `results.json` as it is, and the bytes it was read from (`None`
     /// when there's no file; an `Err` when there's one that doesn't read).
     fn read(&self) -> (Data, Result<Option<Vec<u8>>, ()>) {
@@ -531,8 +599,8 @@ impl Store {
     /// one on a tie. A result on one progression isn't compared with
     /// another's: a 9.1 on 8.5, 9.5... km/h isn't one on the standard
     /// speeds.
-    pub fn bests(&self) -> BTreeMap<(u32, u32), String> {
-        let mut best: BTreeMap<(u32, u32), Entry> = BTreeMap::new();
+    pub fn bests(&self) -> BTreeMap<(u32, Prog), String> {
+        let mut best: BTreeMap<(u32, Prog), Entry> = BTreeMap::new();
         for (e, _) in self.data().results {
             let key = (e.m, e.p);
             let better = best.get(&key).is_none_or(|b| {
@@ -642,9 +710,10 @@ impl Store {
 
     /// Deletes result `f` on the phone (the user, after confirming): the
     /// result and its log (complete or partial) go, and a pending tombstone
-    /// stays (a done one stays done). False if there was no such result.
+    /// stays (a done one stays done), unless the phone ran it alone (the
+    /// watch never had it). False if there was no such result.
     pub fn delete(&self, f: &str) -> io::Result<bool> {
-        if !link::is_log_name(f) {
+        if !link::is_result_name(f) {
             return Ok(false);
         }
         let had = self.change(|data| {
@@ -652,7 +721,9 @@ impl Store {
                 return false;
             };
             data.results.remove(i);
-            data.set_tombstone(f, Tombstone::Pending);
+            if link::is_log_name(f) {
+                data.set_tombstone(f, Tombstone::Pending);
+            }
             true
         })?;
         if had {
@@ -706,7 +777,7 @@ impl Store {
     }
 
     fn log_state_with(&self, f: &str, nolog: bool) -> LogState {
-        if !link::is_log_name(f) {
+        if !link::is_result_name(f) {
             return LogState::Missing;
         }
         if self.log_path(f).is_file() {
@@ -724,7 +795,11 @@ impl Store {
     /// Where `f`'s complete log is (`logs/<f>`), whether it's there or not.
     /// For a name that isn't a log's, `logs/not-a-log`, which no log is.
     pub fn log_path(&self, f: &str) -> PathBuf {
-        let name = if link::is_log_name(f) { f } else { "not-a-log" };
+        let name = if link::is_result_name(f) {
+            f
+        } else {
+            "not-a-log"
+        };
         self.dir.join("logs").join(name)
     }
 
@@ -796,7 +871,7 @@ impl Store {
     /// `f`'s complete log, read ([`crate::beeplog::parse`]); `None` until
     /// it's all here.
     pub fn log(&self, f: &str) -> Option<beeplog::Log> {
-        if !link::is_log_name(f) {
+        if !link::is_result_name(f) {
             return None;
         }
         let bytes = std::fs::read(self.log_path(f)).ok()?;
@@ -837,10 +912,8 @@ impl Store {
                 .and_then(Value::as_u64)
                 .and_then(|m| u32::try_from(m).ok()),
             gps: v.get("gps").and_then(Value::as_bool),
-            p: v.get("p")
-                .and_then(Value::as_u64)
-                .and_then(|p| u32::try_from(p).ok())
-                .filter(|p| crate::tables::is_progression(*p)),
+            p: v.get("p").and_then(Prog::from_json),
+            live: v.get("live").and_then(Value::as_bool).unwrap_or(false),
             run: v
                 .get("run")
                 .and_then(Value::as_str)
@@ -865,9 +938,75 @@ impl Store {
             put("version", state.version.clone().map(Value::from));
             put("m", state.m.map(Value::from));
             put("gps", state.gps.map(Value::from));
-            put("p", state.p.map(Value::from));
+            put("p", state.p.map(Prog::json));
+            put("live", state.live.then_some(Value::from(true)));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
+        })
+    }
+
+    /// Keeps a test the phone ran alone (`crate::run`): its log, `log` in
+    /// the watch's CSV format, at `logs/<f>`, then its entry. `entry.f` must
+    /// be a phone log's name ([`crate::link::is_phone_log_name`]); one that's
+    /// there already is replaced.
+    pub fn add_phone_result(&self, entry: &Entry, log: &str) -> io::Result<()> {
+        if !link::is_phone_log_name(&entry.f) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("not a phone log's name: {:?}", entry.f),
+            ));
+        }
+        write_atomic(&self.log_path(&entry.f), log.as_bytes())?;
+        self.change(|data| match data.find(&entry.f) {
+            Some(i) => data.results[i] = (entry.clone(), false),
+            None => data.results.push((entry.clone(), false)),
+        })
+    }
+
+    /// The phone's test settings, and which are still to go to the watch.
+    /// Defaults (20 m, the standard speeds, no GPS speed, beeping) for what
+    /// `test.json` hasn't got or has wrong.
+    pub fn test_settings_pending(&self) -> (TestSettings, Pending) {
+        let v = read_object(&self.test_path());
+        let d = TestSettings::default();
+        let settings = TestSettings {
+            m: v.get("m")
+                .and_then(Value::as_u64)
+                .and_then(|m| u32::try_from(m).ok())
+                .filter(|m| tables::is_course(*m))
+                .unwrap_or(d.m),
+            p: v.get("p").and_then(Prog::from_json).unwrap_or(d.p),
+            gps: v.get("gps").and_then(Value::as_bool).unwrap_or(d.gps),
+            beep: v.get("beep").and_then(Value::as_bool).unwrap_or(d.beep),
+        };
+        let pending = v.get("pending").cloned().unwrap_or_default();
+        let flag = |k: &str| pending.get(k).and_then(Value::as_bool).unwrap_or(false);
+        let pending = Pending {
+            m: flag("m"),
+            p: flag("p"),
+            gps: flag("gps"),
+        };
+        (settings, pending)
+    }
+
+    /// The phone's test settings ([`Store::test_settings_pending`]).
+    pub fn test_settings(&self) -> TestSettings {
+        self.test_settings_pending().0
+    }
+
+    /// Saves the phone's test settings and what's still to go to the
+    /// watch. (The sync engine's to write: through
+    /// `crate::sync::Input::SetTest`.)
+    pub fn save_test_settings(&self, s: &TestSettings, pending: Pending) -> io::Result<()> {
+        update_json(&self.test_path(), |o| {
+            o.insert("m".into(), s.m.into());
+            o.insert("p".into(), s.p.json());
+            o.insert("gps".into(), s.gps.into());
+            o.insert("beep".into(), s.beep.into());
+            o.insert(
+                "pending".into(),
+                json!({"m": pending.m, "p": pending.p, "gps": pending.gps}),
+            );
         })
     }
 
@@ -957,7 +1096,7 @@ mod tests {
             f: f.into(),
             t,
             m,
-            p: 0,
+            p: Prog::STANDARD,
             l: 3,
             s: 2,
             d,
@@ -1029,12 +1168,15 @@ mod tests {
             .unwrap();
         assert_eq!(
             store.bests(),
-            BTreeMap::from([((15, 0), B.to_string()), ((20, 0), C.to_string())])
+            BTreeMap::from([
+                ((15, Prog::STANDARD), B.to_string()),
+                ((20, Prog::STANDARD), C.to_string())
+            ])
         );
         // On other speeds, a best of their own, even when it's shorter: a
         // result on one progression isn't compared with another's.
         let fast = |f: &str, p, d| Entry {
-            p,
+            p: Prog::Preset(p),
             ..entry(f, 6000, 20, d)
         };
         store
@@ -1050,13 +1192,34 @@ mod tests {
         assert_eq!(
             store.bests(),
             BTreeMap::from([
-                ((15, 0), B.to_string()),
-                ((20, 0), C.to_string()),
-                ((20, 1), "beeptest.8.csv".to_string()),
-                ((20, 2), "beeptest.7.csv".to_string()),
+                ((15, Prog::STANDARD), B.to_string()),
+                ((20, Prog::STANDARD), C.to_string()),
+                ((20, Prog::Preset(1)), "beeptest.8.csv".to_string()),
+                ((20, Prog::Preset(2)), "beeptest.7.csv".to_string()),
             ])
         );
-        assert_eq!(store.result("beeptest.8.csv").unwrap().entry.p, 1);
+        assert_eq!(
+            store.result("beeptest.8.csv").unwrap().entry.p,
+            Prog::Preset(1)
+        );
+        // Any course and custom speeds: each a best of its own.
+        let custom = Prog::custom(8.5, 0.25).unwrap();
+        store
+            .merge_history(
+                &[
+                    Entry {
+                        p: custom,
+                        ..entry("beeptest.9.csv", 7000, 18, 300)
+                    },
+                    entry("beeptest.10.csv", 7000, 18, 100),
+                ],
+                hist,
+            )
+            .unwrap();
+        let bests = store.bests();
+        assert_eq!(bests[&(18, custom)], "beeptest.9.csv");
+        assert_eq!(bests[&(18, Prog::STANDARD)], "beeptest.10.csv");
+        assert_eq!(store.result("beeptest.9.csv").unwrap().entry.p, custom);
         // A new store on the same directory reads the same.
         let again = Store::open(dir.path()).unwrap();
         assert_eq!(again.results(), store.results());
@@ -1223,7 +1386,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(names(&store), vec!["beeptest.1.csv"]);
-        assert_eq!(store.result("beeptest.1.csv").unwrap().entry.p, 0);
+        assert_eq!(
+            store.result("beeptest.1.csv").unwrap().entry.p,
+            Prog::STANDARD
+        );
         assert_eq!(store.log_state("beeptest.1.csv"), LogState::NoLog);
         assert_eq!(store.pending_deletes(), vec!["beeptest.2.csv"]);
         assert_eq!(store.tombstones().len(), 1);
@@ -1250,7 +1416,8 @@ mod tests {
             version: Some("0.0.6".into()),
             m: Some(15),
             gps: Some(true),
-            p: Some(2),
+            p: Some(Prog::Preset(2)),
+            live: false,
             run: Some(A.into()),
             heard: Some(1_781_344_800),
         };
@@ -1266,6 +1433,20 @@ mod tests {
         assert_eq!(file["direct"], true);
         assert!(!file.contains_key("run"));
         assert_eq!(file["p"], 2);
+        // One with the live link, on custom speeds and another course.
+        let live = WatchState {
+            m: Some(18),
+            p: Prog::custom(8.5, 0.25),
+            live: true,
+            ..none.clone()
+        };
+        store.save_watch_state(&live).unwrap();
+        assert_eq!(store.watch_state(), live);
+        let file = read_object(&dir.path().join("watch.json"));
+        assert_eq!(file["p"], serde_json::json!([8.5, 0.25]));
+        assert_eq!(file["live"], true);
+        store.save_watch_state(&none).unwrap();
+        assert!(!read_object(&dir.path().join("watch.json")).contains_key("live"));
         // A watch without the Speeds setting: no p kept.
         let old = WatchState { p: None, ..none };
         store.save_watch_state(&old).unwrap();
@@ -1346,11 +1527,91 @@ mod tests {
         assert_eq!(e.score_text(), "9.4");
         assert_eq!(
             e.total_shuttles(),
-            crate::tables::total_shuttles(20, 9, 4, 0)
+            crate::tables::total_shuttles(20, 9, 4, Prog::STANDARD)
         );
         assert_eq!(e.speeds(), None);
-        let e = Entry { p: 1, ..e };
+        let e = Entry {
+            p: Prog::Preset(1),
+            ..e
+        };
         assert_eq!(e.total_shuttles(), 73);
         assert_eq!(e.speeds().as_deref(), Some("8.0, 8.5, 9.0... km/h"));
+        assert!(!e.on_phone());
+    }
+
+    const PHONE: &str = "beepphone.1781344800.csv";
+
+    #[test]
+    fn tests_run_on_the_phone_are_results_without_tombstones() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let e = Entry {
+            f: PHONE.into(),
+            p: Prog::custom(8.5, 0.25).unwrap(),
+            max: 0,
+            avg: 0,
+            ..entry(PHONE, 1_781_344_800_000, 18, 216)
+        };
+        let log = "start,1781344800000,-60,18,8.5+0.25\n0.0,0,0,1,0,0.0\nend,0.0,0,0,0,0,0\n";
+        store.add_phone_result(&e, log).unwrap();
+        assert!(e.on_phone());
+        assert_eq!(names(&store), vec![PHONE]);
+        assert_eq!(store.result(PHONE).unwrap().log, LogState::Complete);
+        assert_eq!(store.result(PHONE).unwrap().entry, e);
+        let read = store.log(PHONE).unwrap();
+        assert_eq!((read.course, read.progression), (18.0, e.p));
+        assert!(store.export(PHONE, Export::Csv, 0.0).is_ok());
+        // A new store reads it back.
+        assert_eq!(Store::open(dir.path()).unwrap().results(), store.results());
+        // Only a phone log's name.
+        assert!(store.add_phone_result(&entry(A, 1, 20, 1), "x").is_err());
+        // The watch never had it: deleting needs no tombstone, and the
+        // sync has nothing to tell the watch.
+        assert!(store.delete(PHONE).unwrap());
+        assert!(store.results().is_empty());
+        assert!(!store.log_path(PHONE).exists());
+        assert!(store.tombstones().is_empty());
+        assert!(store.pending_deletes().is_empty());
+        // A watch's history can't name one.
+        store
+            .merge_history(&[entry(PHONE, 1, 20, 1)], Hist::default())
+            .unwrap();
+        assert!(store.results().is_empty());
+    }
+
+    #[test]
+    fn test_settings_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        assert_eq!(
+            store.test_settings_pending(),
+            (TestSettings::default(), Pending::default())
+        );
+        assert!(TestSettings::default().beep);
+        let s = TestSettings {
+            m: 18,
+            p: Prog::custom(8.5, 0.25).unwrap(),
+            gps: true,
+            beep: false,
+        };
+        let pending = Pending {
+            m: true,
+            p: false,
+            gps: true,
+        };
+        store.save_test_settings(&s, pending).unwrap();
+        assert_eq!(store.test_settings_pending(), (s, pending));
+        assert_eq!(store.test_settings(), s);
+        assert!(pending.any() && !Pending::default().any());
+        // What doesn't read is the default.
+        std::fs::write(
+            dir.path().join("test.json"),
+            r#"{"m":3,"p":[1,1],"gps":"yes","beep":true,"pending":7}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store.test_settings_pending(),
+            (TestSettings::default(), Pending::default())
+        );
     }
 }

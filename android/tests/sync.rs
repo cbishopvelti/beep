@@ -27,6 +27,7 @@
 use beep_android::link::{self, HISTORY, WatchEvent};
 use beep_android::store::{Entry, LogState, Store, Tombstone};
 use beep_android::sync::{Engine, Input, Progress, TRIES};
+use beep_android::tables::Prog;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -368,7 +369,7 @@ impl FakeWatch {
             f,
             t: start as i64 * 1000 + rng.below(1000) as i64,
             m: self.m,
-            p: self.p,
+            p: Prog::Preset(self.p),
             l: rng.below(12) as u32,
             s: rng.below(10) as u32,
             d: rng.below(3000) as u32,
@@ -728,7 +729,7 @@ impl World {
                 let gps = Some(r.chance(0.5));
                 // The Watch page offers speeds only when the watch has
                 // them, but a set with p goes to an older watch as well.
-                let p = r.chance(0.5).then(|| r.below(3) as u32);
+                let p = r.chance(0.5).then(|| Prog::Preset(r.below(3) as u32));
                 self.phone(Input::SetWatch { m, gps, p });
             }
             65..=68 => {
@@ -923,7 +924,7 @@ impl World {
             (
                 Some(self.watch.m),
                 Some(self.watch.gps),
-                self.watch.progs.then_some(self.watch.p)
+                self.watch.progs.then_some(Prog::Preset(self.watch.p))
             ),
             "{}",
             ctx("the watch's settings")
@@ -943,7 +944,15 @@ fn only_the_stores_files(root: &Path, dir: &Path) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
         assert!(
-            ["results.json", "watch.json", "logs", "health", "exports"].contains(&name.as_str()),
+            [
+                "results.json",
+                "watch.json",
+                "test.json",
+                "logs",
+                "health",
+                "exports"
+            ]
+            .contains(&name.as_str()),
             "{name}"
         );
     }
@@ -1350,15 +1359,15 @@ fn the_speeds_go_both_ways_with_a_watch_that_has_them() {
     let mut w = World::with(2, 2);
     assert!(w.watch.progs);
     w.settle();
-    assert_eq!(w.phone.store.watch_state().p, Some(0));
+    assert_eq!(w.phone.store.watch_state().p, Some(Prog::Preset(0)));
     w.phone(Input::SetWatch {
         m: None,
         gps: None,
-        p: Some(2),
+        p: Some(Prog::Preset(2)),
     });
     w.settle();
     assert_eq!(w.watch.p, 2);
-    assert_eq!(w.phone.store.watch_state().p, Some(2));
+    assert_eq!(w.phone.store.watch_state().p, Some(Prog::Preset(2)));
     // The next test runs them, and its result says so on the phone.
     let r = &mut w.rng;
     w.watch.start_test(r);
@@ -1366,7 +1375,7 @@ fn the_speeds_go_both_ways_with_a_watch_that_has_them() {
     w.flush_watch();
     w.settle();
     let newest = &w.phone.store.results()[0];
-    assert_eq!(newest.entry.p, 2);
+    assert_eq!(newest.entry.p, Prog::Preset(2));
     assert_eq!(newest.log, LogState::Complete);
     w.check(2);
 
@@ -1377,11 +1386,17 @@ fn the_speeds_go_both_ways_with_a_watch_that_has_them() {
     w.phone(Input::SetWatch {
         m: Some(15),
         gps: None,
-        p: Some(1),
+        p: Some(Prog::Preset(1)),
     });
     w.settle();
     assert_eq!((w.watch.m, w.watch.p), (15, 0));
     assert_eq!(w.phone.store.watch_state().p, None);
-    assert!(w.phone.store.results().iter().all(|r| r.entry.p == 0));
+    assert!(
+        w.phone
+            .store
+            .results()
+            .iter()
+            .all(|r| r.entry.p == Prog::STANDARD)
+    );
     w.check(3);
 }

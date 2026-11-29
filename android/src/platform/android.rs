@@ -7,7 +7,8 @@
 //! What it does:
 //!
 //! - [`init_activity`]: from `android_main`, the JavaVM and the activity
-//!   (logging as "beep", the application context and its files directory).
+//!   (logging under the tag [`LOG_TAG`], the application context and its
+//!   files directory).
 //! - [`send_line`]: the Gadgetbridge broadcast (`com.banglejs.uart.tx`,
 //!   extra `line`), or the direct link ([`ble::send`]) when that's on and up;
 //!   while it isn't up, Gadgetbridge after all, as blink.
@@ -18,6 +19,10 @@
 //!   density, as blink's. The back key reaches the UI as egui's
 //!   `Key::BrowserBack` (the manifest keeps predictive back off for that);
 //!   on Results, [`leave`] moves the app to the background.
+//! - The phone's test: [`beep`] plays a cue (`Beeper.play`, tones made
+//!   once and kept, on the media volume) and [`keep_screen_on`] sets the
+//!   window's `FLAG_KEEP_SCREEN_ON` (`Beeper.screen`, on the UI thread;
+//!   it also points the volume keys at the media volume while it's on).
 //! - `WatchReceiver`'s broadcast:
 //!   [`Java_com_cbishopvelti_beep_WatchReceiver_nativeWatch`] reads the
 //!   extras named in [`crate::link::EXTRAS`] and passes them to
@@ -69,11 +74,16 @@ fn activity() -> Option<GlobalRef> {
     ACTIVITY.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// The logcat tag of everything the app logs (`adb logcat -s beep`).
+/// What goes to stdout and stderr shows under android-activity's own tag,
+/// `android-activity`, and a panic under `RustPanic`.
+pub const LOG_TAG: &str = "beep";
+
 fn init_logging() {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
-            .with_tag("beep"),
+            .with_tag(LOG_TAG),
     );
 }
 
@@ -421,6 +431,48 @@ pub fn system_dark() -> Option<bool> {
         "dark mode",
     );
     out
+}
+
+/// Plays a cue of the phone's test: `Beeper.play` (its tones are made the
+/// first time and kept; a cue cuts the one before short).
+pub fn beep(cue: crate::run::Cue) {
+    use crate::run::Cue;
+    let code = match cue {
+        Cue::Tick => 0,
+        Cue::Shuttle => 1,
+        Cue::Level => 2,
+        Cue::End => 3,
+    };
+    with_env(
+        |env, ctx| {
+            let beeper = app_class(env, ctx, &format!("{PKG}.Beeper"))?;
+            env.call_static_method(&beeper, "play", "(I)V", &[JValue::Int(code)])?;
+            Ok(())
+        },
+        "beep",
+    );
+}
+
+/// Keeps the screen on while a test counts down or runs, or lets it go off
+/// again: `Beeper.screen` (the window's `FLAG_KEEP_SCREEN_ON`, on the UI
+/// thread). Off also lets the tones go.
+pub fn keep_screen_on(on: bool) {
+    let Some(activity) = activity() else {
+        return;
+    };
+    with_env(
+        |env, ctx| {
+            let beeper = app_class(env, ctx, &format!("{PKG}.Beeper"))?;
+            env.call_static_method(
+                &beeper,
+                "screen",
+                "(Landroid/app/Activity;Z)V",
+                &[JValue::Object(activity.as_obj()), JValue::Bool(on.into())],
+            )?;
+            Ok(())
+        },
+        "keep the screen on",
+    );
 }
 
 /// Back on the first page: the app goes to the background, as back does

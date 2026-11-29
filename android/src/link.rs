@@ -3,7 +3,8 @@
 //! `docs/DEVELOPMENT.md`, "The watch link", has both).
 //!
 //! **Phone to watch** is a line `\x10GB(<json>)\n` that the watch's console
-//! runs: [`sync_line`], [`get_line`] and [`set_line`]. The line is ASCII:
+//! runs: [`sync_line`], [`get_line`] and [`set_line`], and for a test run
+//! in step with the watch [`live_line`], [`start_line`] and [`stop_line`]. The line is ASCII:
 //! Gadgetbridge sends it as ISO-8859-1 bytes, which turns anything past
 //! U+00FF into "?", and the watch reads bytes from 0x80 up as the start of
 //! UTF-8, so every char outside 0x20..0x7e is written `\uXXXX`
@@ -17,7 +18,9 @@
 //! turns into a broadcast to `WatchReceiver` with string extras. Over the
 //! direct link the phone reads the same message off the console itself
 //! ([`extras_from_line`]). Either way it ends up as a map of extras, which
-//! [`parse_event`] checks and turns into a [`WatchEvent`].
+//! [`parse_event`] checks and turns into a [`WatchEvent`]: the sync's
+//! `state`, `log`, `logend` and `busy`, and `live` ([`Live`]), what a test
+//! on the watch is doing while the phone's Test page shows.
 //!
 //! The phone's update of the watch app (`crate::watch_app`) sends console
 //! lines of its own (from `src/watch-app.json`, not built here), and the
@@ -28,6 +31,7 @@
 //! [`parse_event`] has checked it, and the names it lets through can't
 //! leave the store's `logs/` ([`is_log_name`]).
 
+use crate::tables::{self, Prog};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -51,10 +55,19 @@ pub const MAX_DEL: usize = 30;
 /// The extras the watch's events can have: what `WatchReceiver` reads off
 /// the broadcast (Android has no way to list a bundle's string extras that
 /// is any simpler) into the map for [`parse_event`].
-pub const EXTRAS: [&str; 18] = [
+pub const EXTRAS: [&str; 24] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
-    "version", "resend", "why",
+    "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs",
 ];
+/// The countdown a test started from the phone has, seconds
+/// (`beeptest-start`'s `cd`; the watch app's own `COUNTDOWN`).
+pub const COUNTDOWN: u32 = 3;
+/// The longest countdown `beeptest-start` can ask for, seconds.
+pub const MAX_COUNTDOWN: u32 = 10;
+/// The most seconds a `live` event's `t` can be from a test's start either
+/// way (the longest test, 21 levels of the slowest custom speeds on 100 m,
+/// is under 45 minutes).
+const MAX_LIVE_T: f64 = 100_000.0;
 /// The most digits a log's name may have: the watch names them by the
 /// test's start in Unix seconds (10 digits until 2286). Any more and the
 /// name isn't taken, so a file name stays short.
@@ -159,6 +172,25 @@ pub fn is_log_name(f: &str) -> bool {
         })
 }
 
+/// Whether `f` names the log of a test the phone ran alone:
+/// `^beepphone\.\d+\.csv$`, as [`is_log_name`] (never one of the watch's,
+/// so it never goes to the watch in a sync's `del`).
+pub fn is_phone_log_name(f: &str) -> bool {
+    f.strip_prefix("beepphone.")
+        .and_then(|rest| rest.strip_suffix(".csv"))
+        .is_some_and(|digits| {
+            !digits.is_empty()
+                && digits.len() <= MAX_NAME_DIGITS
+                && digits.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
+/// Whether `f` names a result's log on the phone: the watch's
+/// ([`is_log_name`]) or one the phone ran alone ([`is_phone_log_name`]).
+pub fn is_result_name(f: &str) -> bool {
+    is_log_name(f) || is_phone_log_name(f)
+}
+
 /// Whether `f` is a file the phone may ask for: a log, or [`HISTORY`].
 pub fn is_file_name(f: &str) -> bool {
     f == HISTORY || is_log_name(f)
@@ -223,9 +255,12 @@ pub fn get_line(f: &str, at: u64) -> String {
 }
 
 /// `\x10GB({"t":"beeptest-set","m":20,"gps":true,"p":1})\n`: changes the
-/// watch's course, GPS setting and speed progression; each is left out
-/// when `None`. A watch without the Speeds setting ignores `p`.
-pub fn set_line(m: Option<u32>, gps: Option<bool>, p: Option<u32>) -> String {
+/// watch's course, GPS setting and speed progression (its JSON form,
+/// `[8.5,0.25]` for custom speeds); each is left out when `None`. A watch
+/// without the Speeds setting ignores `p`; one without the live link
+/// (0.0.7) can't take a course other than 20 or 15 or custom speeds, which
+/// the phone doesn't send it.
+pub fn set_line(m: Option<u32>, gps: Option<bool>, p: Option<Prog>) -> String {
     let mut json = String::from("{\"t\":\"beeptest-set\"");
     if let Some(m) = m {
         json.push_str(&format!(",\"m\":{m}"));
@@ -234,10 +269,42 @@ pub fn set_line(m: Option<u32>, gps: Option<bool>, p: Option<u32>) -> String {
         json.push_str(&format!(",\"gps\":{gps}"));
     }
     if let Some(p) = p {
-        json.push_str(&format!(",\"p\":{p}"));
+        json.push_str(&format!(",\"p\":{}", p.json_text()));
     }
     json.push('}');
     gb(&json)
+}
+
+/// `\x10GB({"t":"beeptest-live","on":true})\n`: the phone's Test page is
+/// showing (`on` true, sent again every [`crate::run::LIVE_REPEAT_S`]
+/// seconds while it does) or has gone (`false`). The watch answers with a
+/// `live` event, then sends one on every change and, while a test counts
+/// down or runs, every second, until 15 s after the last `on`.
+pub fn live_line(on: bool) -> String {
+    gb(&format!("{{\"t\":\"beeptest-live\",\"on\":{on}}}"))
+}
+
+/// `\x10GB({"t":"beeptest-start","m":20,"p":0,"gps":false,"cd":3})\n`:
+/// the watch saves `m`, `p` and `gps` as its settings and starts a test
+/// `cd` seconds from now (unless one is already counting down or running),
+/// and answers `live`.
+pub fn start_line(m: u32, p: Prog, gps: bool, cd: u32) -> String {
+    gb(&format!(
+        "{{\"t\":\"beeptest-start\",\"m\":{m},\"p\":{},\"gps\":{gps},\"cd\":{}}}",
+        p.json_text(),
+        cd.min(MAX_COUNTDOWN)
+    ))
+}
+
+/// `\x10GB({"t":"beeptest-stop"})\n`: stop and save the watch's test, as
+/// its own Stop does (a cancel during the countdown); with `cancel`,
+/// `{"t":"beeptest-stop","cancel":true}`: no result.
+pub fn stop_line(cancel: bool) -> String {
+    if cancel {
+        gb("{\"t\":\"beeptest-stop\",\"cancel\":true}")
+    } else {
+        gb("{\"t\":\"beeptest-stop\"}")
+    }
 }
 
 /// The console line that hands `json` to the watch's `GB()`: Ctrl-P first,
@@ -251,13 +318,17 @@ fn gb(json: &str) -> String {
 pub struct State {
     /// The watch app's version (`v`, from `beeptest.info`).
     pub version: String,
-    /// The course, 20 or 15.
+    /// The course, metres: 20 or 15, or (from a watch app with the live
+    /// link) any of 5 to 100.
     pub m: u32,
     /// Whether the watch records GPS speed.
     pub gps: bool,
-    /// The speed progression the watch is set to (0, 1 or 2); `None` from a
-    /// watch app without the Speeds setting, whose `state` has no `p`.
-    pub p: Option<u32>,
+    /// The speed progression the watch is set to; `None` from a watch app
+    /// without the Speeds setting, whose `state` has no `p`.
+    pub p: Option<Prog>,
+    /// The watch app can do the live link (`live` `"1"`, from 0.0.7): the
+    /// Test page in step with it, any course and custom speeds.
+    pub live: bool,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -309,7 +380,55 @@ pub enum WatchEvent {
     },
     /// The end of an update of the watch app (`crate::watch_app`).
     Updated(Updated),
+    /// What a test on the watch is doing, while the phone's Test page
+    /// shows (`crate::run`).
+    Live(Live),
 }
+
+/// A `live` event: the watch's test, while the phone says its Test page is
+/// showing (`beeptest-live`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Live {
+    /// A test is counting down or running (`st` `"run"`).
+    Run(LiveRun),
+    /// No test (`st` `"idle"`). On the one event sent when a test ends,
+    /// `f` names it and `end` says how; otherwise both are `None`.
+    Idle {
+        f: Option<String>,
+        end: Option<Ended>,
+    },
+}
+
+/// How a test the watch reports ended (`live`'s `end`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// Stopped and saved, or run to the end: there's a result.
+    Saved,
+    /// Cancelled: no result.
+    Cancelled,
+}
+
+/// A test counting down or running on the watch, as a `live` event says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveRun {
+    /// Its log's file name: the test's identity.
+    pub f: String,
+    /// Its course, metres.
+    pub m: u32,
+    pub p: Prog,
+    /// Whether it records GPS speed.
+    pub gps: bool,
+    /// Seconds since its start when the watch sent this; negative in the
+    /// countdown.
+    pub t: f64,
+    /// The heart rate now; 0 for none.
+    pub bpm: u32,
+    /// GPS speed, km/h; `None` with no fix or GPS off.
+    pub gs: Option<f64>,
+}
+
+// `t` and `gs` are checked finite.
+impl Eq for LiveRun {}
 
 /// What the watch said at the end of an update (`event` `updated`, from the
 /// update's own code, `tools/install.js` `installJson`).
@@ -398,11 +517,8 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
             if version.len() > MAX_VERSION || !version.bytes().all(|b| (0x20..0x7f).contains(&b)) {
                 return Err(bad("v", version));
             }
-            let m = match get("m")? {
-                "20" => 20,
-                "15" => 15,
-                other => return Err(bad("m", other)),
-            };
+            let m = get("m")?;
+            let m = course(m).ok_or_else(|| bad("m", m))?;
             let gps = match get("gps")? {
                 "true" => true,
                 "false" => false,
@@ -410,8 +526,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
             };
             let p = match extras.get("p").map(String::as_str) {
                 None => None,
-                Some(p @ ("0" | "1" | "2")) => p.parse().ok(),
-                Some(other) => return Err(bad("p", other)),
+                Some(p) => Some(Prog::parse_text(p).ok_or_else(|| bad("p", p))?),
             };
             let run = match get("run")? {
                 "" => None,
@@ -455,8 +570,67 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 hist,
                 del,
                 n,
+                live: extras.get("live").is_some_and(|l| l == "1"),
             }))
         }
+        "live" => match get("st")? {
+            "run" => {
+                let f = get("f")?;
+                if !is_log_name(f) {
+                    return Err(bad("f", f));
+                }
+                let m = get("m")?;
+                let m = course(m).ok_or_else(|| bad("m", m))?;
+                let p = get("p")?;
+                let p = Prog::parse_text(p).ok_or_else(|| bad("p", p))?;
+                let gps = match get("gps")? {
+                    "true" => true,
+                    "false" => false,
+                    other => return Err(bad("gps", other)),
+                };
+                let t = get("t")?;
+                let t = signed_decimal(t)
+                    .filter(|t| t.abs() <= MAX_LIVE_T)
+                    .ok_or_else(|| bad("t", t))?;
+                let bpm = get("bpm")?;
+                let bpm = (bpm.len() <= 3)
+                    .then(|| unsigned(bpm))
+                    .flatten()
+                    .ok_or_else(|| bad("bpm", bpm))? as u32;
+                let gs = match extras.get("gs").map(String::as_str) {
+                    None | Some("") => None,
+                    Some(gs) => Some(
+                        signed_decimal(gs)
+                            .filter(|v| (0.0..1000.0).contains(v))
+                            .ok_or_else(|| bad("gs", gs))?,
+                    ),
+                };
+                Ok(WatchEvent::Live(Live::Run(LiveRun {
+                    f: f.to_string(),
+                    m,
+                    p,
+                    gps,
+                    t,
+                    bpm,
+                    gs,
+                })))
+            }
+            "idle" => {
+                let f = match extras.get("f").map(String::as_str) {
+                    None | Some("") => None,
+                    Some(f) if is_log_name(f) => Some(f.to_string()),
+                    Some(other) => return Err(bad("f", other)),
+                };
+                let end = match extras.get("end").map(String::as_str) {
+                    None | Some("") => None,
+                    Some("saved") => Some(Ended::Saved),
+                    Some("cancelled") => Some(Ended::Cancelled),
+                    Some(other) => return Err(bad("end", other)),
+                };
+                Ok(WatchEvent::Live(Live::Idle { f, end }))
+            }
+            other => Err(bad("st", other)),
+        },
         "log" => {
             let f = file("f")?;
             let at = get("at")?;
@@ -537,6 +711,25 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
     }
 }
 
+/// A course as the watch writes it: a whole number of metres, 5 to 100, in
+/// plain digits (no sign, space or leading zero).
+fn course(s: &str) -> Option<u32> {
+    let m: u32 = s.parse().ok()?;
+    (m.to_string() == s && tables::is_course(m)).then_some(m)
+}
+
+/// A decimal as the watch writes one with `toFixed`: maybe a `-`, digits,
+/// maybe a point and digits (no `+`, exponent or space).
+fn signed_decimal(s: &str) -> Option<f64> {
+    let digits = s.strip_prefix('-').unwrap_or(s);
+    let (whole, part) = digits.split_once('.').unwrap_or((digits, "0"));
+    let ok = |d: &str| !d.is_empty() && d.len() <= 12 && d.bytes().all(|b| b.is_ascii_digit());
+    if !ok(whole) || !ok(part) {
+        return None;
+    }
+    s.parse().ok()
+}
+
 /// Reads a line the watch printed over the direct link: an intent message
 /// for this app (`t` `intent`, `target` `broadcastreceiver`, `action`
 /// [`WATCH_ACTION`]), as Gadgetbridge reads them, into the extras it would
@@ -573,7 +766,8 @@ pub fn extras_from_line(line: &str) -> Option<BTreeMap<String, String>> {
 /// watch's order. An entry whose `f` isn't a log name or whose numbers are
 /// missing or don't parse is skipped (numbers are rounded to whole ones,
 /// and must fit: `t` within a `Date`'s range, the rest 0 to 2^32 - 1), as
-/// is one with a `p` that isn't 0, 1 or 2 (no `p` is 0: the entry is from
+/// is one with a `p` that isn't a preset's index or custom speeds in range
+/// (its JSON form, [`Prog::from_json`]; no `p` is 0: the entry is from
 /// before the Speeds setting) and a second entry with the same `f`; text
 /// that isn't a JSON array, or is longer than [`MAX_HISTORY`], is
 /// refused.
@@ -617,14 +811,11 @@ fn history_entry(v: &serde_json::Value) -> Option<crate::store::Entry> {
         f: f.to_string(),
         t,
         m: small("m")?,
-        // An index, so exactly 0, 1 or 2 (not rounded to one).
+        // An index, so exactly 0, 1 or 2 (not rounded to one), or custom
+        // speeds.
         p: match v.get("p") {
-            None => 0,
-            Some(p) => p
-                .as_f64()
-                .filter(|p| p.fract() == 0.0 && *p >= 0.0)
-                .map(|p| p as u32)
-                .filter(|p| crate::tables::is_progression(*p))?,
+            None => Prog::STANDARD,
+            Some(p) => Prog::from_json(p)?,
         },
         l: small("l")?,
         s: small("s")?,
@@ -693,16 +884,47 @@ mod tests {
             "\u{10}GB({\"t\":\"beeptest-set\",\"m\":20})\n"
         );
         assert_eq!(
-            set_line(None, None, Some(2)),
+            set_line(None, None, Some(Prog::Preset(2))),
             "\u{10}GB({\"t\":\"beeptest-set\",\"p\":2})\n"
         );
         assert_eq!(
-            set_line(Some(15), Some(false), Some(0)),
+            set_line(Some(15), Some(false), Some(Prog::STANDARD)),
             "\u{10}GB({\"t\":\"beeptest-set\",\"m\":15,\"gps\":false,\"p\":0})\n"
         );
         assert_eq!(
             set_line(None, None, None),
             "\u{10}GB({\"t\":\"beeptest-set\"})\n"
+        );
+        // Any course and custom speeds, in their JSON form.
+        assert_eq!(
+            set_line(Some(18), Some(false), Prog::custom(8.5, 0.25)),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"m\":18,\"gps\":false,\"p\":[8.5,0.25]})\n"
+        );
+        assert_eq!(
+            set_line(None, None, Prog::custom(10.0, 0.0)),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"p\":[10,0]})\n"
+        );
+        // The live link's.
+        assert_eq!(
+            live_line(true),
+            "\u{10}GB({\"t\":\"beeptest-live\",\"on\":true})\n"
+        );
+        assert_eq!(
+            live_line(false),
+            "\u{10}GB({\"t\":\"beeptest-live\",\"on\":false})\n"
+        );
+        assert_eq!(
+            start_line(20, Prog::STANDARD, false, 3),
+            "\u{10}GB({\"t\":\"beeptest-start\",\"m\":20,\"p\":0,\"gps\":false,\"cd\":3})\n"
+        );
+        assert_eq!(
+            start_line(18, Prog::custom(8.5, 0.25).unwrap(), true, 99),
+            "\u{10}GB({\"t\":\"beeptest-start\",\"m\":18,\"p\":[8.5,0.25],\"gps\":true,\"cd\":10})\n"
+        );
+        assert_eq!(stop_line(false), "\u{10}GB({\"t\":\"beeptest-stop\"})\n");
+        assert_eq!(
+            stop_line(true),
+            "\u{10}GB({\"t\":\"beeptest-stop\",\"cancel\":true})\n"
         );
     }
 
@@ -744,6 +966,18 @@ mod tests {
         }
         assert!(is_file_name(HISTORY));
         assert!(!is_file_name("beeptest.settings.json"));
+        // The phone's own: a result's, never a file to ask the watch for.
+        assert!(is_phone_log_name("beepphone.1781344800.csv"));
+        assert!(is_result_name("beepphone.1.csv") && is_result_name("beeptest.1.csv"));
+        for f in [
+            "beepphone..csv",
+            "beepphone.1.csv/..",
+            "beepphone.x.csv",
+            "beeptest.1.csv",
+        ] {
+            assert!(!is_phone_log_name(f), "{f:?}");
+        }
+        assert!(!is_log_name("beepphone.1.csv") && !is_file_name("beepphone.1.csv"));
 
         assert_eq!(Hist::parse("0:0"), Some(Hist::default()));
         let h = Hist::parse("216:21098452").unwrap();
@@ -794,6 +1028,7 @@ mod tests {
                 },
                 del: vec!["beeptest.1781085600.csv".into(), "beeptest.2.csv".into()],
                 n: None,
+                live: false,
             }))
         );
         let mut s = state();
@@ -809,13 +1044,27 @@ mod tests {
             (st.run.as_deref(), st.del.len(), st.m, st.gps),
             (Some("beeptest.9.csv"), 0, 15, true)
         );
-        // A watch with the Speeds setting says which.
+        // A watch with the Speeds setting says which; one with the live
+        // link says so, with any course and custom speeds.
         for (text, p) in [("0", 0), ("1", 1), ("2", 2)] {
             s.insert("p".into(), text.into());
             let WatchEvent::State(st) = parse_event(&s).unwrap() else {
                 panic!()
             };
-            assert_eq!(st.p, Some(p));
+            assert_eq!(st.p, Some(Prog::Preset(p)));
+            assert!(!st.live);
+        }
+        let mut live = s.clone();
+        live.insert("live".into(), "1".into());
+        live.insert("m".into(), "18".into());
+        live.insert("p".into(), "8.5+0.25".into());
+        let WatchEvent::State(st) = parse_event(&live).unwrap() else {
+            panic!()
+        };
+        assert_eq!((st.m, st.p, st.live), (18, Prog::custom(8.5, 0.25), true));
+        for m in ["5", "100", "17"] {
+            live.insert("m".into(), m.into());
+            assert!(parse_event(&live).is_ok(), "{m}");
         }
         // The answer to a sync echoes its n; any other state has "".
         for n in ["", "1781400000050", &"9".repeat(MAX_NONCE_DIGITS)] {
@@ -912,7 +1161,11 @@ mod tests {
         };
         for bad in [
             with("event", "pong"),
-            with("m", "17"),
+            with("m", "4"),
+            with("m", "101"),
+            with("m", "020"),
+            with("m", "-20"),
+            with("m", "20.0"),
             with("m", "20 "),
             with("gps", "1"),
             with("run", "../x"),
@@ -930,6 +1183,9 @@ mod tests {
             with("p", " 1"),
             with("p", ""),
             with("p", "01"),
+            with("p", "8.5+0.25 "),
+            with("p", "2+1"),
+            with("p", "8+6"),
             with("n", "12a"),
             with("n", " 1"),
             with("n", "-1"),
@@ -1124,7 +1380,7 @@ mod tests {
         // and 2 are taken, nothing else.
         assert_eq!(
             entries.iter().map(|e| e.p).collect::<Vec<_>>(),
-            [0, 0, 2, 0]
+            [0, 0, 2, 0].map(Prog::Preset)
         );
         assert_eq!(entries[2].f, "beeptest.7.csv");
         assert_eq!(entries[3].f, "beeptest.8.csv");
@@ -1134,7 +1390,7 @@ mod tests {
                 f: "beeptest.1781344800.csv".into(),
                 t: 1_781_344_800_000,
                 m: 20,
-                p: 0,
+                p: Prog::STANDARD,
                 l: 7,
                 s: 3,
                 d: 1080,
@@ -1152,5 +1408,140 @@ mod tests {
         assert!(parse_history(big.as_bytes()).is_err());
         let deep = format!("{}{}", "[".repeat(30_000), "]".repeat(30_000));
         assert!(parse_history(deep.as_bytes()).is_err());
+
+        // Any course and custom speeds (a watch with the live link).
+        let h = br#"[{"t":3,"m":18,"p":[8.5,0.25],"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.20.csv"},
+            {"t":3,"m":18,"p":[8.5],"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.21.csv"},
+            {"t":3,"m":18,"p":[1,0.25],"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.22.csv"},
+            {"t":3,"m":18,"p":"8.5+0.25","l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.23.csv"}]"#;
+        let entries = parse_history(h).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            (entries[0].m, entries[0].p),
+            (18, Prog::custom(8.5, 0.25).unwrap())
+        );
+    }
+
+    fn live(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        let mut m = map(&[
+            ("event", "live"),
+            ("st", "run"),
+            ("f", "beeptest.1781344800.csv"),
+            ("end", ""),
+            ("m", "20"),
+            ("p", "0"),
+            ("gps", "false"),
+            ("t", "-2.31"),
+            ("bpm", "0"),
+            ("gs", ""),
+        ]);
+        for (k, v) in pairs {
+            m.insert(k.to_string(), v.to_string());
+        }
+        m
+    }
+
+    #[test]
+    fn reads_live_events() {
+        assert_eq!(
+            parse_event(&live(&[])),
+            Ok(WatchEvent::Live(Live::Run(LiveRun {
+                f: "beeptest.1781344800.csv".into(),
+                m: 20,
+                p: Prog::STANDARD,
+                gps: false,
+                t: -2.31,
+                bpm: 0,
+                gs: None,
+            })))
+        );
+        let Ok(WatchEvent::Live(Live::Run(r))) = parse_event(&live(&[
+            ("t", "83.07"),
+            ("bpm", "152"),
+            ("gs", "11.4"),
+            ("gps", "true"),
+            ("m", "18"),
+            ("p", "8.5+0.25"),
+        ])) else {
+            panic!()
+        };
+        assert_eq!(
+            (r.t, r.bpm, r.gs, r.gps, r.m, r.p),
+            (
+                83.07,
+                152,
+                Some(11.4),
+                true,
+                18,
+                Prog::custom(8.5, 0.25).unwrap()
+            )
+        );
+        // No gs at all is none.
+        let mut no_gs = live(&[]);
+        no_gs.remove("gs");
+        assert!(matches!(
+            parse_event(&no_gs),
+            Ok(WatchEvent::Live(Live::Run(LiveRun { gs: None, .. })))
+        ));
+        // Idle: the end of a test names it, any other has nothing.
+        let idle = |f: &str, end: &str| {
+            map(&[
+                ("event", "live"),
+                ("st", "idle"),
+                ("f", f),
+                ("end", end),
+                ("m", ""),
+                ("p", ""),
+                ("t", ""),
+            ])
+        };
+        assert_eq!(
+            parse_event(&idle("", "")),
+            Ok(WatchEvent::Live(Live::Idle { f: None, end: None }))
+        );
+        assert_eq!(
+            parse_event(&idle("beeptest.9.csv", "saved")),
+            Ok(WatchEvent::Live(Live::Idle {
+                f: Some("beeptest.9.csv".into()),
+                end: Some(Ended::Saved)
+            }))
+        );
+        assert_eq!(
+            parse_event(&idle("beeptest.9.csv", "cancelled")),
+            Ok(WatchEvent::Live(Live::Idle {
+                f: Some("beeptest.9.csv".into()),
+                end: Some(Ended::Cancelled)
+            }))
+        );
+        assert!(parse_event(&map(&[("event", "live"), ("st", "idle")])).is_ok());
+        for bad in [
+            live(&[("st", "")]),
+            live(&[("st", "running")]),
+            live(&[("f", "")]),
+            live(&[("f", "../x")]),
+            live(&[("f", "beepphone.1.csv")]),
+            live(&[("m", "4")]),
+            live(&[("p", "3")]),
+            live(&[("gps", "")]),
+            live(&[("t", "")]),
+            live(&[("t", "1e3")]),
+            live(&[("t", "+1")]),
+            live(&[("t", "NaN")]),
+            live(&[("t", "inf")]),
+            live(&[("t", "-")]),
+            live(&[("t", "1.")]),
+            live(&[("t", "200000")]),
+            live(&[("bpm", "")]),
+            live(&[("bpm", "-1")]),
+            live(&[("bpm", "1000")]),
+            live(&[("bpm", "72.5")]),
+            live(&[("gs", "-1.0")]),
+            live(&[("gs", "x")]),
+            idle("x", ""),
+            idle("", "maybe"),
+            map(&[("event", "live")]),
+        ] {
+            assert!(parse_event(&bad).is_err(), "{bad:?}");
+        }
     }
 }

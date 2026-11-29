@@ -387,7 +387,7 @@ mod tests {
                 f: "beeptest.1795000000.csv".into(),
                 t: 1_795_000_000_123,
                 m: 20,
-                p: 0,
+                p: crate::tables::Prog::STANDARD,
                 l: 9,
                 s: 4,
                 d: 1480,
@@ -435,7 +435,7 @@ mod tests {
     fn a_card_says_the_speeds_when_they_arent_the_standard_ones() {
         let mut r = result(LogState::Complete);
         for (p, words) in [(1, "8.0, 8.5, 9.0... km/h"), (2, "8.5, 9.5, 10.0... km/h")] {
-            r.entry.p = p;
+            r.entry.p = crate::tables::Prog::Preset(p);
             assert_eq!(card_text(&r, 0).speeds.as_deref(), Some(words));
         }
     }

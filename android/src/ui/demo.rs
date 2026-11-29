@@ -15,26 +15,29 @@
 use crate::health::{self, Link};
 use crate::link::Hist;
 use crate::store::{Entry, Store, WatchState};
-use crate::tables;
+use crate::tables::{self, Prog};
 use std::io;
 use std::path::Path;
 
 /// What's in the demo: (days ago, course, speed progression, shuttles
 /// completed in all, with GPS). Oldest first.
-const TESTS: [(i64, u32, u32, u32, bool); 12] = [
-    (150, 20, 0, 52, false),
-    (136, 20, 0, 55, false),
-    (121, 15, 0, 64, false),
-    (107, 20, 0, 58, false),
-    (93, 20, 0, 57, false),
-    (80, 15, 0, 70, false),
-    (66, 20, 0, 63, true),
-    (52, 20, 2, 58, false),
-    (38, 15, 0, 75, false),
-    (24, 20, 2, 62, false),
-    (10, 20, 0, 73, false),
-    (1, 15, 0, 79, false),
+const TESTS: [(i64, u32, Prog, u32, bool); 12] = [
+    (150, 20, STD, 52, false),
+    (136, 20, STD, 55, false),
+    (121, 15, STD, 64, false),
+    (107, 20, STD, 58, false),
+    (93, 20, STD, 57, false),
+    (80, 15, STD, 70, false),
+    (66, 20, STD, 63, true),
+    (52, 20, FAST, 58, false),
+    (38, 15, STD, 75, false),
+    (24, 20, FAST, 62, false),
+    (10, 20, STD, 73, false),
+    (1, 15, STD, 79, false),
 ];
+const STD: Prog = Prog::STANDARD;
+/// 8.5, 9.5, 10.0... km/h.
+const FAST: Prog = Prog::Preset(2);
 
 /// Which of [`TESTS`] the watch had no log for (`logend` -1).
 const NO_LOG: usize = 1;
@@ -59,7 +62,7 @@ impl Noise {
 pub fn test_log(
     start_s: i64,
     m: u32,
-    p: u32,
+    p: Prog,
     target: u32,
     gps: bool,
     seed: u64,
@@ -155,7 +158,7 @@ fn history_json(entries: &[Entry]) -> String {
         .iter()
         .map(|e| {
             serde_json::json!({
-                "t": e.t, "m": e.m, "p": e.p, "l": e.l, "s": e.s, "d": e.d,
+                "t": e.t, "m": e.m, "p": e.p.json(), "l": e.l, "s": e.s, "d": e.d,
                 "dur": e.dur, "max": e.max, "avg": e.avg, "f": e.f,
             })
         })
@@ -197,11 +200,15 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
             store.finish_log(f)?;
         }
     }
+    // The watch has the Beep Test this app carries.
+    let version = crate::watch_app::carried().map_or("0.0.6", |c| c.version.as_str());
     store.save_watch_state(&WatchState {
-        version: Some("0.0.6".into()),
+        version: Some(version.into()),
         m: Some(20),
         gps: Some(false),
-        p: Some(0),
+        p: Some(Prog::STANDARD),
+        // The live link came with 0.0.7.
+        live: crate::watch_app::newer(version, "0.0.6"),
         run: running.then(|| format!("beeptest.{}.csv", now_s - 95)),
         heard: Some(now_s - 240),
     })?;
@@ -218,7 +225,7 @@ mod tests {
 
     #[test]
     fn a_demo_log_reads_as_the_watch_s_would() {
-        let (text, entry) = test_log(1_790_000_000, 20, 0, 63, true, 3);
+        let (text, entry) = test_log(1_790_000_000, 20, STD, 63, true, 3);
         let log = beeplog::parse(&text);
         let end = log.end.expect("an end line");
         assert_eq!(
@@ -234,11 +241,17 @@ mod tests {
         assert!(rows.last().unwrap().level >= entry.l);
         assert!(entry.max > entry.avg && entry.avg > 100, "{entry:?}");
         // On other speeds: its own tables, and the start line says which.
-        let (text, entry) = test_log(1_790_000_000, 15, 1, 63, false, 3);
+        let (text, entry) = test_log(1_790_000_000, 15, Prog::Preset(1), 63, false, 3);
         assert!(text.starts_with("start,1790000000000,"));
         assert!(text.lines().next().unwrap().ends_with(",15,1"));
-        assert_eq!((entry.p, entry.total_shuttles()), (1, 63));
-        assert_eq!(beeplog::parse(&text).progression, 1);
+        assert_eq!((entry.p, entry.total_shuttles()), (Prog::Preset(1), 63));
+        assert_eq!(beeplog::parse(&text).progression, Prog::Preset(1));
+        // Any course, custom speeds: the start line has their text form.
+        let custom = Prog::custom(8.5, 0.25).unwrap();
+        let (text, entry) = test_log(1_790_000_000, 18, custom, 40, false, 3);
+        assert!(text.lines().next().unwrap().ends_with(",18,8.5+0.25"));
+        assert_eq!((entry.m, entry.p, entry.total_shuttles()), (18, custom, 40));
+        assert_eq!(beeplog::parse(&text).progression, custom);
     }
 
     #[test]
@@ -260,7 +273,7 @@ mod tests {
         );
         // 20 m and 15 m on the standard speeds, and 20 m on the faster.
         assert_eq!(store.bests().len(), 3);
-        assert_eq!(results.iter().filter(|r| r.entry.p == 2).count(), 2);
+        assert_eq!(results.iter().filter(|r| r.entry.p == FAST).count(), 2);
         assert!(store.watch_state().run.is_some());
         // Filling again leaves it as it was.
         fill(dir.path(), 1_795_000_000, false).unwrap();

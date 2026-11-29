@@ -2,12 +2,11 @@
 //! gives: `tests/fixtures/tables.json` at the repo root is `position` and
 //! `result` at the start of every shuttle (and past the end) of each course
 //! and speed progression, as node worked them out from `lib.js` itself
-//! (`tests/fixtures/beeplog/make.js`, which GitHub checks is up to date).
-//! An engine from before the Speeds setting has only the standard speeds,
-//! so then only progression 0 is there; `src/tables.rs`'s own tests have
-//! the others.
+//! (`tests/fixtures/beeplog/make.js`, which GitHub checks is up to date):
+//! the presets on 20 and 15 m, other courses, and custom speeds (`p` as
+//! `[start, inc]`, its JSON form).
 
-use beep_android::tables;
+use beep_android::tables::{self, Prog};
 use std::path::Path;
 
 #[test]
@@ -17,16 +16,13 @@ fn position_and_result_are_lib_jss_for_every_shuttle() {
     // A table's line, then a line a row. The numbers are read with
     // str::parse, which rounds correctly (serde_json's f64 can be a bit
     // off, which moves a boundary), so each is exactly lib.js's.
-    let mut seen: Vec<(u32, u32, usize)> = Vec::new();
+    let mut seen: Vec<(u32, Prog, usize)> = Vec::new();
     for line in text.lines() {
         if line.starts_with("{") {
             let g: serde_json::Value = serde_json::from_str(&format!("{line}]}}")).unwrap();
             let m = g["m"].as_u64().unwrap() as u32;
-            let p = g["p"].as_u64().unwrap() as u32;
-            assert!(
-                tables::is_progression(p),
-                "progression {p}: the phone hasn't got it"
-            );
+            let p = Prog::from_json(&g["p"])
+                .unwrap_or_else(|| panic!("progression {}: the phone hasn't got it", g["p"]));
             seen.push((m, p, 0));
             continue;
         }
@@ -62,12 +58,20 @@ fn position_and_result_are_lib_jss_for_every_shuttle() {
             &r[1..]
         );
     }
+    // A row for the start of every shuttle, the end, and past it.
     for (m, p, n) in &seen {
-        assert!(*n > 100, "{m} m, {p}: every shuttle ({n})");
+        let all = tables::position(*m, 1e9, *p).total as usize + 2;
+        assert_eq!(*n, all, "{m} m, {p}: every shuttle");
     }
-    let seen: Vec<(u32, u32)> = seen.iter().map(|(m, p, _)| (*m, *p)).collect();
-    assert!(
-        seen.contains(&(20, 0)) && seen.contains(&(15, 0)),
-        "{seen:?}"
-    );
+    let seen: Vec<(u32, Prog)> = seen.iter().map(|(m, p, _)| (*m, *p)).collect();
+    let custom = |a, b| Prog::custom(a, b).unwrap();
+    for want in [
+        (20, Prog::STANDARD),
+        (15, Prog::STANDARD),
+        (18, Prog::STANDARD),
+        (20, custom(8.5, 0.25)),
+        (15, custom(6.0, 1.0)),
+    ] {
+        assert!(seen.contains(&want), "{want:?} in {seen:?}");
+    }
 }
