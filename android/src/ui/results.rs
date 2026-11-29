@@ -2,7 +2,10 @@
 //! (`Store::results`), with the date and time in the phone's time zone
 //! (`crate::health::local`), the course, the result large as
 //! `level.shuttle`, the distance, the time, heart rate avg / max, and the
-//! speeds when they aren't the standard ones (`Entry::speeds`); a "best"
+//! speeds when they aren't the standard ones (`Entry::speeds`); a score
+//! edited on the result's page says so under it, with the recorded one
+//! (the card's score, distance, Best and the chart are the edited one's:
+//! `Store::results`); a "best"
 //! mark on the best of each course and speed progression (`Store::bests`:
 //! a result on one progression isn't compared with another's). Above the list,
 //! a banner while a test runs on the watch (`WatchState::run`) or on the
@@ -40,6 +43,13 @@ pub(crate) struct CardText {
     pub speeds: Option<String>,
     /// Said when its log isn't on the phone.
     pub log: Option<&'static str>,
+    /// "Edited · recorded 8.1", when its score was edited.
+    pub edited: Option<String>,
+}
+
+/// What a card says under an edited score.
+pub(crate) fn edited_text(recorded: crate::tables::Score) -> String {
+    format!("Edited · recorded {}", recorded.text())
 }
 
 /// When a test was, in the phone's time zone: "Sat 28 Nov, 14:05", with
@@ -99,6 +109,7 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
             LogState::Missing | LogState::Partial(_) => Some("Heart rate log still on the watch"),
             LogState::NoLog => Some("No heart rate log"),
         },
+        edited: r.edited.map(|e| edited_text(e.score)),
     }
 }
 
@@ -201,6 +212,9 @@ fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i64) -> bool 
             ui.add_space(2.0);
             ui.label(RichText::new(format!("on {}", text.course)).weak());
         });
+        if let Some(edited) = &text.edited {
+            ui.label(RichText::new(edited).small().weak());
+        }
         ui.label(&text.facts);
         if let Some(speeds) = &text.speeds {
             ui.label(RichText::new(speeds).small().weak());
@@ -216,10 +230,27 @@ fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i64) -> bool 
             egui::WidgetType::Button,
             true,
             match &text.speeds {
-                None => format!("Result {} on {}, {}", text.score, text.course, text.when),
+                None => format!(
+                    "Result {}{} on {}, {}",
+                    text.score,
+                    if text.edited.is_some() {
+                        " (edited)"
+                    } else {
+                        ""
+                    },
+                    text.course,
+                    text.when
+                ),
                 Some(speeds) => format!(
-                    "Result {} on {} at {speeds}, {}",
-                    text.score, text.course, text.when
+                    "Result {}{} on {} at {speeds}, {}",
+                    text.score,
+                    if text.edited.is_some() {
+                        " (edited)"
+                    } else {
+                        ""
+                    },
+                    text.course,
+                    text.when
                 ),
             },
         )
@@ -424,7 +455,29 @@ mod tests {
                 avg: 160,
             },
             log,
+            edited: None,
         }
+    }
+
+    /// An edited score (the store hands it out in the entry) says so,
+    /// with the recorded one; the card's score and distance are the
+    /// edited one's.
+    #[test]
+    fn an_edited_score_says_so_on_its_card() {
+        let mut r = result(LogState::Complete);
+        (r.entry.l, r.entry.s, r.entry.d) = (7, 3, 1080);
+        r.edited = Some(crate::store::Edited {
+            score: crate::tables::Score {
+                level: 9,
+                shuttle: 4,
+            },
+            d: 1480,
+            pending: false,
+        });
+        let text = card_text(&r, 1_795_000_000);
+        assert_eq!(text.score, "7.3");
+        assert!(text.facts.starts_with("1080 m · "), "{}", text.facts);
+        assert_eq!(text.edited.as_deref(), Some("Edited · recorded 9.4"));
     }
 
     #[test]
@@ -436,6 +489,7 @@ mod tests {
         assert_eq!(text.facts, "1480 m · 9:03 · ♥ 160 / 187");
         assert_eq!(text.speeds, None, "the standard speeds aren't said");
         assert_eq!(text.log, None);
+        assert_eq!(text.edited, None);
         // The phone's time zone, as health::local has it, without the
         // year this year.
         let l = health::local(1_795_000_000).unwrap();

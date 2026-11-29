@@ -3,7 +3,7 @@
 //! `docs/DEVELOPMENT.md`, "The watch link", has both).
 //!
 //! **Phone to watch** is a line `\x10GB(<json>)\n` that the watch's console
-//! runs: [`sync_line`], [`get_line`] and [`set_line`], and for a test run
+//! runs: [`sync_line`], [`get_line`], [`set_line`] and [`edit_line`], and for a test run
 //! in step with the watch [`live_line`], [`start_line`] and [`stop_line`]. The line is ASCII:
 //! Gadgetbridge sends it as ISO-8859-1 bytes, which turns anything past
 //! U+00FF into "?", and the watch reads bytes from 0x80 up as the start of
@@ -56,11 +56,12 @@ pub const MAX_DEL: usize = 30;
 /// the broadcast (Android has no way to list a bundle's string extras that
 /// is any simpler) into the map for [`parse_event`]. One left out never
 /// reaches it through Gadgetbridge: `state`'s `police`, `presets` and
-/// `table` say what the watch app can run.
-pub const EXTRAS: [&str; 27] = [
+/// `table` say what the watch app can run, and `edit` that it keeps an
+/// edited score.
+pub const EXTRAS: [&str; 28] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
-    "table",
+    "table", "edit",
 ];
 /// The countdown a test started from the phone has, seconds
 /// (`beeptest-start`'s `cd`; the watch app's own `COUNTDOWN`).
@@ -230,7 +231,7 @@ pub fn json_str(s: &str) -> String {
     out
 }
 
-/// `\x10GB({"t":"beeptest-sync","police":1,"presets":5,"table":1,"del":[...],"n":"..."})\n`:
+/// `\x10GB({"t":"beeptest-sync","police":1,"presets":5,"table":1,"edit":1,"del":[...],"n":"..."})\n`:
 /// asks the watch to delete the results named in `del` (log file names)
 /// and answer `state`, which echoes `n` (a string of digits that tells this
 /// sync's answer from any other `state`). `del` is left out when there are
@@ -240,10 +241,13 @@ pub fn json_str(s: &str) -> String {
 /// that it knows custom tables (`p` `"t8.5x7;..."`, 0.0.10 on): a watch app
 /// puts a preset's or a table's `p` in `state` (and `live`, and its
 /// history) only once a phone has said it knows it, since a phone app from
-/// before it refuses a whole `state` with a `p` it doesn't know.
+/// before it refuses a whole `state` with a `p` it doesn't know. `edit`
+/// says that it edits scores ([`edit_line`]), which the watch keeps as the
+/// others (nothing there depends on it yet: a phone from before it ignores
+/// a history entry's `el`, `es` and `ed`).
 pub fn sync_line(del: &[String], n: Option<&str>) -> String {
     let mut json = format!(
-        "{{\"t\":\"beeptest-sync\",\"police\":1,\"presets\":{},\"table\":1",
+        "{{\"t\":\"beeptest-sync\",\"police\":1,\"presets\":{},\"table\":1,\"edit\":1",
         tables::PRESETS
     );
     if !del.is_empty() {
@@ -283,6 +287,25 @@ pub fn set_line(m: Option<u32>, gps: Option<bool>, p: Option<Prog>) -> String {
     }
     if let Some(p) = p {
         json.push_str(&format!(",\"p\":{}", p.json_text()));
+    }
+    json.push('}');
+    gb(&json)
+}
+
+/// `\x10GB({"t":"beeptest-edit","f":"...","l":7,"s":3})\n`: the score
+/// the runner says they reached in result `f` (its log's name), which the
+/// watch keeps on its history entry beside the recorded one (`el`, `es`,
+/// and `ed` the distance it gives; `l`, `s` and `d` stay as recorded) and
+/// shows in its place; with `None`,
+/// `{"t":"beeptest-edit","f":"..."}`, the edit taken off. Only to a watch
+/// whose `state` says `edit` (0.0.11), and only a score the result's own
+/// test can have ([`tables::is_score`]: the watch refuses any other, and
+/// ignores a result it hasn't got). No answer: the `beeptest-sync` after it
+/// has the watch say `state`, whose `hist` has the edit.
+pub fn edit_line(f: &str, score: Option<tables::Score>) -> String {
+    let mut json = format!("{{\"t\":\"beeptest-edit\",\"f\":{}", json_str(f));
+    if let Some(s) = score {
+        json.push_str(&format!(",\"l\":{},\"s\":{}", s.level, s.shuttle));
     }
     json.push('}');
     gb(&json)
@@ -350,6 +373,9 @@ pub struct State {
     pub presets: u32,
     /// The watch app can run custom tables (`table` `"1"`, from 0.0.10).
     pub table: bool,
+    /// The watch app keeps a score edited on the phone (`edit` `"1"`, from
+    /// 0.0.11): the phone may send it [`edit_line`].
+    pub edit: bool,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -603,6 +629,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                     extras.get("police").is_some_and(|l| l == "1"),
                 ),
                 table: extras.get("table").is_some_and(|l| l == "1"),
+                edit: extras.get("edit").is_some_and(|l| l == "1"),
             }))
         }
         "live" => match get("st")? {
@@ -802,6 +829,23 @@ pub fn extras_from_line(line: &str) -> Option<BTreeMap<String, String>> {
 /// that isn't a JSON array, or is longer than [`MAX_HISTORY`], is
 /// refused.
 pub fn parse_history(bytes: &[u8]) -> Result<Vec<crate::store::Entry>, Refused> {
+    Ok(parse_history_edited(bytes)?
+        .into_iter()
+        .map(|(e, _)| e)
+        .collect())
+}
+
+/// [`parse_history`], each entry with the score edited on the phone that
+/// the watch keeps on it (from 0.0.11): its `el` and `es` (the level and
+/// shuttle; its `ed`, the distance they give, the phone works out itself),
+/// `None` when it has none. An edit that isn't two whole numbers its test
+/// can score ([`tables::is_score`]) is none; the entry stands, with the
+/// recorded score it has (`l`, `s`, `d`, read as ever: a phone from before
+/// the edits reads the entry the same, ignoring the fields it doesn't
+/// know).
+pub fn parse_history_edited(
+    bytes: &[u8],
+) -> Result<Vec<(crate::store::Entry, Option<tables::Score>)>, Refused> {
     if bytes.len() as u64 > MAX_HISTORY {
         return Err(Refused(format!(
             "the history is {} bytes, more than {MAX_HISTORY}",
@@ -813,19 +857,42 @@ pub fn parse_history(bytes: &[u8]) -> Result<Vec<crate::store::Entry>, Refused> 
     let list = v
         .as_array()
         .ok_or_else(|| Refused("the history isn't a list".into()))?;
-    let mut out: Vec<crate::store::Entry> = Vec::new();
+    let mut out: Vec<(crate::store::Entry, Option<tables::Score>)> = Vec::new();
     for item in list {
         let Some(entry) = history_entry(item) else {
             log::warn!("history: skipped {}", shown(&item.to_string()));
             continue;
         };
-        if out.iter().any(|e| e.f == entry.f) {
+        if out.iter().any(|(e, _)| e.f == entry.f) {
             log::warn!("history: {} twice", entry.f);
             continue;
         }
-        out.push(entry);
+        let edit = history_edit(item, &entry);
+        out.push((entry, edit));
     }
     Ok(out)
+}
+
+/// The score edited on the phone that a history entry `v` (read as
+/// `entry`) carries: its `el` and `es`, whole numbers its test can score.
+fn history_edit(v: &serde_json::Value, entry: &crate::store::Entry) -> Option<tables::Score> {
+    if v.get("el").is_none() && v.get("es").is_none() {
+        return None;
+    }
+    let small = |key: &str| v[key].as_u64().and_then(|n| u32::try_from(n).ok());
+    let score = tables::Score {
+        level: small("el")?,
+        shuttle: small("es")?,
+    };
+    let ok = tables::is_score(entry.m, score, entry.p);
+    if !ok {
+        log::warn!(
+            "history: {}'s edit {} isn't one of its scores",
+            entry.f,
+            score.text()
+        );
+    }
+    ok.then_some(score)
 }
 
 fn history_entry(v: &serde_json::Value) -> Option<crate::store::Entry> {
@@ -883,19 +950,38 @@ mod tests {
     fn the_lines_are_exactly_these() {
         assert_eq!(
             sync_line(&[], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"edit\":1})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into(), "beeptest.22.csv".into()], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"edit\":1,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into()], Some("1781400000050")),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"edit\":1,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
         );
         assert_eq!(
             get_line(HISTORY, 0),
             "\u{10}GB({\"t\":\"beeptest-get\",\"f\":\"beeptest.json\",\"at\":0})\n"
+        );
+        // An edited score, and the edit taken off.
+        assert_eq!(
+            edit_line(
+                "beeptest.1781344800.csv",
+                Some(tables::Score {
+                    level: 7,
+                    shuttle: 3
+                })
+            ),
+            "\u{10}GB({\"t\":\"beeptest-edit\",\"f\":\"beeptest.1781344800.csv\",\"l\":7,\"s\":3})\n"
+        );
+        assert_eq!(
+            edit_line("beeptest.1781344800.csv", Some(tables::Score::default())),
+            "\u{10}GB({\"t\":\"beeptest-edit\",\"f\":\"beeptest.1781344800.csv\",\"l\":0,\"s\":0})\n"
+        );
+        assert_eq!(
+            edit_line("beeptest.1781344800.csv", None),
+            "\u{10}GB({\"t\":\"beeptest-edit\",\"f\":\"beeptest.1781344800.csv\"})\n"
         );
         assert_eq!(
             get_line("beeptest.1781344800.csv", 2000),
@@ -1071,6 +1157,7 @@ mod tests {
                 live: false,
                 presets: 3,
                 table: false,
+                edit: false,
             }))
         );
         let mut s = state();
@@ -1657,5 +1744,66 @@ mod tests {
         ] {
             assert!(parse_event(&bad).is_err(), "{bad:?}");
         }
+    }
+
+    /// 0.0.11 says `edit` "1" (anything else is no); its history entries
+    /// may carry an edited score (`el`, `es`, and `ed`, which the phone
+    /// doesn't need), read beside the recorded one, which reads as it did
+    /// before the edits: a phone from before them reads the same entry, the
+    /// fields it doesn't know ignored, and keeps syncing.
+    #[test]
+    fn edits_in_state_and_the_history() {
+        let mut s = state();
+        let edit = |e: &BTreeMap<String, String>| match parse_event(e) {
+            Ok(WatchEvent::State(st)) => st.edit,
+            other => panic!("{other:?}"),
+        };
+        assert!(!edit(&s));
+        for (v, want) in [("1", true), ("0", false), ("", false), ("true", false)] {
+            s.insert("edit".into(), v.into());
+            assert_eq!(edit(&s), want, "{v:?}");
+        }
+        assert!(EXTRAS.contains(&"edit"));
+        let h = br#"[{"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.1.csv","el":5,"es":2,"ed":680},
+            {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.2.csv"},
+            {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.3.csv","el":0,"es":0,"ed":0},
+            {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.4.csv","el":9,"es":0},
+            {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.5.csv","el":21,"es":17},
+            {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.6.csv","el":5},
+            {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.7.csv","el":5.5,"es":2},
+            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.8.csv","el":13,"es":12},
+            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.9.csv","el":14,"es":1}]"#;
+        let edited = parse_history_edited(h).unwrap();
+        let old = parse_history(h).unwrap();
+        assert_eq!(
+            old.len(),
+            9,
+            "every entry, as a phone from before the edits reads them"
+        );
+        assert_eq!(
+            edited.iter().map(|(e, _)| e.clone()).collect::<Vec<_>>(),
+            old
+        );
+        assert!(
+            old.iter()
+                .all(|e| (e.l, e.d) == (if e.m == 15 { (2, 150) } else { (7, 1080) }))
+        );
+        let at = |level, shuttle| Some(tables::Score { level, shuttle });
+        assert_eq!(
+            edited.iter().map(|(_, s)| *s).collect::<Vec<_>>(),
+            [
+                at(5, 2),
+                None,
+                at(0, 0),
+                // 9.0 isn't a score, nor 21.17 (21 has 16), nor half of one.
+                None,
+                None,
+                None,
+                None,
+                // The police test's own table: 13.12 is its top.
+                at(13, 12),
+                None,
+            ]
+        );
     }
 }

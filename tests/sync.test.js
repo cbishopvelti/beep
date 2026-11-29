@@ -45,7 +45,7 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "5", table: "1" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "5", table: "1", edit: "1" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
 });
@@ -1262,5 +1262,160 @@ test("a test in progress keeps its own table when the settings change, on the ph
   assert(s.t - before.t >= 2 && s.t - before.t < 2.5, "the time went on: " + (s.t - before.t));
   const res = h.eval(`${BT}.stop(false)`);
   assert.eq([res.m, res.p, res.l], [18, TABLES.T21, 4]);
+  assert.eq(h.errors, []);
+});
+
+// ---------- edited scores (beeptest-edit, from 0.0.11) ----------
+
+/* A history entry, no log needed: an edit only reads and writes the
+   history */
+const entry = (t, m, l, s, d, p) => Object.assign({ t: t * 1000, m, l, s, d, dur: 300, max: 139, avg: 120 },
+  p === undefined ? {} : { p }, { f: "beeptest." + t + ".csv" });
+const setHistory = (h, hist) => h.tx(`require("Storage").writeJSON("beeptest.json",${JSON.stringify(hist)})`);
+
+test("edit: the score goes on the history entry as el, es and ed beside the recorded one; no answer", async h => {
+  const hist = threeResults(h);
+  await h.connect();
+  h.tx('global.EDITS=[];Bangle.on("beeptest",function(e){if(e.type=="edit")EDITS.push(e.data.f)})');
+  await h.gb({ t: "beeptest-sync" });
+  const before = ours(h).length, hist0 = last(h).hist;
+  assert.eq([hist[0].l, hist[0].s, hist[0].d], [7, 3, 1080], "recorded 7.3, 54 shuttles");
+  await h.gb({ t: "beeptest-edit", f: A, l: 5, s: 2 });
+  assert.eq(history(h)[0], Object.assign({}, hist[0], { el: 5, es: 2, ed: 680 }), "5.2: 34 shuttles of 20 m");
+  assert.eq(history(h).slice(1), hist.slice(1), "the others as they were");
+  assert.eq(ours(h).length, before, "no answer");
+  assert.eq(h.eval("EDITS"), [A], "a beeptest edit event");
+  // the next sync's state says the new history; get sends it with the edit
+  await h.gb({ t: "beeptest-sync", n: "7" });
+  const text = histJSON(h);
+  assert.eq([last(h).n, last(h).hist], ["7", text.length + ":" + crc(text)]);
+  assert(last(h).hist != hist0, "the history changed");
+  assert(text.includes('"f":"' + A + '","el":5,"es":2,"ed":680}'), text);
+  await h.gb({ t: "beeptest-get", f: "beeptest.json" });
+  assert.eq(joined(await untilEnd(h, "beeptest.json", before)), text, "the history the phone gets has it");
+  // up a level, then the same again: written once
+  await h.gb({ t: "beeptest-edit", f: A, l: 8, s: 1 });
+  assert.eq([history(h)[0].el, history(h)[0].es, history(h)[0].ed, history(h)[0].l, history(h)[0].s, history(h)[0].d],
+    [8, 1, 1240, 7, 3, 1080]);
+  await h.gb({ t: "beeptest-edit", f: A, l: 8, s: 1 });
+  assert.eq(h.eval("EDITS").length, 2, "the same edit again writes nothing");
+  // without l and s it's taken off, and so it is with the recorded score
+  await h.gb({ t: "beeptest-edit", f: A });
+  assert.eq(history(h)[0], hist[0]);
+  await h.gb({ t: "beeptest-edit", f: A });
+  assert.eq(h.eval("EDITS").length, 3, "nothing to take off: no write");
+  await h.gb({ t: "beeptest-edit", f: B, l: 1, s: 1 });
+  assert.eq([history(h)[1].el, history(h)[1].es, history(h)[1].ed], [1, 1, 15], "15 m: one shuttle");
+  await h.gb({ t: "beeptest-edit", f: B, l: hist[1].l, s: hist[1].s });
+  assert.eq(history(h), hist, "the recorded score: no edit");
+  // 0.0, the lowest, is a score too
+  await h.gb({ t: "beeptest-edit", f: C, l: 0, s: 0 });
+  assert.eq([history(h)[2].el, history(h)[2].es, history(h)[2].ed], [0, 0, 0]);
+  assert.eq(ours(h).length, before + ours(h).slice(before).filter(e => e.f == "beeptest.json").length + 1,
+    "only the asked for state and the history were sent");
+  assert.eq(h.errors, []);
+});
+
+test("edit: a result the history hasn't got, or not a log's name, is ignored", async h => {
+  const hist = threeResults(h);
+  await h.connect();
+  for (const f of ["beeptest.1700000000.csv", "beeptest.json", "beeptest.1781344800.csv ", "", null, 1781344800, [A], { f: A }])
+    await h.gb({ t: "beeptest-edit", f, l: 5, s: 2 });
+  await h.gb({ t: "beeptest-edit", l: 5, s: 2 });
+  assert.eq(history(h), hist);
+  // with no history at all
+  h.tx('require("Storage").erase("beeptest.json")');
+  await h.gb({ t: "beeptest-edit", f: A, l: 5, s: 2 });
+  assert.eq(history(h), null, "no history written");
+  h.tx('require("Storage").write("beeptest.json","{}")');
+  await h.gb({ t: "beeptest-edit", f: A, l: 5, s: 2 });
+  assert.eq(h.eval('require("Storage").read("beeptest.json")'), "{}", "not a list: left as it is");
+  assert.eq(h.errors, []);
+});
+
+test("edit: a score the result's own test can't have is refused, one by one", async h => {
+  const std = entry(1781344800, 20, 7, 3, 1080), police = entry(1781258400, 20, 9, 2, 1395, 3),
+    table = entry(1781172000, 10, 2, 1, 30, TABLES.SHORT), custom = entry(1781085600, 18, 4, 1, 0, [8.5, 0.25]),
+    p4 = entry(1781000000, 15, 3, 2, 0, 4);
+  const hist = [std, police, table, custom, p4];
+  setHistory(h, hist);
+  await h.connect();
+  const shuttles = (m, p) => h.eval(`${BT}.shuttles(${m},${JSON.stringify(p)})`);
+  const cases = [
+    // [entry, refused, taken: [l, s, ed]]
+    [std, [[21, 17], [22, 1], [7, 0], [0, 1], [1, 0], [-1, 1], [7.5, 2], [7, 2.5], ["7", 2], [7, "2"], [7, null], [null, null],
+      [NaN, 1], [Infinity, 1], [1e300, 1], [[7], 2]], [[21, 16, 20 * shuttles(20, 0).reduce((a, b) => a + b)], [1, 1, 20], [0, 0, 0]]],
+    // the police test: its own table, on 15 m whatever m says
+    [police, [[13, 13], [14, 1], [21, 1]], [[13, 12, 1875], [1, 1, 15], [5, 4, 15 * (shuttles(15, 3).slice(0, 4).reduce((a, b) => a + b) + 4)]]],
+    // a custom table: level 2 is one shuttle, level 3 the last
+    [table, [[2, 2], [4, 1], [3, 3], [1, 3]], [[3, 2, 50], [3, 1, 40], [1, 2, 20]]],
+    // custom speeds and 8.5, 9.0, 9.5... (p 4): their own shuttles
+    [custom, [[1, shuttles(18, [8.5, 0.25])[0] + 1]], [[1, shuttles(18, [8.5, 0.25])[0], 18 * shuttles(18, [8.5, 0.25])[0]]]],
+    [p4, [[1, shuttles(15, 4)[0] + 1]], [[1, shuttles(15, 4)[0], 15 * shuttles(15, 4)[0]]]]
+  ];
+  for (const [e, refused, taken] of cases) {
+    const i = hist.indexOf(e);
+    for (const [l, s] of refused) {
+      await h.gb({ t: "beeptest-edit", f: e.f, l, s });
+      assert.eq(history(h)[i], e, `${e.f} ${JSON.stringify([l, s])} refused`);
+    }
+    // only one of l and s
+    await h.gb({ t: "beeptest-edit", f: e.f, l: 1 });
+    await h.gb({ t: "beeptest-edit", f: e.f, s: 1 });
+    assert.eq(history(h)[i], e, `${e.f}: l or s alone refused`);
+    for (const [l, s, ed] of taken) {
+      await h.gb({ t: "beeptest-edit", f: e.f, l, s });
+      const got = history(h)[i];
+      assert.eq([got.el, got.es, got.ed, got.l, got.s, got.d], [l, s, ed, e.l, e.s, e.d], `${e.f} ${l}.${s}`);
+    }
+    await h.gb({ t: "beeptest-edit", f: e.f });
+  }
+  assert.eq(history(h), hist, "all taken off again");
+  assert.eq(h.errors, []);
+});
+
+test("edit: taken while a test runs, its cues on time; the running test's own result isn't in the history", async h => {
+  const hist = threeResults(h);
+  await h.connect();
+  spyBuzz(h);
+  const t0 = h.eval("getTime()");
+  h.tx(`${BT}.start(20)`);
+  const run = h.eval(`require("Storage").readJSON("beeptest.state.json").file`);
+  await h.wait(4000);
+  await h.gb({ t: "beeptest-edit", f: A, l: 5, s: 2 });
+  await h.gb({ t: "beeptest-edit", f: run, l: 1, s: 1 });
+  await h.gb({ t: "beeptest-sync", edit: 1, n: "5" });
+  assert.eq([last(h).run, last(h).n], [run, "5"]);
+  assert.eq([history(h)[0].el, history(h)[0].es, history(h)[0].ed], [5, 2, 680]);
+  assert.eq(history(h).length, hist.length, "the running test isn't a result yet");
+  await h.wait(26000);
+  const buzz = h.eval("BUZZ").map(b => +(b[0] - t0).toFixed(2));
+  assert.eq(buzz.filter(t => t > 1).slice(0, 3), [9, 18, 27], "shuttle cues at 9, 18, 27 s: " + buzz);
+  const res = h.eval(`${BT}.stop(false)`);
+  assert(res.el === undefined, "its result has no edit");
+  assert.eq([history(h)[0].f, history(h)[1].el], [run, 5], "the edit kept when the test's result goes in");
+  assert.eq(h.errors, []);
+});
+
+test("sync: edit 1 kept in beeptest.sync.json for good; a phone without it syncs as ever", async h => {
+  const hist = threeResults(h);
+  await h.connect();
+  // a phone from before edits: no edit in its sync, the same state, deletes done
+  await h.gb({ t: "beeptest-sync", police: 1, presets: 5, table: 1, del: [C], n: "1" });
+  assert.eq([last(h).n, last(h).edit], ["1", "1"]);
+  assert.eq(history(h).map(r => r.f), [A, B]);
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.sync.json")'), { police: 1, presets: 5, table: 1 });
+  for (const edit of ["1", true, 2, null, [1], 0]) await h.gb({ t: "beeptest-sync", edit });
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.sync.json")'), { police: 1, presets: 5, table: 1 });
+  await h.gb({ t: "beeptest-sync", edit: 1 });
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.sync.json")'), { police: 1, presets: 5, table: 1, edit: 1 });
+  await h.load();
+  await h.gb({ t: "beeptest-sync" });
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.sync.json")'), { police: 1, presets: 5, table: 1, edit: 1 },
+    "kept across a load(), and a sync without it");
+  // and an edit made then leaves the recorded fields as an older phone reads them
+  await h.gb({ t: "beeptest-edit", f: A, l: 5, s: 2 });
+  const a = history(h)[0];
+  assert.eq([a.t, a.m, a.l, a.s, a.d, a.dur, a.max, a.avg, a.f], [hist[0].t, 20, 7, 3, 1080, 400, 139, 120, A]);
   assert.eq(h.errors, []);
 });

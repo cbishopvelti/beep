@@ -36,8 +36,14 @@ function fmtSpeeds(p) {
   return ["", "8, 8.5 km/h", "8.5, 9.5 km/h", "UK police test", "8.5, 9 km/h"][p] || "";
 }
 
+// The score edited on the phone of each result that has one (el, es and
+// ed on its history entry), by log name, for the TCX's notes
+var edited = {};
+
 // running: the log of the test in progress on the watch, if any
 function render(hist, files, running) {
+  edited = {};
+  hist.forEach(function(h){ if (h.el !== undefined) edited[h.f] = { l: h.el, s: h.es, d: h.ed }; });
   // Results the watch remembers, plus any logs without a history entry
   var known = {};
   hist.forEach(function(h){ known[h.f] = 1; });
@@ -55,8 +61,9 @@ function render(hist, files, running) {
     var live = h.f == running;
     html += "<tr><td>" + fmtDate(h.t) + "</td>" +
       "<td>" + (h.l !== undefined ? (h.m || 20) + " m" + (fmtSpeeds(h.p) ? "<br><small>" + fmtSpeeds(h.p) + "</small>" : "") : "") + "</td>" +
-      "<td>" + (live ? "In progress" : h.l !== undefined ? h.l + "." + h.s : "?") + "</td>" +
-      "<td>" + (h.d !== undefined ? h.d + " m" : "") + "</td>" +
+      "<td>" + (live ? "In progress" : h.el !== undefined ? h.el + "." + h.es + "<br><small>edited; recorded " + h.l + "." + h.s + "</small>" :
+        h.l !== undefined ? h.l + "." + h.s : "?") + "</td>" +
+      "<td>" + (h.ed !== undefined ? h.ed + " m" : h.d !== undefined ? h.d + " m" : "") + "</td>" +
       "<td>" + (h.avg !== undefined ? (h.avg || "-") + " / " + (h.max || "-") : "") + "</td>" +
       '<td><button class="btn btn-primary btn-sm" data-act="tcx" data-f="' + h.f + '">TCX</button> ' +
       '<button class="btn btn-sm" data-act="csv" data-f="' + h.f + '">CSV</button> ' +
@@ -89,7 +96,7 @@ function download(file, kind) {
       var base = BeepLog.fileBase(log);
       if (kind == "tcx") {
         var minConf = document.getElementById("lowconf").checked ? 50 : 0;
-        Util.saveFile(base + ".tcx", "application/vnd.garmin.tcx+xml", BeepLog.toTCX(log, { minConfidence: minConf }));
+        Util.saveFile(base + ".tcx", "application/vnd.garmin.tcx+xml", BeepLog.toTCX(log, { minConfidence: minConf, result: edited[file] }));
       } else {
         Util.saveFile(base + ".csv", "text/csv", BeepLog.toCSV(log));
       }

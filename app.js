@@ -83,6 +83,13 @@ function fmtCourse(res) {
   return res.p === bt.POLICE ? "police" : typeof res.p == "string" ? "table" : (res.m || 20) + "m";
 }
 
+/* A result's score, "8.1", the one the phone edited when it has one
+   ("7.3*": the star marks it; the recorded l and s stay on the entry, and
+   the result screen says them) */
+function fmtScore(res) {
+  return res.el !== undefined ? res.el + "." + res.es + "*" : res.l + "." + res.s;
+}
+
 function fmtTime(s) {
   s = Math.floor(s);
   var m = Math.floor(s / 60);
@@ -138,7 +145,7 @@ function showReady() {
   g.setFont("6x8", 2).drawString("Tap to start", cx, R.y + 80);
   var last = (storage.readJSON(HISTORY, 1) || [])[0];
   g.setFont("6x8");
-  if (last) g.drawString("Last: " + last.l + "." + last.s + " (" + fmtCourse(last) + ")", cx, R.y + 104);
+  if (last) g.drawString("Last: " + fmtScore(last) + " (" + fmtCourse(last) + ")", cx, R.y + 104);
 }
 
 // ---------- countdown ----------
@@ -302,10 +309,12 @@ function showResult(res, back) {
   setScreen("result", { btn: back, touch: back });
   var R = Bangle.appRect, cx = R.x + R.w / 2;
   g.setFontAlign(0, -1).setFont("6x8").drawString(new Date(res.t).toString().substr(0, 21), cx, R.y + 2);
-  g.setFont("Vector", 40).drawString(res.l + "." + res.s, cx, R.y + 14);
-  g.setFont("6x8").drawString("level . shuttle  (" + (res.m || 20) + "m)", cx, R.y + 56);
+  // an edited score (from the phone) with the recorded one under it
+  var ed = res.el !== undefined;
+  g.setFont("Vector", 40).drawString(fmtScore(res), cx, R.y + 14);
+  g.setFont("6x8").drawString((ed ? "* recorded " + res.l + "." + res.s : "level . shuttle") + "  (" + (res.m || 20) + "m)", cx, R.y + 56);
   g.setFont("6x8", 2);
-  g.drawString(res.d + "m  " + fmtTime(res.dur), cx, R.y + 76);
+  g.drawString((ed && res.ed !== undefined ? res.ed : res.d) + "m  " + fmtTime(res.dur), cx, R.y + 76);
   g.drawString("HR " + (res.avg || "--") + " / " + (res.max || "--"), cx, R.y + 100);
   g.setFont("6x8").drawString("avg / max bpm", cx, R.y + 118);
   g.drawString(fmtSpeeds(res.p || 0), cx, R.y + 136);
@@ -323,7 +332,7 @@ function showHistory() {
   if (!hist.length) m["No results yet"] = function () {};
   hist.forEach(function (res, i) {
     var d = new Date(res.t);
-    var label = d.getDate() + "/" + (d.getMonth() + 1) + " " + fmtCourse(res) + " " + res.l + "." + res.s;
+    var label = d.getDate() + "/" + (d.getMonth() + 1) + " " + fmtCourse(res) + " " + fmtScore(res);
     while (m[label]) label += " "; // same day, course and result: keep both
     m[label] = entryItem(i, res.f);
   });
@@ -350,7 +359,7 @@ function showEntry(i, f) {
   showResult(res, function () {
     view = "menu";
     E.showMenu({
-      "": { title: res.l + "." + res.s, back: showHistory },
+      "": { title: fmtScore(res), back: showHistory },
       "Show again": function () { showEntry(i, res.f); },
       "Delete": function () {
         E.showPrompt("Delete result and HR log?").then(function (ok) {
@@ -377,10 +386,11 @@ function showEntry(i, f) {
   });
 }
 
-// The phone app changed the course, speeds or GPS setting (sync.js)
+// The phone app changed the course, speeds or GPS setting, or a result's
+// score (sync.js): the start screen shows them (its "Last:" line)
 Bangle.on("beeptest", function (e) {
-  if (e.type != "settings") return;
-  readSettings();
+  if (e.type != "settings" && e.type != "edit") return;
+  if (e.type == "settings") readSettings();
   if (view == "ready") showReady();
 });
 

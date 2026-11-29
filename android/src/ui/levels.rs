@@ -755,7 +755,7 @@ fn editor(app: &mut App, ctx: &egui::Context, m: u32, p: Prog, mut e: Editing) {
 /// A stepper of the level editor, a thumb's size: `label` over a row of a
 /// big "−", the value, and a big "+" (each button named for TalkBack and
 /// the tests, and on only while it can go that way). -1, 0 or 1.
-fn big_stepper(
+pub(super) fn big_stepper(
     ui: &mut egui::Ui,
     label: &str,
     value: &str,

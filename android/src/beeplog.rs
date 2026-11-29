@@ -176,7 +176,27 @@ fn or(x: f64, d: f64) -> f64 {
 /// "20m beep test result 9.4, 1480 m", or "20m beep test (incomplete log)"
 /// without an `end`: `beeplog.js` `resultText`.
 pub fn result_text(log: &Log) -> String {
+    result_text_with(log, None)
+}
+
+/// A score edited on the phone, for an export's summary in place of the
+/// one the log's end line recorded (`beeplog.js`'s `res`, `{l, s, d}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Summary {
+    pub level: u32,
+    pub shuttle: u32,
+    /// Metres.
+    pub dist: u32,
+}
+
+/// [`result_text`], with an edited score in place of the recorded one
+/// ("20m beep test result 7.3, 1080 m", log or no end line): `beeplog.js`
+/// `resultText(log, res)`.
+pub fn result_text_with(log: &Log, edited: Option<Summary>) -> String {
     let name = format!("{}m beep test", js_number(log.course));
+    if let Some(r) = edited {
+        return format!("{name} result {}.{}, {} m", r.level, r.shuttle, r.dist);
+    }
     match log.end {
         None => format!("{name} (incomplete log)"),
         Some(e) => format!(
@@ -238,6 +258,17 @@ fn avg_max(hrs: &[f64]) -> (f64, f64) {
 /// An error, "Log has no samples", when there are none, and "Invalid time
 /// value" (JavaScript's) when a time is outside what a `Date` can hold.
 pub fn to_tcx(log: &Log, min_confidence: f64) -> Result<String, String> {
+    to_tcx_with(log, min_confidence, None)
+}
+
+/// [`to_tcx`], the activity's notes saying an edited score
+/// ([`result_text_with`]; the laps and samples are the log's, as
+/// recorded): `beeplog.js` `toTCX(log, {minConfidence, result})`.
+pub fn to_tcx_with(
+    log: &Log,
+    min_confidence: f64,
+    edited: Option<Summary>,
+) -> Result<String, String> {
     let min_conf = or(min_confidence, 0.0);
     let samples = &log.samples;
     if samples.is_empty() {
@@ -336,7 +367,10 @@ pub fn to_tcx(log: &Log, min_confidence: f64) -> Result<String, String> {
         ));
         x.push("   </Lap>".into());
     }
-    x.push(format!("   <Notes>{}</Notes>", esc(&result_text(log))));
+    x.push(format!(
+        "   <Notes>{}</Notes>",
+        esc(&result_text_with(log, edited))
+    ));
     x.push(
         "   <Creator xsi:type=\"Device_t\"><Name>Bangle.js Beep Test</Name><UnitId>0</UnitId>\
          <ProductID>0</ProductID><Version><VersionMajor>0</VersionMajor>\

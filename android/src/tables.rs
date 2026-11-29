@@ -946,6 +946,47 @@ pub fn total_shuttles(m: u32, level: u32, shuttle: u32, p: Prog) -> u32 {
     tab[..before].iter().sum::<u32>().saturating_add(shuttle)
 }
 
+/// Whether a test on an `m` metre course with progression `p` can score
+/// `score` ([`result`] gives it at some time): `0.0`, or a level from 1 to
+/// its last with 1 to that level's shuttles. A level run to its end scores
+/// that level's last shuttle (`8.11` on the standard 20 m test), never the
+/// next one's 0, so `9.0` is no score; the highest is the last level's last
+/// shuttle. What an edited score must be: the watch's `sync.js` `edit`
+/// takes the same, against the result's own test.
+pub fn is_score(m: u32, score: Score, p: Prog) -> bool {
+    let tab = shuttles(m, p);
+    match score.level {
+        0 => score.shuttle == 0,
+        l => tab
+            .get(l as usize - 1)
+            .is_some_and(|&n| (1..=n).contains(&score.shuttle)),
+    }
+}
+
+/// The highest score a test on an `m` metre course with progression `p`
+/// can have: its last level's last shuttle (what one run to its end
+/// scores).
+pub fn top_score(m: u32, p: Prog) -> Score {
+    let tab = shuttles(m, p);
+    Score {
+        level: tab.len() as u32,
+        shuttle: tab.last().copied().unwrap_or(0),
+    }
+}
+
+/// `score` as one that test can have ([`is_score`]): its level at most the
+/// last, and its shuttle brought into that level's (1 to its shuttles;
+/// 0 at level 0). What a change of level does to the shuttle.
+pub fn clamp_score(m: u32, score: Score, p: Prog) -> Score {
+    let tab = shuttles(m, p);
+    let level = score.level.min(tab.len() as u32);
+    let shuttle = match level {
+        0 => 0,
+        l => score.shuttle.clamp(1, tab[l as usize - 1]),
+    };
+    Score { level, shuttle }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1827,5 +1868,68 @@ mod tests {
         assert_eq!(total_shuttles(20, 99, 0, pr(2)), 256);
         // Results on the same course rank by it.
         assert!(total_shuttles(20, 9, 1, pr(0)) > total_shuttles(20, 8, 11, pr(0)));
+    }
+
+    /// The scores an edit may give are exactly those a test scores at some
+    /// time: 0.0, then each shuttle's end (a level's last is that level's,
+    /// not the next one's 0), up to the end; one each, a shuttle apart.
+    #[test]
+    fn the_scores_a_test_can_have() {
+        let table = Prog::parse_text("t12x2;14.4x1;18x2").unwrap();
+        for (m, p) in [
+            (20, pr(0)),
+            (15, pr(0)),
+            (20, pr(4)),
+            (18, custom(8.5, 0.25)),
+            (15, Prog::POLICE),
+            (10, table),
+        ] {
+            let mut scored = vec![Score::default()];
+            for b in boundaries(m, p) {
+                let s = result(m, &position(m, b.t + 1e-6, p), p);
+                if scored.last() != Some(&s) {
+                    scored.push(s);
+                }
+            }
+            let end = result(m, &position(m, 1e9, p), p);
+            assert_eq!(scored.last(), Some(&end), "{m} m {p}");
+            assert_eq!(end, top_score(m, p), "{m} m {p}");
+            let tab = shuttles(m, p);
+            assert_eq!(
+                scored.len() as u32,
+                1 + tab.iter().sum::<u32>(),
+                "{m} m {p}"
+            );
+            for (i, s) in scored.iter().enumerate() {
+                assert!(is_score(m, *s, p), "{m} m {p}: {}", s.text());
+                assert_eq!(
+                    total_shuttles(m, s.level, s.shuttle, p),
+                    i as u32,
+                    "{m} m {p}: {}",
+                    s.text()
+                );
+            }
+            let at = |level, shuttle| Score { level, shuttle };
+            let last = tab.len() as u32;
+            for s in [
+                at(0, 1),
+                at(1, 0),
+                at(2, 0),
+                at(last, tab[tab.len() - 1] + 1),
+                at(last + 1, 1),
+                at(1, tab[0] + 1),
+            ] {
+                assert!(!is_score(m, s, p), "{m} m {p}: {} isn't one", s.text());
+            }
+            // The shuttle brought into the level a change of level gives.
+            assert_eq!(clamp_score(m, at(0, 5), p), at(0, 0));
+            assert_eq!(clamp_score(m, at(1, 0), p), at(1, 1));
+            assert_eq!(clamp_score(m, at(1, 99), p), at(1, tab[0]));
+            assert_eq!(clamp_score(m, at(last + 3, 1), p), at(last, 1));
+        }
+        // The police test's top is 13.12 on any course it's asked for on.
+        assert_eq!(top_score(20, Prog::POLICE).text(), "13.12");
+        assert_eq!(top_score(20, pr(0)).text(), "21.16");
+        assert_eq!(top_score(10, table).text(), "3.2");
     }
 }

@@ -3,7 +3,10 @@
    the watch writes it, and <name>.tcx, <name>.min50.tcx (minConfidence 50)
    and <name>.csv are what beeplog.js makes of it. expected.json has each
    log's resultText and fileBase, and the error beeplog.js throws where it
-   throws (then there's no file for it).
+   throws (then there's no file for it). For the logs in EDITED, it also
+   has "edited": a score corrected on the phone ({l, s, d}, the history
+   entry's el, es and ed), the resultText that gives and its TCX,
+   <name>.edited.tcx (only the notes differ).
 
    It also writes tests/fixtures/tables.json, lib.js's tables (position
    and result) over every shuttle of a set of courses and speed
@@ -164,6 +167,16 @@ const LOGS = {
   numbers: numbers()
 };
 
+/* Scores corrected on the phone for some of the logs: a finished test
+   (nogps, recorded 4.1, edited up to 5.2), the police test (recorded
+   13.12, its top, edited down to 11.4) and one with no end line
+   (unfinished, edited to 2.3, 12 shuttles of 15 m). */
+const EDITED = {
+  nogps: { l: 5, s: 2, d: 680 },
+  police: { l: 11, s: 4, d: 1410 },
+  unfinished: { l: 2, s: 3, d: 180 }
+};
+
 function attempt(f) {
   try { return { value: f() }; } catch (e) { return { error: e.message }; }
 }
@@ -190,6 +203,11 @@ for (const name of Object.keys(LOGS)) {
       e[key] = file;
       fs.writeFileSync(p, out.value);
     }
+  }
+  if (EDITED[name]) {
+    const res = EDITED[name], file = name + ".edited.tcx";
+    e.edited = { result: res, resultText: BeepLog.resultText(log, res), tcx: file };
+    fs.writeFileSync(path.join(DIR, file), BeepLog.toTCX(log, { result: res }));
   }
   expected[name] = e;
 }

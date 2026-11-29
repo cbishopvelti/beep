@@ -1,5 +1,9 @@
 //! A result's page (from a card on Results): the summary as on its card
-//! (with the speeds it ran, when they aren't the standard ones);
+//! (with the speeds it ran, when they aren't the standard ones), with
+//! Edit by the score, which opens the score editor (`ui/result_edit.rs`),
+//! and, once it's edited, "Edited. Recorded: 8.1" and Back to the recorded
+//! score (`Input::Edit`; the log and what's drawn from it are as
+//! recorded);
 //! the heart rate over the test (`beeplog::hr_series`) with the levels
 //! marked; a row per level (`beeplog::level_rows`: time, average and max
 //! heart rate, GPS speed when recorded); Share TCX and Share CSV
@@ -126,7 +130,14 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, f: &str) {
         return;
     };
     let best = app.view.is_best(&r);
-    summary(ui, &r, best);
+    match summary(ui, &r, best, app.view.watch.edit) {
+        Some(Act::Edit) => app.edit_score(0, 0),
+        Some(Act::Recorded) => platform::dispatch(Input::Edit {
+            f: f.to_string(),
+            score: None,
+        }),
+        None => {}
+    }
     ui.add_space(8.0);
     let fetching =
         matches!(platform::progress(), Progress::Logs { f: ref now, .. } if *now == r.entry.f);
@@ -155,17 +166,55 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, f: &str) {
     }
 }
 
-/// The summary: when, the result large, the course, and the rest.
-fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool) {
+/// What the summary's buttons ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    /// Edit: the score editor.
+    Edit,
+    /// Back to the recorded score.
+    Recorded,
+}
+
+/// What's said under an edited score: "Edited. Recorded: 8.1".
+pub(crate) fn edited_words(recorded: crate::tables::Score) -> String {
+    format!("Edited. Recorded: {}", recorded.text())
+}
+
+/// What's said of an edit the watch hasn't got yet: it goes at the next
+/// sync to a watch that keeps edits (`watch_edit`), and an older one goes
+/// on showing the recorded score.
+pub(crate) fn pending_words(watch_edit: bool) -> &'static str {
+    if watch_edit {
+        "It goes to the watch at the next sync."
+    } else {
+        "The watch shows the recorded score until its Beep Test app is updated."
+    }
+}
+
+/// The summary: when, the result large, the course, Edit, and the rest,
+/// with what an edited score recorded (`watch_edit`: the watch keeps
+/// edits).
+fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool, watch_edit: bool) -> Option<Act> {
     let text = super::results::card_text(r, health::now_s());
+    let mut act = None;
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.spacing_mut().interact_size.y = 22.0;
         super::results::when_row(ui, RichText::new(&text.when).weak(), best);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(&text.score).font(medium(44.0)).strong());
-            ui.label(RichText::new(format!("on {}", text.course)).weak());
-        });
+        if score_row(ui, &text.score, &format!("on {}", text.course)) {
+            act = Some(Act::Edit);
+        }
+        if let Some(ed) = r.edited {
+            ui.label(RichText::new(edited_words(ed.score)).strong());
+            if ed.pending {
+                ui.label(RichText::new(pending_words(watch_edit)).small().weak());
+            }
+            ui.add_space(2.0);
+            if super::secondary(ui, "Back to the recorded score", None) {
+                act = Some(Act::Recorded);
+            }
+            ui.add_space(4.0);
+        }
         let e = &r.entry;
         if let Some(speeds) = &text.speeds {
             let label = if r.entry.p.is_police() {
@@ -189,6 +238,39 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool) {
             },
         );
     });
+    act
+}
+
+/// The score large, the course after it, and Edit at the right; the
+/// course under them when the three don't fit on one line (a narrow
+/// phone with large text). True when Edit was tapped.
+pub(crate) fn score_row(ui: &mut egui::Ui, score: &str, course: &str) -> bool {
+    let measure = |ui: &egui::Ui, text: &str, font: egui::FontId| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER)
+            .size()
+            .x
+    };
+    let gap = ui.spacing().item_spacing.x;
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let edit_w = measure(ui, "Edit", super::dialog::medium(16.0)).max(36.0) + 28.0;
+    let one_line =
+        measure(ui, score, medium(44.0)) + gap + measure(ui, course, body) + gap + edit_w
+            <= ui.available_width();
+    let mut edit = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(score).font(medium(44.0)).strong());
+        if one_line {
+            ui.label(RichText::new(course).weak());
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            edit = super::dialog::button(ui, "Edit", Some(super::ACCENT));
+        });
+    });
+    if !one_line {
+        ui.label(RichText::new(course).weak());
+    }
+    edit
 }
 
 /// The chart, the option, the table and the shares, for a log that's here.

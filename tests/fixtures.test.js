@@ -29,6 +29,10 @@ const D = "beeptest.1781085600.csv";
    engine at a set time, and this is the n it gives the sync it sends in
    answer to the first state. */
 const N = "1781400000050";
+/* The n of the sync the phone sends after editing A's score, the edit
+   part at the end (android/tests/fixtures.rs EDIT_N: the time it makes the
+   edit at) */
+const EDIT_N = "1781600000000";
 
 /* The watch for both: three past tests, newest first (A, a 20 m test of
    400 s; B, 15 m, 150 s, on speed progression 1, as an engine with the
@@ -77,14 +81,18 @@ const L4 = "beeptest.1781518253.csv";
    started from the phone (live and state), a heart rate, live every
    second (the page's repeats every 4 s) to its end after level 3, 12.5 s
    in (live idle "saved", state with the new history), its history and log
-   fetched, the Test page closed. Only lines the phone sends
+   fetched, the Test page closed.
+   Last, A's score edited on the phone (it recorded 7.3: 5.2), the sync
+   the phone sends after the edit (state, echoing its n, with the new
+   history's hist) and the history fetched, with the edit on A's entry
+   (el, es and ed beside l, s and d). Only lines the phone sends
    (android/src/link.rs), so the phone's tests (android/tests/fixtures.rs)
    can replay it as it would come. */
 async function exchange(h) {
   setUp(h);
   await h.connect();
   await h.wait(3500);
-  await h.gb({ t: "beeptest-sync", police: 1, presets: 5, table: 1, del: [C], n: N });
+  await h.gb({ t: "beeptest-sync", police: 1, presets: 5, table: 1, edit: 1, del: [C], n: N });
   let from = ours(h).length;
   await h.gb({ t: "beeptest-get", f: "beeptest.json", at: 0 });
   await untilEnd(h, "beeptest.json", from);
@@ -156,6 +164,12 @@ async function exchange(h) {
   await h.gb({ t: "beeptest-get", f: L4, at: 0 });
   await untilEnd(h, L4, from);
   await h.gb({ t: "beeptest-live", on: false });
+
+  await h.gb({ t: "beeptest-edit", f: A, l: 5, s: 2 });
+  await h.gb({ t: "beeptest-sync", police: 1, presets: 5, table: 1, edit: 1, n: EDIT_N });
+  from = ours(h).length;
+  await h.gb({ t: "beeptest-get", f: "beeptest.json", at: 0 });
+  await untilEnd(h, "beeptest.json", from);
   return h.lines().filter(l => JSON.parse(l).package == PACKAGE);
 }
 
@@ -168,7 +182,10 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
   assert(police > 0, "the police test's part");
   const table = ev.findIndex(e => e.event == "state" && /^t/.test(e.p));
   assert(table > police, "the custom table's part, after it");
-  const all = ev.slice(0, table), tab = ev.slice(table);
+  const edit = ev.findIndex(e => e.event == "state" && e.n == EDIT_N);
+  assert(edit > table, "the edit's part, after that");
+  assert(ev.filter(e => e.event == "state").every(e => e.edit == "1"), "every state: a watch that keeps edits");
+  const all = ev.slice(0, table), tab = ev.slice(table, edit), ed = ev.slice(edit);
   ev = ev.slice(0, police);
   const states = ev.filter(e => e.event == "state");
   assert.eq(states.length, 9, "nine states");
@@ -232,6 +249,14 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
   const tlog = tab.filter(e => e.f == L4 && e.event == "log").map(e => e.d).join("");
   assert.eq(tlog.split("\n")[0].split(",").slice(3), ["10", TABLES.SHORT], "its log's start line");
   assert(/\nend,12\.5,3,2,50,165,165\n$/.test(tlog), "its end line: " + tlog.slice(-40));
+  // the edit: the sync's answer (with the new history's hist), and the
+  // history with el, es and ed on A's entry, its l, s and d as recorded
+  assert.eq(ed.map(e => e.event), ["state", "log", "logend"], "the answer, then the history");
+  const ehist = JSON.parse(ed[1].d);
+  assert.eq(ed[0].hist, ed[1].d.length + ":" + require("zlib").crc32(Buffer.from(ed[1].d, "latin1")), "its hist");
+  assert.eq(ehist.map(e => e.f), [L4, L3, L2, A, B]);
+  assert.eq(ehist[3], { t: 1781344800000, m: 20, l: 7, s: 3, d: 1080, dur: 400, max: 139, avg: 120, f: A, el: 5, es: 2, ed: 680 }, "A, edited");
+  assert(ehist.every((e, i) => i == 3 || !("el" in e || "es" in e || "ed" in e)), "the others as they were");
   assert(lines.every(l => /^[\x20-\x7e]*$/.test(l)), "ASCII, one message a line");
 
   const text = lines.join("\n") + "\n";
@@ -266,6 +291,9 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
     "beeptest-get": ["log", "logend", "busy"], "beeptest-live": ["live"], "beeptest-start": ["live", "state"],
     "beeptest-stop": ["live", "state"]
   };
+  // A's entry in the history (beeptest-edit answers nothing: the sync after it does)
+  const entryOf = f => (h.eval('require("Storage").readJSON("beeptest.json",1)') || []).find(e => e.f == f);
+  const recorded = entryOf("beeptest.1781344800.csv");
   const seen = {};
   // p's text form, as state and live carry it: "1", "8.5+0.25"
   const text = p => Array.isArray(p) ? p[0] + "+" + p[1] : String(p);
@@ -286,7 +314,13 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
     const sent = ours(h).slice(from), got = sent.map(e => e.event);
     const want = answers[m.t] || ["state"];
     if (m.t == "beeptest-live" && m.on === false) assert.eq(got, [], "nothing for the Test page closing");
-    else {
+    else if (m.t == "beeptest-edit") {
+      assert.eq(got, [], "nothing for an edit");
+      const e = entryOf(m.f);
+      assert.eq([e.l, e.s, e.d], [recorded.l, recorded.s, recorded.d], "the recorded score as it was: " + line);
+      if (m.l === undefined) assert(!("el" in e || "es" in e || "ed" in e), "the edit taken off: " + JSON.stringify(e));
+      else assert.eq([e.el, e.es, e.ed > 0], [m.l, m.s, true], "the edit kept: " + JSON.stringify(e));
+    } else {
       assert(got.length && got.every(e => want.includes(e)), `${m.t} answered with ${want}: ${got}`);
       if (want[0] == "live") assert(got.includes("live"), `${m.t} answered with live: ${got}`);
     }
@@ -322,7 +356,7 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
     }
     if (m.t == "beeptest-sync" || m.t == "beeptest-set") assert.eq(sent[0].n, m.n || "", `${m.t}'s state echoes its n`);
   }
-  for (const t of ["beeptest-sync", "beeptest-get", "beeptest-set", "beeptest-live", "beeptest-start", "beeptest-stop"])
+  for (const t of ["beeptest-sync", "beeptest-get", "beeptest-set", "beeptest-live", "beeptest-start", "beeptest-stop", "beeptest-edit"])
     assert(seen[t], "a " + t + " line");
   // and every kind of the new ones the phone sends
   const has = f => lines.some(l => f(JSON.parse(l.slice(4, -1))));
@@ -338,6 +372,11 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
   assert(has(m => m.t == "beeptest-sync" && m.police === 1 && m.presets === 5), "a sync saying the presets the phone knows");
   assert(lines.filter(l => /"t":"beeptest-sync"/.test(l)).every(l => JSON.parse(l.slice(4, -1)).table === 1),
     "every sync saying the phone knows custom tables");
+  assert(lines.filter(l => /"t":"beeptest-sync"/.test(l)).every(l => JSON.parse(l.slice(4, -1)).edit === 1),
+    "and edits scores");
+  assert(has(m => m.t == "beeptest-edit" && m.l !== undefined) && has(m => m.t == "beeptest-edit" && m.l === undefined && m.s === undefined),
+    "an edit and its removal");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.sync.json",1).edit'), 1, "the watch keeps that it does");
   assert(has(m => m.t == "beeptest-set" && typeof m.p == "string") && has(m => m.t == "beeptest-start" && typeof m.p == "string"),
     "a set and a start with a custom table");
   assert(lines.filter(l => /"p":"/.test(l)).every(l => /^\x10GB\(.*"p":"t[0-9.x;]+"[,}]/.test(l)), "tables in their one form");

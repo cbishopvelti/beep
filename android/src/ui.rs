@@ -88,6 +88,7 @@ mod heart;
 mod levels;
 mod pull;
 mod result;
+mod result_edit;
 mod results;
 mod ring_text;
 mod roles;
@@ -146,8 +147,8 @@ impl Page {
 pub enum Back {
     /// Shuts the menu.
     Menu,
-    /// Closes the pop-up showing (Delete's confirm, Cancel's on the Test
-    /// page, the watch picker, the levels).
+    /// Closes the pop-up showing (Delete's confirm, the score editor,
+    /// Cancel's on the Test page, the watch picker, the levels).
     Dialog,
     /// Goes back from a result to Results.
     ToResults,
@@ -160,6 +161,12 @@ pub enum Back {
 pub(crate) enum Dialog {
     /// "Delete this result?", for the result whose log is this.
     Delete(String),
+    /// Editing the score of the result whose log is `f`
+    /// (`ui/result_edit.rs`): the score as the steppers have it so far.
+    EditScore {
+        f: String,
+        score: crate::tables::Score,
+    },
     /// "Cancel this test?" on the Test page.
     CancelTest,
     /// Settings' watch picker, looking since then (and whether the scan was
@@ -354,6 +361,29 @@ impl App {
         }
     }
 
+    /// Opens the score editor on the open result, at its score moved
+    /// `levels` levels and then `shuttles` shuttles (the desktop's
+    /// screenshots use it; Edit by the score does the same with 0 and 0).
+    pub fn edit_score(&mut self, levels: i32, shuttles: i32) {
+        let Page::Result(f) = &self.page else {
+            return;
+        };
+        let Some(r) = self.view.result(f) else {
+            return;
+        };
+        let mut s = r.score();
+        for _ in 0..levels.unsigned_abs() {
+            s = result_edit::step_level(r, s, levels.signum());
+        }
+        for _ in 0..shuttles.unsigned_abs() {
+            s = result_edit::step_shuttle(r, s, shuttles.signum());
+        }
+        self.dialog = Some(Dialog::EditScore {
+            f: f.clone(),
+            score: s,
+        });
+    }
+
     /// Opens every level of `p` on `m` m (the desktop's screenshots use
     /// it; the Levels buttons do the same).
     pub fn show_levels(&mut self, m: u32, p: crate::tables::Prog) {
@@ -464,7 +494,7 @@ impl App {
                 self.generation = Some(generation);
                 self.view = View::load(&self.store, &self.page);
             }
-            if let Some(Dialog::Delete(f)) = &self.dialog
+            if let Some(Dialog::Delete(f) | Dialog::EditScore { f, .. }) = &self.dialog
                 && self.view.result(f).is_none()
             {
                 self.dialog = None;
@@ -620,6 +650,7 @@ impl App {
             });
         dialog::set_bottom(ctx, bottom);
         result::delete_dialog(self, ctx);
+        result_edit::dialog(self, ctx);
         test::cancel_dialog(self, ctx);
         settings::picker(self, ctx);
         levels::dialog(self, ctx);

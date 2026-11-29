@@ -4,7 +4,16 @@
   "fileBase": "beeptest-20m-2026-06-13-11-00",
   "tcx": "nogps.tcx",
   "tcx50": "nogps.min50.tcx",
-  "csv": "nogps.csv"
+  "csv": "nogps.csv",
+  "edited": {
+   "result": {
+    "l": 5,
+    "s": 2,
+    "d": 680
+   },
+   "resultText": "20m beep test result 5.2, 680 m",
+   "tcx": "nogps.edited.tcx"
+  }
  },
  "gps": {
   "resultText": "15m beep test result 3.1, 300 m",
@@ -46,7 +55,16 @@
   "fileBase": "beeptest-15m-2026-06-16-11-00",
   "tcx": "police.tcx",
   "tcx50": "police.min50.tcx",
-  "csv": "police.csv"
+  "csv": "police.csv",
+  "edited": {
+   "result": {
+    "l": 11,
+    "s": 4,
+    "d": 1410
+   },
+   "resultText": "15m beep test result 11.4, 1410 m",
+   "tcx": "police.edited.tcx"
+  }
  },
  "speeds4": {
   "resultText": "20m beep test result 2.7, 300 m",
@@ -67,7 +85,16 @@
   "fileBase": "beeptest-15m-2026-06-09-12-13",
   "tcx": "unfinished.tcx",
   "tcx50": "unfinished.min50.tcx",
-  "csv": "unfinished.csv"
+  "csv": "unfinished.csv",
+  "edited": {
+   "result": {
+    "l": 2,
+    "s": 3,
+    "d": 180
+   },
+   "resultText": "15m beep test result 2.3, 180 m",
+   "tcx": "unfinished.edited.tcx"
+  }
  },
  "lowconf": {
   "resultText": "20m beep test result 2.2, 180 m",

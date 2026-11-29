@@ -177,7 +177,8 @@ can be downloaded as:
   most phone fitness apps. Without GPS speed it shows as an indoor run.
 * **CSV** for spreadsheets.
 
-Both end at the moment you pressed the button to stop. A test that is still running on
+A score corrected on the phone (below) is listed there as corrected, with the recorded one,
+and a TCX's summary says it. Both end at the moment you pressed the button to stop. A test that is still running on
 the watch shows as *In progress*: you can download it so far, but not delete it.
 
 There is an option to drop low-confidence HR readings. The wrist HRM struggles with the
@@ -203,6 +204,7 @@ sync with the watch:
 * Each result has a heart rate chart with the levels marked, a table with a row per level,
   and **Share TCX** and **Share CSV** (to Strava, Garmin Connect, a mail, ...), with the same
   option to leave out low-confidence readings as the download page.
+* A result's score can be corrected (below).
 
 <p>
 <img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/results.png" width="240" alt="Results on the phone: a progress chart and a card per result">
@@ -311,6 +313,21 @@ long one at the end. It beeps only while the app is on the screen, so the screen
 a test counts down or runs. Switch the app away or lock the phone and it goes quiet (the watch,
 if it's in step, carries on); come back and it's where the test has got to, beeping from the
 next beep on. Pressing Back leaves the test running: Results says so, with the way back to it.
+
+**Correcting a score.** If the watch's score isn't the level you really reached (you stopped
+it late, say, or a shuttle was missed), tap **Edit** by the score on the result's page: **Level**
+and **Shuttle** with big **-** and **+**, only as far as that test goes (21.16 on the standard
+test, 13.12 on the police test, a table's last level's last shuttle), with what the score gives
+("7.3: 1080 m") and the recorded score under it. **Done** keeps it; **Cancel**, Back or a tap
+outside drop it. The recorded score is kept for good: the page says "Edited. Recorded: 8.1",
+with **Back to the recorded score**. The edited score is the one everywhere a score, level or
+distance is shown or compared: the result's summary, its card on Results ("Edited · recorded
+8.1"), Best, the progress chart and the summary in a shared TCX. The heart rate log, and the
+chart and levels drawn from it, are as recorded. It goes to the watch at the next sync (from
+watch app 0.0.11; an older watch shows the recorded score until it's updated), where Results,
+the result screen and "Last:" show it with a `*` (`7.3*`), and the result screen the recorded
+score under it. A test run on the phone alone is corrected on the phone only. Scores are
+corrected on the phone only; the watch shows them.
 
 **Settings**, under **Beep test**:
 

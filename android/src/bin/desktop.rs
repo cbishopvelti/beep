@@ -41,10 +41,13 @@
 //!   a watch with tables, 0.0.10), `levels-table` (that, with its levels
 //!   open to edit), `level-edit` (custom speeds 8.5 +0.5 with their
 //!   levels open to edit and the level editor on level 2, 4 more shuttles
-//!   given and not yet Done) or `test-police` (the Test page with the UK
+//!   given and not yet Done), `test-police` (the Test page with the UK
 //!   police test set, the roles' standards on its rings: ready, or with
 //!   `--running` the watch running it, part way through level 5, just
-//!   past 5.4).
+//!   past 5.4), `result-edit` (`result` with the score editor open, a
+//!   level down and two shuttles up from the recorded score, not yet
+//!   Done) or `result-edited` (`result` with that score saved, on a watch
+//!   that keeps edits, 0.0.11, not synced yet).
 //! - `BEEP_HEART`: the runner's heart, saved as Settings would: an age
 //!   (`35`: both rates from it), or `min,max` (`60,150`: with the demo's
 //!   results past 150, the question whether to update it opens).
@@ -149,6 +152,7 @@ fn main() -> eframe::Result {
             // of another: two shown in the same frame have no order).
             let later: Option<Later> = match page.as_str() {
                 "level-edit" => Some(Box::new(|app: &mut App| app.edit_level(2, 4))),
+                "result-edit" => Some(Box::new(|app: &mut App| app.edit_score(-1, 2))),
                 _ => None,
             };
             Ok(Box::new(Desktop {
@@ -190,7 +194,9 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         results.iter().find(|r| want(r)).map(|r| r.entry.f.clone())
     };
     let result = match page {
-        "result" | "delete" => find(&|r| r.log == LogState::Complete),
+        "result" | "delete" | "result-edit" | "result-edited" => {
+            find(&|r| r.log == LogState::Complete)
+        }
         "result-gps" => find(&|r| gps(&r.entry.f)),
         "result-arriving" => find(&|r| matches!(r.log, LogState::Missing | LogState::Partial(_))),
         "result-nolog" => find(&|r| r.log == LogState::NoLog),
@@ -323,6 +329,44 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             }
         }
         _ => {}
+    }
+    if page.starts_with("result-edit") {
+        // A watch that keeps edits.
+        let watch = store.watch_state();
+        let _ = store.save_watch_state(&beep_android::store::WatchState {
+            version: Some("0.0.11".into()),
+            edit: true,
+            ..watch
+        });
+    }
+    if page == "result-edited"
+        && let Some(r) = result
+            .as_ref()
+            .and_then(|f| results.iter().find(|r| &r.entry.f == f))
+    {
+        // As the editor's steppers have it on `result-edit`.
+        let (m, p) = (r.entry.m, r.entry.p);
+        let s = r.score();
+        let down = tables::clamp_score(
+            m,
+            tables::Score {
+                level: s.level.saturating_sub(1),
+                ..s
+            },
+            p,
+        );
+        let up = tables::clamp_score(
+            m,
+            tables::Score {
+                shuttle: down.shuttle + 2,
+                ..down
+            },
+            p,
+        );
+        platform::dispatch(Input::Edit {
+            f: r.entry.f.clone(),
+            score: Some(up),
+        });
     }
     if let Some(f) = result {
         app.open(Page::Result(f));
