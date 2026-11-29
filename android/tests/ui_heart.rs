@@ -242,7 +242,7 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         assert_eq!(heart::load(&store).min, Some(lowest));
 
         // The Test page: the watch's heart rate, how hard that is and its
-        // zone. 151 of 60 to 180 is 76% of the way: zone 3.
+        // zone. 151 of 180 is 84%: zone 4.
         harness.state_mut().open(Page::Test);
         harness.run_steps(4);
         let f = format!("beeptest.{}.csv", health::now_s() + i as i64 + 1);
@@ -266,7 +266,7 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         );
         harness.run_steps(4);
         harness.get_by_label("♥ 151 bpm");
-        harness.get_by_label("76%  Zone 3 · Moderate");
+        harness.get_by_label("84%  Zone 4 · Hard");
         assert!(
             harness.query_by_label(MAX_TITLE).is_none(),
             "{}",
@@ -275,10 +275,10 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         nothing_overlaps(&harness, width, &case("the Test page"));
         live_run(&f, 90.0, 176);
         harness.run_steps(4);
-        harness.get_by_label("97%  Zone 5 · Maximum");
-        live_run(&f, 91.0, 100);
+        harness.get_by_label("98%  Zone 5 · Maximum");
+        live_run(&f, 91.0, 80);
         harness.run_steps(4);
-        harness.get_by_label("33%  Below zone 1");
+        harness.get_by_label("44%  Below zone 1");
         nothing_overlaps(&harness, width, &case("the Test page, below zone 1"));
         // The watch's test ends: back to ready, for the next size.
         platform::from_watch(&extras(&[

@@ -302,8 +302,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         small(
             ui,
-            "The Test page shows your heart rate as a % of the way from resting to maximum, \
-             coloured by zone. If a test sees a rate past these, you're asked whether to update \
+            "The Test page shows your heart rate as a % of your maximum, coloured by zone. If a test sees a rate past these, you're asked whether to update \
              them. They stay on this phone.",
         );
     });
@@ -540,13 +539,16 @@ mod tests {
         assert_eq!(t.bpm_at(43.0), Some(160.0));
         assert_eq!(t.bpm_at(50.0), None);
         assert_eq!(t.bpm_at(7.0), Some(100.0));
-        // Its colour: 120 of 60 to 180 is 50%; none without a maximum.
+        // Its colour: 120 of 180 is 67%; none without a maximum.
         let heart = Heart {
             age: None,
             min: Some(60),
             max: Some(180),
         };
-        assert_eq!(t.color_at(&heart, 12.0), Some(ring_color(50.0)));
+        assert_eq!(
+            t.color_at(&heart, 12.0),
+            Some(ring_color((120.0_f64 / 180.0 * 100.0) as f32))
+        );
         assert_eq!(t.color_at(&Heart::default(), 12.0), None);
         assert_eq!(t.color_at(&heart, 25.0), None);
         // Another test (its time starts again): afresh.

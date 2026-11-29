@@ -5,10 +5,12 @@
 //! - **From the age**: setting the age sets both rates to what it gives
 //!   ([`max_for_age`], 220 less the age; [`min_for_age`], a typical resting
 //!   rate), and either can then be changed.
-//! - **The percentage**: a heart rate as a share of the way from resting to
-//!   maximum (the heart rate reserve, Karvonen's; of the maximum alone when
-//!   no resting rate is set), and the zone it's in ([`Heart::percent`],
-//!   [`zone`]): the Test page shows both.
+//! - **The percentage**: a heart rate as a share of the maximum (as most
+//!   watches and gym charts count it; the resting rate has no part in it),
+//!   and the zone it's in ([`Heart::percent`], [`zone`]): the Test page
+//!   shows both.
+//! - **The resting rate** is kept, set and asked about, and moves nothing
+//!   on the Test page.
 //! - **What the tests saw**: each result's log is read once for its lowest
 //!   and highest heart rate ([`observe`]; kept in `heart.json`'s `seen`).
 //!   When one is below the resting rate or above the maximum,
@@ -89,9 +91,8 @@ impl Heart {
         }
     }
 
-    /// `bpm` as a percentage: of the way from resting to maximum, or of the
-    /// maximum when no resting rate is set. `None` with no maximum. Below
-    /// resting is 0; above the maximum goes past 100.
+    /// `bpm` as a percentage of the maximum. `None` with no maximum. Above
+    /// the maximum goes past 100.
     pub fn percent(&self, bpm: u32) -> Option<u32> {
         Some(self.percent_of(f64::from(bpm))?.round() as u32)
     }
@@ -99,11 +100,10 @@ impl Heart {
     /// [`Heart::percent`], unrounded, of a rate between two readings.
     pub fn percent_of(&self, bpm: f64) -> Option<f64> {
         let max = f64::from(self.max?);
-        let min = self.min.map_or(0.0, f64::from);
-        if max <= min {
+        if max <= 0.0 {
             return None;
         }
-        Some(((bpm - min) / (max - min) * 100.0).clamp(0.0, 999.0))
+        Some((bpm / max * 100.0).clamp(0.0, 999.0))
     }
 }
 
@@ -385,21 +385,29 @@ mod tests {
     }
 
     #[test]
-    fn the_percentage_is_of_the_reserve_and_the_zones_go_by_tens() {
+    fn the_percentage_is_of_the_maximum_and_the_zones_go_by_tens() {
         let h = Heart {
             age: None,
             min: Some(60),
             max: Some(180),
         };
-        assert_eq!(h.percent(60), Some(0));
-        assert_eq!(h.percent(120), Some(50));
-        assert_eq!(h.percent(168), Some(90));
+        assert_eq!(h.percent(60), Some(33));
+        assert_eq!(h.percent(90), Some(50));
+        assert_eq!(h.percent(120), Some(67));
+        assert_eq!(h.percent(162), Some(90));
         assert_eq!(h.percent(180), Some(100));
-        assert_eq!(h.percent(186), Some(105));
-        assert_eq!(h.percent(40), Some(0));
-        // No resting rate: of the maximum.
+        assert_eq!(h.percent(189), Some(105));
+        // A 35 year old's 147 of 185: 79%, zone 3.
+        let h35 = Heart {
+            age: Some(35),
+            min: Some(65),
+            max: Some(185),
+        };
+        assert_eq!(h35.percent(147).map(|p| (p, zone(p))), Some((79, 3)));
+        // The resting rate has no part in it.
         let h = Heart { min: None, ..h };
         assert_eq!(h.percent(90), Some(50));
+        assert_eq!(h.percent(120), Some(67));
         assert_eq!(Heart::default().percent(90), None);
         assert_eq!(
             [0, 49, 50, 59, 60, 70, 80, 89, 90, 100, 130].map(zone),
