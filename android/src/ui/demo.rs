@@ -217,6 +217,8 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         } else {
             crate::tables::CLASSIC_PRESETS
         },
+        // Custom tables came with 0.0.10.
+        table: crate::watch_app::newer(version, "0.0.9"),
         run: running.then(|| format!("beeptest.{}.csv", now_s - 95)),
         heard: Some(now_s - 240),
     })?;

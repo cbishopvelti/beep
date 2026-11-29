@@ -34,8 +34,13 @@
 //!   custom speeds, 8.5 km/h and 0.25 more a level), `settings-preset4`
 //!   (8.5, 9.0, 9.5...), `settings-police` (the UK police test, which
 //!   fixes the distance at 15 m), `levels` (Settings with every level of
-//!   the standard test on 20 m open) or `levels-police` (the police
-//!   test's).
+//!   the standard test on 20 m open), `levels-police` (the police
+//!   test's), `settings-table` (Settings with a table of the user's own: 8.5
+//!   km/h and 0.5 more a level on 20 m, level 2 given 4 more shuttles, on
+//!   a watch with tables, 0.0.10), `levels-table` (that, with its levels
+//!   open to edit) or `level-edit` (custom speeds 8.5 +0.5 with their
+//!   levels open to edit and the level editor on level 2, 4 more shuttles
+//!   given and not yet Done).
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
 //! - `BEEP_SHOT`: a PNG to write a second after it opens, then it quits.
@@ -121,8 +126,15 @@ fn main() -> eframe::Result {
             } else {
                 None
             };
+            // What a page opens a moment after the first (a pop-up on top
+            // of another: two shown in the same frame have no order).
+            let later: Option<Later> = match page.as_str() {
+                "level-edit" => Some(Box::new(|app: &mut App| app.edit_level(2, 4))),
+                _ => None,
+            };
             Ok(Box::new(Desktop {
                 app,
+                later,
                 fake,
                 shot: std::env::var_os("BEEP_SHOT").map(PathBuf::from),
                 started: Instant::now(),
@@ -196,6 +208,34 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             });
             app.open(Page::Settings);
             app.show_levels(20, p);
+        }
+        // A table of the user's own (and a watch that runs them), or
+        // custom speeds with their levels open to edit.
+        "settings-table" | "levels-table" | "level-edit" => {
+            let custom = Prog::custom(8.5, 0.5).unwrap_or_default();
+            let p = if page == "level-edit" {
+                custom
+            } else {
+                let t = tables::Table::of(20, custom);
+                let n = t.shuttles(2) + 4;
+                t.with_level(2, t.speed(2), n).map_or(custom, Prog::Table)
+            };
+            let watch = store.watch_state();
+            let _ = store.save_watch_state(&beep_android::store::WatchState {
+                version: Some("0.0.10".into()),
+                table: true,
+                ..watch
+            });
+            platform::dispatch(Input::SetTest {
+                m: Some(20),
+                p: Some(p),
+                gps: None,
+                beep: None,
+            });
+            app.open(Page::Settings);
+            if page != "settings-table" {
+                app.edit_levels(20, p);
+            }
         }
         "menu" => app.open_menu(),
         "test" | "test-countdown" => app.open(Page::Test),
@@ -319,9 +359,13 @@ impl FakeWatch {
     }
 }
 
+/// What a page does a moment after it opens.
+type Later = Box<dyn FnOnce(&mut App)>;
+
 /// The app, and the screenshot it was asked to take.
 struct Desktop {
     app: App,
+    later: Option<Later>,
     fake: Option<FakeWatch>,
     shot: Option<PathBuf>,
     started: Instant,
@@ -332,6 +376,11 @@ impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(fake) = &mut self.fake {
             fake.tick();
+        }
+        if self.started.elapsed() >= Duration::from_millis(300)
+            && let Some(later) = self.later.take()
+        {
+            later(&mut self.app);
         }
         self.app.update(ctx, frame);
         let Some(path) = self.shot.clone() else {

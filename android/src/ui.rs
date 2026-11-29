@@ -156,8 +156,18 @@ pub(crate) enum Dialog {
     /// started).
     Picker { since: Instant, scanning: bool },
     /// Every level of the test `p` on `m` m (`ui/levels.rs`), from
-    /// Settings' or the Test page's Levels button.
-    Levels { m: u32, p: crate::tables::Prog },
+    /// Settings' or the Test page's Levels button: `editable` from
+    /// Settings' with Speeds on Custom, and the level `editing` in the
+    /// level editor on top, while one is.
+    Levels {
+        m: u32,
+        p: crate::tables::Prog,
+        editable: bool,
+        editing: Option<levels::Editing>,
+    },
+    /// "Start again from a starting speed?", for Settings' table of the
+    /// user's own (`ui/test_settings.rs`).
+    StartAgain(crate::tables::Table),
 }
 
 /// What the pages show from the store, read again when
@@ -322,7 +332,42 @@ impl App {
     /// Opens every level of `p` on `m` m (the desktop's screenshots use
     /// it; the Levels buttons do the same).
     pub fn show_levels(&mut self, m: u32, p: crate::tables::Prog) {
-        self.dialog = Some(Dialog::Levels { m, p });
+        self.dialog = Some(Dialog::Levels {
+            m,
+            p,
+            editable: false,
+            editing: None,
+        });
+    }
+
+    /// Opens every level of `p` on `m` m to edit them, as Settings' Levels
+    /// button does with Speeds on Custom (`ui/levels.rs`).
+    pub fn edit_levels(&mut self, m: u32, p: crate::tables::Prog) {
+        self.dialog = Some(Dialog::Levels {
+            m,
+            p,
+            editable: true,
+            editing: None,
+        });
+    }
+
+    /// Opens the level editor on `level` of the levels open to edit (the
+    /// desktop's screenshots use it; a tap on the level's row does the
+    /// same), with its shuttles `more` up (or down).
+    pub fn edit_level(&mut self, level: u32, more: i32) {
+        if let Some(Dialog::Levels {
+            m,
+            p,
+            editable: true,
+            editing,
+        }) = &mut self.dialog
+        {
+            let mut e = levels::Editing::level(*m, *p, level);
+            for _ in 0..more.unsigned_abs() {
+                e.step_shuttles(more.signum());
+            }
+            *editing = Some(e);
+        }
     }
 
     /// What the back key would do now; `None` on Results with nothing open,
@@ -355,6 +400,13 @@ impl App {
     pub(crate) fn close_dialog(&mut self) {
         if let Some(Dialog::Picker { scanning: true, .. }) = self.dialog {
             platform::scan_watches(false);
+        }
+        // The level editor goes back to the levels, its change dropped.
+        if let Some(Dialog::Levels { editing, .. }) = &mut self.dialog
+            && editing.is_some()
+        {
+            *editing = None;
+            return;
         }
         self.dialog = None;
     }
@@ -543,6 +595,7 @@ impl App {
         test::cancel_dialog(self, ctx);
         settings::picker(self, ctx);
         levels::dialog(self, ctx);
+        test_settings::start_again_dialog(self, ctx);
         self.drawer(ctx, top, bottom);
         // Whatever a page dispatched shows from the next frame.
         self.reload();

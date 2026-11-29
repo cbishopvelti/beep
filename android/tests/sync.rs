@@ -546,7 +546,11 @@ fn junk(rng: &mut Rng) -> BTreeMap<String, String> {
         "busy" => ("f", "../busy"),
         _ => ("f", "x"),
     };
-    for key in link::EXTRAS.iter().skip(1) {
+    // (Not what a `state` says the watch app can run: optional, they never
+    // decide whether an event is taken, and leaving them out keeps every
+    // run as it was before they were read.)
+    let caps = ["police", "presets", "table"];
+    for key in link::EXTRAS.iter().skip(1).filter(|k| !caps.contains(k)) {
         if rng.chance(0.6) {
             let v = values[rng.below(values.len() as u64) as usize];
             m.insert(key.to_string(), v.to_string());

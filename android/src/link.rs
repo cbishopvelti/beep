@@ -54,10 +54,13 @@ pub const MAX_PIECE: usize = 1000;
 pub const MAX_DEL: usize = 30;
 /// The extras the watch's events can have: what `WatchReceiver` reads off
 /// the broadcast (Android has no way to list a bundle's string extras that
-/// is any simpler) into the map for [`parse_event`].
-pub const EXTRAS: [&str; 24] = [
+/// is any simpler) into the map for [`parse_event`]. One left out never
+/// reaches it through Gadgetbridge: `state`'s `police`, `presets` and
+/// `table` say what the watch app can run.
+pub const EXTRAS: [&str; 27] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
-    "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs",
+    "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
+    "table",
 ];
 /// The countdown a test started from the phone has, seconds
 /// (`beeptest-start`'s `cd`; the watch app's own `COUNTDOWN`).
@@ -227,19 +230,20 @@ pub fn json_str(s: &str) -> String {
     out
 }
 
-/// `\x10GB({"t":"beeptest-sync","police":1,"presets":5,"del":[...],"n":"..."})\n`:
+/// `\x10GB({"t":"beeptest-sync","police":1,"presets":5,"table":1,"del":[...],"n":"..."})\n`:
 /// asks the watch to delete the results named in `del` (log file names)
 /// and answer `state`, which echoes `n` (a string of digits that tells this
 /// sync's answer from any other `state`). `del` is left out when there are
 /// none, and `n` when it's `None`. `presets` says how many presets this
 /// phone knows ([`tables::PRESETS`]), and `police` that it knows the UK
-/// police test, `p` 3 (for 0.0.8, which reads only that): a watch app puts
-/// a preset's `p` in `state` only once a phone has said it knows it, since
-/// a phone app from before it refuses a whole `state` with a `p` it doesn't
-/// know.
+/// police test, `p` 3 (for 0.0.8, which reads only that), and `table`
+/// that it knows custom tables (`p` `"t8.5x7;..."`, 0.0.10 on): a watch app
+/// puts a preset's or a table's `p` in `state` (and `live`, and its
+/// history) only once a phone has said it knows it, since a phone app from
+/// before it refuses a whole `state` with a `p` it doesn't know.
 pub fn sync_line(del: &[String], n: Option<&str>) -> String {
     let mut json = format!(
-        "{{\"t\":\"beeptest-sync\",\"police\":1,\"presets\":{}",
+        "{{\"t\":\"beeptest-sync\",\"police\":1,\"presets\":{},\"table\":1",
         tables::PRESETS
     );
     if !del.is_empty() {
@@ -264,7 +268,8 @@ pub fn get_line(f: &str, at: u64) -> String {
 
 /// `\x10GB({"t":"beeptest-set","m":20,"gps":true,"p":1})\n`: changes the
 /// watch's course, GPS setting and speed progression (its JSON form,
-/// `[8.5,0.25]` for custom speeds); each is left out when `None`. A watch
+/// `[8.5,0.25]` for custom speeds, `"t8.5x7;9x8"` for a table, which only a
+/// watch whose `state` says `table` is sent); each is left out when `None`. A watch
 /// without the Speeds setting ignores `p`; one without the live link
 /// (from before 0.0.7) can't take a course other than 20 or 15 or custom speeds, which
 /// the phone doesn't send it.
@@ -343,6 +348,8 @@ pub struct State {
     /// (0.0.8: the UK police 15 m test, [`crate::tables::POLICE`]), else 3.
     /// A `presets` that isn't 1 to 3 digits is none.
     pub presets: u32,
+    /// The watch app can run custom tables (`table` `"1"`, from 0.0.10).
+    pub table: bool,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -595,6 +602,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                         .and_then(|n| n.parse().ok()),
                     extras.get("police").is_some_and(|l| l == "1"),
                 ),
+                table: extras.get("table").is_some_and(|l| l == "1"),
             }))
         }
         "live" => match get("st")? {
@@ -875,15 +883,15 @@ mod tests {
     fn the_lines_are_exactly_these() {
         assert_eq!(
             sync_line(&[], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into(), "beeptest.22.csv".into()], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into()], Some("1781400000050")),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
         );
         assert_eq!(
             get_line(HISTORY, 0),
@@ -942,6 +950,16 @@ mod tests {
         assert_eq!(
             start_line(18, Prog::custom(8.5, 0.25).unwrap(), true, 99),
             "\u{10}GB({\"t\":\"beeptest-start\",\"m\":18,\"p\":[8.5,0.25],\"gps\":true,\"cd\":10})\n"
+        );
+        // A custom table: its text, as a JSON string.
+        let table = Prog::parse_text("t8.5x7;9x8;9.5x8").unwrap();
+        assert_eq!(
+            set_line(Some(20), None, Some(table)),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"m\":20,\"p\":\"t8.5x7;9x8;9.5x8\"})\n"
+        );
+        assert_eq!(
+            start_line(18, table, false, 3),
+            "\u{10}GB({\"t\":\"beeptest-start\",\"m\":18,\"p\":\"t8.5x7;9x8;9.5x8\",\"gps\":false,\"cd\":3})\n"
         );
         assert_eq!(stop_line(false), "\u{10}GB({\"t\":\"beeptest-stop\"})\n");
         assert_eq!(
@@ -1052,6 +1070,7 @@ mod tests {
                 n: None,
                 live: false,
                 presets: 3,
+                table: false,
             }))
         );
         let mut s = state();
@@ -1108,7 +1127,30 @@ mod tests {
         }
         live.insert("p".into(), "5".into());
         assert!(parse_event(&live).is_err(), "a preset the phone hasn't got");
+        // 0.0.10 says table, and its p can be one; a table that isn't
+        // canonical is refused, as any bad p.
+        live.insert("presets".into(), "5".into());
+        assert!(!matches!(
+            parse_event(&live),
+            Ok(WatchEvent::State(State { table: true, .. }))
+        ));
+        live.insert("table".into(), "1".into());
+        live.insert("p".into(), "t8.5x7;9x8;9.5x8".into());
+        let WatchEvent::State(st) = parse_event(&live).unwrap() else {
+            panic!()
+        };
+        assert!(st.table);
+        assert_eq!(st.p.map(Prog::text).as_deref(), Some("t8.5x7;9x8;9.5x8"));
+        for bad in ["t8.50x7", "t8.5x7;", "t", "t2.99x7", "t8.5x0", "t8.5x100"] {
+            live.insert("p".into(), bad.into());
+            assert!(parse_event(&live).is_err(), "{bad:?}");
+        }
+        live.insert("table".into(), "0".into());
         live.insert("p".into(), "8.5+0.25".into());
+        let WatchEvent::State(st) = parse_event(&live).unwrap() else {
+            panic!()
+        };
+        assert!(!st.table, "only \"1\" says it");
         for m in ["5", "100", "17"] {
             live.insert("m".into(), m.into());
             assert!(parse_event(&live).is_ok(), "{m}");
@@ -1467,6 +1509,14 @@ mod tests {
             (entries[0].m, entries[0].p),
             (18, Prog::custom(8.5, 0.25).unwrap())
         );
+
+        // A custom table, as its text in a string (only canonical ones).
+        let h = br#"[{"t":3,"m":20,"p":"t8.5x7;9x8;9.5x8","l":2,"s":3,"d":200,"dur":90,"max":0,"avg":0,"f":"beeptest.30.csv"},
+            {"t":3,"m":20,"p":"t8.50x7","l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0,"f":"beeptest.31.csv"},
+            {"t":3,"m":20,"p":"t8.5x7;","l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0,"f":"beeptest.32.csv"}]"#;
+        let entries = parse_history(h).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].p.text(), "t8.5x7;9x8;9.5x8");
     }
 
     fn live(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -1523,6 +1573,13 @@ mod tests {
                 Prog::custom(8.5, 0.25).unwrap()
             )
         );
+        // A test on a custom table.
+        let Ok(WatchEvent::Live(Live::Run(r))) = parse_event(&live(&[("p", "t8.5x7;9x8;9.5x8")]))
+        else {
+            panic!()
+        };
+        assert_eq!(r.p.text(), "t8.5x7;9x8;9.5x8");
+        assert!(parse_event(&live(&[("p", "t8.5x7;9x8;")])).is_err());
         // No gs at all is none, and so is one the phone can't show (the
         // watch sends whatever its GPS says, toFixed(1)): the event stands.
         let mut no_gs = live(&[]);

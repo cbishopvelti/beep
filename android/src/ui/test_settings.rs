@@ -14,7 +14,12 @@
 //!   ([`INC`]). Under them, what that gives in a line ("21 levels, 8.5 to
 //!   18.5 km/h, 22 min"; for the police test, that 5.4 is the standard for
 //!   officers too), with the **Levels** button, which opens every level in
-//!   a pop-up (`ui/levels.rs`).
+//!   a pop-up (`ui/levels.rs`). With Custom, the pop-up edits the levels:
+//!   the first edit makes the speeds a table of the user's own, and then
+//!   the line says so ("Your own table: 21 levels, 8.5 to 18.5 km/h, 23
+//!   min") and, as the two steppers would mean nothing, **Start again from
+//!   a starting speed** takes their place (it asks first: the edited
+//!   levels go, [`start_again`]).
 //! - **Record GPS speed** (the watch's) and **Beep on the phone**.
 //!
 //! A stepper's taps are gathered for [`HOLD_S`] after the last before
@@ -24,10 +29,11 @@
 //! is too old for them (its `state` has no `live`) says that, with the
 //! update button, and the engine doesn't send them; so does a preset the
 //! watch's app hasn't got (the police test before 0.0.8, 8.5, 9.0, 9.5...
-//! before 0.0.9: its `state`'s presets).
+//! before 0.0.9: its `state`'s presets), and a table of the user's own
+//! one that hasn't got them (before 0.0.10: its `state` has no `table`).
 
 use super::chip::{self, Choice};
-use super::{App, card, toggle};
+use super::{App, Dialog, card, dialog, toggle};
 use super::{levels, status};
 use crate::platform;
 use crate::store::{Pending, TestSettings, WatchState};
@@ -47,6 +53,9 @@ pub const POLICE_CHIP: &str = "UK police (15 m)";
 /// Other's course, and Custom's speeds, when none was chosen before.
 const OTHER_FIRST: u32 = 25;
 const CUSTOM_FIRST: (f64, f64) = (8.5, 0.25);
+/// The action that takes the steppers' place with a table of the user's
+/// own.
+pub const START_AGAIN: &str = "Start again from a starting speed";
 
 /// The section's own state: stepper taps not yet dispatched, and the last
 /// other course and custom speeds, offered again by Other and Custom.
@@ -121,9 +130,70 @@ pub(crate) fn pending_words(p: Pending) -> Option<String> {
     Some(format!("The {list}"))
 }
 
+/// The custom speeds Start again goes back to from table `t`: its level
+/// 1's speed, and the step from level 1 to 2 (none with one level), each
+/// kept to its stepper's range ([`START`], [`INC`]).
+pub fn start_again(t: &tables::Table) -> Prog {
+    let first = t.speed(1);
+    let inc = if t.levels() > 1 {
+        t.speed(2) - first
+    } else {
+        0.0
+    };
+    Prog::custom(first.clamp(START.0, START.1), inc.clamp(INC.0, INC.1)).unwrap_or(Prog::Custom {
+        start: CUSTOM_FIRST.0,
+        inc: CUSTOM_FIRST.1,
+    })
+}
+
+/// "Start again from a starting speed?", while it's asked: Start again
+/// makes the speeds custom ones again ([`start_again`]), the edited levels
+/// gone.
+pub(super) fn start_again_dialog(app: &mut App, ctx: &egui::Context) {
+    let Some(Dialog::StartAgain(t)) = app.dialog else {
+        return;
+    };
+    let back = start_again(&t);
+    let (mut yes, mut no) = (false, false);
+    let modal = dialog::modal(ctx, "start_again").show(ctx, |ui| {
+        dialog::begin(ui);
+        dialog::title(ui, &format!("{START_AGAIN}?"));
+        ui.add_space(4.0);
+        let Prog::Custom { start, inc } = back else {
+            return;
+        };
+        dialog::text(
+            ui,
+            &format!(
+                "The levels you changed go, and the speeds start again from {} km/h at level 1, \
+                 {} km/h more each level after: set them with Starting speed and Increase per \
+                 level. There's no undo.",
+                tables::speed_text(start),
+                tables::speed_text(inc)
+            ),
+        );
+        dialog::actions(ui, |ui| {
+            yes = dialog::button(ui, "Start again", Some(super::RED));
+            no = dialog::button(ui, "Cancel", None);
+        });
+    });
+    if yes {
+        platform::dispatch(Input::SetTest {
+            m: None,
+            p: Some(back),
+            gps: None,
+            beep: None,
+        });
+        app.test_settings.custom = Some(back);
+        app.dialog = None;
+    } else if no || modal.should_close() {
+        app.dialog = None;
+    }
+}
+
 /// Whether the watch's app is too old for `set` (a course other than 20 or
 /// 15 m, or custom speeds, before the live link; the police test before
-/// 0.0.8), so they stay on the phone.
+/// 0.0.8; a table before 0.0.10), so they stay on the phone.
 pub(crate) fn too_old(watch: &WatchState, set: &TestSettings) -> bool {
     watch.version.is_some() && !watch.takes(set.m, set.p)
 }
@@ -149,7 +219,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     if !tables::COURSES.contains(&m) {
         st.other_m = Some(m);
     }
-    if p.is_custom() {
+    if p.is_own() {
         st.custom = Some(p);
     }
     let mut set_m = None;
@@ -159,6 +229,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let (mut gps_changed, mut beep_changed) = (false, false);
     let watch = app.view.watch.clone();
     let mut show_levels = false;
+    let mut ask_start_again = None;
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         // Distance: fixed with the police test.
@@ -212,11 +283,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             .collect();
         chips.push(Choice {
             text: "Custom".into(),
-            on: p.is_custom(),
+            on: p.is_own(),
         });
         match chip::choices(ui, "Speeds", &chips) {
             Some(i) if i < tables::SHOWN.len() => set_p = Prog::preset(tables::SHOWN[i]),
-            Some(_) if !p.is_custom() => {
+            Some(_) if !p.is_own() => {
                 set_p = st
                     .custom
                     .or_else(|| Prog::custom(CUSTOM_FIRST.0, CUSTOM_FIRST.1));
@@ -247,6 +318,27 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 st.at = now;
             }
         }
+        // A table of the user's own: the steppers would mean nothing.
+        if let Prog::Table(t) = p {
+            // Outlined as a chip, its words wrapping on a small phone with
+            // large text.
+            let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+            let button = egui::Button::new(RichText::new(START_AGAIN).color(super::ACCENT))
+                .wrap_mode(egui::TextWrapMode::Wrap)
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(egui::Stroke::new(1.0_f32, stroke.color))
+                .corner_radius(20)
+                .min_size(Vec2::new(0.0, 40.0));
+            let clicked = ui
+                .scope(|ui| {
+                    ui.spacing_mut().button_padding = Vec2::new(16.0, 8.0);
+                    ui.add(button).clicked()
+                })
+                .inner;
+            if clicked {
+                ask_start_again = Some(t);
+            }
+        }
         // What that gives, in a line, and every level behind the button.
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -269,6 +361,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 egui::Label::new(
                     RichText::new(if p.is_police() {
                         "The watch's Beep Test is too old for the UK police test: update it to \
+                         run it there. Until then it's the phone's alone."
+                    } else if p.is_table() && watch.takes(m, Prog::STANDARD) {
+                        "The watch's Beep Test is too old for a table of your own: update it to \
                          run it there. Until then it's the phone's alone."
                     } else {
                         "The watch's Beep Test is too old for this distance or these speeds: \
@@ -323,7 +418,16 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     }
     if show_levels {
-        app.show_levels(m, p);
+        if p.is_own() {
+            // What the steppers gathered goes first: the levels are of it.
+            app.test_settings.flush();
+            app.edit_levels(m, p);
+        } else {
+            app.show_levels(m, p);
+        }
+    }
+    if let Some(t) = ask_start_again {
+        app.dialog = Some(Dialog::StartAgain(t));
     }
 }
 
@@ -379,7 +483,7 @@ fn stepper(
     let mut dir = 0;
     let mut add = |ui: &mut egui::Ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        if round_button(ui, "−", less, can_less) {
+        if round_button(ui, "−", less, can_less, TALL) {
             dir = -1;
         }
         ui.allocate_ui_with_layout(
@@ -387,7 +491,7 @@ fn stepper(
             egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
             |ui| ui.label(RichText::new(value).strong()),
         );
-        if round_button(ui, "+", more, can_more) {
+        if round_button(ui, "+", more, can_more, TALL) {
             dir = 1;
         }
     };
@@ -414,10 +518,17 @@ fn stepper(
     dir
 }
 
-/// A round outlined button with `text` ("−", "+") in it, named `name`.
-fn round_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: bool) -> bool {
+/// A round outlined button `size` across with `text` ("−", "+") in it,
+/// named `name`.
+pub(super) fn round_button(
+    ui: &mut egui::Ui,
+    text: &str,
+    name: &str,
+    enabled: bool,
+    size: f32,
+) -> bool {
     const SIZE: f32 = 40.0;
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(SIZE), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name));
     let visuals = ui.visuals();
     let color = if enabled {
@@ -426,23 +537,23 @@ fn round_button(ui: &mut egui::Ui, text: &str, name: &str, enabled: bool) -> boo
         visuals.weak_text_color().gamma_multiply(0.5)
     };
     let painter = ui.painter();
-    if enabled && response.hovered() {
+    if enabled && (response.hovered() || response.is_pointer_button_down_on()) {
         painter.circle_filled(
             rect.center(),
-            SIZE / 2.0,
+            size / 2.0,
             super::ACCENT.gamma_multiply(0.15),
         );
     }
     painter.circle_stroke(
         rect.center(),
-        SIZE / 2.0 - 1.0,
-        egui::Stroke::new(1.5_f32, color),
+        size / 2.0 - 1.0,
+        egui::Stroke::new(1.5_f32 * size / SIZE, color),
     );
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         text,
-        egui::FontId::proportional(24.0),
+        egui::FontId::proportional(24.0 * size / SIZE),
         color,
     );
     enabled && response.clicked()

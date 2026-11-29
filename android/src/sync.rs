@@ -346,11 +346,13 @@ fn course_ok(m: u32, live: bool) -> bool {
 /// presets any can (one without the Speeds setting ignores it), custom
 /// speeds need the live link, a preset past those needs the watch to have
 /// it (`presets`, [`State::presets`]: the police test from 0.0.8, 8.5, 9.0,
-/// 9.5... from 0.0.9).
-fn prog_ok(p: Prog, live: bool, presets: u32) -> bool {
+/// 9.5... from 0.0.9), and a custom table needs it to say `table` (0.0.10).
+/// What it can't take stays pending, on the phone alone.
+fn prog_ok(p: Prog, can: tables::Can) -> bool {
     match p {
-        Prog::Preset(i) if i >= tables::CLASSIC_PRESETS => i < presets,
-        _ => live || !p.is_custom(),
+        Prog::Preset(i) if i >= tables::CLASSIC_PRESETS => i < can.presets,
+        Prog::Table(_) => can.table,
+        _ => can.live || !p.is_custom(),
     }
 }
 
@@ -557,7 +559,7 @@ impl Engine {
         let line = (
             m.filter(|m| course_ok(*m, watch.live)),
             gps,
-            p.filter(|p| prog_ok(*p, watch.live, watch.presets)),
+            p.filter(|p| prog_ok(*p, watch.can())),
         );
         if line != (None, None, None) {
             out.lines.push(link::set_line(line.0, line.1, line.2));
@@ -617,7 +619,12 @@ impl Engine {
                 (pending.m, pending.p) = (false, false);
             }
         }
-        let (m_ok, p_ok) = (course_ok(set.m, s.live), prog_ok(set.p, s.live, s.presets));
+        let can = tables::Can {
+            live: s.live,
+            presets: s.presets,
+            table: s.table,
+        };
+        let (m_ok, p_ok) = (course_ok(set.m, s.live), prog_ok(set.p, can));
         let m = if tables::is_course(s.m) {
             field(&mut pending.m, &mut set.m, s.m, before.m, given_up, m_ok)
         } else {
@@ -716,6 +723,7 @@ impl Engine {
             p: s.p,
             live: s.live,
             presets: s.presets,
+            table: s.table,
             run: s.run.clone(),
             heard: Some(now_ms.div_euclid(1000)),
         };
@@ -1090,6 +1098,7 @@ mod tests {
             n: n.map(str::to_string),
             live: false,
             presets: 3,
+            table: false,
         }))
     }
 
@@ -2178,6 +2187,82 @@ mod tests {
             (20, p4)
         );
         assert!(!t.store.test_settings_pending().1.any());
+    }
+
+    /// A `state` from 0.0.10: the live link, five presets, and tables
+    /// (`table`), or 0.0.9 without them.
+    fn says_table(m: u32, p: Option<Prog>, table: bool) -> Input {
+        let Input::Watch(WatchEvent::State(s)) = says_presets(m, p, 5) else {
+            unreachable!()
+        };
+        Input::Watch(WatchEvent::State(State { table, ..s }))
+    }
+
+    /// A custom table goes only to a watch that says `table` (0.0.10): to
+    /// 0.0.9 it stays the phone's, pending (the course still goes), however
+    /// often the watch says its own speeds, and goes once the watch has
+    /// tables; an edit after that goes at once, pending until the watch
+    /// says it; one made on the watch since wins; and a table the watch is
+    /// on becomes the phone's.
+    #[test]
+    fn a_table_goes_only_to_a_watch_that_says_table() {
+        let mut t = T::new();
+        let tab = Prog::parse_text("t8.5x7;9x8;9.5x8").unwrap();
+        let edited = Prog::parse_text("t8.5x7;9x12;9.5x8").unwrap();
+        let custom = Prog::custom(8.5, 0.5).unwrap();
+        t.go(says_table(20, Some(custom), false));
+        assert_eq!(t.store.test_settings().p, custom);
+        assert!(!t.store.watch_state().table);
+        assert_eq!(
+            t.go(set(Some(18), Some(tab), None, None)),
+            [link::set_line(Some(18), None, None)],
+            "the course, not the table"
+        );
+        let (s, pending) = t.store.test_settings_pending();
+        assert_eq!((s.m, s.p, pending.m, pending.p), (18, tab, true, true));
+        assert!(!t.store.watch_state().takes(18, tab));
+        for _ in 0..SET_TRIES + 2 {
+            let lines = t.go(says_table(18, Some(custom), false));
+            assert!(
+                lines.iter().all(|l| !l.contains("beeptest-set")),
+                "{lines:?}"
+            );
+        }
+        let (s, pending) = t.store.test_settings_pending();
+        assert_eq!((s.m, s.p, pending.m, pending.p), (18, tab, false, true));
+        // Updated to 0.0.10: it goes now, in its one form, and is done.
+        let lines = t.go(says_table(18, Some(custom), true));
+        assert_eq!(lines, [link::set_line(None, None, Some(tab))]);
+        assert!(lines[0].contains(r#""p":"t8.5x7;9x8;9.5x8""#), "{lines:?}");
+        assert!(t.store.watch_state().table);
+        t.go(says_table(18, Some(tab), true));
+        assert!(!t.store.test_settings_pending().1.any());
+        // An edit goes at once, pending until the watch says it.
+        assert_eq!(
+            t.go(set(None, Some(edited), None, None)),
+            [link::set_line(None, None, Some(edited))]
+        );
+        assert!(t.store.test_settings_pending().1.p);
+        t.go(says_table(18, Some(edited), true));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(t.store.test_settings().p, edited);
+        // Changed on the watch since (the later wins): the watch's.
+        t.go(set(None, Some(tab), None, None));
+        t.go(says_table(18, Some(edited), true));
+        t.go(says_table(18, Some(Prog::Preset(2)), true));
+        assert_eq!(t.store.test_settings().p, Prog::Preset(2));
+        assert!(!t.store.test_settings_pending().1.any());
+        // A table the watch is on (set from another phone): the phone's.
+        t.go(says_table(18, Some(tab), true));
+        assert_eq!(t.store.test_settings().p, tab);
+        // Kept in watch.json and test.json as its string.
+        let w = std::fs::read_to_string(t.store.dir().join("watch.json")).unwrap();
+        assert!(
+            w.contains(r#""p":"t8.5x7;9x8;9.5x8""#) && w.contains(r#""table":true"#),
+            "{w}"
+        );
+        let s = std::fs::read_to_string(t.store.dir().join("test.json")).unwrap();
+        assert!(s.contains(r#""p":"t8.5x7;9x8;9.5x8""#), "{s}");
     }
 
     /// The UK police test: choosing it fixes the course at 15 m (another

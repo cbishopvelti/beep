@@ -3,7 +3,8 @@
 //! wide, the phone's font at 1.5, past the 1.3 the app keeps to) and at
 //! 411 dp and 1.0: Settings' Levels button opens it, a row a level (21 for
 //! the standard test, 13 for the UK police test, its standard for officers
-//! marked) in columns that fit inside it, none over another, the headings
+//! marked) in seven columns, Lasts (how long each level takes) right of
+//! Time, that fit inside it, none over another, the headings
 //! short where the full ones don't fit; the Test page's Levels button
 //! opens it too. Close, the back key and a tap outside each shut it. The
 //! rows scroll inside it on a short screen, and a drag on it doesn't move
@@ -63,10 +64,14 @@ fn leaves(harness: &Harness<'_, App>, title: &str) -> Vec<(String, Rect)> {
 }
 
 /// The table's lines, top first, each its cells left to right: the
-/// headings, then a row a level (the lines of six).
+/// headings, then a row a level (the lines of seven; a row that can be
+/// tapped, `Change level 2`, is the row's own button, not a cell).
 fn table(harness: &Harness<'_, App>, title: &str) -> Vec<Vec<String>> {
     let mut lines: Vec<(f32, Vec<(f32, String)>)> = Vec::new();
     for (w, r) in leaves(harness, title) {
+        if w.starts_with("Change level ") {
+            continue;
+        }
         let y = r.center().y;
         match lines.iter_mut().find(|(at, _)| (at - y).abs() < 1.0) {
             Some((_, cells)) => cells.push((r.left(), w)),
@@ -76,7 +81,7 @@ fn table(harness: &Harness<'_, App>, title: &str) -> Vec<Vec<String>> {
     lines.sort_by(|a, b| a.0.total_cmp(&b.0));
     lines
         .into_iter()
-        .filter(|(_, cells)| cells.len() == 6)
+        .filter(|(_, cells)| cells.len() == 7)
         .map(|(_, mut cells)| {
             cells.sort_by(|a, b| a.0.total_cmp(&b.0));
             cells.into_iter().map(|(_, w)| w).collect()
@@ -110,7 +115,11 @@ fn fits(harness: &Harness<'_, App>, title: &str, width: f32, case: &str) {
         left >= 0.0 && right <= width,
         "{case}: the pop-up ({left} to {right}) is off the screen"
     );
-    let leaves = leaves(harness, title);
+    // (A row that can be tapped is a button under its cells.)
+    let leaves: Vec<(String, Rect)> = leaves(harness, title)
+        .into_iter()
+        .filter(|(w, _)| !w.starts_with("Change level "))
+        .collect();
     assert!(leaves.len() > 20, "{case}: {leaves:?}");
     for (i, (w, r)) in leaves.iter().enumerate() {
         assert!(
@@ -182,16 +191,25 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
         );
         // The full headings where they fit; short ones where they don't.
         let heads = if width < 400.0 {
-            ["Lvl", "km/h", "Sh", "s", "Time", "m"]
+            ["Lvl", "km/h", "Sh", "s", "Time", "Lasts", "m"]
         } else {
-            ["Level", "km/h", "Shuttles", "s each", "Time", "Metres"]
+            [
+                "Level", "km/h", "Shuttles", "s each", "Time", "Lasts", "Metres",
+            ]
         };
         assert_eq!(rows[0], row(&heads), "{}", case("headings"));
-        assert_eq!(rows[1], row(&["1", "8.0", "7", "9.00", "1:03", "140"]));
-        assert_eq!(rows[2][..3], row(&["2", "9.0", "8"]));
+        assert_eq!(
+            rows[1],
+            row(&["1", "8.0", "7", "9.00", "1:03", "1:03", "140"])
+        );
+        // Lasts: between one row's Time and the next's.
+        assert_eq!(
+            rows[2],
+            row(&["2", "9.0", "8", "8.00", "2:07", "1:04", "300"])
+        );
         assert_eq!(
             rows[21],
-            row(&["21", "18.5", "16", "3.89", "22:01", "4940"]),
+            row(&["21", "18.5", "16", "3.89", "22:01", "1:02", "4940"]),
             "{}",
             case("the last level")
         );
@@ -212,9 +230,18 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
         harness.run_steps(3);
         let rows = table(&harness, POLICE);
         assert_eq!(rows.len(), 14, "{}: {rows:?}", case("13 rows"));
-        assert_eq!(rows[1], row(&["1", "7.8", "7", "6.9", "0:48", "105"]));
-        assert_eq!(rows[5], row(&["★ 5", "9.8", "9", "5.5", "4:03", "600"]));
-        assert_eq!(rows[13], row(&["13", "14.0", "12", "3.9", "10:19", "1875"]));
+        assert_eq!(
+            rows[1],
+            row(&["1", "7.8", "7", "6.9", "0:48", "0:48", "105"])
+        );
+        assert_eq!(
+            rows[5],
+            row(&["★ 5", "9.8", "9", "5.5", "4:03", "0:50", "600"])
+        );
+        assert_eq!(
+            rows[13],
+            row(&["13", "14.0", "12", "3.9", "10:19", "0:46", "1875"])
+        );
         harness.get_by_label_contains(
             "★ 5.4 (35 shuttles, 525 m, 3:35) is the standard for officers.",
         );
@@ -243,7 +270,10 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
         let title = "15 m, 8.5, 9, 9.5...";
         let rows = table(&harness, title);
         assert_eq!(rows.len(), 22);
-        assert_eq!(rows[1], row(&["1", "8.5", "10", "6.35", "1:04", "150"]));
+        assert_eq!(
+            rows[1],
+            row(&["1", "8.5", "10", "6.35", "1:04", "1:04", "150"])
+        );
         assert_eq!(rows[21][..3], row(&["21", "18.5", "21"]));
         fits(&harness, title, width, &case("8.5, 9.0, 9.5... on 15 m"));
         let frame = bounds(&harness, title);
