@@ -86,6 +86,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     super::test_settings::show(app, ui);
 
     ui.add_space(12.0);
+    section(ui, "Heart rate");
+    super::heart::show(app, ui);
+
+    ui.add_space(12.0);
     section(ui, "Theme");
     card(ui, |ui| {
         // Close together: three short choices don't need a full touch

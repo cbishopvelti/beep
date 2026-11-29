@@ -26,6 +26,7 @@
 
 pub mod beeplog;
 pub mod health;
+pub mod heart;
 pub mod link;
 pub mod platform;
 pub mod run;

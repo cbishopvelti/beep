@@ -286,7 +286,14 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         s.m,
         s.p,
     );
-    let tapped = rings(ui, &s, n, s.phase == Phase::Ready && settled);
+    let tapped = {
+        // The rings' colours: the heart rate through the test, as a
+        // percentage of the runner's own (`ui/heart.rs`).
+        let (trail, heart) = (&app.heart.trail, &app.view.heart);
+        rings(ui, &s, n, s.phase == Phase::Ready && settled, &|t| {
+            trail.color_at(heart, t)
+        })
+    };
     ui.add_space(8.0);
     match s.phase {
         Phase::Ready => {
@@ -308,7 +315,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         Phase::Running => {
-            readings(ui, &s);
+            readings(ui, &s, &app.view.heart);
             watch_line(ui, &s);
             ui.add_space(8.0);
             if super::primary(ui, "Stop & save") && settled {
@@ -385,13 +392,52 @@ fn watch_line(ui: &mut egui::Ui, s: &Snapshot) {
     });
 }
 
-/// The heart rate and the speed, large, then the distance and the time.
-fn readings(ui: &mut egui::Ui, s: &Snapshot) {
+/// A zone beside the percentage: "Zone 4 · Hard" ("Below zone 1" under it).
+pub(crate) fn zone_words(zone: u8) -> String {
+    if zone == 0 {
+        "Below zone 1".into()
+    } else {
+        format!("Zone {zone} · {}", crate::heart::zone_name(zone))
+    }
+}
+
+/// The heart rate (with its percentage and zone, once Settings has a
+/// maximum) and the speed, large, then the distance and the time.
+fn readings(ui: &mut egui::Ui, s: &Snapshot, heart: &crate::heart::Heart) {
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.columns(2, |cols| {
             let bpm = s.bpm.map_or_else(|| "--".to_string(), |b| b.to_string());
-            reading(&mut cols[0], "Heart rate", "♥", &bpm, "bpm", Some(RED));
+            // With a maximum in Settings: how hard that is, in its
+            // zone's colour.
+            let percent = s.bpm.and_then(|b| heart.percent(b));
+            let zone = percent.map(crate::heart::zone);
+            let color = zone.map(|z| super::heart::zone_color(&cols[0], z));
+            reading(
+                &mut cols[0],
+                "Heart rate",
+                "♥",
+                &bpm,
+                "bpm",
+                Some(color.unwrap_or(RED)),
+            );
+            if let (Some(percent), Some(zone), Some(color)) = (percent, zone, color) {
+                cols[0].vertical_centered(|ui| {
+                    let mut job = egui::text::LayoutJob::default();
+                    job.append(
+                        &format!("{percent}%"),
+                        0.0,
+                        egui::TextFormat::simple(medium(22.0), color),
+                    );
+                    job.append(
+                        &format!("  {}", zone_words(zone)),
+                        0.0,
+                        egui::TextFormat::simple(FontId::proportional(13.0 * text_scale()), color),
+                    );
+                    job.halign = egui::Align::Center;
+                    ui.add(egui::Label::new(job).wrap());
+                });
+            }
             let speed = tables::speed_text_for(s.speed, s.p);
             reading(&mut cols[1], "Speed", "", &speed, "km/h", None);
             if let Some(g) = s.gps_speed {
@@ -541,7 +587,13 @@ pub(crate) fn done_words(r: &Finished, here: bool) -> (String, bool) {
 /// The rings, as wide as the page allows, centred, the whole test's showing
 /// `n` levels or more ([`level_segments`]): true when the ring was tapped
 /// while `tappable` (ready: the ring is Start).
-fn rings(ui: &mut egui::Ui, s: &Snapshot, n: u32, tappable: bool) -> bool {
+fn rings(
+    ui: &mut egui::Ui,
+    s: &Snapshot,
+    n: u32,
+    tappable: bool,
+    hr: &dyn Fn(f64) -> Option<Color32>,
+) -> bool {
     let d = ring_size(ui.available_width());
     let sense = if s.phase == Phase::Ready {
         Sense::click()
@@ -585,12 +637,41 @@ fn rings(ui: &mut egui::Ui, s: &Snapshot, n: u32, tappable: bool) -> bool {
         );
     }
     arc(&painter, c, g.r_out, 0.0, 1.0, g.outer_w, track, false);
+    // While it runs, each part of a ring is in the colour of the heart
+    // rate when it was run (`hr`, by seconds into the test), where one was
+    // heard: `at` is when the part at a fraction of a turn was.
+    let running = s.phase == Phase::Running;
+    let progress = |r: f32, a0: f32, a1: f32, w: f32, round: bool, at: &dyn Fn(f32) -> f64| {
+        if running {
+            let color_at = |turn: f32| hr(at(turn));
+            super::heart::arc(&painter, c, r, a0, a1, w, color, round, color_at);
+        } else {
+            arc(&painter, c, r, a0, a1, w, color, round);
+        }
+    };
+    // When the shuttle being run began. The outer ring was filled over
+    // this shuttle, or over the one before and is draining now.
+    let began = s.t - (s.dur - s.left);
+    let filled_from = if s.total.is_multiple_of(2) {
+        began
+    } else {
+        began - s.dur
+    };
     let (from, to) = outer_arc(s);
-    arc(&painter, c, g.r_out, from, to, g.outer_w, color, true);
+    progress(g.r_out, from, to, g.outer_w, true, &|turn| {
+        filled_from + f64::from(turn) * s.dur
+    });
     // The level's shuttles, a segment each; inside them the test's levels.
     // What is being run fills its segment in the same colour as what was
     // run: no paler shade for it.
-    let paint = |r: f32, w: f32, gap_px: f32, (n, run, into): (u32, u32, f32), part: bool| {
+    // (`span`: when segment `i` began, seconds into the test, and how long
+    // it took.)
+    let paint = |r: f32,
+                 w: f32,
+                 gap_px: f32,
+                 (n, run, into): (u32, u32, f32),
+                 part: bool,
+                 span: &dyn Fn(u32) -> (f64, f64)| {
         let gap = (gap_px / (r * TAU)).min(0.3 / n as f32);
         for i in 0..n {
             let a0 = i as f32 / n as f32 + gap / 2.0;
@@ -603,7 +684,12 @@ fn rings(ui: &mut egui::Ui, s: &Snapshot, n: u32, tappable: bool) -> bool {
             } else {
                 a0
             };
-            arc(&painter, c, r, a0, filled, w, color, false);
+            if filled > a0 {
+                let (from, long) = span(i);
+                progress(r, a0, filled, w, false, &|turn| {
+                    from + f64::from((turn - a0) / (a1 - a0)) * long
+                });
+            }
         }
     };
     paint(
@@ -612,6 +698,9 @@ fn rings(ui: &mut egui::Ui, s: &Snapshot, n: u32, tappable: bool) -> bool {
         4.0,
         segments(s),
         s.phase == Phase::Running,
+        // Shuttle `i` of the level began that many shuttles before the one
+        // being run, each as long.
+        &|i| (began - (f64::from(s.shuttle) - f64::from(i)) * s.dur, s.dur),
     );
     paint(
         g.r_test,
@@ -619,6 +708,18 @@ fn rings(ui: &mut egui::Ui, s: &Snapshot, n: u32, tappable: bool) -> bool {
         3.0,
         levels,
         matches!(s.phase, Phase::Running | Phase::Done),
+        // Level `i + 1`, from the test's table.
+        &|i| {
+            let level = i + 1;
+            let shuttles = tables::shuttles(s.m, s.p)
+                .get(i as usize)
+                .copied()
+                .unwrap_or_default();
+            (
+                tables::level_start(s.m, level, s.p),
+                f64::from(shuttles) * tables::shuttle_time(s.m, level, s.p),
+            )
+        },
     );
     // In the middle.
     for line in centre(s) {
