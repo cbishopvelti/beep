@@ -41,7 +41,7 @@ The pages, from the menu (from the desktop build with demo data; more in `screen
 | `src/ui.rs` | The shell around the pages, as blink's: the theme and fonts (the text sizes times the phone's font size setting, up to 1.3), the cards and buttons, the header and the slide-out menu (a tap on the scrim shuts it, and so does a drag to the left, which it follows: let go past a third of its width or with a flick and it shuts, else it springs back open; `DrawerMotion`, with blink's tests), the back key (the menu, then a pop-up, then back to Results; on Results it moves the app to the background, `platform::leave`), the safe area, and `Input::Opened` and `Input::Tick` for the sync engine. |
 | `src/ui/results.rs` | Results, the first page: the running-test banner, what the sync is doing with Sync now, the progress chart, and a card per result, newest first, with "★ Best" on the best of each course and speed progression, and the speeds on a card that ran other than the standard ones. With no results, how to connect the watch, and the button that puts Beep Test on it. |
 | `src/ui/result.rs` | A result: the summary, the heart rate chart with the levels, the levels table, the "<50%" option, Share TCX and Share CSV, and Delete (asks first). A log that hasn't arrived, or that the watch doesn't have, gets a card saying why instead. |
-| `src/ui/test.rs` | The Test page, in its four states (`run::Phase`): Ready (the ring is Start; the next test's settings with Change, and whether it'll be in step with the watch), Countdown, Running (the level, shuttle and seconds left in the rings, the heart rate, speed, GPS speed, distance and time; Stop & save, and Cancel, which asks first) and Done (the result's facts, See the result, New test). The rings, drawn with egui's painter: the outer one drains over the level (the countdown), the inner one has a segment per shuttle. Each state's buttons take a tap only once it has shown for 0.4 s, so a double tap never starts two tests or stops one and opens its result. |
+| `src/ui/test.rs` | The Test page, in its four states (`run::Phase`): Ready (the ring is Start; the next test's settings with Change, and whether it'll be in step with the watch), Countdown, Running (the level, shuttle and seconds left in the rings, the heart rate, speed, GPS speed, distance and time; Stop & save, and Cancel, which asks first) and Done (the result's facts, See the result, New test). The rings, drawn with egui's painter: the outer one drains over the shuttle being run (in the countdown, over the countdown), the inner one has a segment per shuttle. Each state's buttons take a tap only once it has shown for 0.4 s, so a double tap never starts two tests or stops one and opens its result. |
 | `src/ui/test_settings.rs` | Settings' "Beep test" section: Distance (20 m, 15 m, or Other with a stepper, 5 to 50 m), Speeds (the presets, or Custom with steppers for the start and the increase), the first levels they give, GPS speed and Beep on the phone; what isn't on the watch yet, or that the watch app is too old for it (with the update button). A stepper's taps go to the watch as one `beeptest-set`, 0.7 s after the last one (or when Settings is left). |
 | `src/ui/watch.rs` | Watch: how it's connected, when it was last heard from and last synced, the watch app (the watch's version and this app's, and the button that installs or updates it, with how it's going; a version that isn't one counts as never said), Sync now, and the watch's settings in a line, with "Change in Settings". |
 | `src/ui/settings.rs` | Settings: the Beep test section (`test_settings.rs`), the theme (light, dark or the phone's, which also sets the system bar icons), "Connect to the watch directly, without Gadgetbridge" with the permission request and the watch picker, and the app's version. |
@@ -361,24 +361,43 @@ connection at a time, so Gadgetbridge has to let go of it first (disconnect it t
 The Test page runs a test on the phone, in step with the watch when it can be (`src/run.rs`; the
 messages are in `docs/DEVELOPMENT.md`, "The watch link").
 
-- **The page showing** sends `beeptest-live` (on), again every 5 s while it shows, and off when it
-  goes; only to a watch whose last `state` had `live`. A dropped direct link loses the test's
-  watch at once, and `beeptest-live` goes again when it's back.
+- **The live link.** The page showing sends `beeptest-live` (on), and so does a test counting down
+  or running, on any page (so a stop on the watch is heard): again every 5 s while the app is on
+  screen (the UI gave an input in the last 3 s), and off once the page has gone and no test is
+  active; only to a watch whose last `state` had `live`. In the background the repeats stop, and
+  the watch stops sending `live` 15 s later; back on screen, `beeptest-live` goes at once. A
+  dropped direct link loses the test's watch at once, and `beeptest-live` goes again when it's
+  back.
 - **The clock.** The phone keeps every test on its own monotonic clock (`platform::mono_s`), never
-  a wall clock. For a `live` with `st: "run"`, the test started at `received - t`; messages arrive
+  a wall clock. On Android that's `CLOCK_BOOTTIME` (`elapsedRealtime`'s), which counts the time
+  the phone was asleep: a test run alone with the phone locked is where it should be on waking
+  (Rust's `Instant` is `CLOCK_MONOTONIC`, which stops while the phone sleeps). For a `live` with `st: "run"`, the test started at `received - t`; messages arrive
   late by a varying amount, so it keeps the earliest such estimate for a test (`f`). Level,
   shuttle, time left, speed and distance are worked out from `tables.rs` every frame. Heart rate
   and GPS speed are shown as last heard, and blank after 5 s without one.
 - **Start** begins the phone's own countdown at once (3 s), and sends `beeptest-start` with the
   phone's test settings to a watch with the live link. The first `live` with `st: "run"` that
   comes is adopted (the watch's timeline: a shift of the link's delay). With none within 3 s (no
-  watch, an older watch app, the link down) the phone carries on alone, and a test that then
-  appears on the watch doesn't take it over. With no test on the phone, a test the watch reports
+  watch, an older watch app, the link down) the phone carries on alone, and sends `beeptest-stop`
+  with `cancel`, after the start, so a start that reaches the watch late doesn't leave a test
+  running there. A test the watch then reports anyway, starting within a few seconds of the
+  phone's, is that one: it's cancelled again (and once more on Stop), and never followed, even once
+  the phone's test is done. Any other test that appears on the watch doesn't take a phone-alone
+  test over. With no test on the phone, a test the watch reports
   is followed. A test followed that the phone hears nothing of for 10 s carries on by the phone's
   clock ("lost"), without heart rate.
 - **Stop** sends `beeptest-stop` (Stop & save) or `beeptest-stop` with `cancel` for a test in step
   with the watch; before the start it's a cancel. A `live` with `st: "idle"` and `end` ends the
-  test followed: saved (its result comes through the sync, `Finished::f` names it) or cancelled.
+  test followed: saved (its result comes through the sync, `Finished::f` names it) or cancelled
+  (Ready again, saying so). A test the phone stopped isn't followed again until the watch's `idle`
+  for it: the watch's events come in order, so a `live` of that name after it is a new test.
+- **An end the phone didn't hear.** A `state` whose `run` isn't the test followed (stopped on the
+  watch while `live` was off), or an `idle` with no `end` while following, ends it with no score
+  worked out on the phone's clock (`Finished::unheard`): past the test's end it's complete, in
+  the countdown it's cancelled, and otherwise it's "ended on the watch" until a sync round
+  (`run::Input::Synced`) brings the watch's result, whose score it then shows, or finishes,
+  after a `state` since, without one: then it was cancelled, and the page is ready again. A
+  `state` without the test while the watch is joining is left alone (it may predate the start).
 - **A test run alone** is saved on the phone as a result of its own, `beepphone.<secs>.csv`, a log
   in the watch's CSV format (without heart rate) and its entry in `results.json`; its delete
   leaves no tombstone, since the watch never had it.
@@ -386,6 +405,10 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
   the end) are played by the phone at its own times, each once, when "Beep on the phone" is on.
   They come from the UI's frames, so only while the app is on screen (the screen is kept on while
   a test counts down or runs); a cue more than 0.5 s late is dropped rather than played late.
+  Inputs from outside the UI (the watch's events, the link) never play one themselves: the end's
+  beep that a `live` brings waits for the next frame, and is dropped if that's more than 0.5 s
+  later. Back mid-test leaves it running: Results shows a banner, for the phone's own test too,
+  with the way back to the Test page.
 - **The test settings** (course, speeds, GPS speed, Beep on the phone) are kept in `test.json`.
   The first three are the watch's too: a change on the phone goes with `beeptest-set` at once and
   is pending until a `state` says it; a `state` that doesn't goes again, unless the watch changed

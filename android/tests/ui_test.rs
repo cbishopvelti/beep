@@ -8,7 +8,8 @@
 //! (a double tap doesn't open what's next), and Cancel, which asks first; a
 //! watch app too old for the live link says so with the update button, and
 //! the phone runs the test alone and keeps its result, which opens from
-//! "See the result" and is marked as run on the phone. A file of its own:
+//! "See the result" and is marked as run on the phone; Back mid-test shows
+//! it running on Results, with the way back to it. A file of its own:
 //! the process has one store and one engine (`platform::open`).
 
 use beep_android::run::{self, Phase};
@@ -296,4 +297,40 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     platform::dispatch(Input::Test(run::Input::New));
     wait(&mut harness, 0.2);
     harness.get_by_label("Start");
+
+    // Back in the middle of a test on the phone: Results says it's running
+    // here, and its link goes back to it.
+    wait(&mut harness, run_settle());
+    harness.get_by_label("Start").click();
+    wait(&mut harness, 0.2);
+    assert_eq!(phase(), Phase::Countdown);
+    harness.key_press(egui::Key::BrowserBack);
+    wait(&mut harness, 0.2);
+    assert_eq!(harness.state().page(), &Page::Results);
+    harness.get_by_label("A test is running on this phone");
+    harness.get_by_label("It goes on until you stop it on the Test page.");
+    assert!(
+        harness
+            .query_by_label("A test is running on the watch")
+            .is_none()
+    );
+    harness.get_by_label("Follow it on the Test page").click();
+    wait(&mut harness, 0.2);
+    assert_eq!(harness.state().page(), &Page::Test);
+    assert!(matches!(phase(), Phase::Countdown | Phase::Running));
+    wait(&mut harness, run_settle());
+    harness.get_by_label("Cancel").click();
+    wait(&mut harness, 0.2);
+    if harness.query_by_label("Cancel the test").is_some() {
+        harness.get_by_label("Cancel the test").click();
+        wait(&mut harness, 0.2);
+    }
+    assert_eq!(phase(), Phase::Ready);
+    harness.state_mut().open(Page::Results);
+    wait(&mut harness, 0.2);
+    assert!(
+        harness
+            .query_by_label("A test is running on this phone")
+            .is_none()
+    );
 }

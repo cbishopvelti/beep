@@ -5,7 +5,8 @@
 //! once and goes to the watch, saying it isn't there yet until the watch's
 //! `state` has it; a change made on the watch becomes the phone's; custom
 //! speeds and another distance go as one `beeptest-set` after the
-//! steppers' last tap, and not at all to a watch app too old for them,
+//! steppers' last tap (or with a chip tapped meanwhile, which keeps
+//! them), and not at all to a watch app too old for them,
 //! which the section says, with the update button. A version from the
 //! watch that isn't one is shown as never said. A test starting shows the
 //! banner on Results; the theme is kept. A file of its own: the process
@@ -188,18 +189,48 @@ fn the_menu_the_watch_settings_and_the_theme() {
             .is_none()
     );
 
+    // A stepper's taps, then the other setting's chip within the hold:
+    // both changes are kept, and go in one line.
+    harness.state_mut().open(Page::Settings);
+    harness.run_steps(3);
+    sets();
+    harness.get_by_label("Longer").click();
+    harness.step();
+    harness.get_by_label("8, 8.5").click();
+    harness.run_steps(3);
+    let set = store.test_settings();
+    assert_eq!((set.m, set.p), (25, Prog::Preset(1)));
+    assert_eq!(
+        sets(),
+        ["\x10GB({\"t\":\"beeptest-set\",\"m\":25,\"p\":1})\n"]
+    );
+    harness.run_steps(30);
+    assert_eq!(sets(), Vec::<String>::new(), "nothing left held");
+    // The other way round: a speed's taps, then a distance chip.
+    harness.get_by_label("Custom").click();
+    harness.run_steps(3);
+    harness.get_by_label("Bigger increase").click();
+    harness.step();
+    harness.get_by_label("20 m").click();
+    harness.run_steps(3);
+    let custom = Prog::custom(9.5, 0.5).unwrap();
+    let set = store.test_settings();
+    assert_eq!((set.m, set.p), (20, custom));
+    harness.run_steps(30);
+    watch_says(&[("gps", "true"), ("m", "20"), ("p", "9.5+0.5")]);
+    harness.run_steps(3);
+    sets();
+
     // A watch app without the live link, which takes the phone's place
     // (nothing was pending): custom speeds are too old for it. They're the
     // phone's, said so with the update button, and not sent.
-    harness.state_mut().open(Page::Settings);
-    harness.run_steps(3);
     watch_says(&[("v", "0.0.6"), ("live", ""), ("gps", "true")]);
     harness.run_steps(3);
     assert!(chosen(&harness, "20 m") && chosen(&harness, "8, 9"));
     sets();
     harness.get_by_label("Custom").click();
     harness.run_steps(3);
-    assert_eq!(store.test_settings().p, Prog::custom(9.5, 0.25).unwrap());
+    assert_eq!(store.test_settings().p, custom);
     assert_eq!(sets(), Vec::<String>::new());
     harness.get_by_label_contains("too old for this distance or these speeds");
     harness.get_by_label("Update the watch app");

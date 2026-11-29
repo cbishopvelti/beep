@@ -5,7 +5,8 @@
 //! speeds when they aren't the standard ones (`Entry::speeds`); a "best"
 //! mark on the best of each course and speed progression (`Store::bests`:
 //! a result on one progression isn't compared with another's). Above the list,
-//! a banner while a test runs on the watch (`WatchState::run`), the sync
+//! a banner while a test runs on the watch (`WatchState::run`) or on the
+//! phone (`platform::test_active`), with the way to the Test page, the sync
 //! button (`Input::SyncNow`) with what the sync is doing
 //! (`Progress::words`), and a small progress chart of results over time
 //! with a line per course and progression that has results
@@ -105,7 +106,9 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let now = health::now_s();
     let running = app.view.watch.run.is_some();
-    if running && running_banner(ui) {
+    // One the phone runs alone (or is waiting for the watch to join).
+    let on_phone = !running && platform::test_active();
+    if (running || on_phone) && running_banner(ui, on_phone) {
         app.open(Page::Test);
         return;
     }
@@ -314,9 +317,21 @@ pub(super) fn words_and_sync_now(
     (words, button)
 }
 
-/// The banner while a test runs on the watch; true when its link to the
-/// Test page (which follows the test) was tapped.
-fn running_banner(ui: &mut egui::Ui) -> bool {
+/// The banner while a test runs on the watch, or on this phone
+/// (`on_phone`); true when its link to the Test page (which follows the
+/// test, and stops it) was tapped.
+fn running_banner(ui: &mut egui::Ui, on_phone: bool) -> bool {
+    let (title, under) = if on_phone {
+        (
+            "A test is running on this phone",
+            "It goes on until you stop it on the Test page.",
+        )
+    } else {
+        (
+            "A test is running on the watch",
+            "Its result comes over when it ends.",
+        )
+    };
     let amber = super::AMBER;
     let tapped = Frame::new()
         .fill(amber.gamma_multiply(0.15))
@@ -327,11 +342,11 @@ fn running_banner(ui: &mut egui::Ui) -> bool {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(
-                RichText::new("A test is running on the watch")
+                RichText::new(title)
                     .font(medium(16.0))
                     .color(status::amber_text(ui)),
             );
-            ui.label(RichText::new("Its result comes over when it ends.").small());
+            ui.label(RichText::new(under).small());
             ui.link("Follow it on the Test page").clicked()
         })
         .inner;

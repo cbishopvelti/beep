@@ -290,7 +290,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         );
     });
     if set_m.is_some() || set_p.is_some() {
-        // A chip replaces what the steppers gathered.
+        // A chip replaces what the steppers gathered for its own setting;
+        // the other's goes with it, now.
+        set_m = set_m.or(st.draft_m.take());
+        set_p = set_p.or(st.draft_p.take());
         st.draft_m = None;
         st.draft_p = None;
     }

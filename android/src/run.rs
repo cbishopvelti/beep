@@ -23,8 +23,9 @@
 //! played.
 //!
 //! **In step with the watch.** The phone sends `beeptest-live` while the
-//! Test page shows ([`Input::Page`], again every [`LIVE_REPEAT_S`]), and the
-//! watch answers `live` events: while a test counts down or runs, one a
+//! Test page shows or a test counts down or runs ([`Input::Page`], again
+//! every [`LIVE_REPEAT_S`] while the app is on screen), and the watch
+//! answers `live` events: while a test counts down or runs, one a
 //! second with `t`, the seconds since its start when it was sent. The
 //! phone puts the test's start at `received - t`, and keeps the earliest
 //! such estimate for that test (its log's name `f`): the least delayed
@@ -39,17 +40,29 @@
 //!   (while waiting, any) moves the start to the watch's (a shift of the
 //!   link's delay, during the countdown). No `live` with a test in
 //!   [`JOIN_WAIT_S`] (no watch, an older watch app, the link down): the
-//!   phone runs the test alone. A watch without `live` gets nothing, and
-//!   the test runs alone at once.
+//!   phone runs the test alone, and sends `beeptest-stop` with `cancel`, so
+//!   a `beeptest-start` that reaches the watch late doesn't leave a test
+//!   running there; one that the watch does report then (its start near
+//!   the phone's) is cancelled again and never followed. A watch without
+//!   `live` gets nothing, and the test runs alone at once.
 //! - **A test the watch reports** while the phone runs none (ready, or
 //!   showing a result) is shown: the phone follows it. One the phone runs
 //!   alone is never taken over.
 //! - **Stopping**: Stop & save or Cancel on the phone ends the phone's test
 //!   at once and, in step with the watch, sends `beeptest-stop` (a Stop
 //!   before the start is a Cancel). A `live` saying the followed test ended
-//!   (`st` `idle` with its `f`) ends it on the phone. A test the phone
-//!   stopped isn't followed again (the watch's `live` sent before it heard
-//!   the stop can still come).
+//!   (`st` `idle` with its `f`) ends it on the phone, and so does a `state`
+//!   ([`Input::WatchRun`]) whose `run` isn't the followed test (stopped on
+//!   the watch while the phone wasn't hearing `live`: the app in the
+//!   background, the watch out of reach). A test the phone stopped isn't
+//!   followed again (the watch's `live` sent before it heard the stop can
+//!   still come) until the watch's `idle` for it: the watch's events come
+//!   in order, so a `live` of that name after it is a new test.
+//! - **An end the phone didn't hear**: a followed test the watch no longer
+//!   has, with no `idle` saying how it ended, isn't given a score by the
+//!   phone's clock. It's done "on the watch" ([`Finished::unheard`]) until a
+//!   sync round ([`Input::Synced`]) brings its result (then the score is
+//!   the watch's) or finishes without it (it was cancelled: ready again).
 //! - **Results**: a test in step with the watch is saved by the watch, and
 //!   reaches the phone through the sync; [`Finished::f`] names it. A test
 //!   the phone ran alone is saved here ([`crate::store::Store::add_phone_result`]):
@@ -58,8 +71,13 @@
 //!
 //! The beeps play only while the app is on screen: the UI's frames drive
 //! them ([`Input::Frame`] from `crate::ui::App::show` while a test is
-//! active). Coming back from the background, the test is where it should
-//! be, and the cues missed meanwhile aren't played.
+//! active, and the sync's tick). Inputs that come without the UI (the
+//! watch's `live` and `state`, the link) never play a cue themselves: one
+//! they bring (the end, when the watch stops) waits for the next frame,
+//! and is dropped if that's more than [`LATE_S`] later. In the background
+//! the phone stops repeating `beeptest-live`, so the watch stops sending
+//! `live` 15 s later. Coming back, the test is where it should be, the
+//! cues missed meanwhile aren't played, and `beeptest-live` goes at once.
 
 use crate::link::{self, Ended, Live, LiveRun};
 use crate::store::{Entry, Store, TestSettings, WatchState};
@@ -76,6 +94,13 @@ pub const LOST_S: f64 = 10.0;
 pub const READING_S: f64 = 5.0;
 /// A cue later than this isn't played, s.
 pub const LATE_S: f64 = 0.5;
+/// The app counts as off screen this long after the UI's last input (its
+/// tick comes every second while the app is drawn), s.
+pub const UI_GONE_S: f64 = 3.0;
+/// A test the watch reports that starts within this of the start of one
+/// the phone asked it for and then ran alone is that one, s (its
+/// `beeptest-start` came late: [`JOIN_WAIT_S`] or more).
+const ASKED_WINDOW_S: (f64, f64) = (-2.0, JOIN_WAIT_S + 5.0);
 /// The countdown of a test started on the phone, s.
 pub const COUNTDOWN_S: f64 = link::COUNTDOWN as f64;
 /// How many tests that ended here are remembered, so the watch's `live`
@@ -122,6 +147,22 @@ pub enum Input {
     Frame,
     /// The direct link to the watch connected (`true`) or dropped.
     Link(bool),
+    /// The watch's `state` came: `run`, the test it's counting down or
+    /// running (its log's name), or none.
+    WatchRun(Option<String>),
+    /// A sync round finished with the watch's history fetched: a result
+    /// the phone waits for is here now, or isn't coming.
+    Synced,
+}
+
+impl Input {
+    /// Only the UI gives this input (so the app is on screen).
+    fn is_ui(&self) -> bool {
+        matches!(
+            self,
+            Input::Start | Input::Stop { .. } | Input::New | Input::Page(_) | Input::Frame
+        )
+    }
 }
 
 /// What the test says to do.
@@ -185,6 +226,11 @@ pub struct Finished {
     pub on_phone: bool,
     /// It ran to the end of the last level.
     pub completed: bool,
+    /// It ended on the watch and the phone didn't hear how (stopped while
+    /// the app was in the background, or the watch out of reach): `score`,
+    /// `dist` and `dur` are 0 until the watch's result comes with the
+    /// sync, and then they're the watch's.
+    pub unheard: bool,
 }
 
 /// Everything the Test page draws, at one moment.
@@ -231,6 +277,9 @@ pub struct Snapshot {
     pub gps_speed: Option<f64>,
     /// When done.
     pub result: Option<Finished>,
+    /// Ready, because the test followed was cancelled on the watch (or
+    /// ended there and no result came of it).
+    pub cancelled_on_watch: bool,
 }
 
 impl Snapshot {
@@ -274,6 +323,15 @@ struct Test {
     /// The wall clock at `t` 0, Unix ms (a test run alone is dated by it).
     wall_origin_ms: i64,
     boundaries: Vec<Boundary>,
+}
+
+/// What the phone knows of a test that ended on the watch unheard
+/// ([`Finished::unheard`]).
+#[derive(Debug, Clone, Copy, Default)]
+struct Unheard {
+    /// A `state` came since it ended (it, or a later one, started the sync
+    /// round that can settle it).
+    state_seen: bool,
 }
 
 impl Test {
@@ -362,6 +420,7 @@ impl Test {
             f,
             on_phone,
             completed,
+            unheard: false,
         }
     }
 }
@@ -384,8 +443,24 @@ pub struct Run {
     live_sent: Option<f64>,
     /// When the watch last sent a `live` of any kind, mono s.
     heard: Option<f64>,
-    /// The watch's tests that ended here, newest last.
+    /// The watch's tests that ended here, newest last, until the watch's
+    /// `idle` for each.
     ended: Vec<String>,
+    /// When the UI last gave an input ([`Input::is_ui`]), mono s.
+    ui_at: Option<f64>,
+    /// Cues that came with an input from outside the UI, and when: they
+    /// play on the next frame, unless that's more than [`LATE_S`] later.
+    held: Vec<(f64, Cue)>,
+    /// The origin of the last test the phone asked the watch for and then
+    /// ran alone, mono s.
+    asked: Option<f64>,
+    /// The watch's test that is that one, if it reported it (and hasn't
+    /// said it's over): cancelled on the watch, never followed.
+    phantom: Option<String>,
+    /// While [`State::Done`] is [`Finished::unheard`].
+    unheard: Unheard,
+    /// [`Snapshot::cancelled_on_watch`].
+    cancelled_on_watch: bool,
 }
 
 /// Whether the phone may send the live link's lines to the watch: its last
@@ -416,31 +491,39 @@ impl Run {
         now: Clock,
     ) -> Out {
         let mut out = Out::default();
+        let ui = input.is_ui();
+        if ui {
+            self.ui_at = Some(now.mono);
+        }
         match input {
             Input::Start => self.start(watch, settings, now, &mut out),
             Input::Stop { cancel } => self.stop(store, cancel, watch, now, &mut out),
             Input::New => {
+                self.cancelled_on_watch = false;
                 if matches!(self.state, State::Done(_)) {
                     self.state = State::Ready;
                 }
             }
             Input::Page(on) => {
                 self.showing = on;
-                if can_live(watch) {
-                    out.lines.push(link::live_line(on));
-                    self.live_sent = on.then_some(now.mono);
+                // (Off goes from the frame, once no test is active.)
+                if on && can_live(watch) {
+                    out.lines.push(link::live_line(true));
+                    self.live_sent = Some(now.mono);
                 }
             }
             Input::Live(live) => {
                 self.heard = Some(now.mono);
-                self.live(store, live, now, &mut out);
+                self.live(store, live, watch, now, &mut out);
             }
+            Input::WatchRun(run) => self.watch_run(store, run, now, &mut out),
+            Input::Synced => self.synced(store),
             Input::Frame => {}
             Input::Link(up) => {
                 if up {
-                    // The watch forgot the page is showing when the link
+                    // The watch forgot the live link when the link
                     // dropped: say it now.
-                    if self.showing && can_live(watch) {
+                    if self.wants_live(now.mono) && can_live(watch) {
                         out.lines.push(link::live_line(true));
                         self.live_sent = Some(now.mono);
                     }
@@ -453,15 +536,70 @@ impl Run {
                 }
             }
         }
-        self.frame(store, watch, now, &mut out);
+        self.frame(store, watch, now, ui, &mut out);
+        if ui {
+            // What came meanwhile from outside the UI, unless too late.
+            let held: Vec<Cue> = std::mem::take(&mut self.held)
+                .into_iter()
+                .filter(|&(at, _)| (0.0..=LATE_S).contains(&(now.mono - at)))
+                .map(|(_, c)| c)
+                .collect();
+            out.cues.splice(0..0, held);
+        } else {
+            self.held.extend(out.cues.drain(..).map(|c| (now.mono, c)));
+        }
         out
     }
 
-    /// Every input ends here: the waits, the cues, the end of the test,
-    /// and the repeat of `beeptest-live`.
-    fn frame(&mut self, store: &Store, watch: &WatchState, now: Clock, out: &mut Out) {
-        if self.showing
-            && can_live(watch)
+    /// The app is on screen: the UI gave an input in the last
+    /// [`UI_GONE_S`].
+    fn on_screen(&self, now: f64) -> bool {
+        self.ui_at
+            .is_some_and(|u| (0.0..UI_GONE_S).contains(&(now - u)))
+    }
+
+    /// Whether the watch should be sending `live`: the Test page shows, or
+    /// a test counts down or runs (to hear it stop on the watch), with the
+    /// app on screen.
+    fn wants_live(&self, now: f64) -> bool {
+        (self.showing || self.active()) && self.on_screen(now)
+    }
+
+    /// Every input ends here: the waits, and with the UI's (`ui`) the cues
+    /// and the end of the test; the repeat of `beeptest-live`, and its off
+    /// once nothing needs it.
+    fn frame(&mut self, store: &Store, watch: &WatchState, now: Clock, ui: bool, out: &mut Out) {
+        if let State::Test(test) = &mut self.state {
+            let mut alone = None;
+            if let With::Joining { since } = test.with
+                && now.mono - since >= JOIN_WAIT_S
+            {
+                log::info!("test: no answer from the watch: running alone");
+                test.with = With::Alone;
+                alone = Some(test.origin);
+            }
+            let ended = ui.then(|| {
+                test.cues(now.mono, out);
+                test.t(now.mono)
+            });
+            let length = tables::test_length(test.m, test.p);
+            if let Some(origin) = alone {
+                // A `beeptest-start` that reaches the watch late mustn't
+                // leave a test running there: this goes after it.
+                self.asked = Some(origin);
+                if can_live(watch) {
+                    out.lines.push(link::stop_line(true));
+                    self.live_sent.get_or_insert(now.mono);
+                }
+            }
+            if let Some(t) = ended
+                && t >= length
+            {
+                self.end(store, t, true, out);
+            }
+        }
+        if can_live(watch)
+            && self.wants_live(now.mono)
             && self
                 .live_sent
                 .is_none_or(|at| now.mono - at >= LIVE_REPEAT_S || now.mono < at)
@@ -469,19 +607,8 @@ impl Run {
             out.lines.push(link::live_line(true));
             self.live_sent = Some(now.mono);
         }
-        let State::Test(test) = &mut self.state else {
-            return;
-        };
-        if let With::Joining { since } = test.with
-            && now.mono - since >= JOIN_WAIT_S
-        {
-            log::info!("test: no answer from the watch: running alone");
-            test.with = With::Alone;
-        }
-        test.cues(now.mono, out);
-        let t = test.t(now.mono);
-        if t >= tables::test_length(test.m, test.p) {
-            self.end(store, t, true, out);
+        if !self.showing && !self.active() && self.live_sent.take().is_some() {
+            out.lines.push(link::live_line(false));
         }
     }
 
@@ -491,13 +618,17 @@ impl Run {
         }
         let (m, p, gps) = (settings.m, settings.p, settings.gps);
         let with = if can_live(watch) {
+            // (The watch turns the live link on with it, as with `-stop`:
+            // the repeats keep their time, if they're going.)
             out.lines.push(link::start_line(m, p, gps, link::COUNTDOWN));
+            self.live_sent.get_or_insert(now.mono);
             With::Joining { since: now.mono }
         } else {
             With::Alone
         };
         let mut test = Test::new(m, p, gps, now.mono + COUNTDOWN_S, with, now);
         test.from_phone = true;
+        self.cancelled_on_watch = false;
         // The first second of the countdown plays now.
         test.cue_t -= 1e-6;
         log::info!("test: start {m} m {p} ({:?})", test.with);
@@ -509,6 +640,7 @@ impl Run {
             return;
         };
         let t = test.t(now.mono);
+        let sent = out.lines.len();
         match &test.with {
             With::Following { f } => {
                 if can_live(watch) {
@@ -523,7 +655,17 @@ impl Run {
                     out.lines.push(link::stop_line(true));
                 }
             }
-            With::Alone => {}
+            With::Alone => {
+                // The test it asked for, that the watch started late.
+                if self.phantom.is_some() && can_live(watch) {
+                    out.lines.push(link::stop_line(true));
+                }
+            }
+        }
+        if out.lines.len() > sent {
+            // The watch turns the live link on with it: off again from
+            // the frame, unless the page shows.
+            self.live_sent.get_or_insert(now.mono);
         }
         if cancel || t < 0.0 {
             log::info!("test: cancelled at {t:.1} s");
@@ -578,10 +720,20 @@ impl Run {
         }
     }
 
-    fn live(&mut self, store: &Store, live: Live, now: Clock, out: &mut Out) {
+    fn live(&mut self, store: &Store, live: Live, watch: &WatchState, now: Clock, out: &mut Out) {
         match live {
-            Live::Run(r) => self.live_run(r, now),
+            Live::Run(r) => self.live_run(r, watch, now, out),
             Live::Idle { f, end } => {
+                // The watch's word that `f` is over (or that it has no
+                // test): its events come in order, so nothing sent before
+                // it can come after, and a `live` of that name from now on
+                // is a new test (one started again within the second).
+                if let Some(f) = &f {
+                    self.ended.retain(|e| e != f);
+                }
+                if f.is_none() || f == self.phantom {
+                    self.phantom = None;
+                }
                 let State::Test(test) = &self.state else {
                     return;
                 };
@@ -593,31 +745,148 @@ impl Run {
                 if f.as_deref().is_some_and(|f| f != followed) {
                     return;
                 }
+                let followed = followed.to_string();
                 let t = test.t(now.mono);
                 let completed = t >= tables::test_length(test.m, test.p);
-                let saved = match end {
-                    Some(Ended::Saved) => true,
-                    Some(Ended::Cancelled) => false,
-                    // No test on the watch: the end went by unheard.
-                    None => t >= 0.0,
-                };
-                if saved {
-                    self.end(store, t, completed, out);
-                } else {
-                    log::info!("test: cancelled on the watch");
-                    let f = followed.to_string();
-                    self.remember(&f);
-                    self.state = State::Ready;
+                match end {
+                    Some(Ended::Saved) => {
+                        self.end(store, t, completed, out);
+                        self.ended.retain(|e| *e != followed);
+                    }
+                    Some(Ended::Cancelled) => {
+                        log::info!("test: cancelled on the watch");
+                        self.state = State::Ready;
+                        self.cancelled_on_watch = true;
+                    }
+                    // No test on the watch: it ended unheard.
+                    None => self.ended_unheard(store, t, completed, out),
                 }
             }
         }
     }
 
-    fn live_run(&mut self, r: LiveRun, now: Clock) {
+    /// The watch's `state`: a followed test it no longer runs ended there,
+    /// unheard (`live` was off: the app in the background, the watch out
+    /// of reach). One being joined is left alone: a `state` the watch sent
+    /// before it heard `beeptest-start` can still come.
+    fn watch_run(&mut self, store: &Store, run: Option<String>, now: Clock, out: &mut Out) {
+        match &self.state {
+            State::Test(test) => {
+                let Some(f) = test.following() else {
+                    return;
+                };
+                if run.as_deref() == Some(f) {
+                    return;
+                }
+                let t = test.t(now.mono);
+                let completed = t >= tables::test_length(test.m, test.p);
+                self.ended_unheard(store, t, completed, out);
+                self.unheard.state_seen = true;
+            }
+            State::Done(done) if done.unheard && run.as_deref() != done.f.as_deref() => {
+                self.unheard.state_seen = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// The followed test is no longer on the watch, and the phone didn't
+    /// hear how it ended: run to its end (the watch saved it), cancelled in
+    /// its countdown (nothing to save), or ended on the watch, its result
+    /// (if it was saved) to come with the sync. No score by the phone's
+    /// clock, and no cue.
+    fn ended_unheard(&mut self, store: &Store, t: f64, completed: bool, out: &mut Out) {
+        let State::Test(test) = &self.state else {
+            return;
+        };
+        let Some(f) = test.following().map(str::to_string) else {
+            return;
+        };
+        if completed {
+            return self.end(store, t, true, out);
+        }
+        let mut done = test.finish(0.0, false, Some(f.clone()), false);
+        self.remember(&f);
+        if t < 0.0 {
+            log::info!("test: {f} is gone from the watch in its countdown");
+            self.state = State::Ready;
+            self.cancelled_on_watch = true;
+            return;
+        }
+        log::info!("test: {f} ended on the watch, unheard, at about {t:.1} s");
+        (done.score, done.dist, done.dur, done.unheard) = (Score::default(), 0, 0.0, true);
+        self.state = State::Done(done);
+        self.unheard = Unheard::default();
+        self.synced_result(store);
+    }
+
+    /// A sync round finished: the result of a test that ended unheard is
+    /// here (its score is the watch's), or, once a `state` has come since
+    /// it ended, it isn't coming (it was cancelled).
+    fn synced(&mut self, store: &Store) {
+        if self.synced_result(store) {
+            return;
+        }
+        if let State::Done(done) = &self.state
+            && done.unheard
+            && self.unheard.state_seen
+        {
+            log::info!("test: no result for {:?}: cancelled on the watch", done.f);
+            self.state = State::Ready;
+            self.cancelled_on_watch = true;
+        }
+    }
+
+    /// Fills in an unheard end from the watch's result, if the store has
+    /// it: whether it did.
+    fn synced_result(&mut self, store: &Store) -> bool {
+        let State::Done(done) = &mut self.state else {
+            return false;
+        };
+        if !done.unheard {
+            return false;
+        }
+        let Some(r) = done.f.as_deref().and_then(|f| store.result(f)) else {
+            return false;
+        };
+        let e = &r.entry;
+        let last = tables::shuttles(e.m, e.p);
+        done.score = Score {
+            level: e.l,
+            shuttle: e.s,
+        };
+        (done.m, done.p, done.dist, done.dur) = (e.m, e.p, e.d, f64::from(e.dur));
+        done.completed = e.l as usize == last.len() && last.last() == Some(&e.s);
+        done.unheard = false;
+        true
+    }
+
+    fn live_run(&mut self, r: LiveRun, watch: &WatchState, now: Clock, out: &mut Out) {
         if self.ended.contains(&r.f) {
             return;
         }
         let estimate = now.mono - r.t;
+        // The test the phone asked for and then ran alone, that the watch
+        // started late: cancelled there, never followed.
+        let free = match &self.state {
+            State::Test(test) => test.with == With::Alone,
+            State::Ready | State::Done(_) => true,
+        };
+        let (lo, hi) = ASKED_WINDOW_S;
+        if free
+            && self
+                .asked
+                .is_some_and(|o| (lo..=hi).contains(&(estimate - o)))
+        {
+            log::info!("test: {} is the test asked for late: cancelled", r.f);
+            self.remember(&r.f);
+            self.phantom = Some(r.f);
+            if can_live(watch) {
+                out.lines.push(link::stop_line(true));
+                self.live_sent.get_or_insert(now.mono);
+            }
+            return;
+        }
         let follow = match &mut self.state {
             State::Test(test) => match &test.with {
                 // Never taken over.
@@ -643,6 +912,7 @@ impl Run {
         };
         if follow {
             log::info!("test: following the watch's {} (t {})", r.f, r.t);
+            self.cancelled_on_watch = false;
             let mut test = Test::new(
                 r.m,
                 r.p,
@@ -699,9 +969,13 @@ impl Run {
             bpm: None,
             gps_speed: None,
             result: None,
+            cancelled_on_watch: false,
         };
         match &self.state {
-            State::Ready => s,
+            State::Ready => Snapshot {
+                cancelled_on_watch: self.cancelled_on_watch,
+                ..s
+            },
             State::Done(done) => {
                 let tab = tables::shuttles(done.m, done.p);
                 let level = done.score.level.max(1);
@@ -938,8 +1212,13 @@ mod tests {
     }
 
     fn run_event(t: f64, bpm: u32) -> Input {
+        live_of(F, t, bpm)
+    }
+
+    /// A `live` for the watch's test `f`, `t` s in.
+    fn live_of(f: &str, t: f64, bpm: u32) -> Input {
         Input::Live(Live::Run(LiveRun {
-            f: F.into(),
+            f: f.into(),
             m: 20,
             p: Prog::STANDARD,
             gps: false,
@@ -1150,6 +1429,7 @@ mod tests {
             f: None,
             on_phone: true,
             completed: false,
+            unheard: false,
         };
         let (log, entry) = phone_log(20, Prog::STANDARD, 1_781_344_800_250, -60, &done);
         let lines: Vec<&str> = log.lines().collect();
@@ -1217,9 +1497,18 @@ mod tests {
         assert_eq!(done.f.as_deref(), Some(F));
         assert!(!done.on_phone);
         assert!(t.store.results().is_empty(), "the watch saves it");
-        // A late live for it doesn't bring it back.
-        t.go(run_event(96.5, 160));
-        assert_eq!(t.snap().phase, Phase::Done);
+        // Its name again after the watch's idle is a new test (one started
+        // again within the second): the watch's events come in order, so
+        // nothing of the old one comes after its idle.
+        t.now += 1.0;
+        t.go(run_event(-2.9, 0));
+        assert_eq!(t.snap().phase, Phase::Countdown);
+        t.go(Input::Live(Live::Idle {
+            f: Some(F.into()),
+            end: Some(Ended::Cancelled),
+        }));
+        let s = t.snap();
+        assert!(s.phase == Phase::Ready && s.cancelled_on_watch);
         // The page goes: beeptest-live off.
         assert_eq!(t.go(Input::Page(false)).lines, [link::live_line(false)]);
         t.now += 10.0;
@@ -1234,7 +1523,9 @@ mod tests {
         t.go(run_event(-2.8, 0));
         t.now += 20.0;
         let out = t.go(Input::Stop { cancel: false });
-        assert_eq!(out.lines, [link::stop_line(false)]);
+        // (The Test page isn't showing: the live link that the start and
+        // the stop turned on goes off.)
+        assert_eq!(out.lines, [link::stop_line(false), link::live_line(false)]);
         assert_eq!(out.cues, [Cue::End]);
         let done = t.snap().result.unwrap();
         assert_eq!((done.f.as_deref(), done.on_phone), (Some(F), false));
@@ -1255,7 +1546,7 @@ mod tests {
         t.now += 10.0;
         assert_eq!(
             t.go(Input::Stop { cancel: true }).lines,
-            [link::stop_line(true)]
+            [link::stop_line(true), link::live_line(false)]
         );
         assert_eq!(t.snap().phase, Phase::Ready);
         // Stop before the start, still waiting for the watch: a cancel.
@@ -1264,7 +1555,7 @@ mod tests {
         t.now += 1.0;
         assert_eq!(
             t.go(Input::Stop { cancel: false }).lines,
-            [link::stop_line(true)]
+            [link::stop_line(true), link::live_line(false)]
         );
         assert_eq!(t.snap().phase, Phase::Ready);
         // Cancelled on the watch: ready here.
@@ -1303,5 +1594,312 @@ mod tests {
         assert!(done.completed);
         assert_eq!(done.score.level, 21);
         assert!(t.store.result(done.f.as_deref().unwrap()).is_some());
+    }
+
+    // ---------- the app in the background ----------
+
+    #[test]
+    fn in_the_background_the_watchs_lives_play_nothing_and_the_live_link_lapses() {
+        let mut t = T::new(true);
+        t.go(Input::Page(true));
+        // A test the watch runs, 5 s in: its start at 995.
+        t.go(run_event(5.0, 120));
+        // The app goes to the background (Home, the phone locked): no more
+        // frames or ticks, only the watch's lives, a second apart, each
+        // late by 0 to 0.4 s.
+        let (mut cues, mut repeats) = (Vec::new(), 0);
+        for i in 1..=60 {
+            t.now = 1000.0 + f64::from(i) + f64::from(i * 7 % 5) * 0.1;
+            let out = t.go(run_event(5.0 + f64::from(i), 120));
+            cues.extend(out.cues);
+            repeats += out
+                .lines
+                .iter()
+                .filter(|l| **l == link::live_line(true))
+                .count();
+        }
+        assert_eq!(cues, [], "no beeps off screen");
+        assert_eq!(repeats, 0, "no beeptest-live off screen");
+        assert_eq!(t.snap().watch, WatchLine::InStep);
+        // Back on screen: nothing late is played, beeptest-live goes at
+        // once, and the next beep (71 s in, at 1066) plays on time, once.
+        t.now = 1061.7;
+        let out = t.go(Input::Frame);
+        assert!(out.cues.is_empty(), "{:?}", out.cues);
+        assert_eq!(out.lines, [link::live_line(true)]);
+        let cues = t.frames(1067.5, 1.0 / 60.0);
+        assert_eq!(cues.len(), 1, "{cues:?}");
+        assert_eq!(cues[0].1, Cue::Shuttle);
+        assert!((cues[0].0 - 1066.0).abs() < 0.02, "{cues:?}");
+    }
+
+    #[test]
+    fn an_end_the_watch_says_beeps_with_the_next_frame() {
+        let mut t = T::new(true);
+        t.go(Input::Page(true));
+        t.go(run_event(20.0, 120));
+        t.frames(1001.0, 0.1);
+        // Stopped and saved on the watch: the end's beep comes with the
+        // UI's next frame, not with the event.
+        let out = t.go(Input::Live(Live::Idle {
+            f: Some(F.into()),
+            end: Some(Ended::Saved),
+        }));
+        assert!(out.cues.is_empty(), "{:?}", out.cues);
+        assert_eq!(t.snap().phase, Phase::Done);
+        t.now += 0.02;
+        assert_eq!(t.go(Input::Frame).cues, [Cue::End]);
+        assert!(t.go(Input::Frame).cues.is_empty(), "once");
+        // In the background, the next frame long after: not played.
+        let mut t = T::new(true);
+        t.go(Input::Page(true));
+        t.go(run_event(20.0, 120));
+        t.now += 30.0;
+        t.go(Input::Live(Live::Idle {
+            f: Some(F.into()),
+            end: Some(Ended::Saved),
+        }));
+        t.now += 60.0;
+        assert!(t.go(Input::Frame).cues.is_empty());
+    }
+
+    // ---------- the watch answering late ----------
+
+    #[test]
+    fn going_alone_cancels_the_test_asked_for_and_one_the_watch_starts_late_isnt_followed() {
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        let mut lines = Vec::new();
+        while t.now < 1003.2 {
+            t.now += 0.1;
+            lines.extend(t.go(Input::Frame).lines);
+        }
+        assert_eq!(t.snap().watch, WatchLine::NotConnected);
+        // A `beeptest-start` that reaches the watch late mustn't leave a
+        // test running there: the cancel goes after it.
+        assert_eq!(lines, [link::stop_line(true)]);
+        // The watch's live for it after all (its start 3.2 s after the
+        // phone's): cancelled again, not followed.
+        t.now = 1003.5;
+        let out = t.go(run_event(-2.7, 0));
+        assert_eq!(out.lines, [link::stop_line(true)]);
+        let s = t.snap();
+        assert!(!s.anchored && s.bpm.is_none(), "{s:?}");
+        assert!(
+            (s.t - 0.5).abs() < 1e-6,
+            "the phone's own timeline: {}",
+            s.t
+        );
+        // Stop & save: the phone's own result, and the watch is told to
+        // cancel once more (it may have missed it).
+        t.now = 1010.0;
+        let out = t.go(Input::Stop { cancel: false });
+        assert!(
+            out.lines.contains(&link::stop_line(true)),
+            "{:?}",
+            out.lines
+        );
+        assert!(t.snap().result.unwrap().on_phone);
+        // Its lives sent before it heard that don't replace the result.
+        t.now = 1010.5;
+        t.go(run_event(4.3, 0));
+        let s = t.snap();
+        assert!(s.phase == Phase::Done && s.result.unwrap().on_phone);
+        // Once the watch says it's over, a test started there later is
+        // shown.
+        t.go(Input::Live(Live::Idle {
+            f: Some(F.into()),
+            end: Some(Ended::Cancelled),
+        }));
+        t.now = 1100.0;
+        let out = t.go(live_of("beeptest.1781344900.csv", -2.0, 0));
+        assert!(out.lines.iter().all(|l| *l != link::stop_line(true)));
+        assert_eq!(t.snap().phase, Phase::Countdown);
+    }
+
+    #[test]
+    fn a_test_started_again_within_the_second_has_the_old_name_and_is_followed() {
+        // Start, the watch joins, Cancel, Start again 0.6 s later: the
+        // watch names its new test as the last (the same second).
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        t.now += 0.3;
+        t.go(run_event(-2.8, 0));
+        t.now += 0.1;
+        t.go(Input::Stop { cancel: true });
+        // A live it sent before it heard the cancel: ignored.
+        t.go(run_event(-2.7, 0));
+        assert_eq!(t.snap().phase, Phase::Ready);
+        t.now += 0.1;
+        t.go(Input::Live(Live::Idle {
+            f: Some(F.into()),
+            end: Some(Ended::Cancelled),
+        }));
+        t.now += 0.4;
+        t.go(Input::Start);
+        t.now += 0.3;
+        t.go(run_event(-2.8, 110));
+        let s = t.snap();
+        assert!(s.anchored, "in step with the new test: {s:?}");
+        assert_eq!(s.watch, WatchLine::InStep);
+        t.frames(t.now + 5.0, 0.1);
+        let s = t.snap();
+        assert_eq!((s.phase, s.watch), (Phase::Running, WatchLine::InStep));
+        let out = t.go(Input::Stop { cancel: false });
+        assert!(
+            out.lines.contains(&link::stop_line(false)),
+            "{:?}",
+            out.lines
+        );
+        assert!(!t.snap().result.unwrap().on_phone);
+        // Cancelled on the watch and started there again within the
+        // second: the new one is shown.
+        let mut t = T::new(true);
+        t.go(Input::Page(true));
+        t.go(run_event(30.0, 0));
+        t.go(Input::Live(Live::Idle {
+            f: Some(F.into()),
+            end: Some(Ended::Cancelled),
+        }));
+        assert_eq!(t.snap().phase, Phase::Ready);
+        t.now += 0.5;
+        t.go(run_event(-2.9, 0));
+        assert_eq!(t.snap().phase, Phase::Countdown);
+    }
+
+    // ---------- a stop on the watch the phone doesn't hear ----------
+
+    #[test]
+    fn a_test_followed_keeps_the_live_link_with_the_page_gone() {
+        let mut t = T::new(true);
+        t.go(Input::Page(true));
+        t.go(run_event(10.0, 120));
+        // Back to Results mid-test: the watch goes on sending `live`, so a
+        // stop there is heard.
+        let out = t.go(Input::Page(false));
+        assert!(
+            !out.lines.contains(&link::live_line(false)),
+            "{:?}",
+            out.lines
+        );
+        let mut lines = Vec::new();
+        while t.now < 1011.0 {
+            t.now += 0.1;
+            lines.extend(t.go(Input::Frame).lines);
+        }
+        assert_eq!(lines, [link::live_line(true), link::live_line(true)]);
+        // The watch's idle for it: done, and beeptest-live off (the page
+        // isn't showing).
+        let out = t.go(Input::Live(Live::Idle {
+            f: Some(F.into()),
+            end: Some(Ended::Saved),
+        }));
+        assert_eq!(out.lines, [link::live_line(false)]);
+        assert_eq!(t.snap().phase, Phase::Done);
+        t.now += 10.0;
+        assert!(t.go(Input::Frame).lines.is_empty());
+    }
+
+    #[test]
+    fn a_test_stopped_on_the_watch_unheard_isnt_scored_by_the_phones_clock() {
+        let unheard = |t: &T| {
+            let s = t.snap();
+            assert_eq!(s.phase, Phase::Done);
+            let r = s.result.unwrap();
+            assert!(r.unheard && !r.on_phone && !r.completed, "{r:?}");
+            assert_eq!(
+                (r.score, r.dist, r.f.as_deref()),
+                (Score::default(), 0, Some(F))
+            );
+        };
+        // Followed, then the app in the background: the watch's state
+        // without it (stopped there, no live link).
+        let mut t = T::new(true);
+        t.go(Input::Page(true));
+        t.go(run_event(60.0, 120));
+        t.now += 20.0;
+        let out = t.go(Input::WatchRun(None));
+        assert!(out.cues.is_empty());
+        unheard(&t);
+        // No beeps from it, however long.
+        assert!(t.frames(t.now + 180.0, 0.05).is_empty());
+        assert!(!t.run.active());
+        // A sync round since then with no result for it: it was cancelled.
+        t.go(Input::Synced);
+        let s = t.snap();
+        assert!(s.phase == Phase::Ready && s.cancelled_on_watch, "{s:?}");
+        // New test: that's no longer said.
+        t.go(Input::New);
+        assert!(!t.snap().cancelled_on_watch);
+
+        // The watch's idle saying it has no test (back on screen, minutes
+        // later), and its result coming with the sync.
+        let mut t = T::new(true);
+        t.go(Input::Page(true));
+        t.go(run_event(60.0, 120));
+        t.now += 180.0;
+        t.go(Input::Live(Live::Idle { f: None, end: None }));
+        unheard(&t);
+        // A round that ended before a `state` came since says nothing.
+        t.go(Input::Synced);
+        unheard(&t);
+        t.go(Input::WatchRun(None));
+        let e = Entry {
+            f: F.into(),
+            t: 1_781_344_740_000,
+            m: 20,
+            p: Prog::STANDARD,
+            l: 2,
+            s: 3,
+            d: 200,
+            dur: 85,
+            max: 171,
+            avg: 150,
+        };
+        t.store
+            .merge_history(std::slice::from_ref(&e), link::Hist::default())
+            .unwrap();
+        t.go(Input::Synced);
+        let r = t.snap().result.unwrap();
+        assert!(!r.unheard && !r.on_phone);
+        assert_eq!(
+            (r.score, r.dist, r.dur),
+            (
+                Score {
+                    level: 2,
+                    shuttle: 3
+                },
+                200,
+                85.0
+            )
+        );
+
+        // Gone from the watch in its countdown: cancelled.
+        let mut t = T::new(true);
+        t.go(run_event(-2.0, 0));
+        t.now += 1.0;
+        t.go(Input::WatchRun(None));
+        let s = t.snap();
+        assert!(s.phase == Phase::Ready && s.cancelled_on_watch);
+        // Past its end: completed, saved by the watch.
+        let mut t = T::new(true);
+        t.go(run_event(tables::test_length(20, Prog::STANDARD) + 1.0, 0));
+        t.go(Input::WatchRun(None));
+        let r = t.snap().result.unwrap();
+        assert!(r.completed && !r.unheard);
+        // A `state` without a test while the watch is joining (sent before
+        // it heard the start) doesn't end the phone's.
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        t.now += 0.2;
+        t.go(Input::WatchRun(None));
+        assert_eq!(
+            (t.snap().phase, t.snap().watch),
+            (Phase::Countdown, WatchLine::Joining)
+        );
+        // Nor does one that names the test followed.
+        t.go(run_event(-2.6, 0));
+        t.go(Input::WatchRun(Some(F.into())));
+        assert_eq!(t.snap().watch, WatchLine::InStep);
     }
 }

@@ -1,6 +1,7 @@
 //! The Test page in each of its states on small phones with large text
 //! (`egui_kittest`, no pixels, the demo data): ready, counting down,
-//! running (a watch test with its heart rate and GPS speed) and done, at
+//! running (a watch test with its heart rate and GPS speed) and done (and
+//! ready after a cancel on the watch, and done there unheard), at
 //! 320, 360 and 411 dp with the phone's font size from 1 to 1.5 (which the
 //! app keeps to 1.3). Every piece of text and every button is inside the
 //! screen, and none is over another. The text inside the rings is
@@ -37,6 +38,16 @@ fn live_run(f: &str) {
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
+    platform::from_watch(&extras);
+}
+
+/// The watch's `live` with no test (`end` for `f`, that just ended).
+fn live_idle(f: &str, end: &str) {
+    let extras: BTreeMap<String, String> =
+        [("event", "live"), ("st", "idle"), ("f", f), ("end", end)]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
     platform::from_watch(&extras);
 }
 
@@ -123,6 +134,23 @@ fn the_test_page_fits_small_phones_with_large_text() {
         assert_eq!(phase(), Phase::Done);
         harness.get_by_label("See the result");
         nothing_overlaps(&harness, width, &case("done"));
+        platform::dispatch(Input::Test(run::Input::New));
+
+        // Cancelled on the watch: ready, saying so.
+        let f = format!("beeptest.{}.csv", 1_800_000_100 + i);
+        live_run(&f);
+        live_idle(&f, "cancelled");
+        harness.run_steps(3);
+        assert_eq!(phase(), Phase::Ready);
+        harness.get_by_label_contains("cancelled on the watch");
+        nothing_overlaps(&harness, width, &case("ready, cancelled on the watch"));
+        // Ended on the watch unheard: done, with no score yet.
+        live_run(&format!("beeptest.{}.csv", 1_800_000_200 + i));
+        live_idle("", "");
+        harness.run_steps(3);
+        assert_eq!(phase(), Phase::Done);
+        harness.get_by_label("Done: ended on the watch");
+        nothing_overlaps(&harness, width, &case("done on the watch, unheard"));
         platform::dispatch(Input::Test(run::Input::New));
     }
 }

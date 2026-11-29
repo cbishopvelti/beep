@@ -60,7 +60,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
 
 #[cfg(target_os = "android")]
 pub mod android;
@@ -316,10 +315,38 @@ pub fn now_ms() -> i64 {
 
 /// The monotonic clock, seconds since the process first asked: the time
 /// the phone's test keeps ([`crate::run::Clock::mono`]), which a change of
-/// the wall clock doesn't move.
+/// the wall clock doesn't move. On Android it counts the time the phone
+/// was asleep too (`CLOCK_BOOTTIME`, `elapsedRealtime`'s clock): a test run
+/// alone with the phone locked is where it should be when it wakes.
+/// (`Instant` is `CLOCK_MONOTONIC`, which stops while the phone sleeps.)
 pub fn mono_s() -> f64 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+    static START: OnceLock<f64> = OnceLock::new();
+    let now = boot_s();
+    now - *START.get_or_init(|| now)
+}
+
+/// `CLOCK_BOOTTIME`, seconds: monotonic, and counting suspend (a Linux
+/// desktop has it too, so the tests run this).
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn boot_s() -> f64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid timespec to write to; CLOCK_BOOTTIME is
+    // always there (Linux 2.6.39 and later, so every Android 5 and up).
+    unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts) };
+    ts.tv_sec as f64 + ts.tv_nsec as f64 / 1e9
+}
+
+/// Elsewhere, the monotonic clock, seconds since the first call.
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
+fn boot_s() -> f64 {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
 }
 
 /// Whether this device can connect to the watch itself

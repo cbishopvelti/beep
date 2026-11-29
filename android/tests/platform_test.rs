@@ -68,3 +68,13 @@ fn a_test_beeps_keeps_the_screen_on_and_gets_frames() {
     platform::dispatch(Input::Test(run::Input::Stop { cancel: true }));
     assert!(!platform::screen_kept_on());
 }
+
+/// The test's clock goes on with time (on Linux and Android it's
+/// `CLOCK_BOOTTIME`, which also counts the time the phone was asleep).
+#[test]
+fn the_tests_clock_goes_on_with_time() {
+    let a = platform::mono_s();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let b = platform::mono_s();
+    assert!(b - a >= 0.049 && b - a < 2.0, "{a} {b}");
+}

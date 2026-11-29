@@ -215,7 +215,7 @@ back as soon as it's free.
 Connect to the watch first (above: through Gadgetbridge, **Allow Intents** must be on, since
 the watch says how the update went that way). Then on the app's **Watch** page, the **Watch
 app** row says which Beep Test the watch has and which the app has, with a button:
-**Install Beep Test 0.0.6** when the watch has never said (an older Beep Test, or none),
+**Install Beep Test 0.0.7** when the watch has never said (an older Beep Test, or none),
 **Update the watch app** when the app has a newer one, or **Send it again**. Keep the app open
 while it goes (a minute or two): the watch shows "Updating Beep Test", then starts again with
 your results and settings as they were, and the app says "Installed" and syncs. A lost line is
@@ -227,8 +227,8 @@ on the watch, and it says so if the watch hasn't the room, or if the watch didn'
 
 Open **Test** from the menu. The big ring is **Start**; under it are the test it will run
 (**Change** goes to Settings) and how it stands with the watch. Tap Start, put the phone
-down where you can see it, and run. The outer ring counts down the level, the inner one has a
-segment for each shuttle, and in the middle are the level, the shuttle and the seconds to the
+down where you can see it, and run. The outer ring counts down the shuttle to its beep, the
+inner one has a segment for each shuttle of the level, and in the middle are the level, the shuttle and the seconds to the
 next beep, big enough to read from the line. Under the rings are your heart rate, the level's
 speed (and your GPS speed, if the watch records it), the distance and the time. **Stop & save**
 ends the test and keeps it; **Cancel** throws it away (once it has started, it asks first). When it's over the page
@@ -237,19 +237,25 @@ shows your result, with **See the result** and **New test**.
 **In step with the watch** means the phone and the watch run the same test: Start on the phone
 opens Beep Test on the watch and starts its countdown with the phone's, a test started on the
 watch shows on the phone, and Stop & save or Cancel on either ends it on both. The watch keeps
-the result and its heart rate log as usual, and they come over with the next sync. This needs
+the result and its heart rate log as usual, and they come over with the next sync. If the test
+ends on the watch while the phone isn't listening (the app in the background, or the watch out
+of range), the phone shows it as ended on the watch, and its score once the result has come
+over (or that it was cancelled, if none does). This needs
 Beep Test 0.0.7 or later on the watch (the page offers the update otherwise) and the watch
 connected (through Gadgetbridge or directly).
 
 **Without the watch** (it's off, out of range, or its Beep Test is older), the phone runs the
-test by itself and says so. Its result is saved on the phone only, with no heart rate, and
+test by itself and says so. If the watch doesn't join within 3 s of Start, the phone carries on
+alone and tells the watch to cancel, so a start that reaches it late doesn't leave a second test
+running there. Its result is saved on the phone only, with no heart rate, and
 marked "Run on the phone" on Results.
 
 **Beeps.** With **Beep on the phone** on (Settings), the phone beeps as the watch buzzes: a
 tick each second of the countdown, a beep at the end of each shuttle, two at a new level, and a
 long one at the end. It beeps only while the app is on the screen, so the screen stays on while
 a test counts down or runs. Switch the app away or lock the phone and it goes quiet (the watch,
-if it's in step, carries on).
+if it's in step, carries on); come back and it's where the test has got to, beeping from the
+next beep on. Pressing Back leaves the test running: Results says so, with the way back to it.
 
 **Settings**, under **Beep test**:
 

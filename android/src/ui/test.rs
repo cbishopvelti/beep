@@ -19,7 +19,10 @@
 //!   save, and Cancel, which asks first.
 //! - **Done**: the score, the distance and time, "See the result" (once the
 //!   result is on the phone: at once for a test the phone ran alone, after
-//!   the sync for the watch's) and "New test".
+//!   the sync for the watch's) and "New test". A test that ended on the
+//!   watch while the phone wasn't hearing it has no score until the
+//!   watch's result comes (`Finished::unheard`); one cancelled on the
+//!   watch is back to Ready, which says so.
 //!
 //! The rings are drawn with the painter (thick polylines, round ends), as
 //! large as the page is wide (up to [`RING_MAX`]), and redrawn every frame
@@ -122,6 +125,7 @@ pub(crate) fn ring_label(s: &Snapshot) -> String {
             seconds_left(s.left)
         ),
         Phase::Done => match &s.result {
+            Some(r) if r.unheard => "Done: ended on the watch".into(),
             Some(r) => format!("Done: {}", r.score.text()),
             None => "Done".into(),
         },
@@ -227,6 +231,16 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
 fn ready(app: &mut App, ui: &mut egui::Ui, s: &Snapshot) {
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
+        if s.cancelled_on_watch {
+            ui.add(
+                egui::Label::new(
+                    RichText::new("The last test was cancelled on the watch: nothing was saved.")
+                        .small()
+                        .color(status::amber_text(ui)),
+                )
+                .wrap(),
+            );
+        }
         let change = ui
             .horizontal(|ui| {
                 ui.label(RichText::new("The next test").small().weak());
@@ -352,17 +366,22 @@ fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.spacing_mut().interact_size.y = 22.0;
-        status::fact(ui, "Distance", &format!("{} m", r.dist));
-        status::fact(ui, "Time", &super::duration(r.dur));
+        // (How far it got isn't known until the watch's result comes.)
+        if !r.unheard {
+            status::fact(ui, "Distance", &format!("{} m", r.dist));
+            status::fact(ui, "Time", &super::duration(r.dur));
+        }
         status::fact(ui, "Course", &format!("{} m", r.m));
         if r.p != Prog::STANDARD {
             status::fact(ui, "Speeds", &tables::speeds_text(r.p));
         }
-        status::fact(
-            ui,
-            "Last level's speed",
-            &format!("{} km/h", tables::speed_text(s.speed)),
-        );
+        if !r.unheard {
+            status::fact(
+                ui,
+                "Last level's speed",
+                &format!("{} km/h", tables::speed_text(s.speed)),
+            );
+        }
     });
     let here = r.f.as_deref().is_some_and(|f| app.view.result(f).is_some());
     let (words, warn) = done_words(&r, here);
@@ -406,6 +425,11 @@ pub(crate) fn done_words(r: &Finished, here: bool) -> (String, bool) {
             false,
         ),
         (_, false, true) => ("Saved on the watch, and here with its heart rate.", false),
+        (_, false, false) if r.unheard => (
+            "Ended on the watch while the phone wasn't hearing it: the result comes over with \
+             the next sync, if it was saved.",
+            false,
+        ),
         (_, false, false) => (
             "Saved on the watch: the result and its heart rate come over with the next sync.",
             false,
@@ -557,6 +581,7 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
         ],
         Phase::Done => {
             let (score, under) = match &s.result {
+                Some(r) if r.unheard => ("--".to_string(), "on the watch".to_string()),
                 Some(r) => (
                     r.score.text(),
                     format!("level {}, shuttle {}", r.score.level, r.score.shuttle),
@@ -685,6 +710,7 @@ mod tests {
             bpm: Some(150),
             gps_speed: None,
             result: None,
+            cancelled_on_watch: false,
         }
     }
 
@@ -745,6 +771,7 @@ mod tests {
                 f: None,
                 on_phone: true,
                 completed: true,
+                unheard: false,
             }),
             ..snap(phase)
         };
@@ -821,6 +848,7 @@ mod tests {
             f: Some("beeptest.1.csv".into()),
             on_phone: false,
             completed: false,
+            unheard: false,
         };
         assert!(done_words(&r, false).0.contains("next sync"));
         assert!(done_words(&r, true).0.contains("and here"));
@@ -839,9 +867,25 @@ mod tests {
         let lost = Finished {
             on_phone: true,
             f: None,
-            ..r
+            ..r.clone()
         };
         assert!(done_words(&lost, false).1);
+        // Ended on the watch unheard: no score, and not said to be saved.
+        let unheard = Finished {
+            score: Score::default(),
+            dist: 0,
+            dur: 0.0,
+            unheard: true,
+            ..r
+        };
+        let (words, warn) = done_words(&unheard, false);
+        assert!(words.contains("if it was saved") && !warn, "{words}");
+        let s = Snapshot {
+            result: Some(unheard),
+            ..snap(Phase::Done)
+        };
+        assert_eq!(ring_label(&s), "Done: ended on the watch");
+        assert_eq!(centre(&s)[1].text, "--");
     }
 
     #[test]

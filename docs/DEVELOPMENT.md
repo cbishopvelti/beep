@@ -116,24 +116,37 @@ setting has no `p` in its `state` and ignores one (the phone shows its
 Speeds choice only when the watch's `state` has a `p`), and a phone from
 before the speeds reads results as if on the standard ones.
 
-**The live link.** The phone's Test page says `beeptest-live` every 5 s.
+**The live link.** The phone says `beeptest-live` every 5 s while its Test
+page shows or a test counts down or runs there, as long as the app is on
+screen (so the watch stops streaming 15 s after it goes to the background,
+and a stop on the watch is still heard when the runner has gone back to
+Results). If the watch doesn't answer a `beeptest-start` within 3 s, the
+phone runs the test alone and sends `beeptest-stop` with `cancel` after it,
+so a start that reaches the watch late is undone.
 The watch keeps that in `sync.js`'s RAM only (no storage writes): a
 `load()` ends it, and the phone's next `beeptest-live` starts it again.
 Each `live` is cheap to make (`lib.js` `info()`, no table work), and one
 due within 60 ms of a cue waits until 30 ms after it, so the buzzes stay on
 time. The phone works out the test's timeline from `t` (received time
 minus `t`, keeping the earliest) and the rest from its own tables; see
-`android/README.md`.
+`android/README.md`. A followed test that a `state` no longer lists in
+`run` ended on the watch even if no `live` said so: the phone takes its
+score from the history the sync brings, not from its own clock.
 
 **A start in the future (the countdown).** `require("beeptest").start(m,
 {gps, p, start})` with `start` (ms, as `Date.now()`) ahead writes the state
 and the log's start line at once, turns the heart rate monitor (and GPS)
 on, buzzes briefly on each whole second before the start and gives the
-level cue at 0. `status().t` is negative until then; no samples are logged
+level cue at 0 (the first buzz at once, however long writing the state and
+the log took). Each test's log is named for the second of its start, or
+the second after the last test's name if that's taken (a test cancelled
+and started again within the second), so `f` names one test.
+`status().t` is negative until then; no samples are logged
 and no heart rate is counted before 0. `cancel()` works at any time, and
 `stop()` before 0 is a cancel. The boot file resumes a test still counting
 down after a `load()` (and one whose start went by during the `load()` is
-cued late, within a second, with a sample at 0), and the clock being set
+cued late, within a second, with a sample at 0; once past 0, a later
+restart without an app change is judged by the log, as for any test), and the clock being set
 moves the start with it as during a test. The app's own Start uses it (3 s
 ahead) and draws its countdown from `status()`, so a test armed from the
 phone shows the same; its button and a swipe right cancel it, a long press

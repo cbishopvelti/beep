@@ -298,6 +298,9 @@ pub struct Engine {
     /// Times the pending test settings went to the watch since they were
     /// changed.
     set_tries: u32,
+    /// A round finished during this input (the test hears of it:
+    /// `run::Input::Synced`).
+    round_done: bool,
 }
 
 /// A `beeptest-sync` sent in answer to a `state`, waiting for the `state`
@@ -412,6 +415,10 @@ impl Engine {
                 self.heard(store, now_ms);
                 match event {
                     WatchEvent::State(s) => {
+                        // A test followed that the watch no longer runs
+                        // (before the round this starts, which may settle
+                        // it).
+                        self.test_fresh(store, run::Input::WatchRun(s.run.clone()), now, &mut out);
                         self.on_state(store, s, now_ms, &mut out);
                         // Whether it has the live link, for the test.
                         self.cache = None;
@@ -435,6 +442,11 @@ impl Engine {
                     WatchEvent::Updated(_) => {}
                 }
             }
+        }
+        if std::mem::take(&mut self.round_done)
+            && matches!(&self.progress, Progress::Done { failed, .. } if !failed.iter().any(|f| f == HISTORY))
+        {
+            self.test_fresh(store, run::Input::Synced, now, &mut out);
         }
         out
     }
@@ -831,6 +843,7 @@ impl Engine {
             .collect();
         let Some(f) = todo.first() else {
             self.state = None;
+            self.round_done = true;
             self.progress = Progress::Done {
                 at_ms: now_ms,
                 failed: self.failed.clone(),
@@ -1865,6 +1878,64 @@ mod tests {
 
     /// A `state` with the watch's settings, from a watch app with the live
     /// link or not.
+    #[test]
+    fn a_state_without_the_test_followed_ends_it_and_the_sync_settles_it() {
+        let followed = |t: &mut T, f: &str| {
+            t.go(says(20, false, Some(Prog::STANDARD), true));
+            t.go(Input::Test(run::Input::Page(true)));
+            t.go(Input::Watch(WatchEvent::Live(link::Live::Run(
+                link::LiveRun {
+                    f: f.into(),
+                    m: 20,
+                    p: Prog::STANDARD,
+                    gps: false,
+                    t: 30.0,
+                    bpm: 140,
+                    gs: None,
+                },
+            ))));
+            t.go(Input::Test(run::Input::Page(false)));
+            assert!(t.engine.test_active());
+        };
+        let snap = |t: &T| {
+            t.engine.test_snapshot(
+                t.now as f64 / 1000.0,
+                &t.store.watch_state(),
+                &t.store.test_settings(),
+            )
+        };
+        // Cancelled on the watch while the page was away: its state has no
+        // test, and the round it starts finds no result.
+        let mut t = T::new();
+        followed(&mut t, A);
+        t.now += 60_000;
+        t.go(state(Hist::default(), None, &[]));
+        assert!(!t.engine.test_active());
+        let s = snap(&t);
+        assert!(
+            s.phase == run::Phase::Ready && s.cancelled_on_watch,
+            "{s:?}"
+        );
+        // Saved there: the round brings its result, and the score is the
+        // watch's.
+        let mut t = T::new();
+        followed(&mut t, A);
+        t.now += 60_000;
+        let h = history(&[entry(A, 2)]);
+        let lines = t.go(state(Hist::of(&h), None, &[]));
+        // (beeptest-live off too: the page is away and the test over.)
+        assert!(lines.contains(&link::get_line(HISTORY, 0)), "{lines:?}");
+        t.go(piece(HISTORY, 0, &h));
+        let r = snap(&t).result.unwrap();
+        assert!(r.unheard, "{r:?}");
+        t.go(end(HISTORY, h.len() as i64));
+        t.go(piece(A, 0, b"start,1,0,20,0\n"));
+        t.go(end(A, 15));
+        let r = snap(&t).result.unwrap();
+        assert!(!r.unheard, "{r:?}");
+        assert_eq!((r.score.level, r.score.shuttle, r.dist), (2, 1, 160));
+    }
+
     fn says(m: u32, gps: bool, p: Option<Prog>, live: bool) -> Input {
         let Input::Watch(WatchEvent::State(s)) = state(Hist::default(), None, &[]) else {
             unreachable!()
