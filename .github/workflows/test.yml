@@ -29,8 +29,8 @@ jobs:
       - name: The beeplog.js and lib.js fixtures are up to date
         run: |
           node tests/fixtures/beeplog/make.js
-          git add -N tests/fixtures/beeplog tests/fixtures/tables.json
-          git diff --exit-code --stat tests/fixtures/beeplog tests/fixtures/tables.json || {
+          git add -N tests/fixtures/beeplog tests/fixtures/tables.json tests/fixtures/table-strings.json
+          git diff --exit-code --stat tests/fixtures/beeplog tests/fixtures/tables.json tests/fixtures/table-strings.json || {
             echo "::error::beeplog.js or lib.js's tables changed: run node tests/fixtures/beeplog/make.js, commit what it writes, and port the change (cd android && cargo test --test beeplog --test tables)"
             exit 1
           }

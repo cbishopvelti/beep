@@ -66,11 +66,20 @@ fn custom() -> Prog {
     Prog::custom(8.5, 0.25).unwrap()
 }
 
-/// The custom table the phone's lines carry (the contract's example).
-const TABLE: &str = "t8.5x7;9x8;9.5x8;10x9";
+/// The custom tables of the watch's tests (`tests/helpers.js` `TABLES`):
+/// three levels, and 21 with uneven shuttles and speeds off the 0.5 grid,
+/// which the phone's lines carry; and the short one on 10 m the table part
+/// of the watch's lines runs to its end.
+const T3: &str = "t8.5x7;9x8;9.5x8";
+const T21: &str = "t8.05x7;8.6x1;9.15x8;9.7x12;10.25x9;10.8x9;11.35x10;11.9x3;12.45x11;13x11;\
+                   13.55x12;14.1x12;14.65x13;15.2x13;15.75x14;16.3x14;16.85x15;17.4x15;17.95x16;\
+                   18.5x16;19.05x99";
+const SHORT: &str = "t12x2;14.4x1;18x2";
+/// The table part's test, on [`SHORT`], run to its end.
+const L4: &str = "beeptest.1781518253.csv";
 
-fn table() -> Prog {
-    Prog::parse_text(TABLE).unwrap()
+fn table(text: &str) -> Prog {
+    Prog::parse_text(text).unwrap_or_else(|| panic!("the phone reads {text}"))
 }
 
 /// One of each line, with the names the watch's fixture test has on the
@@ -94,7 +103,8 @@ fn phone_lines() -> String {
         link::set_line(Some(40), None, Some(Prog::custom(10.0, 0.0).unwrap())),
         link::set_line(Some(15), Some(false), Some(Prog::POLICE)),
         link::set_line(Some(20), None, Some(Prog::Preset(4))),
-        link::set_line(Some(20), None, Some(table())),
+        link::set_line(Some(18), Some(false), Some(table(T21))),
+        link::set_line(Some(20), None, Some(table(T3))),
         // In an order the watch's test can follow: each stop ends the
         // test started just before (the first after its start, so it's
         // saved; the second in its countdown, cancelled).
@@ -109,9 +119,9 @@ fn phone_lines() -> String {
         link::stop_line(false),
         link::start_line(18, Prog::Preset(4), false, link::COUNTDOWN),
         link::stop_line(true),
-        // A custom table on 20 m, cancelled in its countdown.
-        link::start_line(20, table(), false, link::COUNTDOWN),
-        link::stop_line(true),
+        // A custom table of 21 levels on 18 m, saved after its start.
+        link::start_line(18, table(T21), false, link::COUNTDOWN),
+        link::stop_line(false),
         link::live_line(false),
     ]
     .concat()
@@ -198,8 +208,8 @@ fn police_part(extras: &[std::collections::BTreeMap<String, String>]) -> usize {
 
 /// Where the table part of the watch's lines starts, after the police
 /// part: a custom table set from the phone (the first `state` whose `p` is
-/// one, `"t..."`), a test on it started from the phone and cancelled in its
-/// countdown (`tests/fixtures.test.js` `exchange`).
+/// one, `"t..."`), a test on it started from the phone and run to its end
+/// with the Test page open (`tests/fixtures.test.js` `exchange`).
 fn table_part(extras: &[std::collections::BTreeMap<String, String>]) -> usize {
     extras
         .iter()
@@ -265,9 +275,9 @@ fn watch_lines_txt_leaves_the_exchanges_results_stored() {
     );
     check_exchange_stored(&store, &events);
     // Every state from a watch with the live link and all five presets
-    // (the police test, 8.5, 9.0, 9.5...), as 0.0.9 is.
+    // (the police test, 8.5, 9.0, 9.5...) and custom tables, as 0.0.10 is.
     assert!(events.iter().all(|e| match e {
-        Input::Watch(WatchEvent::State(s)) => s.live && s.presets == 5,
+        Input::Watch(WatchEvent::State(s)) => s.live && s.presets == 5 && s.table,
         _ => true,
     }));
 }
@@ -371,7 +381,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     let w = store.watch_state();
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run),
-        (Some("0.0.9"), Some(15), Some(true), None)
+        (Some("0.0.10"), Some(15), Some(true), None)
     );
     // The speeds: the exchange sets p 1, which a watch without the Speeds
     // setting ignores (its states have no p), and one with it says.
@@ -861,7 +871,7 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
             _ => None,
         })
         .collect();
-    assert!(states.iter().all(|s| s.live && s.presets == 5));
+    assert!(states.iter().all(|s| s.live && s.presets == 5 && s.table));
     let states: Vec<(u32, bool, Option<Prog>, Option<&str>)> = states
         .iter()
         .map(|s| (s.m, s.gps, s.p, s.run.as_deref()))
@@ -936,30 +946,34 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
 }
 
 /// The table part of the watch's lines (after the police part): a watch
-/// that says `table` set to a custom table from the phone (the table the
-/// phone's lines carry, [`TABLE`]), a test on it started and cancelled.
-/// Every event reads back as the watch meant it: the table in its one
-/// form in `state` and `live`, the same string the phone sent; through the
-/// phone's sync engine as they come, the watch's settings are the phone's
-/// (the table, nothing pending), the phone knows the watch runs tables,
-/// and nothing is asked for (no result).
+/// that says `table`, set from the phone to the custom table [`SHORT`] on
+/// 10 m, the Test page opened, a test on it started from the phone and
+/// run on the watch to its end after level 3 (12.5 s: 2 shuttles of 3 s,
+/// 1 of 2.5 s, 2 of 2 s), its history and log fetched, the page closed.
+/// Every event reads back as the watch meant it (the table in its one
+/// form in `state`, `live`, the history and the log, the same string the
+/// phone sends). Replayed through the phone with its own inputs, the
+/// phone sends the lines the watch's script sent, follows the watch's
+/// test level by level on the table's own times, ends it with the watch
+/// and keeps the result (3.2, 50 m, on 10 m and the table) and its log.
 #[test]
 fn watch_lines_txt_has_a_table_test() {
     let (exchange, live, police, table_events) = watch_parts();
+    let short = table(SHORT);
+    assert_eq!(short.text(), SHORT);
     let extras = watch_extras();
     // As the watch writes them: p the table's text, as the phone sent it.
     for e in &extras[table_part(&extras)..] {
         let x = |k: &str| e.get(k).map(String::as_str).unwrap_or("?");
         match x("event") {
             "state" => assert_eq!(
-                (x("live"), x("presets"), x("table"), x("p")),
-                ("1", "5", "1", TABLE)
+                (x("live"), x("presets"), x("table"), x("m"), x("p")),
+                ("1", "5", "1", "10", SHORT)
             ),
-            "live" if x("st") == "run" => assert_eq!((x("m"), x("p")), ("20", TABLE)),
+            "live" if x("st") == "run" => assert_eq!((x("m"), x("p")), ("10", SHORT)),
             _ => {}
         }
     }
-    assert_eq!(table().text(), TABLE);
     let watch: Vec<&WatchEvent> = table_events
         .iter()
         .map(|e| match e {
@@ -974,35 +988,51 @@ fn watch_lines_txt_has_a_table_test() {
             _ => None,
         })
         .collect();
-    assert!(states.len() >= 2, "{states:?}");
-    assert!(
-        states
-            .iter()
-            .all(|s| s.table && s.live && s.p == Some(table()))
+    assert!(states.iter().all(|s| s.table && s.live && s.presets == 5));
+    let states: Vec<(u32, bool, Option<Prog>, Option<&str>)> = states
+        .iter()
+        .map(|s| (s.m, s.gps, s.p, s.run.as_deref()))
+        .collect();
+    let t = Some(short);
+    assert_eq!(
+        states,
+        [
+            (10, false, t, None),
+            (10, false, t, Some(L4)),
+            (10, false, t, None),
+        ]
     );
-    let runs: Vec<&LiveRun> = watch
+    let runs: Vec<(f64, u32)> = watch
         .iter()
         .filter_map(|w| match w {
-            WatchEvent::Live(Live::Run(r)) => Some(r),
+            WatchEvent::Live(Live::Run(r)) => {
+                assert_eq!((r.f.as_str(), r.m, r.p, r.gps), (L4, 10, short, false));
+                Some((r.t, r.bpm))
+            }
             _ => None,
         })
         .collect();
-    assert!(!runs.is_empty());
-    for r in &runs {
-        assert_eq!((r.m, r.p, r.gps), (20, table(), false));
-        assert!(r.t < 0.0, "in its countdown: {}", r.t);
-    }
-    assert!(watch.iter().any(|w| matches!(
-        w,
-        WatchEvent::Live(Live::Idle {
-            end: Some(Ended::Cancelled),
-            ..
-        })
-    )));
+    let ts: Vec<f64> = runs.iter().map(|r| r.0).collect();
+    assert_eq!(
+        ts,
+        [
+            -3.0, -2.0, -1.0, 0.0, 1.0, 1.05, 2.0, 3.0, 4.0, 5.0, 5.09, 6.0, 7.0, 8.0, 9.0, 9.15,
+            10.0, 11.0, 12.0
+        ]
+    );
+    assert!(runs[1..].iter().all(|r| r.1 == 165), "{runs:?}");
+    let idles: Vec<&WatchEvent> = watch
+        .iter()
+        .copied()
+        .filter(|w| matches!(w, WatchEvent::Live(Live::Idle { .. })))
+        .collect();
+    assert_eq!(idles.len(), 3);
+    assert!(matches!(
+        idles[1],
+        WatchEvent::Live(Live::Idle { f: Some(f), end: Some(Ended::Saved) }) if f == L4
+    ));
 
-    // Through the phone's sync engine as they come, after everything
-    // before: the phone takes the watch's table as its own (none pending),
-    // knows the watch runs tables, and asks for nothing.
+    // Through the phone, after everything before.
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     let mut engine = Engine::new();
@@ -1011,24 +1041,136 @@ fn watch_lines_txt_has_a_table_test() {
         now += 50;
         engine.handle(&store, e, now);
     }
-    let results = store.results().len();
-    let mut sent = Vec::new();
-    for e in table_events {
-        now += 50;
-        sent.extend(engine.handle(&store, e, now).lines);
-    }
-    assert!(sent.is_empty(), "{sent:?}");
-    let w = store.watch_state();
-    assert!(w.table && w.takes(20, table()));
-    assert_eq!((w.m, w.p), (Some(20), Some(table())));
-    let (set, pending) = store.test_settings_pending();
-    assert_eq!((set.m, set.p), (20, table()));
-    assert!(!pending.any());
-    assert_eq!(
-        store.results().len(),
-        results,
-        "a cancelled test: no result"
+    let mut phone = Phone {
+        store: &store,
+        engine,
+        sent: Vec::new(),
+        cues: Vec::new(),
+    };
+    let p0 = (now / 1000 + 10) as f64;
+    let mut it = table_events.into_iter();
+    let mut next = |phone: &mut Phone, at: f64| phone.go(p0 + at, it.next().unwrap());
+    phone.go(
+        p0,
+        Input::SetTest {
+            m: Some(10),
+            p: Some(short),
+            gps: Some(false),
+            beep: None,
+        },
     );
+    next(&mut phone, 0.05); // state: the table set
+    assert!(!store.test_settings_pending().1.any(), "the watch has it");
+    phone.go(p0 + 0.10, Input::Test(run::Input::Page(true)));
+    next(&mut phone, 0.15); // live idle
+    let snap = phone.snap(p0 + 0.15);
+    assert_eq!(
+        (snap.phase, snap.watch, snap.m, snap.p, snap.gps),
+        (Phase::Ready, WatchLine::InStep, 10, short, false)
+    );
+    phone.go(p0 + 0.20, Input::Test(run::Input::Start));
+    next(&mut phone, 0.25); // state, L4 running
+    // The watch's start 3.20 s on; each live 0.05 s late.
+    let origin = 3.20;
+    let mut at = 0.25;
+    // Where the phone has the test a moment before each live: (t, level,
+    // shuttles done in it, in all, metres, km/h), on the table's times.
+    let want = |t: f64| -> (u32, u32, u32, u32, f64) {
+        match t {
+            t if t < 3.0 => (1, 0, 0, 0, 12.0),
+            t if t < 6.0 => (1, 1, 1, 10, 12.0),
+            t if t < 8.5 => (2, 0, 2, 20, 14.4),
+            t if t < 10.5 => (3, 0, 3, 30, 18.0),
+            _ => (3, 1, 4, 40, 18.0),
+        }
+    };
+    for (t, _) in &runs {
+        let recv = origin + t + 0.05;
+        phone.frames(p0 + at + 0.05, p0 + recv);
+        next(&mut phone, recv);
+        at = recv;
+        if *t > 0.0 {
+            let s = phone.snap(p0 + recv);
+            assert_eq!(
+                (s.phase, s.watch, s.anchored),
+                (Phase::Running, WatchLine::InStep, true),
+                "at {t}"
+            );
+            assert!((s.t - t).abs() < 1e-6, "{} at {t}", s.t);
+            assert_eq!(
+                (s.level, s.shuttle, s.total, s.dist, s.speed),
+                want(*t),
+                "at {t}"
+            );
+            assert_eq!(s.bpm, Some(165));
+        }
+    }
+    // Its end after level 3, 12.5 s in, as the watch's: the phone has the
+    // score from the table at once, and the watch's result comes after.
+    phone.frames(p0 + at + 0.05, p0 + origin + 12.55);
+    let done = phone.snap(p0 + origin + 12.55);
+    assert_eq!(done.phase, Phase::Done);
+    let r = done.result.unwrap();
+    assert_eq!(
+        (r.m, r.p, r.score.text(), r.dist, r.completed),
+        (10, short, "3.2".to_string(), 50, true)
+    );
+    let mut at = origin + 12.60;
+    // State (none running, the new history), live idle saved, the
+    // answer to the script's last repeat, then the history and the log,
+    // each a piece and its end.
+    for _ in 0..7 {
+        next(&mut phone, at);
+        at += 0.05;
+    }
+    assert!(it.next().is_none());
+    phone.go(p0 + at, Input::Test(run::Input::Page(false)));
+    // The lines the watch's script sent, in order; the page's repeats of
+    // live on come as the phone's own timer has them.
+    let live_on = link::live_line(true);
+    let repeats = phone.sent[2..].iter().filter(|l| **l == live_on).count();
+    assert!(repeats >= 2, "{:?}", phone.sent);
+    let sent: Vec<String> = phone
+        .sent
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| *i < 2 || **l != live_on)
+        .map(|(_, l)| l.clone())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            link::set_line(Some(10), Some(false), Some(short)),
+            live_on.clone(),
+            link::start_line(10, short, false, link::COUNTDOWN),
+            link::get_line(HISTORY, 0),
+            link::get_line(L4, 0),
+            link::live_line(false),
+        ]
+    );
+    // The watch's result, on the table, with its log.
+    let res = store.result(L4).expect("the table test's result");
+    let e = &res.entry;
+    assert_eq!(
+        (e.t, e.m, e.p, e.l, e.s, e.d, e.dur, e.max),
+        (1_781_518_253_600, 10, short, 3, 2, 50, 13, 165)
+    );
+    assert_eq!(e.total_shuttles(), 5);
+    assert_eq!(store.log_state(L4), LogState::Complete);
+    let log = store.log(L4).unwrap();
+    assert_eq!((log.course, log.progression), (10.0, short));
+    let end = log.end.unwrap();
+    assert_eq!((end.level, end.shuttle, end.dist), (3.0, 2.0, 50.0));
+    assert_eq!(
+        store.bests().get(&(10, short)).map(|b| b.as_str()),
+        Some(L4)
+    );
+    let w = store.watch_state();
+    assert!(w.table && w.takes(10, short));
+    assert_eq!((w.m, w.p), (Some(10), Some(short)));
+    let (set, pending) = store.test_settings_pending();
+    assert_eq!((set.m, set.p), (10, short));
+    assert!(!pending.any());
 }
 
 /// What the phone's `WatchReceiver` reads off Gadgetbridge's broadcast is

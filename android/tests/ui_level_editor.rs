@@ -290,7 +290,7 @@ fn the_levels_of_custom_speeds_are_edited_a_level_at_a_time() {
             &case("a table of the user's own"),
         );
         click(&mut harness, "Close");
-        assert_eq!(harness.state().back_step(), Some(Back::ToResults));
+        assert_eq!(harness.state().back_step(), Some(Back::ToTest));
 
         // Settings says it's the user's own, and Start again takes the
         // steppers' place.

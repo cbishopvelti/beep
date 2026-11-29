@@ -481,6 +481,53 @@ test("custom table: what's valid (only its own form), and the text form", async 
   assert.eq(h.eval(`${BT}.speed(2,"t8x1;14.65x7")===1465/100`), true);
 });
 
+/* tests/fixtures/table-strings.json (make.js, from lib.js in node), which
+   the phone's tests (android/tests/tables.rs) hold src/tables.rs to as
+   well: the emulator takes and refuses the same strings, one by one, and
+   has the same levels for each valid one (each speed exactly k / 100 on
+   the watch too). And each table the phone makes of custom speeds at their
+   first edit (the same string, byte for byte, tables.rs checks) is taken
+   and runs as those custom speeds' levels: the same speeds, shuttles and
+   level starts, exactly. */
+test("custom table: the strings shared with the phone, taken and refused alike", async h => {
+  const fx = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "fixtures/table-strings.json"), "utf8"));
+  let ok = 0;
+  for (const c of fx.strings) {
+    const got = h.eval(`(function(p){var t=${BT}.prog(p);if(t!==p)return t===undefined?null:"other";` +
+      `var n=${BT}.shuttles(20,p),o=[];for(var l=1;l<=n.length;l++)o.push([${BT}.speed(l,p)*100,n[l-1],` +
+      `${BT}.shuttles(18,p)[l-1],${BT}.shuttleTime(20,l,p),${BT}.shuttleTime(18,l,p)]);return o;})(${q(c.p)})`);
+    const why = JSON.stringify(c.p.slice(0, 50));
+    if (!c.ok) { assert.eq(got, null, why + ": refused"); continue; }
+    ok++;
+    assert(Array.isArray(got) && got.length == c.levels.length, why + ": " + JSON.stringify(got));
+    const exact = h.eval(`(function(p,cs){for(var l=1;l<=cs.length;l++)if(${BT}.speed(l,p)!==cs[l-1]/100)return l;` +
+      `return 0;})(${q(c.p)},${q(c.levels.map(lv => lv[0]))})`);
+    assert.eq(exact, 0, why + ": each speed exactly k / 100");
+    c.levels.forEach((lv, i) => {
+      assert.eq([Math.round(got[i][0]), got[i][1], got[i][2]], [lv[0], lv[1], lv[1]], why + " level " + (i + 1));
+      assert.near(got[i][3], +lv[2], 1e-9, why + " level " + (i + 1) + " on 20 m");
+      assert.near(got[i][4], +lv[3], 1e-9, why + " level " + (i + 1) + " on 18 m");
+    });
+    assert.near(h.eval(`${BT}.position(20,1e9,${q(c.p)}).nextAt`), +c.levels[c.levels.length - 1][4], 1e-6,
+      why + ": its end on 20 m");
+  }
+  assert(ok >= 20 && fx.strings.length - ok >= 60, `${ok} valid of ${fx.strings.length}`);
+  for (const c of fx.made) {
+    const why = `${c.m} m, ${c.from}: ${c.p.slice(0, 30)}`;
+    assert.eq(h.eval(`${BT}.prog(${q(c.p)})`), c.p, why + ": taken");
+    // each level the same speed and shuttles; its end where the custom
+    // speeds' next level starts (or end, with all 21)
+    const same = h.eval(`(function(m,p,c){var b=${BT},n=b.shuttles(m,p).slice(),k=b.shuttles(m,c).slice(),L=n.length;` +
+      `for(var l=1;l<=L;l++)if(b.speed(l,p)!==b.speed(l,c)||n[l-1]!==k[l-1])return "level "+l;` +
+      `var e=b.position(m,1e9,p).nextAt,x=b.position(m,L<k.length?e:1e9,c);` +
+      `if(L<k.length?x.level!==L+1||x.shuttle!==0||x.shuttleStart!==e:x.nextAt!==e)return "the end, "+e;` +
+      `return [L,k.length,L<k.length?b.speed(L+1,c):0];})(${c.m},${q(c.p)},${q(c.from)})`);
+    assert(Array.isArray(same), why + ": " + same + " differs");
+    assert(same[0] >= 1 && same[0] <= same[1], why + ": " + same);
+    if (same[0] < same[1]) assert(same[2] > 25, why + ": only levels past 25 km/h left out");
+  }
+});
+
 test("custom table: the cache of level starts follows whichever course and progression is asked for", async h => {
   const { T3, T21 } = TABLES;
   const want = [atT(h, 20, 100, T3), atT(h, 18, 100, T21), atT(h, 20, 100, 0), atT(h, 18, 100, [8.5, 0.25])];

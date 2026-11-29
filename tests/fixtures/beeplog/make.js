@@ -8,7 +8,9 @@
    It also writes tests/fixtures/tables.json, lib.js's tables (position
    and result) over every shuttle of a set of courses and speed
    progressions, presets (the UK police test's table too), custom speeds
-   and custom tables (android/tests/tables.rs holds src/tables.rs to it).
+   and custom tables (android/tests/tables.rs holds src/tables.rs to it),
+   and tests/fixtures/table-strings.json, which table strings are valid
+   and what lib.js makes of them (both sides' tests hold to it).
 
    Run: node tests/fixtures/beeplog/make.js
    Run it again after a change to beeplog.js or lib.js's tables, then the
@@ -22,7 +24,8 @@ const { TABLES } = require("../../helpers.js");
 const DIR = __dirname;
 const lib = fs.readFileSync(path.join(DIR, "../../../lib.js"), "utf8");
 const T = new Function(lib.slice(lib.indexOf("/*TABLES_START*/"), lib.indexOf("/*TABLES_END*/")) +
-  "return { position: position, result: result, PROGS: PROGS, POLICE: POLICE, progText: progText };")();
+  "return { position: position, result: result, PROGS: PROGS, POLICE: POLICE, progText: progText, prog: prog, " +
+  "speed: speed, shuttles: shuttles, shuttleTime: shuttleTime, table: table };")();
 
 // The same numbers every run (mulberry32).
 function rng(seed) {
@@ -216,6 +219,8 @@ for (const m of [20, 15, 18])
 for (const t of [TABLES.T3, TABLES.T21, TABLES.T1])
   for (const m of [20, 18]) CASES.push([m, t]);
 CASES.push([10, TABLES.SHORT]);
+// speeds on both edges, off the 0.5 grid, and ones with no exact double
+CASES.push([20, "t8.25x1;10x2"], [20, "t3.01x1;24.99x2"], [15, "t9.1x8;9.2x8;9.3x8"], [5, "t25x99"]);
 const tables = [];
 for (const [m, prog] of CASES) {
   const rows = [];
@@ -232,3 +237,52 @@ fs.writeFileSync(path.join(DIR, "../tables.json"),
   "[\n" + tables.map(g => JSON.stringify({ m: g.m, p: g.p, rows: [] }).replace("[]}", "[\n" +
     g.rows.map(r => JSON.stringify(r)).join(",\n") + "\n]}")).join(",\n") + "\n]\n");
 console.log(`wrote ${tables.length} tables (course and progression) in ${path.relative(process.cwd(), path.join(DIR, ".."))}/tables.json`);
+
+/* tests/fixtures/table-strings.json: which table strings lib.js takes,
+   for the watch (tests/engine.test.js checks the emulator takes the same)
+   and the phone (android/tests/tables.rs) to agree on, one by one. Each
+   valid one has its levels: [km/h in hundredths, shuttles, seconds a
+   shuttle on 20 m and on 18 m, when the level ends on 20 m], the numbers
+   as String() writes them. "made" is the table the phone makes of custom
+   speeds [start, inc] on m metres when one of their levels is first
+   edited: exactly the levels shown (each speed to 2 decimals, its
+   shuttles), up to the first one past 25 km/h, which no table can have. */
+const STRINGS = [
+  "t8.5x7", "t3x1", "t25x99", "t24.99x99", "t3.01x1", "t8.55x7", "t8.05x7", "t3.26x7", "t8x1;14.65x7",
+  "t12.75x10;13x10", "t8.5x7;9x8;9.5x8;10x9", "t10x10", "t8.25x7;8.75x12;9.01x8", "t12x5;11.5x6",
+  "t8.25x1;10x2", "t3.01x1;24.99x2", "t9.1x8;9.2x8;9.3x8", TABLES.T3, TABLES.T21, TABLES.T1, TABLES.SHORT,
+  "t" + new Array(21).fill("24.99x99").join(";"), "t" + new Array(21).fill("9x8").join(";"),
+  // refused
+  "t" + new Array(22).fill("9x8").join(";"), "t" + new Array(22).fill("24.99x99").join(";"),
+  "t2.99x7", "t25.01x7", "t0x7", "t8.5x0", "t8.5x100", "t8.5x1.5", "t8.5x-1",
+  "t8.5x7;", "t;8.5x7", "t;", "t8.5x7;;9x8", "t8.5x7;9x8;", "t",
+  "t8.50x7", "t9.0x8", "t25.00x1", "t3.10x1", "t08.5x7", "t03x1", "t8.5x7.0", "t8.5x07", "t8.5x+7", "t8.505x7",
+  "t8.123x7", "t2.999x1", "t24.999x1", "t1e1x7", "t0.85e1x7", "t8.5x7e0", "t8.5x1e1", "t+8.5x7", "t-8.5x7", "t-0x7",
+  "t8,5x7", "t8.5x7 ", " t8.5x7", "t 8.5x7", "t8.5 x7", "t8.5x 7", "t\t8.5x7", "t8.5x7\n", "t8.5X7", "T8.5x7",
+  "8.5x7", "t8.5", "t8.5;9", "tx7", "t8.5x", "t8.5x7x1", "t8.x7", "t.5x7", "t0x10x7", "t0b11x7", "t8.5x0b111",
+  "tInfinityx7", "tinfx7", "tNaNx7", "t8.5xNaN", "t8.5x7;2x7", "t8.5x7;9x100", "",
+  "t" + new Array(300).fill("9x8").join(";")
+];
+const ends = (m, p) => T.table(m, p).at.slice(1);
+const strings = STRINGS.map(p => {
+  const ok = T.prog(p) === p;
+  if (!ok) return { p: p, ok: false };
+  const n = T.shuttles(20, p), at = ends(20, p);
+  return { p: p, ok: true, levels: n.map((c, i) => [Math.round(T.speed(i + 1, p) * 100), c,
+    String(T.shuttleTime(20, i + 1, p)), String(T.shuttleTime(18, i + 1, p)), String(at[i])]) };
+});
+const made = [[18, [8.5, 0.25]], [20, [8, 0.5]], [15, [6, 1]], [20, [10, 0]], [20, [8.5, 0.5]], [20, [4, 2]],
+  [40, [14, 0.75]], [5, [4, 0.25]]].map(([m, c]) => {
+  const n = T.shuttles(m, c), lv = [];
+  for (let l = 1; l <= n.length; l++) {
+    const v = Math.round(T.speed(l, c) * 100) / 100;
+    if (!(v >= 3 && v <= 25)) break;
+    lv.push(v + "x" + Math.min(n[l - 1], 99));
+  }
+  return { m: m, from: c, p: "t" + lv.join(";") };
+});
+fs.writeFileSync(path.join(DIR, "../table-strings.json"), "{\"strings\": [\n" +
+  strings.map(c => JSON.stringify(c)).join(",\n") + "\n],\n\"made\": [\n" +
+  made.map(c => JSON.stringify(c)).join(",\n") + "\n]}\n");
+console.log(`wrote ${strings.length} table strings (${strings.filter(c => c.ok).length} valid) and ${made.length} ` +
+  `tables made of custom speeds in ${path.relative(process.cwd(), path.join(DIR, ".."))}/table-strings.json`);

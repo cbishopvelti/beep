@@ -74,8 +74,18 @@ to the watch link on one side that the other doesn't expect fails a test
   each preset (8.5, 9.0, 9.5... on 18 m too), other courses on the standard speeds, custom speeds on
   20, 15 and 18 m, the police test (asked for on 15 and on 20 m: both
   give 15 m), and custom tables (3 levels, 21 and 1 on 20 and 18 m, the
-  short one on 10 m); `make.js` writes it too, and `cargo test --test tables`
+  short one on 10 m, and a few with speeds on both edges and off the 0.5
+  grid); `make.js` writes it too, and `cargo test --test tables`
   holds the phone's port to it.
+- `table-strings.json` is which custom table strings `lib.js` takes (and
+  each valid one's levels: speed, shuttles, seconds a shuttle on 20 and
+  18 m, each level's end) and which it refuses, one by one, from the
+  canonical ones to `8.50x7`, a trailing `;`, 22 levels, 2.99 or 25.01
+  km/h and 0 or 100 shuttles; and the table the phone makes of custom
+  speeds at their first edit (`made`). `make.js` writes it from `lib.js`
+  in node; `engine.test.js` checks the emulator takes, refuses and runs
+  them the same (each speed exactly k / 100), and `cargo test --test
+  tables` that the phone does too and makes those tables byte for byte.
 
 ## Writing tests
 

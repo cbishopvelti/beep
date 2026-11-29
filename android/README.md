@@ -60,7 +60,7 @@ The pages, from the menu (from the desktop build with demo data; more in `screen
 | `tests/fixtures.rs` | The lines shared with the watch's tests (`tests/fixtures/` at the repo root; see "Shared fixtures" below), the update's answers and a test started from the phone among them. |
 | `tests/platform_test.rs` | The phone's test through `platform::dispatch`, as the UI drives it: the cues played only with "Beep on the phone" on, the screen kept on while it counts down, the frames the UI gives it. |
 | `tests/beeplog.rs` | The log port against the files `beeplog.js` wrote (`tests/fixtures/beeplog/`). |
-| `tests/tables.rs` | The tables port against `lib.js`'s own numbers for every shuttle of each course and speed progression (`tests/fixtures/tables.json`, which `make.js` writes). |
+| `tests/tables.rs` | The tables port against `lib.js`'s own numbers for every shuttle of each course and speed progression (`tests/fixtures/tables.json`, which `make.js` writes), and against the table strings `lib.js` takes and refuses (`tests/fixtures/table-strings.json`: the same ones taken, as text and as JSON, with the same levels exactly, and the table the first edit makes of custom speeds byte for byte `lib.js`'s, with the levels shown). |
 | `tests/ui_result.rs`, `tests/ui_watch.rs`, `tests/ui_watch_narrow.rs`, `tests/ui_odd_logs.rs` | The pages clicked through headlessly (`egui_kittest`, no pixels) on the demo data: a result, the low-confidence option reaching the TCX, sharing, deleting and the back key, Results keeping its place, the progress chart's legend on a narrow screen, a result on other speeds; the menu, the Watch page's settings in a line and Settings' Beep test section (a change not on the watch until its `state` says it, a change made on the watch taken, a stepper's taps sent as one `beeptest-set`, nothing too new sent to an old watch app, which it says, with the update button), a watch app version that isn't one, the running-test banner and its link to the Test page, and the theme; Settings' Beep test rows on 320, 360 and 411 dp phones with large text (`BEEP_FONT_SCALE`), their chips and steppers clear of their labels and inside the card; and a log with numbers no test has (a sample at 1e12 s, Infinity bpm), which opens and draws at once. |
 | `tests/ui_test.rs`, `tests/ui_test_narrow.rs` | The Test page clicked through, the watch's side played by its events (`platform::from_watch`) and what the phone sends read back: `beeptest-live` on when the page shows and off when it goes; a double tap on Start starts one test; the countdown's Cancel; a test on the watch followed, with its heart rate and speed, the screen kept on and the page drawn every frame; Cancel asks first; a double tap on Stop & save stops it and doesn't open the result; a watch app too old for the live link says so, and the phone runs the test alone and keeps its result, marked as run on the phone. And each of the four states on 320, 360 and 411 dp phones with large text, every word on the screen and none over another (the ring saying it shows 10 levels of the test). |
 | `tests/ui_heart.rs` | The heart rate settings on 320 dp with text at 1.5 and on 411 dp: nothing set at first, the age's first tap setting it and both rates, either rate changed after and kept; the question when the demo's tests went past the saved maximum or below the resting rate (Keep isn't asked again, Update takes it); the Test page's percentage and zone beside the watch's heart rate, and no question over a running test. |
@@ -547,11 +547,13 @@ change on one side that the other doesn't expect fails a test:
   (its first 21 lines) comes the live link: two tests started from the phone on 18 m with custom
   speeds, one cancelled, one saved; then the UK police test, set on 15 m, started from the phone and run on the watch
   to its end after level 13, its result and log fetched; then a table of your own
-  (`t8.5x7;9x8;9.5x8;10x9`, from a watch that says `table`) started from the phone on 20 m and
-  cancelled in its countdown. `tests/fixtures.rs` checks each event as the phone reads it,
+  (`t12x2;14.4x1;18x2`, three levels on 10 m, from a watch that says `table`) set and started from
+  the phone with the Test page open and run on the watch to its end, 12.5 s in, its result and log
+  fetched. `tests/fixtures.rs` checks each event as the phone reads it,
   then replays the whole file through the engine with the phone's own inputs: it must send
-  exactly the lines the watch's script sent, follow the watch's timeline, and end with the saved
-  test's result and log. The exchange's
+  exactly the lines the watch's script sent (the table part's repeats of `beeptest-live` on as
+  the phone's own timer has them), follow the watch's timeline (on the table, level by level),
+  and end with the saved tests' results and logs. The exchange's
   `beeptest-sync` carries the `n` the phone's engine gives its sync at the time the test runs it
   (`N` on both sides).
 - `update-watch.txt`: what the watch printed for an update that lost lines 3 and 10 and corrupted
@@ -567,6 +569,10 @@ change on one side that the other doesn't expect fails a test:
   to `lib.js`'s tables), which
   `tests/tables.rs` compares `src/tables.rs` with. GitHub runs `make.js` on every pull request and
   fails when what it writes isn't what's checked in.
+- `table-strings.json`: which custom table strings `lib.js` takes and refuses, with each valid one's
+  levels, and the table the first edit makes of custom speeds (`made`), also written by `make.js`;
+  `tests/tables.rs` checks the phone takes and refuses the same and makes those tables byte for
+  byte, and the watch's `engine.test.js` that the emulator does too.
 
 ## What has been tested
 

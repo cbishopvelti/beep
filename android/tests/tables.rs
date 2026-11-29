@@ -107,3 +107,101 @@ fn position_and_result_are_lib_jss_for_every_shuttle() {
         assert!(seen.contains(&want), "{want:?} in {seen:?}");
     }
 }
+
+/// `tests/fixtures/table-strings.json` (`make.js`, from `lib.js`): every
+/// table string the watch takes the phone takes, and every one it refuses
+/// the phone refuses, as text and as JSON (canonical form only: `8.50x7`,
+/// a trailing `;`, 22 levels, 2.99 or 25.01 km/h, 0 or 100 shuttles...).
+/// A valid one prints back to itself and has lib.js's levels exactly:
+/// each speed k/100, its shuttles, its seconds a shuttle on 20 and 18 m and
+/// when it ends on 20 m. And the table the phone makes of custom speeds at
+/// their first edit (`Table::of`) is byte for byte the string lib.js makes
+/// of their levels, which the watch's tests check it takes and runs as
+/// those same levels; and its levels are the ones the phone showed.
+#[test]
+fn table_strings_are_taken_or_refused_as_lib_js_does() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/table-strings.json");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let all: serde_json::Value = serde_json::from_str(&text).unwrap();
+    // The numbers are strings, read with str::parse (which rounds
+    // correctly), so they compare exactly.
+    let num = |v: &serde_json::Value| -> f64 { v.as_str().unwrap().parse().unwrap() };
+    let strings = all["strings"].as_array().unwrap();
+    let (mut ok, mut bad) = (0, 0);
+    for c in strings {
+        let s = c["p"].as_str().unwrap();
+        let taken = Prog::parse_text(s);
+        let json = Prog::from_json(&serde_json::Value::from(s));
+        assert_eq!(taken, json, "{s:?}: the same as text and as JSON");
+        if c["ok"] != true {
+            assert_eq!(taken, None, "{s:?}: lib.js refuses it");
+            bad += 1;
+            continue;
+        }
+        ok += 1;
+        let p = taken.unwrap_or_else(|| panic!("{s:?}: lib.js takes it"));
+        assert_eq!(p.text(), s);
+        assert_eq!(p.json_text(), format!("\"{s}\""));
+        let levels = c["levels"].as_array().unwrap();
+        assert_eq!(tables::levels(p) as usize, levels.len(), "{s}");
+        assert_eq!(tables::shuttles(20, p).len(), levels.len(), "{s}");
+        for (l, lv) in (1..).zip(levels) {
+            let cs = lv[0].as_u64().unwrap() as f64;
+            assert_eq!(tables::speed(l, p), cs / 100.0, "{s}: level {l}'s speed");
+            let n = lv[1].as_u64().unwrap() as u32;
+            assert_eq!(tables::shuttles(20, p)[l as usize - 1], n, "{s}: level {l}");
+            assert_eq!(tables::shuttles(18, p)[l as usize - 1], n, "{s}: level {l}");
+            assert_eq!(
+                tables::shuttle_time(20, l, p),
+                num(&lv[2]),
+                "{s}: level {l} on 20 m"
+            );
+            assert_eq!(
+                tables::shuttle_time(18, l, p),
+                num(&lv[3]),
+                "{s}: level {l} on 18 m"
+            );
+            assert_eq!(
+                tables::level_start(20, l + 1, p),
+                num(&lv[4]),
+                "{s}: level {l}'s end"
+            );
+        }
+    }
+    assert!(ok >= 20 && bad >= 60, "{ok} valid, {bad} refused");
+
+    let made = all["made"].as_array().unwrap();
+    assert!(made.len() >= 6);
+    for c in made {
+        let m = c["m"].as_u64().unwrap() as u32;
+        let from = c["from"].as_array().unwrap();
+        let (start, inc) = (from[0].as_f64().unwrap(), from[1].as_f64().unwrap());
+        let custom = Prog::custom(start, inc).unwrap();
+        let want = c["p"].as_str().unwrap();
+        let t = tables::Table::of(m, custom);
+        assert_eq!(
+            t.text(),
+            want,
+            "{m} m, {start} +{inc}: the first edit's table"
+        );
+        // The levels the phone showed (as many as are 25 km/h or less),
+        // each the same speed and shuttles.
+        let shown = tables::shuttles(m, custom);
+        assert!(t.levels() >= 1 && t.levels() as usize <= shown.len());
+        for l in 1..=t.levels() {
+            assert_eq!(t.speed(l), tables::speed(l, custom), "{want}: level {l}");
+            assert_eq!(t.shuttles(l), shown[l as usize - 1], "{want}: level {l}");
+            assert_eq!(
+                tables::level_start(m, l + 1, Prog::Table(t)),
+                tables::level_start(m, l + 1, custom),
+                "{want}: level {l} ends when it did"
+            );
+        }
+        if t.levels() < 21 {
+            assert!(
+                tables::speed(t.levels() + 1, custom) > 25.0,
+                "{want}: only levels past 25 km/h left out"
+            );
+        }
+    }
+}
