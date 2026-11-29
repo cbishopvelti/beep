@@ -227,8 +227,10 @@ pub enum Input {
 pub struct Output {
     /// Lines for the watch, in order (`crate::link`'s, each ending `\n`).
     pub lines: Vec<String>,
-    /// The test's cues to play now, in order (when Beep on the phone is
-    /// on: `crate::platform::dispatch` checks).
+    /// The test's cues to play now, in order: those the test settings let
+    /// play ([`Cue::plays`], which `crate::platform::dispatch` checks: the
+    /// beeps with Beep on the phone, the police roles' bell with Role
+    /// levels on the rings and Bell at each role's level).
     pub cues: Vec<Cue>,
     /// What to say now, after the cues: each level begun (as Say at each
     /// new level has it: `crate::platform::dispatch` words it).

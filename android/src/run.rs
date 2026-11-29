@@ -1730,6 +1730,38 @@ mod tests {
             assert_eq!(want, 6);
             assert_eq!(rest.iter().filter(|c| c.1 == Cue::Role).count(), want);
         }
+        // The same following the watch's test, by its timeline: its start
+        // at 800, its lives a second apart, the frames stopping short of
+        // 5.4 and back 0.6 s or 0.4 s after it.
+        for (late, played) in [(0.6, false), (0.4, true)] {
+            let mut t = T::new(true);
+            t.watch.presets = 4;
+            t.go(Input::Page(true));
+            t.go(police_live(F, 200.0));
+            let origin = 800.0;
+            while t.now < origin + 214.0 {
+                let until = t.now + 1.0;
+                t.frames(until, 1.0 / 60.0);
+                t.go(police_live(F, t.now - origin - 0.1));
+            }
+            t.now = origin + 215.1 + late;
+            let cues = t.go(Input::Frame).cues;
+            let want: &[Cue] = if played {
+                &[Cue::Shuttle, Cue::Role]
+            } else {
+                &[]
+            };
+            assert_eq!(cues, want, "{late} s late, following");
+            // The rest, each once, to 7.2.
+            let mut rest = Vec::new();
+            while t.now < origin + 300.0 {
+                t.go(police_live(F, t.now - origin - 0.1));
+                let until = t.now + 1.0;
+                rest.extend(t.frames(until, 1.0 / 60.0));
+            }
+            let roles = rest.iter().filter(|c| c.1 == Cue::Role).count();
+            assert_eq!(roles, 6, "{late} s late, following");
+        }
         // The standard test, custom speeds and a table of your own: none.
         for (m, p) in [
             (20, Prog::STANDARD),
@@ -2058,6 +2090,8 @@ mod tests {
         t.now = 1061.7;
         let out = t.go(Input::Frame);
         assert!(out.cues.is_empty(), "{:?}", out.cues);
+        // Nor is level 2 (at 1058) said.
+        assert!(out.say.is_empty(), "{:?}", out.say);
         assert_eq!(out.lines, [link::live_line(true)]);
         let cues = t.frames(1067.5, 1.0 / 60.0);
         assert_eq!(cues.len(), 1, "{cues:?}");
@@ -2493,6 +2527,38 @@ mod tests {
             let next = frames_said(&mut t, 1003.0 + 128.0, 0.05);
             assert_eq!(next.len(), 1);
             assert_eq!(next[0].1.level, 3);
+        }
+        // The same following the watch's test, by its timeline: its start
+        // at 995, its lives a second apart, the frames stopping short of
+        // level 2 and back 0.6 s or 0.4 s after it began.
+        for (late, said) in [(0.6, false), (0.4, true)] {
+            let mut t = T::new(true);
+            t.go(Input::Page(true));
+            t.go(run_event(5.0, 140));
+            let origin = 995.0;
+            while t.now < origin + 62.0 {
+                let until = t.now + 1.0;
+                t.frames(until, 1.0 / 60.0);
+                t.go(run_event(t.now - origin - 0.1, 140));
+            }
+            t.now = origin + 63.0 + late;
+            let out = t.go(Input::Frame);
+            let why = format!("{late} s late, following");
+            assert_eq!(out.cues.contains(&Cue::Level), said, "{why}");
+            assert_eq!(out.say.len(), usize::from(said), "{why}");
+            if said {
+                assert_eq!((out.say[0].level, out.say[0].bpm), (2, Some(140)));
+            }
+            assert!(t.go(Input::Frame).say.is_empty());
+            // The next level is said as ever, once.
+            let mut next = Vec::new();
+            while t.now < origin + 128.0 {
+                t.go(run_event(t.now - origin - 0.1, 140));
+                let until = t.now + 1.0;
+                next.extend(frames_said(&mut t, until, 1.0 / 60.0));
+            }
+            assert_eq!(next.len(), 1, "{why}");
+            assert_eq!(next[0].1.level, 3, "{why}");
         }
         // Inputs from outside the UI never say anything: the watch's live
         // at the level's start says it on the next frame, not at once.
