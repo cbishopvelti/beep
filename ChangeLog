@@ -9,3 +9,4 @@
 0.0.9: 8.5, 9, 9.5... km/h as a Speeds option (8.5 km/h at level 1, 9 at level 2, then 0.5 more a level), and Speeds lists its options by their speeds; a phone app from before it sees a watch on it as the standard speeds
 0.0.10: Custom tables of levels as a Speeds option, made in the Beep Test phone app (each level's speed and shuttles, up to 21 levels), shown as Table; the shuttle bar fills over one shuttle and empties over the next, instead of starting again at each buzz; a phone app from before them sees a watch on one as the standard speeds
 0.0.11: A result's score can be corrected in the Beep Test phone app (the level and shuttle you really reached): the watch's Results, result screen and "Last:" show it with a *, and the recorded score under it
+0.0.12: A score corrected on the phone while a test runs no longer makes the watch work out the running test's levels again

@@ -42,11 +42,12 @@ var POLICE_T = {
 // and shuttles 1 to 99, numbers as String() writes them ("t8.5x7;9x8").
 // It is valid only in that form: it must print back to itself. Kept as
 // the string everywhere (settings, history, the running test's state);
-// the last one parsed is kept here, so a running test parses its own once.
+// the last one parsed is kept here, so a running test parses its own once
+// (but not with once: a table that isn't the running test's, counts()).
 // (Espruino's +"3.26" can be a bit off: the speed is Math.round(x * 100)
 // / 100, the same double the phone has.)
 var TMAX = 21, tab1;
-function parseT(p) {
+function parseT(p, once) {
   if (tab1 && tab1.k === p) return tab1;
   if (typeof p != "string" || p[0] != "t" || p.length > 200) return;
   var a = p.slice(1).split(";"), v = [], n = [], i, x, s, c;
@@ -59,8 +60,9 @@ function parseT(p) {
     v.push(s);
     n.push(c);
   }
-  tab1 = { k: p, v: v, n: n };
-  return tab1;
+  x = { k: p, v: v, n: n };
+  if (!once) tab1 = x;
+  return x;
 }
 // A course (whole metres, 5 to 100), else undefined
 function course(m) {
@@ -118,6 +120,23 @@ function table(m, p) {
   return made;
 }
 function shuttles(m, p) { return table(m, p).n; }
+// A test's course and shuttles per level ({m, n}), as courseFor() and
+// shuttles() give them, without making its table or keeping it in made or
+// tab1: for an old result's test while another runs (sync.js's edits),
+// whose table then stays kept for its cues.
+function counts(m, p) {
+  var t = typeof p == "string" && parseT(p, 1), n, l;
+  if (t) return { m: course(m) || 20, n: t.n };
+  p = prog(p) || 0;
+  m = courseFor(m, p);
+  if (made.k == m + "/" + p) return { m: m, n: made.n };
+  n = p === POLICE ? POLICE_T.n : !p && TESTS[m];
+  if (!n) {
+    n = [];
+    for (l = 1; l <= LEVELS; l++) n.push(Math.floor(60 / shuttleTime(m, l, p)) + 1);
+  }
+  return { m: m, n: n };
+}
 // Where the test is t seconds after the start.
 // level/shuttle: current level and shuttles completed in it; total: shuttles completed;
 // shuttleStart/nextAt: start and end (s) of the shuttle being run now.
@@ -485,6 +504,9 @@ exports.result = result;
 exports.speed = speed;
 exports.shuttleTime = shuttleTime;
 exports.shuttles = shuttles;
+exports.counts = counts;
+// The tables kept, for the tests: made's key and tab1's string.
+exports.kept = function () { return [made.k, tab1 && tab1.k]; };
 exports.PROGS = PROGS;
 exports.POLICE = POLICE;
 exports.courseFor = courseFor;

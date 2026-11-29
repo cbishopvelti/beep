@@ -258,16 +258,16 @@ function whole(x) {
    Taken while a test runs, as a delete is. No answer: the beeptest-sync
    the phone sends after it answers state, with the new history's hist. */
 function edit(e) {
-  var f = e.f, l = e.l, s = e.s, hist = S.readJSON(HISTORY, 1), r, i, b, p, m, n, t, off;
+  var f = e.f, l = e.l, s = e.s, hist = S.readJSON(HISTORY, 1), r, i, c, m, n, t, off;
   if (typeof f != "string" || !LOG.test(f) || !Array.isArray(hist)) return;
   for (i = 0; i < hist.length && !r; i++) if (hist[i] && hist[i].f == f) r = hist[i];
   if (!r) return;
   off = l === undefined && s === undefined;
   if (!off) {
-    b = require("beeptest");
-    p = b.prog(r.p) || 0;
-    m = b.courseFor(r.m, p);
-    n = b.shuttles(m, p);
+    // (counts: the running test's table stays the one kept, for its cues)
+    c = require("beeptest").counts(r.m, r.p);
+    m = c.m;
+    n = c.n;
     if (!(whole(l) && whole(s) && (l == 0 && s == 0 || l >= 1 && l <= n.length && s >= 1 && s <= n[l - 1]))) return;
     off = l == r.l && s == r.s;
   }
