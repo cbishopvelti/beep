@@ -323,9 +323,9 @@ next beep on. Pressing Back leaves the test running: Results says so, with the w
   are still to be checked against its page: `android/src/police.rs` says which).
 
 Distance, Speeds and GPS speed are the watch's settings too (Beep on the phone, Levels on
-the test ring and Role levels on the rings are the phone's alone): a change goes to the watch straight away, and the section
-says "not on the watch yet" until the watch has it. A change made on the watch shows on the
-phone. A watch app too old for another distance, custom speeds, the police test (one before
+the test ring and Role levels on the rings are the phone's alone): a change goes to the watch
+straight away, and the section says "not on the watch yet" until the watch has it. A change
+made on the watch shows on the phone. A watch app too old for another distance, custom speeds, the police test (one before
 0.0.8) or 8.5, 9 (one before 0.0.9) says so, with the button to update it; until then such a
 test is the phone's alone. The other way round, a phone app from before the police test sees a
 watch set to it as on the standard speeds (15 m), and one from before 8.5, 9 a watch set to that

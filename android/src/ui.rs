@@ -17,8 +17,8 @@
 //!   sync), and its settings in a line, with a link to Settings.
 //! - **Settings** (`ui/settings.rs`): the test's settings ("Beep test",
 //!   `ui/test_settings.rs`: distance, speeds, GPS speed, Beep on the phone,
-//!   Levels on the test ring, Role levels on the rings), the theme, the direct link with its picker,
-//!   the app's version.
+//!   Levels on the test ring, Role levels on the rings), the theme, the
+//!   direct link with its picker, the app's version.
 //!
 //! What the pages draw from, without reaching into the engine:
 //!

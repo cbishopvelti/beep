@@ -714,6 +714,17 @@ mod tests {
             assert!(placed[0].from < 5.0 / 9.0 && placed[0].to > 5.0 / 9.0);
             assert!(placed[0].to < 6.0 / 9.0);
             assert_eq!(closed_gaps(outer.seg, &placed), [5]);
+            // The whole test's ring at 10 levels: only the gap between
+            // levels 5 and 6, under 5.8's cut text; 5.4's and 5.7's,
+            // ticks alone, close none.
+            let placed = layout(inner, &inner_marks(inner.seg), font);
+            assert!(
+                placed[2].from < 0.5 && placed[2].to > 0.5,
+                "{:?}",
+                placed[2]
+            );
+            assert_eq!(closed_gaps(inner.seg, &placed), [5]);
+            assert!(closed_gaps(inner.seg, &placed[..2]).is_empty());
         });
         // The segments meet at a closed gap, each reaching half of it.
         let seg = Segments::new(4, 100.0, 2.0);
@@ -756,6 +767,50 @@ mod tests {
                     .is_empty()
             );
         });
+    }
+
+    /// The rings of every other test, or with the setting off, are drawn
+    /// as they always were: no labels, so no gap closed, and the segments'
+    /// ends and fills are the Test page's old painter's, to the bit.
+    #[test]
+    fn without_labels_the_segments_are_as_they_were() {
+        with_font(font_size(15.0), |font| {
+            let (outer, inner) = rings(340.0, 9, 10);
+            for (on, p) in [(true, Prog::STANDARD), (false, Prog::POLICE)] {
+                let none = place(on, p, 5, outer, inner, font);
+                assert!(closed_gaps(outer.seg, &none.outer).is_empty());
+                assert!(closed_gaps(inner.seg, &none.inner).is_empty());
+            }
+        });
+        for n in [1u32, 2, 7, 9, 11, 13, 21] {
+            for r in [52.5f32, 104.5, 125.5, 161.5] {
+                // What the painter did before the labels.
+                let gap = (2.0 / (r * TAU)).min(0.3 / n as f32);
+                let seg = Segments::new(n, r, 2.0);
+                assert_eq!(seg.gap.to_bits(), gap.to_bits());
+                for i in 0..n {
+                    let a0 = i as f32 / n as f32 + gap / 2.0;
+                    let a1 = (i + 1) as f32 / n as f32 - gap / 2.0;
+                    assert_eq!(seg.bounds(i), (a0, a1));
+                    assert_eq!(seg.ends(i, &[]), (a0, a1));
+                    for run in 0..=n {
+                        for into in [0.0f32, 0.001, 0.37, 0.999, 1.0] {
+                            for part in [false, true] {
+                                let old = if i < run {
+                                    a1
+                                } else if i == run && part {
+                                    a0 + (a1 - a0) * into
+                                } else {
+                                    a0
+                                };
+                                let new = seg.filled(i, (run, into, part), &[]);
+                                assert_eq!(new.to_bits(), old.to_bits(), "{n} {i} {run} {into}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Every glyph's box inside its ring's band, at the sizes the rings
