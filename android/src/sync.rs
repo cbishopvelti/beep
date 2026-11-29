@@ -119,8 +119,9 @@
 //! them. A watch whose `state` says `edit` (0.0.11) is sent each pending
 //! one (`beeptest-edit`, the score or none) at once, then a
 //! `beeptest-sync` with an `n` of its own, as for the deletes: the
-//! `state` that echoes it says the watch has had them, and its `hist`
-//! (changed by them) has the history fetched, which settles them
+//! `state` that echoes it says the watch has had them, and the history is
+//! fetched (even when its `hist` hasn't changed: an edit the watch had
+//! already leaves it as it was), which settles them
 //! ([`Store::merge_history_edited`]). Any other `state` from such a watch
 //! sends them again the same way, so one made while the watch was away,
 //! or on a watch that couldn't take it then (it's updated since), goes
@@ -448,9 +449,13 @@ impl Engine {
                     Err(e) => warn("edit", &f, &e),
                 }
                 // (Nothing for a test the phone ran alone, nor for no change
-                // to one that's on the watch already.)
-                if store.watch_state().edit && !store.pending_edits().is_empty() {
-                    self.send_pending(store, now_ms, &mut out);
+                // to one that's on the watch already, nor to a watch that
+                // can't take edits.)
+                if store.watch_state().edit {
+                    let edits = store.pending_edits();
+                    if !edits.is_empty() {
+                        self.send_pending(store, edits, now_ms, &mut out);
+                    }
                 }
             }
             Input::Tick => {
@@ -716,12 +721,17 @@ impl Engine {
         }
     }
 
-    /// The pending edits (each `beeptest-edit`, for a watch that takes
-    /// them: the caller knows), then a `beeptest-sync` with the pending
-    /// deletes and a new `n`: the `state` that echoes it says the watch has
-    /// had them all. Asking, from now.
-    fn send_pending(&mut self, store: &Store, now_ms: i64, out: &mut Output) {
-        let edits = store.pending_edits();
+    /// `edits`, the pending edits (each `beeptest-edit`; none for a
+    /// watch that doesn't take them: the caller knows which), then a
+    /// `beeptest-sync` with the pending deletes and a new `n`: the `state`
+    /// that echoes it says the watch has had them all. Asking, from now.
+    fn send_pending(
+        &mut self,
+        store: &Store,
+        edits: Vec<(String, Option<Score>)>,
+        now_ms: i64,
+        out: &mut Output,
+    ) {
         let names = store.pending_deletes();
         for (f, score) in &edits {
             out.lines.push(link::edit_line(f, *score));
@@ -864,12 +874,16 @@ impl Engine {
         if had || (pending.is_empty() && edits.is_empty()) {
             self.confirms.clear();
         } else {
-            self.send_pending(store, now_ms, out);
+            self.send_pending(store, edits, now_ms, out);
             self.state = None;
             return;
         }
         self.asked = pending;
-        if hist != store.watch_history().hist {
+        // This answers the sync after the pending edits: the history
+        // settles them, fetched even when its hist is the one fetched last
+        // (an edit the watch had already, or the removal of one it never
+        // had, leaves it as it was), or they'd go again on every `state`.
+        if hist != store.watch_history().hist || !edits.is_empty() {
             if hist.len > MAX_HISTORY {
                 log::warn!(
                     "sync: the watch's history is {} bytes: not fetched",
@@ -2790,5 +2804,97 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(t.store.result(A).unwrap().score(), at(2, 4));
+    }
+
+    /// An older watch with a delete pending as well as an edit: the sync
+    /// that carries the delete goes to it on its next `state`, and the
+    /// edit doesn't (it can't take one), however the round goes.
+    #[test]
+    fn an_older_watch_sent_a_pending_delete_isnt_sent_the_pending_edits() {
+        let mut t = T::new();
+        let a = entry(A, 2);
+        let b = entry(B, 1);
+        let h0 = history(&[a.clone(), b.clone()]);
+        take_history(&mut t, &h0, false, Some(""));
+        assert!(
+            t.go(Input::Edit {
+                f: A.into(),
+                score: Some(at(2, 4)),
+            })
+            .is_empty()
+        );
+        // B deleted while the watch is away: the sync with it is dropped.
+        t.go(Input::Delete(B.into()));
+        let lines = t.go(says_edit(Hist::of(&h0), false, Some(""), None));
+        let n = t.now.to_string();
+        assert_eq!(lines, [sync_line(&[B.to_string()], Some(&n))]);
+        // Its answer, without B: the delete done, the edit still pending.
+        let h1 = history(std::slice::from_ref(&a));
+        take_history(&mut t, &h1, false, Some(&n));
+        assert_eq!(t.store.tombstones()[B], Tombstone::Done);
+        assert_eq!(t.store.pending_edits(), [(A.to_string(), Some(at(2, 4)))]);
+        assert_eq!(t.store.result(A).unwrap().score(), at(2, 4));
+    }
+
+    /// An edit the watch already has when it gets it (one taken off again
+    /// before the watch had it, or one made back to the watch's) leaves
+    /// its history as it was, so the answer's `hist` is the one fetched
+    /// last. The history is fetched again all the same, shows it and
+    /// settles it: it isn't sent again on every `state` for ever.
+    #[test]
+    fn an_edit_the_watch_has_already_is_settled_by_its_unchanged_history() {
+        let mut t = T::new();
+        let a = entry(A, 2);
+        let b = entry(B, 1);
+        let h0 = history(&[a.clone(), b.clone()]);
+        take_history(&mut t, &h0, true, Some(""));
+        // Edited, then back to the recorded score, while the watch is
+        // away: both lines dropped.
+        t.go(Input::Edit {
+            f: A.into(),
+            score: Some(at(1, 5)),
+        });
+        t.go(Input::Edit {
+            f: A.into(),
+            score: None,
+        });
+        assert_eq!(t.store.pending_edits(), [(A.to_string(), None)]);
+        let lines = t.go(says_edit(Hist::of(&h0), true, Some(""), None));
+        let n = t.now.to_string();
+        assert_eq!(lines, [link::edit_line(A, None), sync_line(&[], Some(&n))]);
+        // The watch had no edit to take off: the same hist.
+        take_history(&mut t, &h0, true, Some(&n));
+        assert!(t.store.pending_edits().is_empty());
+        assert_eq!(
+            t.go(says_edit(Hist::of(&h0), true, Some(""), None)),
+            Vec::<String>::new()
+        );
+
+        // The watch has 1.5 for A; edited to 1.3 and back to 1.5 while
+        // it's away.
+        let h1 = history_edited(&[(a.clone(), Some(at(1, 5))), (b.clone(), None)]);
+        t.go(Input::Edit {
+            f: A.into(),
+            score: Some(at(1, 5)),
+        });
+        let n = t.now.to_string();
+        take_history(&mut t, &h1, true, Some(&n));
+        assert!(t.store.pending_edits().is_empty());
+        for s in [at(1, 3), at(1, 5)] {
+            t.go(Input::Edit {
+                f: A.into(),
+                score: Some(s),
+            });
+        }
+        assert_eq!(t.store.pending_edits(), [(A.to_string(), Some(at(1, 5)))]);
+        t.go(says_edit(Hist::of(&h1), true, Some(""), None));
+        let n = t.now.to_string();
+        take_history(&mut t, &h1, true, Some(&n));
+        assert!(t.store.pending_edits().is_empty());
+        assert_eq!(t.store.result(A).unwrap().score(), at(1, 5));
+        assert_eq!(
+            t.go(says_edit(Hist::of(&h1), true, Some(""), None)),
+            Vec::<String>::new()
+        );
     }
 }

@@ -210,8 +210,9 @@ keeps them says `edit` `"1"` in `state`, and the phone sends
 pending until the watch's history shows it (`el` and `es` the same, or,
 for one taken off, none): the phone sends each pending edit, then a
 `beeptest-sync` with an `n` of its own, on the edit and on every `state`
-from such a watch while no test runs, and the history the answer brings
-settles them. The phone always wins: while an edit is pending, a
+from such a watch while no test runs, and the history fetched on the
+answer settles them (fetched even when its `hist` is the one the phone
+has: an edit the watch already had leaves it as it was). The phone always wins: while an edit is pending, a
 history without it doesn't undo it; once it's settled, the phone
 follows the history (an edit made with another phone, say). To an older
 watch an edit stays pending (it shows the recorded score) and goes once
