@@ -277,7 +277,7 @@ Open **Test** from the menu. The big ring is **Start**; under it are the test it
 (**Change** goes to Settings) and how it stands with the watch. Tap Start, put the phone
 down where you can see it, and run. There are three rings, all as thick. The outer one is the level, with a segment for each of its
 shuttles. The middle one is the shuttle you're running: it fills over one shuttle and drains over
-the next, turn about, reaching full or empty at each beep. The innermost one is the whole test, a segment for
+the next, turn about, reaching full or empty at each beep; the first shuttle of every level fills it. The innermost one is the whole test, a segment for
 each level: the levels you've run are filled, and the one you're running fills as you run its shuttles. It
 shows 10 levels (or as many as **Levels on the test ring** in Settings says), and when you get past them it
 adds a segment for each new level and shares the circle out again, up to all the test's levels (21, the police
