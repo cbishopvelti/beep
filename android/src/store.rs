@@ -422,8 +422,9 @@ impl WatchState {
 /// The phone's test settings (`test.json`): the course and speeds its own
 /// tests run, and the watch's too (they go to it with `beeptest-set`), the
 /// watch's GPS speed setting, whether the phone beeps, how many levels
-/// the Test page's whole-test ring shows, and whether its rings name the
-/// police roles' standards.
+/// the Test page's whole-test ring shows, whether its rings name the
+/// police roles' standards, whether a bell rings at each, and what the
+/// phone says at each new level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TestSettings {
     /// The course, metres ([`crate::tables::is_course`]).
@@ -444,6 +445,14 @@ pub struct TestSettings {
     /// a file from before has `"roles"`, the switch as it was when only the
     /// police test showed it: it's read as on with that test alone.
     pub roles: bool,
+    /// Bell at each role's level (Settings' switch, under Police role levels
+    /// on the rings, on by default; the phone's alone): a bell as the test
+    /// completes each standard (`crate::run::Cue::Role`), while
+    /// `roles` is on. In `test.json` as `"bell"`.
+    pub bell: bool,
+    /// Say at each new level (Settings' three switches, all on by default;
+    /// the phone's alone). In `test.json` as `"say"`.
+    pub say: Say,
 }
 
 impl Default for TestSettings {
@@ -455,6 +464,55 @@ impl Default for TestSettings {
             beep: true,
             ring: RingLevels::default(),
             roles: false,
+            bell: true,
+            say: Say::default(),
+        }
+    }
+}
+
+/// What the phone says as each new level of a test begins
+/// (`crate::run::NewLevel::words`): the level, its speed, and the heart
+/// rate over the level before, each on or off. In `test.json` as `"say"`,
+/// `{"level": true, "speed": true, "bpm": true}`; what isn't there, or
+/// isn't true or false, is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Say {
+    /// "The level".
+    pub level: bool,
+    /// "Its speed".
+    pub speed: bool,
+    /// "Heart rate over the last level".
+    pub bpm: bool,
+}
+
+impl Default for Say {
+    fn default() -> Say {
+        Say {
+            level: true,
+            speed: true,
+            bpm: true,
+        }
+    }
+}
+
+impl Say {
+    /// Any of the three is on: the phone gets its voice ready for a test.
+    pub fn any(self) -> bool {
+        self.level || self.speed || self.bpm
+    }
+
+    /// As `test.json` has it.
+    pub fn json(self) -> Value {
+        json!({"level": self.level, "speed": self.speed, "bpm": self.bpm})
+    }
+
+    /// From `test.json`'s value: each part that isn't true or false is on.
+    pub fn from_json(v: &Value) -> Say {
+        let on = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(true);
+        Say {
+            level: on("level"),
+            speed: on("speed"),
+            bpm: on("bpm"),
         }
     }
 }
@@ -1338,8 +1396,9 @@ impl Store {
 
     /// The phone's test settings, and which are still to go to the watch.
     /// Defaults (20 m, the standard speeds, no GPS speed, beeping, 10
-    /// levels on the test ring, role levels on the rings) for what
-    /// `test.json` hasn't got or has wrong.
+    /// levels on the test ring, role levels on the rings with a bell, all
+    /// of each new level said) for what `test.json` hasn't got or has
+    /// wrong.
     pub fn test_settings_pending(&self) -> (TestSettings, Pending) {
         let v = read_object(&self.test_path());
         let d = TestSettings::default();
@@ -1364,6 +1423,8 @@ impl Store {
                 .get("labels")
                 .and_then(Value::as_bool)
                 .unwrap_or_else(old_roles),
+            bell: v.get("bell").and_then(Value::as_bool).unwrap_or(d.bell),
+            say: v.get("say").map_or(d.say, Say::from_json),
         };
         // The police test is on 15 m, whatever the file says.
         settings.m = tables::course_for(settings.m, settings.p);
@@ -1395,6 +1456,8 @@ impl Store {
             o.insert("ring".into(), s.ring.json());
             o.insert("labels".into(), s.roles.into());
             o.remove("roles");
+            o.insert("bell".into(), s.bell.into());
+            o.insert("say".into(), s.say.json());
             o.insert(
                 "pending".into(),
                 json!({"m": pending.m, "p": pending.p, "gps": pending.gps}),
@@ -2298,6 +2361,12 @@ mod tests {
             beep: false,
             ring: RingLevels::Best,
             roles: false,
+            bell: false,
+            say: Say {
+                level: false,
+                speed: true,
+                bpm: false,
+            },
         };
         let pending = Pending {
             m: true,
@@ -2425,6 +2494,112 @@ mod tests {
         ] {
             std::fs::write(&path, format!("{{\"p\":{p},{bad}}}")).unwrap();
             assert_eq!(store.test_settings().roles, on, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_bell_at_each_roles_level_reads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let path = dir.path().join("test.json");
+        // On at first, and in a settings file from before the setting.
+        assert!(TestSettings::default().bell && store.test_settings().bell);
+        std::fs::write(&path, r#"{"m":15,"p":3,"beep":false,"roles":false}"#).unwrap();
+        let s = store.test_settings();
+        assert_eq!(
+            (s.p, s.beep, s.roles, s.bell),
+            (Prog::POLICE, false, false, true)
+        );
+        // Off, saved and read back beside the rest, and on again.
+        for bell in [false, true, false] {
+            store
+                .save_test_settings(&TestSettings { bell, ..s }, Pending::default())
+                .unwrap();
+            assert_eq!(store.test_settings(), TestSettings { bell, ..s });
+        }
+        let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            (&raw["bell"], &raw["labels"]),
+            (&json!(false), &json!(false))
+        );
+        // What isn't true or false is on.
+        for bad in [r#""bell":0"#, r#""bell":"false""#, r#""bell":null"#] {
+            std::fs::write(&path, format!("{{{bad}}}")).unwrap();
+            assert!(store.test_settings().bell, "{bad}");
+        }
+    }
+
+    #[test]
+    fn what_is_said_at_each_new_level_reads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let path = dir.path().join("test.json");
+        // All on at first, and in a settings file from before the setting.
+        let all = Say::default();
+        assert!(all.level && all.speed && all.bpm && all.any());
+        assert_eq!(store.test_settings().say, all);
+        std::fs::write(&path, r#"{"m":15,"p":3,"beep":false,"bell":false}"#).unwrap();
+        let s = store.test_settings();
+        assert_eq!(
+            (s.p, s.beep, s.bell, s.say),
+            (Prog::POLICE, false, false, all)
+        );
+        // Each off on its own, all off, and back on: saved and read back
+        // beside the rest.
+        let off = Say {
+            level: false,
+            speed: false,
+            bpm: false,
+        };
+        assert!(!off.any());
+        for say in [
+            Say {
+                level: false,
+                ..all
+            },
+            Say {
+                speed: false,
+                ..all
+            },
+            Say { bpm: false, ..all },
+            off,
+            all,
+        ] {
+            store
+                .save_test_settings(&TestSettings { say, ..s }, Pending::default())
+                .unwrap();
+            assert_eq!(store.test_settings(), TestSettings { say, ..s });
+        }
+        store
+            .save_test_settings(&TestSettings { say: off, ..s }, Pending::default())
+            .unwrap();
+        let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            (&raw["say"], &raw["bell"]),
+            (
+                &json!({"level": false, "speed": false, "bpm": false}),
+                &json!(false)
+            )
+        );
+        // A part that isn't true or false is on; the others as they are.
+        for (bad, want) in [
+            (
+                r#""say":{"level":0,"speed":false,"bpm":false}"#,
+                Say { level: true, ..off },
+            ),
+            (
+                r#""say":{"speed":"false","bpm":false}"#,
+                Say { bpm: false, ..all },
+            ),
+            (
+                r#""say":{"level":false,"speed":false,"bpm":null}"#,
+                Say { bpm: true, ..off },
+            ),
+            (r#""say":7"#, all),
+            (r#""say":null"#, all),
+        ] {
+            std::fs::write(&path, format!("{{{bad}}}")).unwrap();
+            assert_eq!(store.test_settings().say, want, "{bad}");
         }
     }
 }

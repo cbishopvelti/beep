@@ -37,9 +37,18 @@
 //! dispatches [`crate::sync::Input::Test`] for Start, Stop and the Test
 //! page, and a `Frame` on every frame while [`test_active`]. Each dispatch
 //! gives the engine the monotonic clock ([`mono_s`]) beside the wall clock,
-//! plays the cues it returns ([`beep`], when the test settings' "Beep on
-//! the phone" is on) and keeps the screen on while a test counts down or
-//! runs ([`keep_screen_on`]). The test's lines (`beeptest-live`, `-start`,
+//! plays the cues it returns ([`beep`], the beeps when the test settings'
+//! "Beep on the phone" is on, the police roles' bell when "Role levels on
+//! the rings" and "Bell at each role's level" are: `run::Cue::plays`), then
+//! says what Settings' "Say at each new level" has of each level begun
+//! ([`say`], `run::NewLevel::words`), and keeps the screen on while a test
+//! counts down or runs ([`keep_screen_on`]), getting the voice ready as it
+//! starts when any of those three is on ([`ready_voice`]: it goes with the
+//! tones once the test is over). The cues and what's said come only from
+//! the UI's frames, so only while the app is on screen; a line still
+//! waiting for its cues to end, or being said, is dropped as the test ends
+//! (`Beeper.screen` off) or the app leaves the screen (on Android,
+//! `android/ui_loop.rs`'s `suspended`, `Beeper.hush`). The test's lines (`beeptest-live`, `-start`,
 //! `-stop`) are held back during an update like the sync's: the test goes
 //! on, by the phone's clock.
 //!
@@ -103,7 +112,7 @@ pub fn dispatch(input: Input) {
     let Some(store) = store() else {
         return log::error!("input before the store opened: {input:?}");
     };
-    let (changed, cues, active) = {
+    let (changed, cues, said, active) = {
         let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
         let engine = engine.get_or_insert_with(Engine::new);
         let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -136,10 +145,12 @@ pub fn dispatch(input: Input) {
         );
         let mut changed = false;
         let mut cues = Vec::new();
+        let mut said = Vec::new();
         if !(updating && only_asks) {
             let output = engine.handle_at(&store, input, clock);
             changed = send(&output, updating);
             cues = output.cues;
+            said = output.say;
         }
         // The update is over: sync (any round started meanwhile had its
         // lines held back), unless it installed and the watch's own state
@@ -150,17 +161,25 @@ pub fn dispatch(input: Input) {
         if sync && !updating && !(installed && engine.progress().active()) {
             changed |= send(&engine.handle_at(&store, Input::SyncNow, clock), false);
         }
-        (changed, cues, engine.test_active())
+        (changed, cues, said, engine.test_active())
     };
     if changed {
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
-    if !cues.is_empty() && store.test_settings().beep {
-        for cue in cues {
+    if !cues.is_empty() || !said.is_empty() {
+        let settings = store.test_settings();
+        for cue in cues.into_iter().filter(|c| c.plays(&settings)) {
             beep(cue);
+        }
+        // After the beeps: the voice waits for them to finish.
+        for text in said.iter().filter_map(|l| l.words(settings.say)) {
+            say(&text);
         }
     }
     if SCREEN_ON.swap(active, Ordering::Relaxed) != active {
+        if active && store.test_settings().say.any() {
+            ready_voice();
+        }
         keep_screen_on(active);
     }
     repaint();
@@ -356,7 +375,7 @@ pub const HAS_BLUETOOTH: bool = cfg!(target_os = "android");
 #[cfg(target_os = "android")]
 pub use android::{
     beep, density, font_scale, keep_screen_on, keep_watch, leave, light_bars, nav_bar_px,
-    send_line, share_file, status_bar_px, system_dark,
+    ready_voice, say, send_line, share_file, status_bar_px, system_dark,
 };
 
 #[cfg(target_os = "android")]
@@ -430,14 +449,69 @@ pub fn take_beeps() -> Vec<crate::run::Cue> {
 #[cfg(all(not(target_os = "android"), debug_assertions))]
 static BEEPS: Mutex<Vec<crate::run::Cue>> = Mutex::new(Vec::new());
 
+/// Says `text` aloud, after the cue just played (Android: `Beeper.say`,
+/// text to speech on the media volume, once the beeps are over). The
+/// desktop logs it, and its debug builds keep it for [`take_said`].
+#[cfg(not(target_os = "android"))]
+pub fn say(text: &str) {
+    log::info!("say: {text}");
+    #[cfg(debug_assertions)]
+    {
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        if said.len() >= 100 {
+            said.remove(0);
+        }
+        said.push(text.to_string());
+    }
+}
+
+/// What [`say`] said since the last call, the last 100 (the desktop's
+/// debug builds only, for the tests).
+#[cfg(not(target_os = "android"))]
+pub fn take_said() -> Vec<String> {
+    #[cfg(debug_assertions)]
+    return std::mem::take(&mut *SAID.lock().unwrap_or_else(|e| e.into_inner()));
+    #[cfg(not(debug_assertions))]
+    Vec::new()
+}
+
+#[cfg(all(not(target_os = "android"), debug_assertions))]
+static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Gets the voice ready ahead of the first level, so it isn't late
+/// (Android: `Beeper.voice`, the text to speech engine, which can take a
+/// second or two to start). [`dispatch`] calls it as a test starts
+/// counting down, when any part of Say at each new level is on; it's let
+/// go with the tones, after the test ([`keep_screen_on`] off). The desktop
+/// logs it; [`voice_ready`] says whether it's ready now.
+#[cfg(not(target_os = "android"))]
+pub fn ready_voice() {
+    log::info!("voice ready");
+    VOICE.store(true, Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "android"))]
+static VOICE: AtomicBool = AtomicBool::new(false);
+
+/// Whether [`ready_voice`] was called since [`keep_screen_on`] was last
+/// told off (the desktop only, for the tests).
+#[cfg(not(target_os = "android"))]
+pub fn voice_ready() -> bool {
+    VOICE.load(Ordering::Relaxed)
+}
+
 /// Keeps the screen on, or lets it go off again (Android: the window's
-/// `FLAG_KEEP_SCREEN_ON`, through `Beeper.screen`). [`dispatch`] calls it
-/// when a test starts counting down and when it's over. The desktop logs
-/// it; [`screen_kept_on`] says the last.
+/// `FLAG_KEEP_SCREEN_ON`, through `Beeper.screen`, which then lets the
+/// tones and the voice go). [`dispatch`] calls it when a test starts
+/// counting down and when it's over. The desktop logs it;
+/// [`screen_kept_on`] says the last.
 #[cfg(not(target_os = "android"))]
 pub fn keep_screen_on(on: bool) {
     log::info!("screen kept on: {on}");
     KEPT_ON.store(on, Ordering::Relaxed);
+    if !on {
+        VOICE.store(false, Ordering::Relaxed);
+    }
 }
 
 #[cfg(not(target_os = "android"))]

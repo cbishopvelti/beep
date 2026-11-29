@@ -20,14 +20,17 @@
 //!   min") and, as the two steppers would mean nothing, **Start again from
 //!   a starting speed** takes their place (it asks first: the edited
 //!   levels go, [`start_again`]).
-//! - **Record GPS speed** (the watch's) and **Beep on the phone**.
+//! - **Record GPS speed** (the watch's) and **Beep on the phone**, and
+//!   under it **Say at each new level** (`ui/say.rs`): three switches, the
+//!   phone's alone.
 //! - **Levels on the test ring** ([`ring_row`]): how many levels the Test
 //!   page's innermost ring shows, 1 to 21 (10 at first), or below 1
 //!   **My best**, the highest level reached so far, with the number that
 //!   gives beside it ("My best (7)"). The phone's alone, like Beep on the
 //!   phone: saved at once with `Input::SetRing`, never sent to the watch.
-//! - **Police role levels on the rings** (`ui/roles.rs`), with any speeds:
-//!   choosing the UK police test turns it on.
+//! - **Police role levels on the rings** (`ui/roles.rs`), with any speeds
+//!   (choosing the UK police test turns it on), and under it, while it's
+//!   on, **Bell at each role's level**.
 //!
 //! A stepper's taps are gathered for [`HOLD_S`] after the last before
 //! they're dispatched (or when the page is left), so ten taps send the
@@ -370,8 +373,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(2.0);
         gps_changed = toggle::show(ui, &mut gps, "Record GPS speed on the watch").changed();
         beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
+        super::say::rows(ui, &mut app.view.settings.say);
         ring = ring_row(ui, stored.ring, best);
-        super::roles::row(ui, p, &mut app.view.settings.roles);
+        let view = &mut app.view.settings;
+        super::roles::row(ui, p, &mut view.roles, &mut view.bell);
         // How it stands with the watch.
         let set = TestSettings { m, p, ..stored };
         if too_old(&watch, &set) {

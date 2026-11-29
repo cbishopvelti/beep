@@ -17,10 +17,17 @@
 //! few seconds before ([`COUNTDOWN_S`]). Where the test is (level, shuttle,
 //! time left in it, speed, distance) is worked out from the tables
 //! (`crate::tables`) at each frame, and so are the cues: each shuttle's
-//! start, each level's (two beeps), the end, and each whole second of the
-//! countdown, each once, when the frame that passes it comes. One that
-//! comes more than [`LATE_S`] late (the app was in the background) isn't
-//! played.
+//! start, each level's (two beeps), the end, each whole second of the
+//! countdown, and the end of each shuttle that is a UK police role's
+//! standard (a bell: [`Cue::Role`]; on other tests at the same level and
+//! shuttle, as the rings' labels are), each once, when the frame that
+//! passes it comes. One that comes more than [`LATE_S`] late (the app was
+//! in the background) isn't played. With each level's cue from level 2 on
+//! comes what there is to say of it ([`NewLevel`]: its number, its speed,
+//! and the mean of the heart rates the watch sent over the level just
+//! finished, which the test keeps for that, a sum by level), dropped with
+//! its cue when that's late; [`NewLevel::words`] says it in Settings'
+//! "Say at each new level".
 //!
 //! **In step with the watch.** The phone sends `beeptest-live` while the
 //! Test page shows or a test counts down or runs ([`Input::Page`], again
@@ -80,7 +87,7 @@
 //! cues missed meanwhile aren't played, and `beeptest-live` goes at once.
 
 use crate::link::{self, Ended, Live, LiveRun};
-use crate::store::{Entry, Store, TestSettings, WatchState};
+use crate::store::{Entry, Say, Store, TestSettings, WatchState};
 use crate::tables::{self, Boundary, Prog, Score};
 
 /// How often `beeptest-live` goes again while the Test page shows, s.
@@ -118,6 +125,66 @@ pub enum Cue {
     Level,
     /// The end of the test: one long beep.
     End,
+    /// A shuttle that is a police role's standard completed
+    /// (`crate::police`; on another test than the police test, the same
+    /// level and shuttle, or the level's end for one past its shuttles): a
+    /// bell, once a standard however many
+    /// roles share it. It comes with that instant's shuttle or level cue,
+    /// after it.
+    Role,
+}
+
+impl Cue {
+    /// Whether the phone plays it with `settings`: a beep with Beep on the
+    /// phone, the bell with Police role levels on the rings and Bell at each
+    /// role's level (whether the phone beeps or not: the watch may be
+    /// doing the buzzing).
+    pub fn plays(self, settings: &TestSettings) -> bool {
+        match self {
+            Cue::Role => settings.roles && settings.bell,
+            _ => settings.beep,
+        }
+    }
+}
+
+/// A level begun during a test (level 2 and later: not the test's start),
+/// as the phone says it (`crate::platform::say`), after the level's cue it
+/// comes with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewLevel {
+    pub level: u32,
+    /// Its speed as the Test page shows it, km/h
+    /// ([`tables::speed_text_for`]: "11.5", "9.0").
+    pub speed: String,
+    /// The mean of the heart rates heard from the watch over the level
+    /// before, a sample each (the watch sends one a second), to the
+    /// nearest bpm; `None` when none was (the phone alone, the watch lost,
+    /// no reading).
+    pub bpm: Option<u32>,
+}
+
+impl NewLevel {
+    /// What the phone says, with Settings' "Say at each new level" `say`:
+    /// the parts switched on, in order, as short sentences ("Level 6. 11.5
+    /// kilometres an hour. Heart rate 152."), a whole-number speed without
+    /// ".0", the heart rate left out when there's none. `None` when nothing
+    /// is left to say.
+    pub fn words(&self, say: Say) -> Option<String> {
+        let mut parts = Vec::new();
+        if say.level {
+            parts.push(format!("Level {}.", self.level));
+        }
+        if say.speed {
+            let speed = self.speed.strip_suffix(".0").unwrap_or(&self.speed);
+            parts.push(format!("{speed} kilometres an hour."));
+        }
+        if say.bpm
+            && let Some(bpm) = self.bpm
+        {
+            parts.push(format!("Heart rate {bpm}."));
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
 }
 
 /// The time, as the engine is given it.
@@ -172,6 +239,8 @@ pub struct Out {
     pub lines: Vec<String>,
     /// Cues to play now, in order.
     pub cues: Vec<Cue>,
+    /// What to say now, after the cues: each level begun.
+    pub say: Vec<NewLevel>,
     /// The store changed (a result the phone ran alone was saved).
     pub changed: bool,
 }
@@ -323,6 +392,12 @@ struct Test {
     /// The wall clock at `t` 0, Unix ms (a test run alone is dated by it).
     wall_origin_ms: i64,
     boundaries: Vec<Boundary>,
+    /// Which of them end a shuttle that is a role's standard
+    /// ([`role_boundaries`]).
+    roles: Vec<usize>,
+    /// The heart rates heard from the watch, by level (the first at 0):
+    /// their sum and how many, for [`NewLevel::bpm`].
+    rates: Vec<(u64, u32)>,
 }
 
 /// What the phone knows of a test that ended on the watch unheard
@@ -351,6 +426,8 @@ impl Test {
             cue_t: now.mono - origin,
             wall_origin_ms: now.wall_ms + ((origin - now.mono) * 1000.0).round() as i64,
             boundaries: tables::boundaries(m, p),
+            roles: role_boundaries(m, p),
+            rates: Vec::new(),
         }
     }
 
@@ -369,38 +446,76 @@ impl Test {
     fn set_course(&mut self, m: u32, p: Prog, gps: bool) {
         if (m, p) != (self.m, self.p) {
             self.boundaries = tables::boundaries(m, p);
+            self.roles = role_boundaries(m, p);
+            self.rates.clear();
         }
         (self.m, self.p, self.gps) = (m, p, gps);
     }
 
-    /// The cues from the last frame's `t` to `t` now, each once; those
-    /// more than [`LATE_S`] late are passed over.
+    /// The cues from the last frame's `t` to `t` now, each once, and with
+    /// each level's from level 2 on what to say of it; those more than
+    /// [`LATE_S`] late are passed over.
     fn cues(&mut self, now: f64, out: &mut Out) {
         let t = self.t(now);
         let from = self.cue_t;
         if t <= from {
             return;
         }
-        let mut due = |at: f64, cue: Cue| {
-            if at > from && at <= t && t - at <= LATE_S {
-                out.cues.push(cue);
-            }
-        };
+        let due = |at: f64| at > from && at <= t && t - at <= LATE_S;
         for k in (1..=link::MAX_COUNTDOWN).rev() {
-            due(-f64::from(k), Cue::Tick);
+            if due(-f64::from(k)) {
+                out.cues.push(Cue::Tick);
+            }
         }
-        for b in &self.boundaries {
+        for (i, b) in self.boundaries.iter().enumerate() {
             if b.t > t {
                 break;
+            }
+            if !due(b.t) {
+                continue;
             }
             let cue = match b {
                 Boundary { level: 0, .. } => Cue::End,
                 Boundary { first: true, .. } => Cue::Level,
                 _ => Cue::Shuttle,
             };
-            due(b.t, cue);
+            out.cues.push(cue);
+            if self.roles.contains(&i) {
+                out.cues.push(Cue::Role);
+            }
+            if cue == Cue::Level && b.level >= 2 {
+                out.say.push(self.new_level(b.level));
+            }
         }
         self.cue_t = t;
+    }
+
+    /// What there is to say of `level` as it begins.
+    fn new_level(&self, level: u32) -> NewLevel {
+        let bpm = match self.rates.get(level as usize - 2) {
+            Some(&(sum, n)) if n > 0 => Some(((sum + u64::from(n) / 2) / u64::from(n)) as u32),
+            _ => None,
+        };
+        NewLevel {
+            level,
+            speed: tables::speed_text_for(tables::speed(level, self.p), self.p),
+            bpm,
+        }
+    }
+
+    /// A heart rate the watch sent `t` s into its test (by its own clock):
+    /// counted in the level it was in. None (0), or one from the countdown
+    /// or past the end, isn't.
+    fn heard_rate(&mut self, bpm: u32, t: f64) {
+        if bpm == 0 || !(0.0..tables::test_length(self.m, self.p)).contains(&t) {
+            return;
+        }
+        let i = tables::position(self.m, t, self.p).level as usize - 1;
+        if self.rates.len() <= i {
+            self.rates.resize(i + 1, (0, 0));
+        }
+        self.rates[i].0 += u64::from(bpm);
+        self.rates[i].1 += 1;
     }
 
     /// The result at `t`.
@@ -933,6 +1048,7 @@ impl Run {
         };
         test.set_course(r.m, r.p, r.gps);
         test.heard = Some(now.mono);
+        test.heard_rate(r.bpm, r.t);
         test.bpm = Some((r.bpm, now.mono));
         test.gs = r.gs.map(|g| (g, now.mono));
     }
@@ -1049,6 +1165,26 @@ impl Run {
             }
         }
     }
+}
+
+/// Which of [`tables::boundaries`] of a test on `m` m with speeds `p` end
+/// a shuttle that is a police role's standard (`crate::police::labels`,
+/// one a standard), with any speeds: on another test than the police
+/// test, the same level and shuttle of its table (the level's end for one
+/// past its shuttles), as the Test page's labels.
+fn role_boundaries(m: u32, p: Prog) -> Vec<usize> {
+    let tab = tables::shuttles(tables::course_for(m, p), p);
+    let mut out: Vec<usize> = crate::police::labels()
+        .iter()
+        .filter(|l| l.level >= 1 && l.level as usize <= tab.len())
+        .map(|l| {
+            let i = l.level as usize - 1;
+            let before: u32 = tab[..i].iter().sum();
+            (before + l.shuttle.min(tab[i])) as usize
+        })
+        .collect();
+    out.dedup();
+    out
 }
 
 /// The name of the log of a test the phone ran alone that started at
@@ -1511,6 +1647,221 @@ mod tests {
         assert_eq!(e.total_shuttles(), 125);
     }
 
+    /// A police test's live for the watch's test `f`, `t` s in.
+    fn police_live(f: &str, t: f64) -> Input {
+        Input::Live(Live::Run(LiveRun {
+            f: f.into(),
+            m: 15,
+            p: Prog::POLICE,
+            gps: false,
+            t,
+            bpm: 150,
+            gs: None,
+        }))
+    }
+
+    /// When each standard is completed on the police test, s into it.
+    fn standards() -> Vec<f64> {
+        crate::police::labels()
+            .iter()
+            .map(|l| {
+                tables::level_start(15, l.level, Prog::POLICE)
+                    + f64::from(l.shuttle) * tables::shuttle_time(15, l.level, Prog::POLICE)
+            })
+            .collect()
+    }
+
+    /// The bell at each role's standard, run on the phone alone: once a
+    /// standard (ten, for fourteen roles), at the end of its shuttle and
+    /// not the shuttle before, after that instant's beep.
+    #[test]
+    fn the_police_test_rings_the_bell_at_each_standard_once() {
+        let mut t = T::new(false);
+        t.settings.m = 15;
+        t.settings.p = Prog::POLICE;
+        t.go(Input::Start);
+        let start = 1003.0;
+        // 5.4 is completed at 215.1 s: nothing up to just before it.
+        let before = t.frames(start + 215.05, 0.05);
+        assert!(before.iter().all(|c| c.1 != Cue::Role), "{before:?}");
+        let mut cues = before;
+        cues.extend(t.frames(start + 625.0, 0.05));
+        let at: Vec<f64> = cues
+            .iter()
+            .filter(|c| c.1 == Cue::Role)
+            .map(|c| c.0 - start)
+            .collect();
+        let want = standards();
+        assert_eq!(want.len(), 10);
+        assert!((want[0] - 215.1).abs() < 1e-9, "{}", want[0]);
+        assert_eq!(at.len(), want.len(), "{at:?}");
+        for (got, want) in at.iter().zip(&want) {
+            assert!(got >= want && got - want < 0.06, "{got} for {want}");
+        }
+        // Each just after the shuttle's beep of the same instant (none is a
+        // level's last shuttle).
+        for (i, c) in cues.iter().enumerate().filter(|(_, c)| c.1 == Cue::Role) {
+            assert_eq!(cues[i - 1], (c.0, Cue::Shuttle), "{c:?}");
+        }
+        // The shuttles' and levels' beeps are as they were.
+        let count = |c: Cue| cues.iter().filter(|(_, x)| *x == c).count();
+        assert_eq!((count(Cue::Level), count(Cue::Shuttle)), (13, 125 - 13));
+    }
+
+    #[test]
+    fn the_bell_is_dropped_when_late_and_never_on_other_tests() {
+        // Back on screen 0.6 s after 5.4 was completed: dropped, with its
+        // beep; 0.4 s after: played.
+        for (late, played) in [(0.6, false), (0.4, true)] {
+            let mut t = T::new(false);
+            t.settings.m = 15;
+            t.settings.p = Prog::POLICE;
+            t.go(Input::Start);
+            t.frames(1003.0 + 214.0, 0.05);
+            t.now = 1003.0 + 215.1 + late;
+            let cues = t.go(Input::Frame).cues;
+            let want: &[Cue] = if played {
+                &[Cue::Shuttle, Cue::Role]
+            } else {
+                &[]
+            };
+            assert_eq!(cues, want, "{late} s late");
+            // The rest, each once, to 7.2 (299 s).
+            let rest = t.frames(1003.0 + 300.0, 0.05);
+            let want = standards()
+                .iter()
+                .filter(|&&w| w > 216.0 && w < 300.0)
+                .count();
+            assert_eq!(want, 6);
+            assert_eq!(rest.iter().filter(|c| c.1 == Cue::Role).count(), want);
+        }
+        // The same following the watch's test, by its timeline: its start
+        // at 800, its lives a second apart, the frames stopping short of
+        // 5.4 and back 0.6 s or 0.4 s after it.
+        for (late, played) in [(0.6, false), (0.4, true)] {
+            let mut t = T::new(true);
+            t.watch.presets = 4;
+            t.go(Input::Page(true));
+            t.go(police_live(F, 200.0));
+            let origin = 800.0;
+            while t.now < origin + 214.0 {
+                let until = t.now + 1.0;
+                t.frames(until, 1.0 / 60.0);
+                t.go(police_live(F, t.now - origin - 0.1));
+            }
+            t.now = origin + 215.1 + late;
+            let cues = t.go(Input::Frame).cues;
+            let want: &[Cue] = if played {
+                &[Cue::Shuttle, Cue::Role]
+            } else {
+                &[]
+            };
+            assert_eq!(cues, want, "{late} s late, following");
+            // The rest, each once, to 7.2.
+            let mut rest = Vec::new();
+            while t.now < origin + 300.0 {
+                t.go(police_live(F, t.now - origin - 0.1));
+                let until = t.now + 1.0;
+                rest.extend(t.frames(until, 1.0 / 60.0));
+            }
+            let roles = rest.iter().filter(|c| c.1 == Cue::Role).count();
+            assert_eq!(roles, 6, "{late} s late, following");
+        }
+        // The standard test, custom speeds and a table of your own: at the
+        // same levels and shuttles (in the levels they have).
+        for (m, p) in [
+            (20, Prog::STANDARD),
+            (15, Prog::STANDARD),
+            (15, Prog::Preset(4)),
+            (15, Prog::custom(8.5, 0.5).unwrap()),
+            (20, Prog::parse_text("t8.5x7;9x8;9.5x8").unwrap()),
+        ] {
+            let mut t = T::new(false);
+            (t.settings.m, t.settings.p) = (m, p);
+            t.go(Input::Start);
+            let len = tables::test_length(m, p);
+            let cues = t.frames(1003.0 + len + 0.5, 0.1);
+            assert_eq!(cues.last().unwrap().1, Cue::End, "{m} {p:?}");
+            let bells = cues.iter().filter(|c| c.1 == Cue::Role).count();
+            let want = if tables::levels(p) >= 10 { 10 } else { 0 };
+            assert_eq!(bells, want, "{m} {p:?}");
+        }
+    }
+
+    /// The watch's police test, followed: the bell by the watch's timeline,
+    /// once a standard; and the phone's start that the watch joins.
+    #[test]
+    fn the_bell_rings_with_the_watchs_test() {
+        let mut t = T::new(true);
+        t.watch.presets = 4;
+        t.go(Input::Page(true));
+        // 200 s in: its start at 800.
+        t.go(police_live(F, 200.0));
+        let mut cues = Vec::new();
+        while t.now < 1100.0 {
+            let until = t.now + 1.0;
+            cues.extend(t.frames(until, 1.0 / 60.0));
+            // Its live a second, the message 0.1 s late.
+            t.go(police_live(F, t.now - 800.0 - 0.1));
+        }
+        let at: Vec<f64> = cues
+            .iter()
+            .filter(|c| c.1 == Cue::Role)
+            .map(|c| c.0 - 800.0)
+            .collect();
+        let want: Vec<f64> = standards()
+            .into_iter()
+            .filter(|&w| w > 200.0 && w < 300.0)
+            .collect();
+        assert_eq!(want.len(), 7, "5.4 to 7.2");
+        assert_eq!(at.len(), want.len(), "{at:?}");
+        for (got, want) in at.iter().zip(&want) {
+            assert!(got >= want && got - want < 0.02, "{got} for {want}");
+        }
+        // Started on the phone, the watch in step: the first at 5.4.
+        let mut t = T::new(true);
+        t.watch.presets = 4;
+        t.settings.m = 15;
+        t.settings.p = Prog::POLICE;
+        t.go(Input::Start);
+        t.now += 0.3;
+        t.go(police_live(F, -2.8));
+        assert!(t.snap().anchored);
+        // Its start is at 1003.1 now.
+        let cues = t.frames(1003.1 + 216.0, 0.05);
+        let roles: Vec<f64> = cues
+            .iter()
+            .filter(|c| c.1 == Cue::Role)
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(roles.len(), 1, "{roles:?}");
+        assert!((roles[0] - 1003.1 - 215.1).abs() < 0.06, "{roles:?}");
+    }
+
+    #[test]
+    fn the_bell_plays_with_role_levels_and_its_switch_on() {
+        let set = |beep, roles, bell| TestSettings {
+            beep,
+            roles,
+            bell,
+            ..TestSettings::default()
+        };
+        for beep in [false, true] {
+            for roles in [false, true] {
+                for bell in [false, true] {
+                    let s = set(beep, roles, bell);
+                    assert_eq!(Cue::Role.plays(&s), roles && bell, "{s:?}");
+                    for c in [Cue::Tick, Cue::Shuttle, Cue::Level, Cue::End] {
+                        assert_eq!(c.plays(&s), beep, "{c:?} {s:?}");
+                    }
+                }
+            }
+        }
+        // Off at first with the roles; the bell's own switch on.
+        let d = TestSettings::default();
+        assert!(!Cue::Role.plays(&d) && Cue::Role.plays(&TestSettings { roles: true, ..d }));
+    }
+
     #[test]
     fn the_phones_log_is_the_watchs_format() {
         let done = Finished {
@@ -1749,6 +2100,8 @@ mod tests {
         t.now = 1061.7;
         let out = t.go(Input::Frame);
         assert!(out.cues.is_empty(), "{:?}", out.cues);
+        // Nor is level 2 (at 1058) said.
+        assert!(out.say.is_empty(), "{:?}", out.say);
         assert_eq!(out.lines, [link::live_line(true)]);
         let cues = t.frames(1067.5, 1.0 / 60.0);
         assert_eq!(cues.len(), 1, "{cues:?}");
@@ -2024,5 +2377,288 @@ mod tests {
         t.go(run_event(-2.6, 0));
         t.go(Input::WatchRun(Some(F.into())));
         assert_eq!(t.snap().watch, WatchLine::InStep);
+    }
+
+    /// Frames every `step` s until `until`, as [`T::frames`]: what there
+    /// was to say, and when.
+    fn frames_said(t: &mut T, until: f64, step: f64) -> Vec<(f64, NewLevel)> {
+        let mut said = Vec::new();
+        while t.now < until {
+            t.now = (t.now + step).min(until);
+            let out = t.go(Input::Frame);
+            if !out.say.is_empty() {
+                // With its level's two beeps, after them.
+                assert!(out.cues.contains(&Cue::Level), "{out:?}");
+            }
+            said.extend(out.say.into_iter().map(|l| (t.now, l)));
+        }
+        said
+    }
+
+    /// The phone alone: nothing at the test's start, then each new level
+    /// with its level's cue, its speed as the Test page shows it, and no
+    /// heart rate (none was heard).
+    #[test]
+    fn a_new_level_is_said_on_the_phone_alone_without_a_heart_rate() {
+        let mut t = T::new(false);
+        let out = t.go(Input::Start);
+        assert!(out.say.is_empty());
+        // The start (level 1's two beeps) says nothing.
+        let said = frames_said(&mut t, 1003.5, 1.0 / 60.0);
+        assert!(said.is_empty(), "{said:?}");
+        // Level 2 at 63 s, level 3 at 127 s on 20 m.
+        let said = frames_said(&mut t, 1003.0 + 130.0, 1.0 / 60.0);
+        let levels: Vec<&NewLevel> = said.iter().map(|(_, l)| l).collect();
+        let want = |level, speed: &str| NewLevel {
+            level,
+            speed: speed.into(),
+            bpm: None,
+        };
+        assert_eq!(levels, [&want(2, "9.0"), &want(3, "9.5")]);
+        for ((at, _), want) in said.iter().zip([63.0, 127.0]) {
+            let want = 1003.0 + want;
+            assert!(*at >= want && at - want < 0.02, "{at} for {want}");
+        }
+        // The police test's speeds are its table's, as the page shows them.
+        let mut t = T::new(false);
+        (t.settings.m, t.settings.p) = (15, Prog::POLICE);
+        t.go(Input::Start);
+        let said = frames_said(&mut t, 1003.0 + 625.0, 0.05);
+        assert_eq!(said.len(), 12);
+        for (l, (_, n)) in (2..).zip(&said) {
+            let speed = tables::speed_text_for(tables::speed(l, Prog::POLICE), Prog::POLICE);
+            assert_eq!((n.level, &n.speed, n.bpm), (l, &speed, None));
+        }
+        assert_eq!(said[0].1.speed, "8.4");
+    }
+
+    /// Following the watch's test: the heart rate said at each new level is
+    /// the mean of exactly the rates the watch sent over the level before
+    /// (by its own `t`), to the nearest bpm; a level with none heard (or
+    /// only 0, no reading) has none.
+    #[test]
+    fn a_new_level_says_the_mean_heart_rate_over_the_last() {
+        let mut t = T::new(true);
+        t.go(Input::Page(true));
+        // The watch's test from 0.5 s in: its start at 999.5.
+        let origin = 999.5;
+        let mut sent: Vec<(f64, u32)> = Vec::new();
+        let bpm_at = |wt: f64| {
+            let level = tables::position(20, wt, Prog::STANDARD).level;
+            match level {
+                // Level 3 sends no reading.
+                3 => 0,
+                _ => 100 + 10 * level + (wt as u32 % 7),
+            }
+        };
+        t.go(run_event(0.5, bpm_at(0.5)));
+        sent.push((0.5, bpm_at(0.5)));
+        let mut said = Vec::new();
+        while t.now < origin + 200.0 {
+            let until = t.now + 1.0;
+            said.extend(frames_said(&mut t, until, 1.0 / 60.0));
+            // Its live a second, the message 0.1 s late.
+            let wt = t.now - origin - 0.1;
+            t.go(run_event(wt, bpm_at(wt)));
+            sent.push((wt, bpm_at(wt)));
+        }
+        let mean = |level: u32| {
+            let rates: Vec<u32> = sent
+                .iter()
+                .filter(|(wt, b)| {
+                    *b > 0 && tables::position(20, *wt, Prog::STANDARD).level == level
+                })
+                .map(|(_, b)| *b)
+                .collect();
+            let n = rates.len() as f64;
+            (n > 0.0).then(|| (f64::from(rates.iter().sum::<u32>()) / n).round() as u32)
+        };
+        // Levels 2, 3 and 4 (63, 127 and 190 s).
+        let got: Vec<(u32, Option<u32>)> = said.iter().map(|(_, l)| (l.level, l.bpm)).collect();
+        assert_eq!(got.len(), 3, "{said:?}");
+        assert_eq!(got, [(2, mean(1)), (3, mean(2)), (4, None)]);
+        assert!(
+            mean(1).is_some_and(|b| (110..117).contains(&b)),
+            "{:?}",
+            mean(1)
+        );
+        assert!(
+            mean(2).is_some_and(|b| (120..127).contains(&b)),
+            "{:?}",
+            mean(2)
+        );
+        // Its speed is the level's.
+        assert_eq!(said[2].1.speed, "10.0");
+        // (Level 1's mean is over the 63 rates sent in it, a second apart;
+        // with level 2's in it, it would be past 117.)
+        let ones = sent
+            .iter()
+            .filter(|(wt, _)| tables::position(20, *wt, Prog::STANDARD).level == 1)
+            .count();
+        assert_eq!(ones, 63);
+    }
+
+    /// Started on the phone, the watch joining: the rates heard from it
+    /// count, the countdown's don't.
+    #[test]
+    fn a_test_started_on_the_phone_says_the_watchs_heart_rate() {
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        t.now += 0.3;
+        // In the countdown, a rate that isn't the level's.
+        t.go(run_event(-2.8, 190));
+        assert!(t.snap().anchored);
+        // Its start is at 1003.1 now: 150 a second over level 1.
+        let mut said = Vec::new();
+        while t.now < 1003.1 + 64.0 {
+            let until = t.now + 1.0;
+            said.extend(frames_said(&mut t, until, 1.0 / 60.0));
+            t.go(run_event(t.now - 1003.1 - 0.1, 150));
+        }
+        let got: Vec<(u32, Option<u32>)> = said.iter().map(|(_, l)| (l.level, l.bpm)).collect();
+        assert_eq!(got, [(2, Some(150))]);
+    }
+
+    /// The same lateness as the cues: back on screen 0.6 s after level 2
+    /// began, nothing is said (its beeps are dropped too); 0.4 s after, it
+    /// is. Once each, whatever the frames.
+    #[test]
+    fn a_new_level_is_not_said_late() {
+        for (late, said) in [(0.6, false), (0.4, true)] {
+            let mut t = T::new(false);
+            t.go(Input::Start);
+            t.frames(1003.0 + 60.0, 0.05);
+            t.now = 1003.0 + 63.0 + late;
+            let out = t.go(Input::Frame);
+            assert_eq!(out.cues.contains(&Cue::Level), said, "{late} s late");
+            assert_eq!(out.say.len(), usize::from(said), "{late} s late");
+            assert!(t.go(Input::Frame).say.is_empty());
+            // The next level is said as ever.
+            let next = frames_said(&mut t, 1003.0 + 128.0, 0.05);
+            assert_eq!(next.len(), 1);
+            assert_eq!(next[0].1.level, 3);
+        }
+        // The same following the watch's test, by its timeline: its start
+        // at 995, its lives a second apart, the frames stopping short of
+        // level 2 and back 0.6 s or 0.4 s after it began.
+        for (late, said) in [(0.6, false), (0.4, true)] {
+            let mut t = T::new(true);
+            t.go(Input::Page(true));
+            t.go(run_event(5.0, 140));
+            let origin = 995.0;
+            while t.now < origin + 62.0 {
+                let until = t.now + 1.0;
+                t.frames(until, 1.0 / 60.0);
+                t.go(run_event(t.now - origin - 0.1, 140));
+            }
+            t.now = origin + 63.0 + late;
+            let out = t.go(Input::Frame);
+            let why = format!("{late} s late, following");
+            assert_eq!(out.cues.contains(&Cue::Level), said, "{why}");
+            assert_eq!(out.say.len(), usize::from(said), "{why}");
+            if said {
+                assert_eq!((out.say[0].level, out.say[0].bpm), (2, Some(140)));
+            }
+            assert!(t.go(Input::Frame).say.is_empty());
+            // The next level is said as ever, once.
+            let mut next = Vec::new();
+            while t.now < origin + 128.0 {
+                t.go(run_event(t.now - origin - 0.1, 140));
+                let until = t.now + 1.0;
+                next.extend(frames_said(&mut t, until, 1.0 / 60.0));
+            }
+            assert_eq!(next.len(), 1, "{why}");
+            assert_eq!(next[0].1.level, 3, "{why}");
+        }
+        // Inputs from outside the UI never say anything: the watch's live
+        // at the level's start says it on the next frame, not at once.
+        let mut t = T::new(true);
+        t.go(run_event(62.9, 140));
+        t.now += 0.2;
+        let out = t.go(run_event(63.1, 140));
+        assert!(out.say.is_empty() && out.cues.is_empty());
+        let out = t.go(Input::Frame);
+        assert_eq!(out.say.len(), 1);
+        assert_eq!(out.say[0].bpm, Some(140));
+    }
+
+    #[test]
+    fn what_is_said_is_the_parts_switched_on_in_order() {
+        let level = |speed: &str, bpm| NewLevel {
+            level: 6,
+            speed: speed.into(),
+            bpm,
+        };
+        let all = Say::default();
+        let words = |l: &NewLevel, say| l.words(say);
+        let six = level("11.5", Some(152));
+        assert_eq!(
+            words(&six, all).as_deref(),
+            Some("Level 6. 11.5 kilometres an hour. Heart rate 152.")
+        );
+        // Each part off on its own.
+        assert_eq!(
+            words(
+                &six,
+                Say {
+                    level: false,
+                    ..all
+                }
+            )
+            .as_deref(),
+            Some("11.5 kilometres an hour. Heart rate 152.")
+        );
+        assert_eq!(
+            words(
+                &six,
+                Say {
+                    speed: false,
+                    ..all
+                }
+            )
+            .as_deref(),
+            Some("Level 6. Heart rate 152.")
+        );
+        assert_eq!(
+            words(&six, Say { bpm: false, ..all }).as_deref(),
+            Some("Level 6. 11.5 kilometres an hour.")
+        );
+        // A whole-number speed without ".0"; two decimals as they are.
+        assert_eq!(
+            words(&level("12.0", None), all).as_deref(),
+            Some("Level 6. 12 kilometres an hour.")
+        );
+        assert_eq!(
+            words(
+                &level("10.0", None),
+                Say {
+                    level: false,
+                    ..all
+                }
+            )
+            .as_deref(),
+            Some("10 kilometres an hour.")
+        );
+        assert_eq!(
+            words(&level("8.75", Some(99)), all).as_deref(),
+            Some("Level 6. 8.75 kilometres an hour. Heart rate 99.")
+        );
+        // No heart rate: left out, and only it on leaves nothing.
+        let only_bpm = Say {
+            level: false,
+            speed: false,
+            bpm: true,
+        };
+        assert_eq!(words(&level("9.0", None), only_bpm), None);
+        assert_eq!(
+            words(&level("9.0", Some(140)), only_bpm).as_deref(),
+            Some("Heart rate 140.")
+        );
+        // All off: nothing.
+        let off = Say {
+            bpm: false,
+            ..only_bpm
+        };
+        assert_eq!(words(&six, off), None);
     }
 }

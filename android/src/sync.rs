@@ -94,14 +94,16 @@
 //! way and are held back during an update like the sync's: [`Input::Test`]
 //! (Start, Stop, the page showing, the UI's frames), the watch's `live`
 //! events, the ticks and the direct link coming and going all reach it, and
-//! [`Output::cues`] has the beeps to play. [`Engine::test`] is what the page
-//! draws.
+//! [`Output::cues`] has the beeps to play, [`Output::say`] what to say of
+//! each new level. [`Engine::test`] is what the page draws.
 //!
 //! **The test settings** ([`crate::store::TestSettings`]: course, speeds,
 //! GPS speed, Beep on the phone) are the phone's, set on its Settings page
 //! ([`Input::SetTest`]; Levels on the test ring with [`Input::SetRing`] and
-//! Police role levels on the rings with [`Input::SetRoles`], the phone's alone, as
-//! Beep on the phone is), and the watch's: a change goes to the watch at once
+//! Police role levels on the rings with [`Input::SetRoles`], its bell with
+//! [`Input::SetBell`] and Say at each new level with [`Input::SetSay`], the
+//! phone's alone, as Beep on the phone is), and the watch's: a change goes
+//! to the watch at once
 //! with `beeptest-set`, and stays *pending* ([`crate::store::Pending`]) until
 //! a `state` says the watch has it, so one made while the watch is away
 //! goes when it's back (each `state` sends what's still pending, at most
@@ -132,7 +134,7 @@
 use crate::health;
 use crate::link::{self, HISTORY, Hist, MAX_HISTORY, MAX_LOG, Piece, State, WatchEvent};
 use crate::run::{self, Clock, Cue, Run};
-use crate::store::{LogState, RingLevels, Store, TestSettings, WatchState};
+use crate::store::{LogState, RingLevels, Say, Store, TestSettings, WatchState};
 use crate::tables::{self, Prog, Score};
 use std::collections::BTreeMap;
 
@@ -199,6 +201,14 @@ pub enum Input {
     /// saved with the test settings, the phone's alone (nothing goes to
     /// the watch).
     SetRoles(bool),
+    /// The user turned Settings' "Bell at each role's level" on or off:
+    /// saved with the test settings, the phone's alone (nothing goes to
+    /// the watch).
+    SetBell(bool),
+    /// The user turned one of Settings' "Say at each new level" switches
+    /// on or off (all three, as they are now): saved with the test
+    /// settings, the phone's alone (nothing goes to the watch).
+    SetSay(Say),
     /// For the phone's test (`crate::run`): Start, Stop, the Test page
     /// showing, a frame.
     Test(run::Input),
@@ -217,9 +227,14 @@ pub enum Input {
 pub struct Output {
     /// Lines for the watch, in order (`crate::link`'s, each ending `\n`).
     pub lines: Vec<String>,
-    /// The test's cues to play now, in order (when Beep on the phone is
-    /// on: `crate::platform::dispatch` checks).
+    /// The test's cues to play now, in order: those the test settings let
+    /// play ([`Cue::plays`], which `crate::platform::dispatch` checks: the
+    /// beeps with Beep on the phone, the police roles' bell with Role
+    /// levels on the rings and Bell at each role's level).
     pub cues: Vec<Cue>,
+    /// What to say now, after the cues: each level begun (as Say at each
+    /// new level has it: `crate::platform::dispatch` words it).
+    pub say: Vec<run::NewLevel>,
     /// Whether the store changed in a way the pages show (results, logs,
     /// the watch's state): the UI reloads. [`Engine::progress`] may change
     /// without it.
@@ -437,6 +452,8 @@ impl Engine {
             Input::SetTest { m, p, gps, beep } => self.set_test(store, m, p, gps, beep, &mut out),
             Input::SetRing(ring) => self.set_ring(store, ring, &mut out),
             Input::SetRoles(on) => self.set_roles(store, on, &mut out),
+            Input::SetBell(on) => self.set_bell(store, on, &mut out),
+            Input::SetSay(say) => self.set_say(store, say, &mut out),
             Input::Opened | Input::SyncNow => self.ask(store, now_ms, &mut out),
             Input::LinkConnected => {
                 self.ask(store, now_ms, &mut out);
@@ -563,6 +580,7 @@ impl Engine {
         let o = self.run.handle(store, input, watch, settings, now);
         out.lines.extend(o.lines);
         out.cues.extend(o.cues);
+        out.say.extend(o.say);
         out.changed |= o.changed;
     }
 
@@ -650,6 +668,36 @@ impl Engine {
             return;
         }
         set.roles = roles;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+    }
+
+    /// The bell at each role's level ([`Input::SetBell`]): saved, with
+    /// what's pending for the watch as it was.
+    fn set_bell(&mut self, store: &Store, bell: bool, out: &mut Output) {
+        let (mut set, pending) = store.test_settings_pending();
+        if set.bell == bell {
+            return;
+        }
+        set.bell = bell;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+    }
+
+    /// What's said at each new level ([`Input::SetSay`]): saved, with
+    /// what's pending for the watch as it was.
+    fn set_say(&mut self, store: &Store, say: Say, out: &mut Output) {
+        let (mut set, pending) = store.test_settings_pending();
+        if set.say == say {
+            return;
+        }
+        set.say = say;
         if let Err(e) = store.save_test_settings(&set, pending) {
             warn("save", "test.json", &e);
         }
@@ -2224,6 +2272,53 @@ mod tests {
         t.go(set(Some(20), None, None, None));
         t.go(says(20, true, Some(Prog::Preset(1)), false));
         assert!(!t.store.test_settings_pending().1.any());
+        // And its bell: the same.
+        assert!(t.store.test_settings().bell);
+        assert!(t.go(Input::SetBell(false)).is_empty());
+        assert!(!t.store.test_settings().bell);
+        assert!(!t.store.test_settings_pending().1.any());
+        assert!(t.go(Input::SetBell(false)).is_empty(), "the same again");
+        t.go(says(20, true, Some(Prog::Preset(1)), false));
+        assert!(!t.store.test_settings().bell);
+        t.go(set(Some(15), None, None, None));
+        assert!(t.go(Input::SetBell(true)).is_empty());
+        let (s, pending) = t.store.test_settings_pending();
+        assert_eq!((s.m, s.bell, s.roles), (15, true, false));
+        assert!(pending.m, "the course still pending");
+        t.go(says(15, true, Some(Prog::Preset(1)), false));
+        assert!(t.store.test_settings().bell);
+        assert!(!t.store.test_settings_pending().1.any());
+        t.go(set(Some(20), None, None, None));
+        t.go(says(20, true, Some(Prog::Preset(1)), false));
+        // And what's said at each new level: the same, the three together.
+        let all = Say::default();
+        let some = Say {
+            speed: false,
+            ..all
+        };
+        assert_eq!(t.store.test_settings().say, all);
+        assert!(t.go(Input::SetSay(some)).is_empty());
+        assert_eq!(t.store.test_settings().say, some);
+        assert!(!t.store.test_settings_pending().1.any());
+        assert!(t.go(Input::SetSay(some)).is_empty(), "the same again");
+        t.go(says(20, true, Some(Prog::Preset(1)), false));
+        assert_eq!(t.store.test_settings().say, some);
+        t.go(set(Some(15), None, None, None));
+        let none = Say {
+            level: false,
+            speed: false,
+            bpm: false,
+        };
+        assert!(t.go(Input::SetSay(none)).is_empty());
+        let (s, pending) = t.store.test_settings_pending();
+        assert_eq!((s.m, s.say, s.bell), (15, none, true));
+        assert!(pending.m, "the course still pending");
+        t.go(says(15, true, Some(Prog::Preset(1)), false));
+        assert_eq!(t.store.test_settings().say, none);
+        assert!(!t.store.test_settings_pending().1.any());
+        t.go(Input::SetSay(all));
+        t.go(set(Some(20), None, None, None));
+        t.go(says(20, true, Some(Prog::Preset(1)), false));
 
         // A change made while the watch is away goes when it's back.
         t.go(set(None, None, Some(false), None));
