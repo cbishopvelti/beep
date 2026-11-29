@@ -4,8 +4,9 @@
 //! ready after a cancel on the watch, and done there unheard), at
 //! 320, 360 and 411 dp with the phone's font size from 1 to 1.5 (which the
 //! app keeps to 1.3). Every piece of text and every button is inside the
-//! screen, and none is over another. The text inside the rings is
-//! checked against them in `ui/test.rs`'s own tests. A file of its own:
+//! screen, and none is over another (the ring says it shows 10 levels of
+//! the test). The text inside the rings is checked against them in
+//! `ui/test.rs`'s own tests. A file of its own:
 //! the text size comes from `BEEP_FONT_SCALE`, which is the process's.
 
 use beep_android::run::{self, Phase};
@@ -127,6 +128,8 @@ fn the_test_page_fits_small_phones_with_large_text() {
         assert_eq!(phase(), Phase::Running);
         harness.get_by_label("♥ 188 bpm");
         harness.get_by_label("GPS 10.4 km/h");
+        // The whole test's ring: 10 levels (Settings' default).
+        harness.get_by_label_contains(" of 10, shuttle ");
         nothing_overlaps(&harness, width, &case("running"));
 
         platform::dispatch(Input::Test(run::Input::Stop { cancel: false }));

@@ -191,7 +191,7 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     live_run(&f, 83.07, 151);
     wait(&mut harness, 0.2);
     assert_eq!(phase(), Phase::Running);
-    harness.get_by_label_contains("Level 2, shuttle 3/8, ");
+    harness.get_by_label_contains("Level 2 of 10, shuttle 3/8, ");
     harness.get_by_label("♥ 151 bpm");
     harness.get_by_label("9.0 km/h");
     harness.get_by_label("Distance");
@@ -271,7 +271,7 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     assert_eq!(phase(), Phase::Running);
     wait(&mut harness, run_settle());
     harness.get_by_label("♥ -- bpm");
-    harness.get_by_label_contains("Level 1, shuttle 1/7, ");
+    harness.get_by_label_contains("Level 1 of 10, shuttle 1/7, ");
     harness.get_by_label("Stop & save").click();
     wait(&mut harness, 0.2);
     assert_eq!(phase(), Phase::Done);

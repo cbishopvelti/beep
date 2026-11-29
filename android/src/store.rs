@@ -8,7 +8,7 @@
 //! | `logs/<f>` | A result's log, complete. |
 //! | `logs/<f>.part` | A log still arriving: the bytes so far, appended a piece at a time. |
 //! | `watch.json` | What the watch last said ([`WatchState`]: version, course, GPS, speeds, whether it has the live link, running test, when), and the direct link's setting (`crate::watch_ble::Settings`), each owner writing only its own keys ([`update_json`]). |
-//! | `test.json` | The phone's test settings ([`TestSettings`]: course, speeds, GPS speed, Beep on the phone) and which of them are still to go to the watch ([`Pending`]). |
+//! | `test.json` | The phone's test settings ([`TestSettings`]: course, speeds, GPS speed, Beep on the phone, Levels on the test ring) and which of them are still to go to the watch ([`Pending`]). |
 //! | `app.json` | The theme ([`Theme`]). |
 //! | `health/` | When the watch was last heard from and last synced (`crate::health`). |
 //! | `exports/` | TCX and CSV files made to share ([`Store::export`]); Android's share sheet reads them through the `FileProvider`. |
@@ -275,7 +275,8 @@ impl WatchState {
 
 /// The phone's test settings (`test.json`): the course and speeds its own
 /// tests run, and the watch's too (they go to it with `beeptest-set`), the
-/// watch's GPS speed setting, and whether the phone beeps.
+/// watch's GPS speed setting, whether the phone beeps, and how many levels
+/// the Test page's whole-test ring shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TestSettings {
     /// The course, metres ([`crate::tables::is_course`]).
@@ -286,6 +287,9 @@ pub struct TestSettings {
     /// Beep on the phone (Settings' switch, on by default; the phone's
     /// alone).
     pub beep: bool,
+    /// Levels on the test ring (Settings' stepper, 10 by default; the
+    /// phone's alone).
+    pub ring: RingLevels,
 }
 
 impl Default for TestSettings {
@@ -295,6 +299,64 @@ impl Default for TestSettings {
             p: Prog::STANDARD,
             gps: false,
             beep: true,
+            ring: RingLevels::default(),
+        }
+    }
+}
+
+/// How many levels the Test page's innermost ring (the whole test, a
+/// segment a level) shows, before it grows past them: a number of levels,
+/// or **My best**, the highest level reached so far
+/// (`crate::ui::test::ring_levels` works that out). In `test.json` as
+/// `"ring"`: the number, or `"best"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RingLevels {
+    Best,
+    /// 1 to [`RingLevels::MAX`].
+    Levels(u32),
+}
+
+impl Default for RingLevels {
+    fn default() -> RingLevels {
+        RingLevels::Levels(RingLevels::DEFAULT)
+    }
+}
+
+impl RingLevels {
+    /// Ten, unless set.
+    pub const DEFAULT: u32 = 10;
+    /// The stepper's highest: the most levels a test has.
+    pub const MAX: u32 = tables::LEVELS;
+
+    /// One stop along the stepper (`dir` -1 or 1): My best, 1, 2 ... 21,
+    /// staying within them.
+    pub fn step(self, dir: i32) -> RingLevels {
+        let at = match self {
+            RingLevels::Best => 0,
+            RingLevels::Levels(n) => i64::from(n.clamp(1, RingLevels::MAX)),
+        };
+        match (at + i64::from(dir.signum())).clamp(0, i64::from(RingLevels::MAX)) {
+            0 => RingLevels::Best,
+            n => RingLevels::Levels(n as u32),
+        }
+    }
+
+    /// As `test.json` has it.
+    pub fn json(self) -> Value {
+        match self {
+            RingLevels::Best => "best".into(),
+            RingLevels::Levels(n) => n.into(),
+        }
+    }
+
+    /// From `test.json`'s value; `None` for anything else.
+    pub fn from_json(v: &Value) -> Option<RingLevels> {
+        match v {
+            Value::String(s) if s == "best" => Some(RingLevels::Best),
+            _ => v
+                .as_u64()
+                .filter(|n| (1..=u64::from(RingLevels::MAX)).contains(n))
+                .map(|n| RingLevels::Levels(n as u32)),
         }
     }
 }
@@ -1001,8 +1063,9 @@ impl Store {
     }
 
     /// The phone's test settings, and which are still to go to the watch.
-    /// Defaults (20 m, the standard speeds, no GPS speed, beeping) for what
-    /// `test.json` hasn't got or has wrong.
+    /// Defaults (20 m, the standard speeds, no GPS speed, beeping, 10
+    /// levels on the test ring) for what `test.json` hasn't got or has
+    /// wrong.
     pub fn test_settings_pending(&self) -> (TestSettings, Pending) {
         let v = read_object(&self.test_path());
         let d = TestSettings::default();
@@ -1015,6 +1078,10 @@ impl Store {
             p: v.get("p").and_then(Prog::from_json).unwrap_or(d.p),
             gps: v.get("gps").and_then(Value::as_bool).unwrap_or(d.gps),
             beep: v.get("beep").and_then(Value::as_bool).unwrap_or(d.beep),
+            ring: v
+                .get("ring")
+                .and_then(RingLevels::from_json)
+                .unwrap_or(d.ring),
         };
         // The police test is on 15 m, whatever the file says.
         settings.m = tables::course_for(settings.m, settings.p);
@@ -1043,6 +1110,7 @@ impl Store {
             o.insert("p".into(), s.p.json());
             o.insert("gps".into(), s.gps.into());
             o.insert("beep".into(), s.beep.into());
+            o.insert("ring".into(), s.ring.json());
             o.insert(
                 "pending".into(),
                 json!({"m": pending.m, "p": pending.p, "gps": pending.gps}),
@@ -1674,6 +1742,7 @@ mod tests {
             p: Prog::custom(8.5, 0.25).unwrap(),
             gps: true,
             beep: false,
+            ring: RingLevels::Best,
         };
         let pending = Pending {
             m: true,
@@ -1704,5 +1773,47 @@ mod tests {
             store.test_settings_pending(),
             (TestSettings::default(), Pending::default())
         );
+    }
+
+    #[test]
+    fn the_test_rings_levels_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let path = dir.path().join("test.json");
+        // A settings file from before the setting: 10.
+        std::fs::write(&path, r#"{"m":15,"p":0,"gps":false,"beep":false}"#).unwrap();
+        let s = store.test_settings();
+        assert_eq!((s.m, s.beep), (15, false));
+        assert_eq!(s.ring, RingLevels::Levels(10));
+        assert_eq!(RingLevels::default(), RingLevels::Levels(10));
+        // A number, and My best, saved and read back, beside the rest.
+        for ring in [
+            RingLevels::Levels(21),
+            RingLevels::Levels(1),
+            RingLevels::Best,
+        ] {
+            store
+                .save_test_settings(&TestSettings { ring, ..s }, Pending::default())
+                .unwrap();
+            assert_eq!(store.test_settings(), TestSettings { ring, ..s });
+        }
+        let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["ring"], "best");
+        // What isn't one is 10.
+        for bad in [
+            r#""ring":0"#,
+            r#""ring":22"#,
+            r#""ring":"7""#,
+            r#""ring":true"#,
+        ] {
+            std::fs::write(&path, format!("{{{bad}}}")).unwrap();
+            assert_eq!(store.test_settings().ring, RingLevels::Levels(10), "{bad}");
+        }
+        // The stepper's stops: My best below 1, 21 the most.
+        assert_eq!(RingLevels::Levels(1).step(-1), RingLevels::Best);
+        assert_eq!(RingLevels::Best.step(-1), RingLevels::Best);
+        assert_eq!(RingLevels::Best.step(1), RingLevels::Levels(1));
+        assert_eq!(RingLevels::Levels(10).step(1), RingLevels::Levels(11));
+        assert_eq!(RingLevels::Levels(21).step(1), RingLevels::Levels(21));
     }
 }

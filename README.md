@@ -260,7 +260,11 @@ Open **Test** from the menu. The big ring is **Start**; under it are the test it
 (**Change** goes to Settings) and how it stands with the watch. Tap Start, put the phone
 down where you can see it, and run. The outer ring fills over one shuttle and drains over the next, turn about, reaching full or
 empty at each beep, the
-inner one has a segment for each shuttle of the level, and in the middle are the level, the shuttle and the seconds to the
+inner one has a segment for each shuttle of the level, and the innermost one is the whole test, a segment for
+each level: the levels you've run are filled, and the one you're running fills as you run its shuttles. It
+shows 10 levels (or as many as **Levels on the test ring** in Settings says), and when you get past them it
+adds a segment for each new level and shares the circle out again, up to all the test's levels (21, the police
+test's 13). In the middle are the level, the shuttle and the seconds to the
 next beep, big enough to read from the line. Under the rings are your heart rate, the level's
 speed (and your GPS speed, if the watch records it), the distance and the time. **Stop & save**
 ends the test and keeps it; **Cancel** throws it away (once it has started, it asks first). When it's over the page
@@ -302,8 +306,14 @@ next beep on. Pressing Back leaves the test running: Results says so, with the w
   and up come from. Other Speeds free Distance again. The Test page has the same Levels button
   beside the test it's about to run.
 * **Record GPS speed on the watch**, and **Beep on the phone**.
+* **Levels on the test ring**: how many levels the Test page's innermost ring shows, 1 to 21
+  with **-** and **+** (10 at first). One below 1 is **My best**: the highest level you've
+  reached so far on the distance and speeds you're running (on any test if you've none on
+  those, and 10 if you've no results yet), shown beside it ("My best (7)"). Either way the ring
+  grows when you go past it.
 
-They're the watch's settings too: a change goes to the watch straight away, and the section
+Distance, Speeds and GPS speed are the watch's settings too (Beep on the phone and Levels on
+the test ring are the phone's alone): a change goes to the watch straight away, and the section
 says "not on the watch yet" until the watch has it. A change made on the watch shows on the
 phone. A watch app too old for another distance, custom speeds, the police test (one before
 0.0.8) or 8.5, 9 (one before 0.0.9) says so, with the button to update it; until then such a
