@@ -9,7 +9,7 @@
 //!
 //! - The UI: [`crate::sync::Input::Opened`] on its first frame,
 //!   [`crate::sync::Input::Tick`] about once a second while it's open, and
-//!   Sync now, Delete and the watch's settings from the pages. On Android
+//!   Sync watch, Delete and the watch's settings from the pages. On Android
 //!   `android/ui_loop.rs` also dispatches `Opened` each time the app comes
 //!   back to the front (`resumed` after `suspended`).
 //! - The watch, through Gadgetbridge: `WatchReceiver` (Java) hands the
@@ -29,7 +29,7 @@
 //! the engine's go out one input at a time. [`dispatch`] gives it the ticks
 //! and the watch's `updated` answers; while an update is on its way the
 //! engine's lines aren't sent (the inputs that only ask for a sync, Opened,
-//! Sync now, the direct link connecting and the watch's settings, aren't run
+//! Sync watch, the direct link connecting and the watch's settings, aren't run
 //! at all), so nothing lands between two of the update's lines, and when it
 //! ends (installed, a little later, once the watch has reloaded) it syncs.
 //!

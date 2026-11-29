@@ -265,7 +265,7 @@ nothing at all about this update (nothing is listening: Gadgetbridge with
 Allow Intents off, say, which 8 tries would take a quarter of an hour to
 show). `why` ends it with the reason on the Watch page, and the page can
 stop it (Stop the update). A failure is over, on the page, once the watch
-says it has that version after all, if it hadn't before. While it's on its way the sync's lines wait (Sync now is off,
+says it has that version after all, if it hadn't before. While it's on its way the sync's lines wait (Sync watch is off,
 a `state` is taken but its `get` waits); it syncs once it's over. The
 phone's button is off while the watch's last `state` names a running test.
 

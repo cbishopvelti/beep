@@ -1147,7 +1147,7 @@ fn a_delete_made_while_the_watch_is_away_reaches_it_when_it_connects() {
     w.phone(Input::Delete(kept.clone()));
     while w.deliver_to_watch() {}
     // It comes back and says state by itself; the app stays closed (no
-    // Opened, no Sync now).
+    // Opened, no Sync watch).
     w.now += 3_600_000;
     w.watch.connect(true);
     w.flush_watch();

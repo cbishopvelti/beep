@@ -313,7 +313,7 @@ as on the standard speeds too; neither can follow or list such a test until it's
 
 ### What syncs and when
 
-The app syncs when you open it, when you press **Sync now**, and whenever the watch has
+The app syncs when you open it, when you press **Sync watch**, and whenever the watch has
 something new for it: a test starting or ending, a result deleted, the course or GPS speed
 changed on the watch, or the phone connecting. So with the phone connected, a test's result
 shows on the phone a few seconds after it ends, and its heart rate log follows (the card says

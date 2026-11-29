@@ -38,7 +38,7 @@ pub fn choice(ui: &mut egui::Ui, text: &str, on: bool, height: f32) -> Response 
     paint(ui, text, Kind::Button, tint, height, Some(on))
 }
 
-/// A chip to tap, not a choice ("⟳ Sync now"), a touch target high.
+/// A chip to tap, not a choice ("⟳ Sync watch"), a touch target high.
 pub fn button(ui: &mut egui::Ui, text: &str, height: f32) -> Response {
     paint(ui, text, Kind::Button, None, height, None)
 }

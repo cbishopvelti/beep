@@ -268,7 +268,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         status::line(ui);
         // When, with an amber dot while a sync is under way (what it's
-        // doing is under the card, by Sync now).
+        // doing is under the card, by Sync watch).
         let summary = synced.map_or_else(|| "Never".into(), |t| health::ago(t, now));
         let dot = match synced {
             _ if progress.active() => Dot::Amber,
@@ -303,7 +303,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     // An update holds the sync back until it ends.
     let updating = platform::watch_app_update().in_flight();
     if ui
-        .add_enabled_ui(!updating, |ui| super::primary(ui, "Sync now"))
+        .add_enabled_ui(!updating, |ui| super::primary(ui, "Sync watch"))
         .inner
     {
         platform::dispatch(Input::SyncNow);

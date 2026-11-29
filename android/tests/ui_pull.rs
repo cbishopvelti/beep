@@ -1,9 +1,9 @@
 //! Pull down to sync, headlessly (`egui_kittest`, no pixels, at 60 frames
 //! a second), on the demo data: pulled far enough down from the top of
 //! Results or Watch and let go, it sends the watch the same
-//! `beeptest-sync` Sync now does (read back with `platform::take_sent`);
+//! `beeptest-sync` Sync watch does (read back with `platform::take_sent`);
 //! not after a short pull, on Settings, with the menu open, or while the
-//! watch app is being updated (when Sync now is off). A file of its own:
+//! watch app is being updated (when Sync watch is off). A file of its own:
 //! the process has one store, one engine and one updater.
 
 use beep_android::link;
@@ -28,7 +28,7 @@ fn pull(harness: &mut Harness<'_, App>, from: Pos2, dy: f32) -> bool {
     ready
 }
 
-/// What was sent since last asked is one sync, as Sync now's.
+/// What was sent since last asked is one sync, as Sync watch's.
 fn synced() -> bool {
     platform::take_sent() == [link::sync_line(&[], None)]
 }
@@ -90,14 +90,14 @@ fn pulling_down_from_the_top_syncs_where_sync_now_is_and_only_then() {
     harness.key_press(egui::Key::BrowserBack);
     harness.run_steps(60);
 
-    // Not on Settings, which has no Sync now.
+    // Not on Settings, which has no Sync watch.
     harness.state_mut().open(Page::Settings);
     harness.run_steps(3);
     assert!(!pull(&mut harness, from, 150.0));
     assert!(harness.query_by_label("Syncing...").is_none());
     assert_eq!(platform::take_sent(), Vec::<String>::new());
 
-    // Not while the watch app is being updated: Sync now is off then.
+    // Not while the watch app is being updated: Sync watch is off then.
     harness.state_mut().open(Page::Watch);
     harness.run_steps(3);
     platform::update_watch_app();
@@ -114,7 +114,7 @@ fn pulling_down_from_the_top_syncs_where_sync_now_is_and_only_then() {
 
     // On Watch: far enough down, let go, and it syncs.
     assert!(pull(&mut harness, from, 150.0));
-    assert!(synced(), "Sync now's line");
+    assert!(synced(), "Sync watch's line");
     harness.get_by_label("Syncing...");
     // Once the watch has answered and the ring has been seen, it goes.
     watch_answers();
@@ -127,7 +127,7 @@ fn pulling_down_from_the_top_syncs_where_sync_now_is_and_only_then() {
     harness.state_mut().open(Page::Results);
     harness.run_steps(3);
     assert!(pull(&mut harness, from, 150.0));
-    assert!(synced(), "Sync now's line");
+    assert!(synced(), "Sync watch's line");
     harness.get_by_label("Syncing...");
     // A second pull while it's still syncing doesn't sync again.
     assert!(!pull(&mut harness, from, 150.0));
