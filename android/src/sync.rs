@@ -100,7 +100,7 @@
 //! **The test settings** ([`crate::store::TestSettings`]: course, speeds,
 //! GPS speed, Beep on the phone) are the phone's, set on its Settings page
 //! ([`Input::SetTest`]; Levels on the test ring with [`Input::SetRing`] and
-//! Role levels on the rings with [`Input::SetRoles`], the phone's alone, as
+//! Police role levels on the rings with [`Input::SetRoles`], the phone's alone, as
 //! Beep on the phone is), and the watch's: a change goes to the watch at once
 //! with `beeptest-set`, and stays *pending* ([`crate::store::Pending`]) until
 //! a `state` says the watch has it, so one made while the watch is away
@@ -195,7 +195,7 @@ pub enum Input {
     /// The user changed Settings' "Levels on the test ring": saved with
     /// the test settings, the phone's alone (nothing goes to the watch).
     SetRing(RingLevels),
-    /// The user turned Settings' "Role levels on the rings" on or off:
+    /// The user turned Settings' "Police role levels on the rings" on or off:
     /// saved with the test settings, the phone's alone (nothing goes to
     /// the watch).
     SetRoles(bool),
@@ -375,6 +375,15 @@ fn course_ok(m: u32, live: bool) -> bool {
 
 /// Whether a watch can take progression `p`: one of the first three
 /// presets any can (one without the Speeds setting ignores it), custom
+/// Settings' "Police role levels on the rings" goes on when the UK police
+/// test is chosen (`set`'s speeds, which were `was`), on the phone or on
+/// the watch; choosing another leaves it as it is.
+fn police_turns_roles_on(was: Prog, set: &mut TestSettings) {
+    if set.p.is_police() && !was.is_police() {
+        set.roles = true;
+    }
+}
+
 /// speeds need the live link, a preset past those needs the watch to have
 /// it (`presets`, [`State::presets`]: the police test from 0.0.8, 8.5, 9.0,
 /// 9.5... from 0.0.9), and a custom table needs it to say `table` (0.0.10).
@@ -573,6 +582,7 @@ impl Engine {
         let mut m = m.filter(|m| tables::is_course(*m));
         let mut p = p.filter(|p| p.is_valid());
         let (mut set, mut pending) = store.test_settings_pending();
+        let was = set.p;
         let watch = store.watch_state();
         match (m, p) {
             (_, Some(q)) if q.is_police() => m = Some(tables::POLICE_COURSE),
@@ -599,6 +609,7 @@ impl Engine {
         if m.is_none() && p.is_none() && gps.is_none() && beep.is_none() {
             return;
         }
+        police_turns_roles_on(was, &mut set);
         self.set_tries = 0;
         if let Err(e) = store.save_test_settings(&set, pending) {
             warn("save", "test.json", &e);
@@ -631,7 +642,7 @@ impl Engine {
         out.changed = true;
     }
 
-    /// Role levels on the rings ([`Input::SetRoles`]): saved, with what's
+    /// Police role levels on the rings ([`Input::SetRoles`]): saved, with what's
     /// pending for the watch as it was.
     fn set_roles(&mut self, store: &Store, roles: bool, out: &mut Output) {
         let (mut set, pending) = store.test_settings_pending();
@@ -734,6 +745,7 @@ impl Engine {
         if !pending.any() {
             self.set_tries = 0;
         }
+        police_turns_roles_on(was.p, &mut set);
         if (set, pending) != (was, was_pending) {
             if let Err(e) = store.save_test_settings(&set, pending) {
                 warn("save", "test.json", &e);
@@ -2190,23 +2202,24 @@ mod tests {
         assert!(pending.m, "the course still pending");
         t.go(says(20, true, Some(Prog::Preset(1)), false));
         assert_eq!(t.store.test_settings().ring, RingLevels::Levels(12));
-        // And Role levels on the rings: on at first; off, nothing sent,
-        // nothing made pending, kept through the watch's states and beside
-        // a change that goes to it.
-        assert!(t.store.test_settings().roles);
-        assert!(t.go(Input::SetRoles(false)).is_empty());
+        // And Police role levels on the rings: off at first; on (with
+        // speeds that aren't the police test's), nothing sent, nothing made
+        // pending, kept through the watch's states and beside a change that
+        // goes to it.
         assert!(!t.store.test_settings().roles);
-        assert!(!t.store.test_settings_pending().1.any());
-        assert!(t.go(Input::SetRoles(false)).is_empty(), "the same again");
-        t.go(says(20, true, Some(Prog::Preset(1)), false));
-        assert!(!t.store.test_settings().roles);
-        t.go(set(Some(15), None, None, None));
         assert!(t.go(Input::SetRoles(true)).is_empty());
+        assert!(t.store.test_settings().roles);
+        assert!(!t.store.test_settings_pending().1.any());
+        assert!(t.go(Input::SetRoles(true)).is_empty(), "the same again");
+        t.go(says(20, true, Some(Prog::Preset(1)), false));
+        assert!(t.store.test_settings().roles);
+        t.go(set(Some(15), None, None, None));
+        assert!(t.go(Input::SetRoles(false)).is_empty());
         let (s, pending) = t.store.test_settings_pending();
-        assert_eq!((s.m, s.roles, s.ring), (15, true, RingLevels::Levels(12)));
+        assert_eq!((s.m, s.roles, s.ring), (15, false, RingLevels::Levels(12)));
         assert!(pending.m, "the course still pending");
         t.go(says(15, true, Some(Prog::Preset(1)), false));
-        assert!(t.store.test_settings().roles);
+        assert!(!t.store.test_settings().roles);
         assert!(!t.store.test_settings_pending().1.any());
         t.go(set(Some(20), None, None, None));
         t.go(says(20, true, Some(Prog::Preset(1)), false));
@@ -2279,6 +2292,42 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(t.store.test_settings().m, 25);
+    }
+
+    /// Choosing the UK police test turns Police role levels on the rings
+    /// on, on the phone or on the watch; turned off with it, it stays off
+    /// through the test's other changes; choosing other speeds leaves it as
+    /// it is.
+    #[test]
+    fn choosing_the_police_test_turns_the_role_levels_on() {
+        let mut t = T::new();
+        t.go(says_police(20, Some(Prog::STANDARD), true));
+        assert!(!t.store.test_settings().roles);
+        // On the phone.
+        t.go(set(None, Some(Prog::POLICE), None, None));
+        let s = t.store.test_settings();
+        assert_eq!((s.m, s.p, s.roles), (15, Prog::POLICE, true));
+        t.go(says_police(15, Some(Prog::POLICE), true));
+        // Off with it: the police test again, or Beep on the phone, keeps it
+        // off.
+        t.go(Input::SetRoles(false));
+        t.go(set(None, Some(Prog::POLICE), None, None));
+        t.go(set(None, None, None, Some(false)));
+        t.go(says_police(15, Some(Prog::POLICE), true));
+        assert!(!t.store.test_settings().roles);
+        // Other speeds leave it as it is, off or on.
+        t.go(set(Some(20), Some(Prog::STANDARD), None, None));
+        t.go(says_police(20, Some(Prog::STANDARD), true));
+        assert!(!t.store.test_settings().roles);
+        t.go(Input::SetRoles(true));
+        t.go(set(None, Some(Prog::Preset(1)), None, None));
+        t.go(says_police(20, Some(Prog::Preset(1)), true));
+        assert!(t.store.test_settings().roles);
+        t.go(Input::SetRoles(false));
+        // Chosen on the watch: on, as the speeds become the phone's.
+        t.go(says_police(15, Some(Prog::POLICE), true));
+        let (s, pending) = t.store.test_settings_pending();
+        assert_eq!((s.p, s.roles, pending.any()), (Prog::POLICE, true, false));
     }
 
     fn says_police(m: u32, p: Option<Prog>, police: bool) -> Input {

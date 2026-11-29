@@ -38,15 +38,16 @@
 //! Ready and counting down, the whole test's ring is its levels, empty;
 //! done, it is the levels reached.
 //!
-//! With the UK police test, and Settings' "Role levels on the rings" on,
-//! the police roles' standards are marked on the rings in every state
+//! With Settings' "Police role levels on the rings" on (with any test; it
+//! goes on by itself when the UK police test is chosen), the police roles'
+//! standards are marked on the rings in every state
 //! (`ui/ring_text.rs`). On the outer ring, those of the level it shows: a
 //! tick at each and its name in the ring's band, the gaps between segments
 //! closed under the text. On the innermost, those of the levels it shows:
 //! a tick at each, and its name inside the circle as a spoke
 //! (`ring_text::spokes`, `ring_text::paint_spokes`) that keeps clear of
 //! what's written in the middle ([`avoid`]), none of that ring's gaps
-//! closed. The rings of every other test are drawn as they always were.
+//! closed. With it off, the rings are drawn as they always were.
 //!
 //! The rings are drawn with the painter (thick polylines, straight ends), as
 //! large as the page is wide (up to [`RING_MAX`]; their widths and radii
@@ -821,8 +822,8 @@ pub(crate) fn plain_colors(phase: Phase) -> [Color32; 3] {
 
 /// The rings, as wide as the page allows, centred, the whole test's showing
 /// `n` levels or more ([`level_segments`]), with the police roles'
-/// standards on them when `roles` (Settings' "Role levels on the rings")
-/// and the test is the police test: true when the ring was tapped while
+/// standards on them when `roles` (Settings' "Police role levels on the
+/// rings"), with any test: true when the ring was tapped while
 /// `tappable` (ready: the ring is Start).
 fn rings(
     ui: &mut egui::Ui,
@@ -896,7 +897,7 @@ fn rings(
         filled_from + f64::from(turn) * s.dur
     });
     // Around it the level's shuttles, a segment each; inside it the test's
-    // levels. On them, with the police test, the roles' standards
+    // levels. On them, with the setting on, the roles' standards
     // (`ring_text`), the gaps under their text closed (`closed`: the
     // segments either side meet).
     let outer = ring_text::Ring {
@@ -949,7 +950,7 @@ fn rings(
             font: &spoke,
             avoid: &avoid,
         };
-        ring_text::place(roles, s.p, s.level, outer, inner, &measure, &middle)
+        ring_text::place(roles, s.m, s.p, s.level, outer, inner, &measure, &middle)
     };
     // Each segment's number, where no label or label's tick is: the
     // shuttles' on the outer ring, the levels' on the innermost.

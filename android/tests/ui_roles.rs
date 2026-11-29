@@ -1,10 +1,12 @@
-//! Settings' "Role levels on the rings" (`egui_kittest`, no pixels, the
-//! demo data) on a 320 dp phone with text at 1.5 and on 411 dp: absent
-//! until Speeds is the UK police test, there once it is (on, at first),
-//! its switch and the line under it inside the card and clear of each
-//! other, and gone again with other speeds. Switching it off is saved at
-//! once, sends the watch nothing, and a new App reads it back. The Test
-//! page with the police test still draws in each of its states, ready,
+//! Settings' "Police role levels on the rings" (`egui_kittest`, no pixels,
+//! the demo data) on a 320 dp phone with text at 1.5 and on 411 dp: there
+//! with any speeds (off at first, with the line for other speeds), turned
+//! on by choosing the UK police test (the line for it then), its switch and
+//! the line under it inside the card and clear of each other. Switching it
+//! off is saved at once, sends the watch nothing, and a new App reads it
+//! back; other speeds keep it as it is, and it can be turned on with them,
+//! their Test page drawing with it. The Test page with the police test
+//! still draws in each of its states, ready,
 //! counting down, running (the watch's test, past 5.4) and done, with the
 //! roles on the rings and without, with every piece of text and every
 //! button inside the screen and none over another; the rings say what
@@ -21,8 +23,9 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use std::collections::BTreeMap;
 
-const ROW: &str = "Role levels on the rings";
+const ROW: &str = "Police role levels on the rings";
 const UNDER: &str = "The Test page's rings name the level each police role needs";
+const UNDER_OTHER: &str = "The Test page's rings mark the levels the police roles need on";
 const POLICE: &str = "UK police (15 m)";
 
 fn harness(width: f32, page: Page) -> Harness<'static, App> {
@@ -108,7 +111,7 @@ fn nothing_overlaps(harness: &Harness<'_, App>, width: f32, case: &str) {
 }
 
 #[test]
-fn role_levels_on_the_rings_with_the_police_test() {
+fn role_levels_on_the_rings_with_any_speeds() {
     let dir = tempfile::tempdir().unwrap();
     ui::demo::fill(dir.path(), health::now_s(), false).unwrap();
     let store = platform::open(dir.path()).unwrap();
@@ -118,18 +121,20 @@ fn role_levels_on_the_rings_with_the_police_test() {
         unsafe { std::env::set_var("BEEP_FONT_SCALE", format!("{scale}")) };
         let case = |what: &str| format!("{width} wide, text at {scale}: {what}");
         set_speeds(Prog::STANDARD);
-        platform::dispatch(Input::SetRoles(true));
+        platform::dispatch(Input::SetRoles(false));
         let mut h = harness(width, Page::Settings);
 
-        // Not there with other speeds.
-        assert!(h.query_by_label(ROW).is_none(), "{}", case("standard"));
+        // There with other speeds, off, with their line.
+        assert!(!on(&h), "{}", case("standard"));
+        h.get_by_label_contains(UNDER_OTHER);
         assert!(h.query_by_label_contains(UNDER).is_none());
         // There, on, once the police test is chosen, inside the card (whose
         // width the Beep on the phone switch takes), the line under it.
         h.get_by_label(POLICE).click();
         h.run_steps(3);
         assert_eq!(store.test_settings().p, Prog::POLICE);
-        assert!(on(&h), "{}", case("on at first"));
+        assert!(on(&h), "{}", case("on with the police test"));
+        assert!(h.query_by_label_contains(UNDER_OTHER).is_none());
         let beep = h.get_by_label("Beep on the phone").rect();
         let row = h.get_by_label(ROW).rect();
         let under = h.get_by_label_contains(UNDER).rect();
@@ -162,14 +167,31 @@ fn role_levels_on_the_rings_with_the_police_test() {
         drop(h);
         let mut h = harness(width, Page::Settings);
         assert!(!on(&h), "{}", case("read back"));
-        // Other speeds: gone, and kept off.
+        // Other speeds: kept off, then on with them, and drawn so.
         h.get_by_label("8, 9").click();
         h.run_steps(3);
-        assert!(h.query_by_label(ROW).is_none(), "{}", case("8, 9 again"));
+        assert!(!on(&h), "{}", case("8, 9 again"));
         assert!(!store.test_settings().roles);
+        h.get_by_label(ROW).click();
+        h.run_steps(3);
+        assert!(
+            on(&h) && store.test_settings().roles,
+            "{}",
+            case("on with 8, 9")
+        );
+        nothing_overlaps(&h, width, &case("Settings, 8, 9"));
+        drop(h);
+        let h = harness(width, Page::Test);
+        assert_eq!(phase(), Phase::Ready);
+        h.get_by_label("Start");
+        nothing_overlaps(&h, width, &case("Test, 8, 9, roles on"));
+        drop(h);
+        // Off again, the police test turns it on.
+        platform::dispatch(Input::SetRoles(false));
+        let mut h = harness(width, Page::Settings);
         h.get_by_label(POLICE).click();
         h.run_steps(3);
-        assert!(!on(&h));
+        assert!(on(&h), "{}", case("the police test again"));
         drop(h);
 
         // The Test page in each state, the roles on its rings and not.
