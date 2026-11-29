@@ -25,8 +25,10 @@
 //!   the Test page's segment painter meets the two segments under the
 //!   text). The gap at a label's own mark stays.
 //! - **Colour**: each glyph and tick dark or light, whichever reads better
-//!   on what's under it ([`ink_on`]): the track, the plain fill, or the
-//!   heart rate's colour there.
+//!   on what's under it ([`Ink::on`]): the track, the plain fill, or the
+//!   heart rate's colour there. A standard the test has achieved
+//!   ([`achieved`]) is green instead ([`GREEN_INK`]), dark or pale the same
+//!   way.
 //!
 //! **On the innermost ring** (the whole test) every standard whose level
 //! the ring shows has its tick, inside that level's segment at the fraction
@@ -39,6 +41,8 @@
 //!   for the little one turned across six or twelve o'clock is), in the
 //!   room's
 //!   [`SPOKE_FONT`]; a thin line from the tick to where the text starts.
+//!   An achieved standard's text, line and tick are the page's green for
+//!   text.
 //! - **Apart**: standards a shuttle or two apart would be written over one
 //!   another, so spokes too close are turned apart, each as little as it
 //!   takes, the nearer the centre they reach the more. When that would take
@@ -63,7 +67,8 @@
 //! [`paint`], [`paint_spokes`] and [`paint_glyphs`].
 
 use crate::police;
-use crate::tables::{self, Prog};
+use crate::run::{Phase, Snapshot};
+use crate::tables::{self, Prog, Score};
 use egui::{Color32, FontId, Pos2, Rect, Vec2};
 use std::f32::consts::{PI, TAU};
 
@@ -204,12 +209,31 @@ pub struct Ring {
 
 /// A label's mark on a ring: where (a fraction of a turn clockwise from
 /// twelve o'clock), whether that's at a gap (the outer ring's: the text
-/// starts past it), and the label.
+/// starts past it), the label, its standard, and whether the test shown
+/// has achieved it ([`place`] says).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mark {
     pub at: f32,
     pub on_gap: bool,
     pub text: String,
+    pub standard: Score,
+    pub done: bool,
+}
+
+/// Whether `standard` ("5.4") is achieved in the test `s` shows:
+/// running, once the shuttles completed so far reach it; done, by its
+/// result's score (none while that's still to come from the watch); never
+/// ready or counting down.
+pub fn achieved(s: &Snapshot, standard: Score) -> bool {
+    let reached = match (s.phase, &s.result) {
+        (Phase::Running, _) => Score {
+            level: s.level,
+            shuttle: s.shuttle,
+        },
+        (Phase::Done, Some(r)) if !r.unheard => r.score,
+        _ => return false,
+    };
+    standard <= reached
 }
 
 /// The standards on the whole test's ring of `seg.n` levels (the police
@@ -227,7 +251,12 @@ pub fn inner_marks(seg: Segments) -> Vec<Mark> {
             Some(Mark {
                 at: a0 + (a1 - a0) * into,
                 on_gap: false,
+                standard: Score {
+                    level: l.level,
+                    shuttle: l.shuttle,
+                },
                 text: l.text,
+                done: false,
             })
         })
         .collect()
@@ -242,7 +271,12 @@ pub fn outer_marks(level: u32, seg: Segments) -> Vec<Mark> {
         .map(|l| Mark {
             at: l.shuttle.min(seg.n) as f32 / seg.n.max(1) as f32,
             on_gap: true,
+            standard: Score {
+                level: l.level,
+                shuttle: l.shuttle,
+            },
             text: l.text,
+            done: false,
         })
         .collect()
 }
@@ -297,6 +331,8 @@ pub struct Placed {
     /// Turned over (on the lower half).
     pub flipped: bool,
     pub glyphs: Vec<Glyph>,
+    /// Its standard is achieved: green.
+    pub done: bool,
 }
 
 /// The direction of a point `turn` round from twelve o'clock, clockwise
@@ -360,6 +396,7 @@ pub fn layout(ring: Ring, marks: &[Mark], font: &Measure<'_>) -> Vec<Placed> {
             to,
             flipped,
             glyphs,
+            done: m.done,
         });
     }
     out
@@ -407,6 +444,8 @@ pub struct Spoke {
     /// Read from the ring in (its mark is on the left half), not from the
     /// centre out.
     pub flipped: bool,
+    /// Its standard is achieved: green.
+    pub done: bool,
 }
 
 impl Spoke {
@@ -576,6 +615,7 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
                 // do.)
                 flipped: m.at.rem_euclid(1.0) > 0.5,
                 text,
+                done: m.done,
             }
         })
         .collect()
@@ -725,25 +765,34 @@ pub struct Middle<'a> {
     pub avoid: &'a [Rect],
 }
 
-/// Lays out [`Labels`] for a test with speeds `p` at `level`, on the
-/// rings `outer` and `inner`, and in `middle`.
+/// Lays out [`Labels`] for the test `s` shows (its speeds, the level
+/// being run, the standards it has achieved), on the rings `outer` and
+/// `inner`, and in `middle`.
 pub fn place(
     on: bool,
-    p: Prog,
-    level: u32,
+    s: &Snapshot,
     outer: Ring,
     inner: Ring,
     font: &Measure<'_>,
     middle: &Middle<'_>,
 ) -> Labels {
-    if !on || !p.is_police() {
+    if !on || !s.p.is_police() {
         return Labels::default();
     }
+    let done = |marks: Vec<Mark>| -> Vec<Mark> {
+        marks
+            .into_iter()
+            .map(|m| Mark {
+                done: achieved(s, m.standard),
+                ..m
+            })
+            .collect()
+    };
     Labels {
-        outer: layout(outer, &outer_marks(level, outer.seg), font),
+        outer: layout(outer, &done(outer_marks(s.level, outer.seg)), font),
         inner: spokes(
             middle.room,
-            &inner_marks(inner.seg),
+            &done(inner_marks(inner.seg)),
             middle.font,
             middle.avoid,
         ),
@@ -767,32 +816,56 @@ fn luminance(c: Color32) -> f32 {
 pub const DARK: Color32 = Color32::from_rgb(0x14, 0x16, 0x1a);
 pub const LIGHT: Color32 = Color32::WHITE;
 
+/// An ink for what's written on a ring: a dark one for light grounds and a
+/// light one for dark or saturated grounds, whichever reads better where
+/// it's written ([`Ink::on`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ink {
+    pub dark: Color32,
+    pub light: Color32,
+}
+
+/// The labels' ink, and the numbers'.
+pub const PLAIN_INK: Ink = Ink {
+    dark: DARK,
+    light: LIGHT,
+};
+/// An achieved standard's: as dark and as pale as a green can be and still
+/// look green, so that one of them reads at 3:1 or more on anything a ring
+/// is painted with.
+pub const GREEN_INK: Ink = Ink {
+    dark: Color32::from_rgb(0x00, 0x40, 0x1a),
+    light: Color32::from_rgb(0xb0, 0xff, 0xc0),
+};
+
+impl Ink {
+    /// Its dark or light, for a glyph over all of `under` (one straddling
+    /// the end of a fill, say): whichever reads better on the one it reads
+    /// worst on.
+    pub fn on(self, under: &[Color32]) -> Color32 {
+        let worst = |ink: Color32| {
+            under
+                .iter()
+                .map(|&c| contrast(ink, c))
+                .fold(f32::INFINITY, f32::min)
+        };
+        if worst(self.dark) >= worst(self.light) {
+            self.dark
+        } else {
+            self.light
+        }
+    }
+
+    /// The ink for a label: green when its standard is achieved.
+    pub fn of(done: bool) -> Ink {
+        if done { GREEN_INK } else { PLAIN_INK }
+    }
+}
+
 /// The contrast between two colours (WCAG's ratio, 1 to 21).
 fn contrast(a: Color32, b: Color32) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
-/// Dark or light ink, whichever has the more contrast on `under`.
-pub fn ink_on(under: Color32) -> Color32 {
-    ink_on_all(&[under])
-}
-
-/// Dark or light ink for a glyph over all of `under` (one straddling the
-/// end of a fill, say): whichever reads better on the one it reads worst
-/// on.
-pub fn ink_on_all(under: &[Color32]) -> Color32 {
-    let worst = |ink: Color32| {
-        under
-            .iter()
-            .map(|&c| contrast(ink, c))
-            .fold(f32::INFINITY, f32::min)
-    };
-    if worst(DARK) >= worst(LIGHT) {
-        DARK
-    } else {
-        LIGHT
-    }
 }
 
 /// The left edges of `text`'s characters as `font` lays it out, then its
@@ -810,9 +883,9 @@ pub fn edges(fonts: &mut egui::epaint::text::FontsView<'_>, text: &str, font: Fo
 }
 
 /// Paints `placed` on a ring of radius `r`, `w` thick, around `c`: each
-/// mark's tick, then each glyph, in the ink that reads on `under`'s colour
-/// at its place (a turn): for a glyph, at its middle and both its sides
-/// ([`ink_on_all`]).
+/// mark's tick, then each glyph, in the ink ([`Ink::of`]: green for an
+/// achieved standard) that reads on `under`'s colour at its place (a
+/// turn): for a glyph, at its middle and both its sides ([`Ink::on`]).
 pub fn paint(
     painter: &egui::Painter,
     c: Pos2,
@@ -825,17 +898,28 @@ pub fn paint(
         let d = dir(p.at);
         painter.line_segment(
             [c + (r - w / 2.0) * d, c + (r + w / 2.0) * d],
-            egui::Stroke::new(TICK, ink_on(under(p.at))),
+            egui::Stroke::new(TICK, Ink::of(p.done).on(&[under(p.at)])),
         );
     }
-    let glyphs = placed.iter().flat_map(|p| &p.glyphs);
-    paint_glyphs(painter, c, r, glyphs, size, under, 1.0);
+    for p in placed {
+        paint_glyphs(
+            painter,
+            c,
+            r,
+            p.glyphs.iter(),
+            size,
+            under,
+            Ink::of(p.done),
+            1.0,
+        );
+    }
 }
 
 /// Paints `glyphs` on a ring of radius `r` around `c`, at `size` (nothing
-/// with none): each in the ink that reads on `under`'s colour at its middle
-/// and both its sides ([`ink_on_all`]), `strength` of it (1 for the
-/// labels; the numbers are fainter).
+/// with none): each in `ink`'s dark or light, whichever reads on `under`'s
+/// colour at its middle and both its sides ([`Ink::on`]), `strength` of it
+/// (1 for the labels; the numbers are fainter).
+#[allow(clippy::too_many_arguments)]
 pub fn paint_glyphs<'a>(
     painter: &egui::Painter,
     c: Pos2,
@@ -843,6 +927,7 @@ pub fn paint_glyphs<'a>(
     glyphs: impl Iterator<Item = &'a Glyph>,
     size: Option<f32>,
     under: &dyn Fn(f32) -> Color32,
+    ink: Ink,
     strength: f32,
 ) {
     let Some(size) = size else {
@@ -851,7 +936,8 @@ pub fn paint_glyphs<'a>(
     let font = FontId::proportional(size);
     for g in glyphs {
         let half = g.size.x / 2.0 / (r * TAU);
-        let ink = ink_on_all(&[under(g.turn - half), under(g.turn), under(g.turn + half)])
+        let ink = ink
+            .on(&[under(g.turn - half), under(g.turn), under(g.turn + half)])
             .gamma_multiply(strength);
         let galley = painter.layout_no_wrap(g.ch.to_string(), font.clone(), ink);
         let rot = egui::emath::Rot2::from_angle(g.angle);
@@ -862,8 +948,9 @@ pub fn paint_glyphs<'a>(
 
 /// Paints `spokes` around `c`: each mark's tick across the innermost ring
 /// (radius `r`, `w` thick, in the ink that reads on `under`'s colour
-/// there), a `line` from the tick to its text, and the text along its
-/// radius in `ink`, at `size`.
+/// there: [`PLAIN_INK`]), a `line` from the tick to its text, and the text
+/// along its radius in `ink`, at `size`; an achieved standard's tick, line
+/// and text in `green` instead.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_spokes(
     painter: &egui::Painter,
@@ -872,14 +959,21 @@ pub fn paint_spokes(
     spokes: &[Spoke],
     size: Option<f32>,
     under: &dyn Fn(f32) -> Color32,
-    ink: Color32,
-    line: Color32,
+    (ink, line): (Color32, Color32),
+    green: Color32,
 ) {
     for s in spokes {
         let d = dir(s.at);
         painter.line_segment(
             [c + (r - w / 2.0) * d, c + (r + w / 2.0) * d],
-            egui::Stroke::new(TICK, ink_on(under(s.at))),
+            egui::Stroke::new(
+                TICK,
+                if s.done {
+                    green
+                } else {
+                    PLAIN_INK.on(&[under(s.at)])
+                },
+            ),
         );
     }
     let Some(size) = size else {
@@ -887,6 +981,7 @@ pub fn paint_spokes(
     };
     let font = FontId::proportional(size);
     for s in spokes.iter().filter(|s| !s.text.is_empty()) {
+        let (ink, line) = if s.done { (green, green) } else { (ink, line) };
         painter.line_segment(
             [
                 c + (r - w / 2.0) * dir(s.at),
@@ -966,6 +1061,48 @@ mod tests {
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-5
+    }
+
+    /// A mark at twelve o'clock with no text, to build on.
+    fn mark() -> Mark {
+        Mark {
+            at: 0.0,
+            on_gap: false,
+            text: String::new(),
+            standard: Score::default(),
+            done: false,
+        }
+    }
+
+    /// What the Test page shows of a test with speeds `p` in `phase`, at
+    /// `level.shuttle` (its score, when done).
+    fn shown(p: Prog, phase: Phase, level: u32, shuttle: u32) -> Snapshot {
+        use crate::run::{Finished, Run};
+        use crate::store::{TestSettings, WatchState};
+        let settings = TestSettings {
+            m: tables::course_for(20, p),
+            p,
+            ..TestSettings::default()
+        };
+        let ready = Run::new().snapshot(0.0, &WatchState::default(), &settings);
+        let score = Score { level, shuttle };
+        Snapshot {
+            phase,
+            level,
+            shuttle,
+            result: (phase == Phase::Done).then_some(Finished {
+                m: ready.m,
+                p,
+                score,
+                dist: 0,
+                dur: 0.0,
+                f: None,
+                on_phone: true,
+                completed: false,
+                unheard: false,
+            }),
+            ..ready
+        }
     }
 
     #[test]
@@ -1076,8 +1213,8 @@ mod tests {
         };
         let mark = |at: f32| Mark {
             at,
-            on_gap: false,
             text: "ABC".into(),
+            ..mark()
         };
         // Near the top: clockwise, tops out; the first letter at the mark.
         let top = &layout(ring, &[mark(0.9)], &font)[0];
@@ -1172,8 +1309,9 @@ mod tests {
         with_font(font_size(15.0), |font| {
             with_middle(340.0, &[], |middle| {
                 let (outer, inner) = rings(340.0, 9, 10);
+                let at5 = |p| shown(p, Phase::Running, 5, 6);
                 assert_eq!(
-                    place(false, Prog::POLICE, 5, outer, inner, font, middle),
+                    place(false, &at5(Prog::POLICE), outer, inner, font, middle),
                     Labels::default()
                 );
                 for p in [
@@ -1182,16 +1320,17 @@ mod tests {
                     Prog::custom(8.5, 0.25).unwrap(),
                 ] {
                     assert_eq!(
-                        place(true, p, 5, outer, inner, font, middle),
+                        place(true, &at5(p), outer, inner, font, middle),
                         Labels::default()
                     );
                 }
-                let on = place(true, Prog::POLICE, 5, outer, inner, font, middle);
+                let on = place(true, &at5(Prog::POLICE), outer, inner, font, middle);
                 assert_eq!((on.outer.len(), on.inner.len()), (3, 10));
                 // Level 1 (ready): none on the level's ring.
                 let (outer, _) = rings(340.0, 7, 10);
+                let ready = shown(Prog::POLICE, Phase::Ready, 1, 0);
                 assert!(
-                    place(true, Prog::POLICE, 1, outer, inner, font, middle)
+                    place(true, &ready, outer, inner, font, middle)
                         .outer
                         .is_empty()
                 );
@@ -1208,7 +1347,8 @@ mod tests {
             with_middle(340.0, &[], |middle| {
                 let (outer, inner) = rings(340.0, 9, 10);
                 for (on, p) in [(true, Prog::STANDARD), (false, Prog::POLICE)] {
-                    let none = place(on, p, 5, outer, inner, font, middle);
+                    let s = shown(p, Phase::Running, 5, 6);
+                    let none = place(on, &s, outer, inner, font, middle);
                     assert!(closed_gaps(outer.seg, &none.outer).is_empty());
                     assert!(none.inner.is_empty());
                 }
@@ -1399,8 +1539,8 @@ mod tests {
         };
         let mark = |at: f32| Mark {
             at,
-            on_gap: false,
             text: "ABC".into(),
+            ..mark()
         };
         for at in [0.02, 0.2, 0.25, 0.4, 0.49, 0.51, 0.6, 0.75, 0.9, 0.98] {
             let s = &spokes(100.0, &[mark(at)], &font, &[])[0];
@@ -1439,8 +1579,8 @@ mod tests {
         };
         let mark = |text: &str| Mark {
             at: 0.25,
-            on_gap: false,
             text: text.into(),
+            ..mark()
         };
         // At three o'clock, from 93 in: room for 78 points to the centre's
         // 15: thirteen characters.
@@ -1583,6 +1723,192 @@ mod tests {
             assert!(numbers(outer, font, &[]).is_empty());
             assert!(numbers(inner, font, &[]).is_empty());
         });
+    }
+
+    #[test]
+    fn a_standard_is_achieved_once_its_shuttle_is_completed() {
+        let officers = Score {
+            level: 5,
+            shuttle: 4,
+        };
+        let at = |phase, l, s| achieved(&shown(Prog::POLICE, phase, l, s), officers);
+        // Running: the shuttle before, no; the shuttle itself just
+        // completed, and anything after it, yes.
+        assert!(!at(Phase::Running, 5, 3));
+        assert!(!at(Phase::Running, 4, 8));
+        assert!(at(Phase::Running, 5, 4));
+        assert!(at(Phase::Running, 5, 5));
+        assert!(at(Phase::Running, 6, 0));
+        assert!(at(Phase::Running, 13, 2));
+        // Done: by the score, the same way.
+        assert!(!at(Phase::Done, 5, 3));
+        assert!(at(Phase::Done, 5, 4));
+        assert!(at(Phase::Done, 9, 1));
+        // Not while its score is still to come from the watch.
+        let mut unheard = shown(Prog::POLICE, Phase::Done, 9, 1);
+        unheard.result.as_mut().unwrap().unheard = true;
+        assert!(!achieved(&unheard, officers));
+        // Never ready or counting down.
+        assert!(!at(Phase::Ready, 5, 4));
+        assert!(!at(Phase::Countdown, 6, 0));
+        // Any standard, 1.1 say: once its shuttle is completed, not before.
+        let first = Score {
+            level: 1,
+            shuttle: 1,
+        };
+        let s = |l, sh| shown(Prog::POLICE, Phase::Running, l, sh);
+        assert!(!achieved(&s(1, 0), first) && achieved(&s(1, 1), first));
+    }
+
+    /// The labels whose standards are achieved are green, on both rings:
+    /// roles that share one are one label, green together; the rest, and
+    /// every label ready or counting down, are as they were.
+    #[test]
+    fn the_achieved_labels_are_the_green_ones() {
+        with_font(font_size(15.0), |font| {
+            with_middle(340.0, &[], |middle| {
+                let (outer, inner) = rings(340.0, 9, 10);
+                let done = |s: &Snapshot| {
+                    let l = place(true, s, outer, inner, font, middle);
+                    let outer: Vec<bool> = l.outer.iter().map(|p| p.done).collect();
+                    let inner: Vec<bool> = l.inner.iter().map(|p| p.done).collect();
+                    (outer, inner)
+                };
+                let tens = |n: usize| (0..10).map(|i| i < n).collect::<Vec<bool>>();
+                // Level 5, its 7th shuttle just completed: 5.4 and 5.7, not
+                // 5.8; the officers' four roles together.
+                let s = shown(Prog::POLICE, Phase::Running, 5, 7);
+                assert_eq!(done(&s), (vec![true, true, false], tens(2)));
+                let l = place(true, &s, outer, inner, font, middle);
+                assert_eq!(l.inner[0].text, "Officer");
+                assert_eq!(
+                    l.outer[0].text,
+                    "Officer, Marine unit, CBRN, Method of entry"
+                );
+                // The shuttle before 5.4: none.
+                let s = shown(Prog::POLICE, Phase::Running, 5, 3);
+                assert_eq!(done(&s), (vec![false; 3], tens(0)));
+                // Level 7 at its start: all of 5 and 6, neither of 7's.
+                let s = shown(Prog::POLICE, Phase::Running, 7, 0);
+                assert_eq!(done(&s), (vec![false; 2], tens(6)));
+                // Done at 9.4: all but DI AFO's; at 6.2, those of level 5.
+                let s = shown(Prog::POLICE, Phase::Done, 9, 4);
+                assert_eq!(done(&s).1, tens(9));
+                let s = shown(Prog::POLICE, Phase::Done, 6, 2);
+                assert_eq!(done(&s).1, tens(3));
+                // Ready and counting down: none.
+                for phase in [Phase::Ready, Phase::Countdown] {
+                    let s = shown(Prog::POLICE, phase, 5, 8);
+                    assert_eq!(done(&s), (vec![false; 3], tens(0)), "{phase:?}");
+                }
+            });
+        });
+    }
+
+    /// On the innermost ring an achieved standard's tick is the page's
+    /// green, with its line (and text): not the outer ring's dark green,
+    /// which on the running ring's violet is as near black as the plain
+    /// ink is. One not achieved keeps the plain ink.
+    #[test]
+    fn an_achieved_spokes_tick_is_the_green_given() {
+        let violet = crate::ui::test::plain_colors(Phase::Running)[2];
+        let green = Color32::from_rgb(0x1a, 0x73, 0x38);
+        let spoke = |at: f32, done: bool| Spoke {
+            at,
+            turn: at,
+            text: "Officer".into(),
+            inner: 40.0,
+            outer: 100.0,
+            height: 14.0,
+            flipped: false,
+            done,
+        };
+        let spokes = [spoke(0.1, true), spoke(0.3, false)];
+        let ctx = egui::Context::default();
+        crate::ui::apply_theme(&ctx);
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            paint_spokes(
+                &painter,
+                Pos2::new(200.0, 200.0),
+                (120.0, 12.0),
+                &spokes,
+                Some(14.0),
+                &|_| violet,
+                (DARK, Color32::GRAY),
+                green,
+            );
+        });
+        let lines: Vec<Color32> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { stroke, .. } => Some(stroke.color),
+                _ => None,
+            })
+            .collect();
+        // The two ticks, then the two lines to the text.
+        assert_eq!(
+            lines,
+            [green, PLAIN_INK.on(&[violet]), green, Color32::GRAY]
+        );
+        assert_eq!(PLAIN_INK.on(&[violet]), DARK);
+    }
+
+    /// The green ink reads at 3:1 or more on everything a label on the
+    /// outer ring can be written over: the track and the page in both
+    /// themes, every heart rate colour from 50% to 100%, the rings' plain
+    /// colours, green and amber. (The dark green is as dark as a green
+    /// gets and still looks green, the pale one as pale: the worst grounds,
+    /// between blue and green at about 64% and red at about 94%, are mid
+    /// tones where no ink of either can reach much more.)
+    #[test]
+    fn the_green_ink_reads_on_every_ground() {
+        let mut grounds = Vec::new();
+        for v in [egui::Visuals::light(), egui::Visuals::dark()] {
+            grounds.push(v.panel_fill);
+            grounds.push(v.panel_fill.lerp_to_gamma(v.text_color(), 0.12));
+        }
+        for p in 0..=100 {
+            grounds.push(crate::ui::heart::ring_color(50.0 + p as f32 * 0.5));
+        }
+        for phase in [Phase::Ready, Phase::Countdown, Phase::Running, Phase::Done] {
+            grounds.extend(crate::ui::test::plain_colors(phase));
+        }
+        grounds.extend([crate::ui::GREEN, crate::ui::AMBER]);
+        let mut worst = f32::INFINITY;
+        for &g in &grounds {
+            let ink = GREEN_INK.on(&[g]);
+            let c = contrast(ink, g);
+            assert!(c >= 3.0, "{ink:?} on {g:?}: {c:.2}");
+            // The better of the pair, always.
+            assert!(c >= contrast(GREEN_INK.dark, g).max(contrast(GREEN_INK.light, g)) - 1e-6);
+            worst = worst.min(c);
+        }
+        assert!(worst > 3.2, "{worst}");
+        // Dark on the light theme's track and on green; pale on the dark
+        // theme's track and page.
+        let light = egui::Visuals::light();
+        let dark = egui::Visuals::dark();
+        let track = |v: &egui::Visuals| v.panel_fill.lerp_to_gamma(v.text_color(), 0.12);
+        assert_eq!(GREEN_INK.on(&[track(&light)]), GREEN_INK.dark);
+        assert_eq!(GREEN_INK.on(&[crate::ui::GREEN]), GREEN_INK.dark);
+        assert_eq!(GREEN_INK.on(&[track(&dark)]), GREEN_INK.light);
+        assert_eq!(GREEN_INK.on(&[dark.panel_fill]), GREEN_INK.light);
+        // Both look green: green the most of their three.
+        for c in [GREEN_INK.dark, GREEN_INK.light] {
+            assert!(c.g() > c.r() && c.g() > c.b(), "{c:?}");
+        }
+        assert_eq!(Ink::of(false), PLAIN_INK);
+        assert_eq!(Ink::of(true), GREEN_INK);
+    }
+
+    fn ink_on(under: Color32) -> Color32 {
+        PLAIN_INK.on(&[under])
+    }
+
+    fn ink_on_all(under: &[Color32]) -> Color32 {
+        PLAIN_INK.on(under)
     }
 
     #[test]

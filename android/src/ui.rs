@@ -95,6 +95,7 @@ mod result_edit;
 mod results;
 mod ring_text;
 mod roles;
+mod say;
 mod settings;
 mod status;
 mod test;

@@ -47,7 +47,9 @@
 //! a tick at each, and its name inside the circle as a spoke
 //! (`ring_text::spokes`, `ring_text::paint_spokes`) that keeps clear of
 //! what's written in the middle ([`avoid`]), none of that ring's gaps
-//! closed. The rings of every other test are drawn as they always were.
+//! closed. A standard the test has achieved (`ring_text::achieved`) is
+//! green on both. The rings of every other test are drawn as they always
+//! were.
 //!
 //! The rings are drawn with the painter (thick polylines, straight ends), as
 //! large as the page is wide (up to [`RING_MAX`]; their widths and radii
@@ -952,7 +954,7 @@ fn rings(
             font: &spoke,
             avoid: &avoid,
         };
-        ring_text::place(roles, s.p, s.level, outer, inner, &measure, &middle)
+        ring_text::place(roles, s, outer, inner, &measure, &middle)
     };
     // Each segment's number, where no label or label's tick is: the
     // shuttles' on the outer ring, the levels' on the innermost.
@@ -1046,6 +1048,7 @@ fn rings(
         shuttle_numbers.iter().flat_map(|n| &n.glyphs),
         size,
         &|t| under(outer, level_color, level_fill, &level_span, &closed, t),
+        ring_text::PLAIN_INK,
         NUMBER_INK,
     );
     // The whole test's ring has no label written on it: its labels are
@@ -1058,6 +1061,7 @@ fn rings(
         level_numbers.iter().flat_map(|n| &n.glyphs),
         size,
         &|t| under(inner, test_color, test_fill, &test_span, &[], t),
+        ring_text::PLAIN_INK,
         NUMBER_INK,
     );
     ring_text::paint_spokes(
@@ -1067,8 +1071,8 @@ fn rings(
         &labels.inner,
         spoke_size,
         &|t| under(inner, test_color, test_fill, &test_span, &[], t),
-        text,
-        weak,
+        (text, weak),
+        status::green_text(ui),
     );
     // In the middle.
     for (at, galley) in middle {
