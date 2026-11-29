@@ -201,7 +201,7 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
         harness.get_by_label("Close").click();
         harness.run_steps(3);
         assert!(harness.query_by_label(STANDARD).is_none());
-        assert_eq!(harness.state().back_step(), Some(Back::ToResults));
+        assert_eq!(harness.state().back_step(), Some(Back::ToTest));
 
         // The police test: its 13 levels, the standard for officers marked,
         // and what the levels past it are. The back key shuts it.

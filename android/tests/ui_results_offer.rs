@@ -6,7 +6,7 @@
 //! store.
 
 use beep_android::store::WatchState;
-use beep_android::ui::App;
+use beep_android::ui::{App, Page};
 use beep_android::{platform, watch_app};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
@@ -19,6 +19,7 @@ fn results_offers_beep_test_only_to_a_watch_that_needs_it() {
     let mut harness = Harness::builder()
         .with_size([360.0, 1400.0])
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
+    harness.state_mut().open(Page::Results);
     let with = |version: Option<&str>, harness: &mut Harness<'_, App>| {
         store
             .save_watch_state(&WatchState {

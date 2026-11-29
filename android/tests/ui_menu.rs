@@ -35,6 +35,7 @@ fn with_the_menu_open() -> (Harness<'static, App>, egui::Rect) {
         .with_size([411.0, 900.0])
         .with_step_dt(1.0 / 60.0)
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store()));
+    harness.state_mut().open(Page::Results);
     harness.run_steps(3);
     harness.get_by_label("Menu").click();
     harness.run_steps(60);

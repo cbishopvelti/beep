@@ -120,13 +120,8 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
         store.watch_state().live,
         "the demo's watch has the live link"
     );
-    platform::take_sent();
 
-    // From the menu, where it is first: it tells the watch it's showing.
-    harness.get_by_label("Menu").click();
-    wait(&mut harness, 0.5);
-    harness.get_by_label_contains("   Test").click();
-    wait(&mut harness, 0.5);
+    // The app opens on it, and tells the watch it's showing.
     assert_eq!(harness.state().page(), &Page::Test);
     assert_eq!(
         sent("beeptest-live"),
@@ -298,13 +293,13 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     wait(&mut harness, 0.2);
     harness.get_by_label("Start");
 
-    // Back in the middle of a test on the phone: Results says it's running
+    // To Results in the middle of a test on the phone: it says it's running
     // here, and its link goes back to it.
     wait(&mut harness, run_settle());
     harness.get_by_label("Start").click();
     wait(&mut harness, 0.2);
     assert_eq!(phase(), Phase::Countdown);
-    harness.key_press(egui::Key::BrowserBack);
+    harness.state_mut().open(Page::Results);
     wait(&mut harness, 0.2);
     assert_eq!(harness.state().page(), &Page::Results);
     harness.get_by_label("A test is running on this phone");
