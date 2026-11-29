@@ -12,7 +12,7 @@
 //!   watch when it can be: the rings that count down the shuttle and fill
 //!   with the level's shuttles, the heart rate and the speed.
 //! - **Watch** (`ui/watch.rs`): how the watch is connected, when it was last
-//!   heard from and synced, its app's version, Sync now (or pull down to
+//!   heard from and synced, its app's version, Sync watch (or pull down to
 //!   sync), and its settings in a line, with a link to Settings.
 //! - **Settings** (`ui/settings.rs`): the test's settings ("Beep test",
 //!   `ui/test_settings.rs`: distance, speeds, GPS speed, Beep on the phone),
@@ -60,7 +60,7 @@
 //! shut, else it springs back open (`DrawerMotion`). Taps on its rows
 //! still open their pages, and a vertical drag leaves it where it is. On
 //! Results and Watch, a pull down from the top of the page dispatches
-//! `Input::SyncNow` as their Sync now buttons do (`ui/pull.rs`), but not
+//! `Input::SyncNow` as their Sync watch buttons do (`ui/pull.rs`), but not
 //! while the menu or a pop-up is open or the watch app is being updated.
 //!
 //! [`App::show`] is a frame without eframe, so the tests drive the pages
@@ -513,7 +513,7 @@ impl App {
                     .inner_margin(Margin::symmetric(MARGIN as i8, 0)),
             )
             .show(ctx, |ui| {
-                // Pull down to sync where Sync now is, while it's on.
+                // Pull down to sync where Sync watch is, while it's on.
                 let may_sync = matches!(self.page, Page::Results | Page::Watch)
                     && !self.menu_open
                     && self.dialog.is_none()

@@ -97,8 +97,8 @@ fn installing_beep_test_from_the_watch_page() {
             .is_none(),
         "no button while it's on its way"
     );
-    // The sync waits: Sync now is off, and the sync's inputs send nothing.
-    assert!(disabled(&harness, "Sync now"));
+    // The sync waits: Sync watch is off, and the sync's inputs send nothing.
+    assert!(disabled(&harness, "Sync watch"));
     platform::dispatch(Input::SyncNow);
     platform::dispatch(Input::SetWatch {
         m: Some(15),
@@ -141,7 +141,7 @@ fn installing_beep_test_from_the_watch_page() {
         .click();
     harness.run_steps(3);
     harness.get_by_label(&format!("Installed {ours}"));
-    assert!(!disabled(&harness, "Sync now"));
+    assert!(!disabled(&harness, "Sync watch"));
     watch_says(&ours, Some("1:1"), "");
     assert_eq!(platform::take_sent(), [link::get_line(HISTORY, 0)]);
     harness.run_steps(3);
@@ -179,7 +179,7 @@ fn installing_beep_test_from_the_watch_page() {
     harness.get_by_label("Update the watch app").click();
     harness.run_steps(3);
     assert_eq!(platform::take_sent(), [CLEAR]);
-    assert!(disabled(&harness, "Sync now"));
+    assert!(disabled(&harness, "Sync watch"));
     harness.get_by_label("Stop the update").click();
     harness.run_steps(3);
     assert_eq!(platform::take_sent(), [link::sync_line(&[], None)]);
@@ -188,7 +188,7 @@ fn installing_beep_test_from_the_watch_page() {
     ));
     platform::dispatch(Input::Tick);
     assert_eq!(platform::take_sent(), Vec::<String>::new(), "nothing more");
-    assert!(!disabled(&harness, "Sync now"));
+    assert!(!disabled(&harness, "Sync watch"));
     harness.get_by_label_contains("Stopped.");
     harness.get_by_label("Update available");
     assert!(harness.query_by_label("Stop the update").is_none());

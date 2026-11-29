@@ -141,7 +141,7 @@ const CONFIRMS: usize = 8;
 pub enum Input {
     /// The app opened or came back to the front: sync.
     Opened,
-    /// The user pressed Sync now.
+    /// The user pressed Sync watch.
     SyncNow,
     /// The direct link is up (after its Ctrl-C and clock lines): sync.
     LinkConnected,
@@ -1647,7 +1647,7 @@ mod tests {
         t.go(end(A, -1));
         t.go(end(B, -1));
         // Deleted while the watch is away (the line is dropped), the app
-        // then closed: no Opened, no Sync now.
+        // then closed: no Opened, no Sync watch.
         t.go(Input::Delete(A.into()));
         // The watch reconnects to Gadgetbridge and says state, A still in
         // its history: the delete goes with the answer, not a get.
@@ -1695,7 +1695,7 @@ mod tests {
         }
         assert_eq!(t.engine.progress(), &Progress::NoAnswer);
         assert!(!t.engine.progress().active());
-        // Sync now asks again, and says so the same way.
+        // Sync watch asks again, and says so the same way.
         t.go(Input::SyncNow);
         t.now += ANSWER_WAIT_MS;
         t.go(Input::Tick);

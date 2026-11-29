@@ -2,13 +2,13 @@
 //! refresh: a finger pressed while the page is scrolled to the top and
 //! dragged mostly downward shows a ring that fills as it goes ("Pull down
 //! to sync"); past [`PULL_TO_SYNC`] it says "Release to sync", and letting
-//! go there dispatches `Input::SyncNow`, as the pages' Sync now buttons do.
+//! go there dispatches `Input::SyncNow`, as the pages' Sync watch buttons do.
 //! Then the ring turns ("Syncing...") for a moment at least and while the
 //! sync asks the watch; what the sync does after that the page says itself,
-//! by Sync now.
+//! by Sync watch.
 //!
 //! It doesn't start while the menu or a pop-up is open, or while the watch
-//! app is being updated (when Sync now is off), and a pull under way stops
+//! app is being updated (when Sync watch is off), and a pull under way stops
 //! counting if one of those comes up before it's let go.
 
 use super::ACCENT;
@@ -98,7 +98,7 @@ impl State {
         (shown, sync)
     }
 
-    /// One frame of the gesture: dispatches Sync now when a pull is let go
+    /// One frame of the gesture: dispatches Sync watch when a pull is let go
     /// far enough, and says what the top of the page shows.
     pub fn update(&mut self, ctx: &egui::Context, allowed: bool) -> Option<Pull> {
         let (pressed, released, moved) = ctx.input(|i| {

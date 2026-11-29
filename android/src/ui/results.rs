@@ -264,7 +264,7 @@ fn sync_row(ui: &mut egui::Ui, running: bool) {
     ui.add_space(4.0);
 }
 
-/// How the sync is going, and "⟳ Sync now" at the end of the row: the
+/// How the sync is going, and "⟳ Sync watch" at the end of the row: the
 /// words wrap in the room the button leaves, or, when that's under half
 /// the row (a narrow phone with large text), have the row and the button
 /// goes under them. The words' response, and the button's.
@@ -273,7 +273,7 @@ pub(super) fn words_and_sync_now(
     spinning: bool,
     words: &str,
 ) -> (egui::Response, egui::Response) {
-    const SYNC_NOW: &str = "⟳ Sync now";
+    const SYNC_NOW: &str = "⟳ Sync watch";
     const TALL: f32 = 40.0;
     let button_w = chip::width(ui, SYNC_NOW, TALL) + ui.spacing().item_spacing.x;
     let beside = ui.available_width() - button_w >= ui.available_width() / 2.0;

@@ -160,10 +160,10 @@ fn the_watch_app_row_fits_on_small_phones_with_large_text() {
         );
         assert!(
             harness
-                .get_by_label("Sync now")
+                .get_by_label("Sync watch")
                 .accesskit_node()
                 .is_disabled(),
-            "{case}: Sync now waits"
+            "{case}: Sync watch waits"
         );
     }
 }
