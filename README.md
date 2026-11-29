@@ -275,7 +275,13 @@ the next, turn about, reaching full or empty at each beep. The innermost one is 
 each level: the levels you've run are filled, and the one you're running fills as you run its shuttles. It
 shows 10 levels (or as many as **Levels on the test ring** in Settings says), and when you get past them it
 adds a segment for each new level and shares the circle out again, up to all the test's levels (21, the police
-test's 13). The rings have nothing written in them while you run. The box under them has the level, the
+test's 13). The rings have nothing else written in them while you run, but for the UK police test, which
+names its roles' standards on them (with **Role levels on the rings** on in Settings, as it is at
+first): on the innermost ring each standard sits where the test reaches it (5.4 for every officer,
+5.7 for dog handlers and the mounted branch, 6.3 for the support units, 7.6 for firearms officers,
+up to 10.5 for dynamic intervention), and on the outer ring the standards of the level you're
+running sit at the end of their shuttle. Each is a tick across the ring and its name written round
+it, cut short with "…" where the next one starts. The box under them has the level, the
 shuttle and the seconds to the next beep, then your heart rate, the level's
 speed (and your GPS speed, if the watch records it), the distance and the time. **Stop & save**
 ends the test and keeps it; **Cancel** throws it away (once it has started, it asks first). When it's over the page
@@ -328,9 +334,13 @@ next beep on. Pressing Back leaves the test running: Results says so, with the w
   reached so far on the distance and speeds you're running (on any test if you've none on
   those, and 10 if you've no results yet), shown beside it ("My best (7)"). Either way the ring
   grows when you go past it.
+* **Role levels on the rings** (with the UK police test only, on at first): whether the Test
+  page's rings name the level each police role needs, where it's reached. These are the College
+  of Policing's recommended job-related fitness standards as best they could be gathered (some
+  are still to be checked against its page: `android/src/police.rs` says which).
 
-Distance, Speeds and GPS speed are the watch's settings too (Beep on the phone and Levels on
-the test ring are the phone's alone): a change goes to the watch straight away, and the section
+Distance, Speeds and GPS speed are the watch's settings too (Beep on the phone, Levels on
+the test ring and Role levels on the rings are the phone's alone): a change goes to the watch straight away, and the section
 says "not on the watch yet" until the watch has it. A change made on the watch shows on the
 phone. A watch app too old for another distance, custom speeds, the police test (one before
 0.0.8), 8.5, 9 (one before 0.0.9) or a table of your own (one before 0.0.10) says so, with the button to update it; until then such a

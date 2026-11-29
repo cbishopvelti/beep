@@ -17,8 +17,8 @@
 //!   sync), and its settings in a line, with a link to Settings.
 //! - **Settings** (`ui/settings.rs`): the test's settings ("Beep test",
 //!   `ui/test_settings.rs`: distance, speeds, GPS speed, Beep on the phone,
-//!   Levels on the test ring), the theme, the direct link with its picker,
-//!   the app's version.
+//!   Levels on the test ring, Role levels on the rings), the theme, the
+//!   direct link with its picker, the app's version.
 //!
 //! What the pages draw from, without reaching into the engine:
 //!
@@ -36,8 +36,8 @@
 //! - [`crate::watch_ble::settings`], `status()` and `found_watches()` for
 //!   the direct link;
 //! - and for what the user does, [`crate::platform::dispatch`] with
-//!   [`crate::sync::Input`] `SyncNow`, `Delete(f)`, `SetTest`, `SetRing`
-//!   and `Test`
+//!   [`crate::sync::Input`] `SyncNow`, `Delete(f)`, `SetTest`, `SetRing`,
+//!   `SetRoles` and `Test`
 //!   (Start, Stop, New, and the Test page showing or not: `Page(true)` when
 //!   it opens and `Page(false)` when it goes, which drives the watch's
 //!   `live` events).
@@ -89,6 +89,8 @@ mod levels;
 mod pull;
 mod result;
 mod results;
+mod ring_text;
+mod roles;
 mod settings;
 mod status;
 mod test;

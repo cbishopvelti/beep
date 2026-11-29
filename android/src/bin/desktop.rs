@@ -39,9 +39,12 @@
 //!   test's), `settings-table` (Settings with a table of the user's own: 8.5
 //!   km/h and 0.5 more a level on 20 m, level 2 given 4 more shuttles, on
 //!   a watch with tables, 0.0.10), `levels-table` (that, with its levels
-//!   open to edit) or `level-edit` (custom speeds 8.5 +0.5 with their
+//!   open to edit), `level-edit` (custom speeds 8.5 +0.5 with their
 //!   levels open to edit and the level editor on level 2, 4 more shuttles
-//!   given and not yet Done).
+//!   given and not yet Done) or `test-police` (the Test page with the UK
+//!   police test set, the roles' standards on its rings: ready, or with
+//!   `--running` the watch running it, part way through level 5, just
+//!   past 5.4).
 //! - `BEEP_HEART`: the runner's heart, saved as Settings would: an age
 //!   (`35`: both rates from it), or `min,max` (`60,150`: with the demo's
 //!   results past 150, the question whether to update it opens).
@@ -116,6 +119,8 @@ fn main() -> eframe::Result {
                     s.gps,
                     -(run::COUNTDOWN_S - 0.1),
                 ))
+            } else if running && page == "test-police" {
+                Some(FakeWatch::new(&store, 15, Prog::POLICE, false, past_5_4()))
             } else if running && page != "test-done" {
                 Some(FakeWatch::new(
                     &store,
@@ -124,7 +129,7 @@ fn main() -> eframe::Result {
                     false,
                     mid_level(),
                 ))
-            } else if page == "test" {
+            } else if page == "test" || page == "test-police" {
                 // There, with no test.
                 Some(FakeWatch::idle())
             } else {
@@ -133,7 +138,12 @@ fn main() -> eframe::Result {
             // With the runner's heart set, the rings of the running test
             // get a heart rate for the part before this window opened.
             if running && page != "test-done" && std::env::var_os("BEEP_HEART").is_some() {
-                app.demo_heart_trail(mid_level(), 150);
+                let t = if page == "test-police" {
+                    past_5_4()
+                } else {
+                    mid_level()
+                };
+                app.demo_heart_trail(t, 150);
             }
             // What a page opens a moment after the first (a pop-up on top
             // of another: two shown in the same frame have no order).
@@ -267,6 +277,16 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             }
         }
         "test" | "test-countdown" => app.open(Page::Test),
+        // The UK police test, its roles' standards on the rings.
+        "test-police" => {
+            platform::dispatch(Input::SetTest {
+                m: None,
+                p: Some(Prog::POLICE),
+                gps: None,
+                beep: None,
+            });
+            app.open(Page::Test);
+        }
         // The newest result with its log, as if the watch had just run it
         // with the page open.
         "test-done" => {
@@ -319,6 +339,14 @@ fn mid_level() -> f64 {
     let p = Prog::STANDARD;
     let half = tables::shuttles(20, p)[7] / 2;
     tables::level_start(20, 8, p) + (f64::from(half) + 0.35) * tables::shuttle_time(20, 8, p)
+}
+
+/// Seconds into the UK police test that are just past 5.4 (the standard
+/// for officers): half way through level 5's 5th shuttle, of 9.
+fn past_5_4() -> f64 {
+    let p = Prog::POLICE;
+    let m = tables::POLICE_COURSE;
+    tables::level_start(m, 5, p) + 4.5 * tables::shuttle_time(m, 5, p)
 }
 
 /// A stand-in for the watch's side of the live link: the `live` events of
