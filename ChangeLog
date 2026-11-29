@@ -7,3 +7,4 @@
 0.0.7: Tests in step with the Beep Test phone app (start, stop and watch it from the phone). Any course length and custom speeds, set from the phone.
 0.0.8: The UK police 15m test (the police bleep test) as a Speeds option, and fixes to tests run from the phone (the countdown keeps its first buzz, a test keeps its result and its own name); a 0.0.7 a phone installed before those fixes lacks them; a phone app from before the police test sees it as the standard speeds
 0.0.9: 8.5, 9, 9.5... km/h as a Speeds option (8.5 km/h at level 1, 9 at level 2, then 0.5 more a level), and Speeds lists its options by their speeds; a phone app from before it sees a watch on it as the standard speeds
+0.0.10: Custom tables of levels as a Speeds option, made in the Beep Test phone app (each level's speed and shuttles, up to 21 levels), shown as Table; a phone app from before them sees a watch on one as the standard speeds

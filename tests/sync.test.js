@@ -4,7 +4,7 @@
    log, logend and busy back. Run: node tests/run.js tests/sync.test.js -v */
 const zlib = require("zlib");
 const { test, assert } = require("./harness");
-const { BT, startAgo, timeAt, spyBuzz, spyMenu, spyDraw, readFile, ours, untilEnd, makeLog } = require("./helpers");
+const { BT, startAgo, timeAt, spyBuzz, spyMenu, spyDraw, readFile, ours, untilEnd, makeLog, TABLES } = require("./helpers");
 
 const meta = require("../metadata.json");
 const crc = s => String(zlib.crc32(Buffer.from(s, "latin1")));
@@ -45,7 +45,7 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "5" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "5", table: "1" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
 });
@@ -1089,14 +1089,17 @@ test("the App Loader's download page lists any course, and speeds that aren't th
   const r = (f, m, p) => ({ f, t: 1781344800000, m, p, l: 3, s: 1, d: 500, dur: 200, max: 150, avg: 130 });
   const D2 = "beeptest.1781000000.csv";
   const E2 = "beeptest.1780000000.csv";
+  const F2 = "beeptest.1779000000.csv";
   render([r(A, 18, [8.5, 0.25]), r(B, 15, 1), r(C, 20, 0), Object.assign(r(D2, 15, 3), { t: 1781000000000 }),
-    Object.assign(r(E2, 20, 4), { t: 1780000000000 })], [A, B, C, D2, E2], "");
+    Object.assign(r(E2, 20, 4), { t: 1780000000000 }), Object.assign(r(F2, 18, TABLES.T21), { t: 1779000000000 })],
+    [A, B, C, D2, E2, F2], "");
   const rows = el.innerHTML.split("<tr>").slice(2);
   assert(rows[0].includes("<td>18 m<br><small>8.5 +0.25 km/h</small></td>"), rows[0]);
   assert(rows[1].includes("<td>15 m<br><small>8, 8.5 km/h</small></td>"), rows[1]);
   assert(rows[2].includes("<td>20 m</td>"), rows[2]);
   assert(rows[3].includes("<td>15 m<br><small>UK police test</small></td>"), rows[3]);
   assert(rows[4].includes("<td>20 m<br><small>8.5, 9 km/h</small></td>"), rows[4]);
+  assert(rows[5].includes("<td>18 m<br><small>Custom table, 21 levels</small></td>"), rows[5]);
 });
 
 test("malformed live, start and stop lines are ignored field by field, and nothing throws", async h => {
@@ -1126,4 +1129,138 @@ test("live: a test armed and started at once sends one live for both", async h =
     assert.eq(got[0].st, "run");
     h.tx(`${BT}.cancel()`);
   }
+});
+
+// ---------- custom tables ("t8.5x7;9x8", from 0.0.10) ----------
+
+test("set: a custom table, kept as its string (and as cp); state says it, with table 1", async h => {
+  await h.connect();
+  await h.gb({ t: "beeptest-sync", police: 1, presets: 5, table: 1 });
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.sync.json")'), { police: 1, presets: 5, table: 1 });
+  await h.gb({ t: "beeptest-set", m: 18, gps: false, p: TABLES.T21 });
+  assert.eq(settingsFile(h), { m: 18, cm: 18, gps: false, p: TABLES.T21, cp: TABLES.T21 });
+  assert.eq([last(h).event, last(h).m, last(h).p, last(h).table], ["state", "18", TABLES.T21, "1"]);
+  // any course keeps it; another speed setting leaves it as cp
+  await h.gb({ t: "beeptest-set", m: 20 });
+  assert.eq([last(h).m, last(h).p], ["20", TABLES.T21]);
+  await h.gb({ t: "beeptest-set", p: 4 });
+  assert.eq(settingsFile(h), { m: 20, cm: 18, gps: false, p: 4, cp: TABLES.T21 });
+  await h.gb({ t: "beeptest-set", p: TABLES.T1 });
+  assert.eq(settingsFile(h), { m: 20, cm: 18, gps: false, p: TABLES.T1, cp: TABLES.T1 }, "one level, the newest table kept");
+  // custom [start, inc] takes cp's place
+  await h.gb({ t: "beeptest-set", p: [8.5, 0.25] });
+  assert.eq(settingsFile(h), { m: 20, cm: 18, gps: false, p: [8.5, 0.25], cp: [8.5, 0.25] });
+  assert.eq(h.errors, []);
+});
+
+test("set: a bad table is ignored like any bad value, field by field", async h => {
+  await h.connect();
+  await h.gb({ t: "beeptest-sync", table: 1 });
+  await h.gb({ t: "beeptest-set", m: 18, p: TABLES.T3 });
+  for (const p of ["t" + new Array(22).fill("9x8").join(";"), "t2.99x7", "t8.5x0", "t8.5x100", "t8.5x7;", "t8.50x7",
+    "t", "", "8.5x7", "T8.5x7", "t8.5x7 ", "t8.5x1.5", "t8.505x7", "t" + "9x8;".repeat(1000) + "9x8"]) {
+    await h.gb({ t: "beeptest-set", p, gps: true, m: 19 });
+    assert.eq(settingsFile(h), { m: 19, cm: 19, p: TABLES.T3, cp: TABLES.T3, gps: true }, JSON.stringify(p.slice(0, 30)));
+    assert.eq([last(h).event, last(h).p, last(h).m], ["state", TABLES.T3, "19"]);
+    await h.gb({ t: "beeptest-set", m: 18 });
+  }
+  assert.eq(h.errors, []);
+});
+
+/* A phone app from before tables (no table in its beeptest-sync) refuses
+   a whole state with a p it doesn't know: the watch leaves a table out of
+   state until a phone has said table 1, kept for good, as for p 3 and 4.
+   live and the history carry it all the same (such a phone refuses those
+   live events and skips those results, as for a preset it doesn't know). */
+test("state: a table's p only once a phone has said table 1, kept across a load(); live and the history have it", async h => {
+  await h.connect();
+  await h.gb({ t: "beeptest-sync", police: 1, presets: 5 });
+  await h.gb({ t: "beeptest-set", m: 20, p: TABLES.T3 });
+  let s = last(h);
+  assert.eq([s.event, s.m, "p" in s, s.table, s.live], ["state", "20", false, "1", "1"], JSON.stringify(s));
+  assert.eq(settingsFile(h), { m: 20, p: TABLES.T3, cp: TABLES.T3 }, "the table all the same");
+  // another p goes as ever
+  await h.gb({ t: "beeptest-set", p: [8.5, 0.25] });
+  assert.eq(last(h).p, "8.5+0.25");
+  await h.gb({ t: "beeptest-set", p: TABLES.T3 });
+  assert(!("p" in last(h)));
+  // table that isn't 1 changes nothing
+  for (const table of ["1", true, 2, null, [1]]) await h.gb({ t: "beeptest-sync", table });
+  assert(!("p" in last(h)));
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.sync.json")'), { police: 1, presets: 5 });
+  // a test on it: live carries it (as for p 4 to a phone without it), and the history
+  await h.gb({ t: "beeptest-live", on: true });
+  await h.gb({ t: "beeptest-start", m: 20, p: TABLES.T3, gps: false, cd: 0 });
+  const st = h.eval('require("Storage").readJSON("beeptest.state.json")');
+  assert.eq(lives(h).pop(), { event: "live", st: "run", f: st.file, m: "20", p: TABLES.T3, gps: "false", t: "0.00", bpm: "0", gs: "" });
+  s = ours(h).filter(e => e.event == "state").pop();
+  assert.eq([s.run, "p" in s], [st.file, false]);
+  await h.wait(9000);
+  await h.gb({ t: "beeptest-stop" });
+  assert.eq([history(h)[0].p, history(h)[0].l, history(h)[0].s], [TABLES.T3, 1, 1]);
+  // this phone: the table from now on, kept for good
+  threeResults(h);
+  h.tx(`require("beeptest.sync").deleted(${JSON.stringify(C)})`);
+  await h.gb({ t: "beeptest-sync", police: 1, presets: 5, table: 1, n: "3" });
+  assert.eq([last(h).n, last(h).p, last(h).table], ["3", TABLES.T3, "1"]);
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.sync.json")'), { police: 1, presets: 5, del: [C], table: 1 });
+  await h.load();
+  await h.gb({ t: "beeptest-sync" });
+  assert.eq(last(h).p, TABLES.T3, "after a load(), and a sync without it");
+  assert.eq(h.errors, []);
+});
+
+test("start: a table from the phone runs on it to its end after the last level, live saying so", async h => {
+  await h.connect();
+  await h.gb({ t: "beeptest-sync", police: 1, presets: 5, table: 1 });
+  await h.load("beeptest.app.js");
+  spyBuzz(h);
+  await h.gb({ t: "beeptest-live", on: true });
+  const t0 = h.eval("getTime()");
+  await h.gb({ t: "beeptest-start", m: 10, p: TABLES.SHORT, gps: false, cd: 3 });
+  assert.eq(settingsFile(h), { m: 10, cm: 10, gps: false, p: TABLES.SHORT, cp: TABLES.SHORT });
+  const st = h.eval('require("Storage").readJSON("beeptest.state.json")');
+  assert.eq([st.m, st.p], [10, TABLES.SHORT]);
+  assert.eq(lives(h).pop(), { event: "live", st: "run", f: st.file, m: "10", p: TABLES.SHORT, gps: "false", t: "-3.00", bpm: "0", gs: "" });
+  assert.eq(readFile(h, st.file).split("\n")[0].split(",").slice(3), ["10", TABLES.SHORT], "the start line");
+  for (let i = 0; i < 4; i++) { await h.wait(4000); await h.gb({ t: "beeptest-live", on: true }); }
+  assert(!h.eval(`${BT}.active()`), "ended after level 3, 12.5 s in");
+  const l = lives(h);
+  assert.eq(l.filter(e => e.st == "idle"), [{ event: "live", st: "idle", f: "", end: "" }, { event: "live", st: "idle", f: st.file, end: "saved" },
+    { event: "live", st: "idle", f: "", end: "" }], "the page opening, the test saved, then the page's repeat");
+  assert(l.filter(e => e.st == "run" && e.f == st.file).length >= 15, "every second");
+  assert.eq([history(h)[0].p, history(h)[0].l, history(h)[0].s, history(h)[0].d], [TABLES.SHORT, 3, 2, 50]);
+  assert.eq(h.eval("view"), "result");
+  // the cues on time (the level's at 0, 6 and 8.5 s), live or not
+  const level = h.eval("BUZZ").filter(b => b[1] == 250).map(b => b[0] - t0 - 3);
+  assert.eq(level.length, 9);
+  [0, 6, 8.5].forEach((x, i) => assert.near(level[i * 3], x, 0.06, "level " + (i + 1)));
+  assert.eq(h.errors, []);
+});
+
+test("a test in progress keeps its own table when the settings change, on the phone or the watch", async h => {
+  await h.connect();
+  await h.gb({ t: "beeptest-sync", table: 1 });
+  await h.load("beeptest.app.js");
+  await h.gb({ t: "beeptest-set", m: 18, p: TABLES.T21 });
+  startAgo(h, 18, timeAt(h, 18, 4, 5, JSON.stringify(TABLES.T21)) + 1, { p: JSON.stringify(TABLES.T21) });
+  const before = h.eval(`${BT}.status()`);
+  assert.eq([before.level, before.shuttle, before.shuttles, before.speed], [4, 5, 12, 9.7]);
+  // another table, then custom speeds and a course, from the phone mid-test
+  await h.gb({ t: "beeptest-set", m: 20, p: TABLES.T3 });
+  await h.wait(1000);
+  let s = h.eval(`${BT}.status()`);
+  assert.eq([s.m, s.p, s.level, s.shuttles, s.speed], [18, TABLES.T21, 4, 12, 9.7]);
+  assert.eq(last(h).p, TABLES.T3, "the settings are the new table");
+  await h.gb({ t: "beeptest-set", m: 15, p: [8, 1] });
+  // and asking the engine about other tables in between doesn't move it
+  h.eval(`${BT}.shuttles(20,${JSON.stringify(TABLES.T3)})`);
+  h.eval(`${BT}.position(15,100,[8,1])`);
+  await h.wait(1000);
+  s = h.eval(`${BT}.status()`);
+  assert.eq([s.m, s.p, s.level, s.shuttles, s.speed], [18, TABLES.T21, 4, 12, 9.7]);
+  assert(s.t - before.t >= 2 && s.t - before.t < 2.5, "the time went on: " + (s.t - before.t));
+  const res = h.eval(`${BT}.stop(false)`);
+  assert.eq([res.m, res.p, res.l], [18, TABLES.T21, 4]);
+  assert.eq(h.errors, []);
 });

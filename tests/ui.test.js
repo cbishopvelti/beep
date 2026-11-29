@@ -2,7 +2,7 @@
    menus before and during a test, stop and cancel, the result screen.
    Run: node tests/run.js tests/ui.test.js -v */
 const { test, assert } = require("./harness");
-const { BT, timeAt, startAgo, spyMenu, menuItems, spyDraw, captureButton, press, tap, swipe } = require("./helpers");
+const { BT, timeAt, startAgo, spyMenu, menuItems, spyDraw, captureButton, press, tap, swipe, TABLES } = require("./helpers");
 
 /* Open the app with the menu and button spies in place */
 async function open(h) {
@@ -485,6 +485,101 @@ test("the police test: the start screen, countdown, running screen and result sa
   press(h, 150);
   h.tx("MENU.Results()");
   assert(/ police 5\.4$/.test(menuItems(h)[0]), menuItems(h)[0]);
+});
+
+// ---------- a custom table (made on the phone) ----------
+
+const TABLE = { m: 18, cm: 18, p: TABLES.T21, cp: TABLES.T21 };
+
+test("menu: Speeds offers a custom table the phone set as Table, after the presets, and keeps it as its string", async h => {
+  h.tx(`require("Storage").writeJSON("beeptest.settings.json",${JSON.stringify(TABLE)})`);
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value,MENU.Speeds.format(MENU.Speeds.value)]"), [5, 5, "Table"]);
+  assert(h.eval('g.setFont("12x20").stringWidth("Speeds")+g.stringWidth("Table")') <= 176 - 12, "fits the menu's row");
+  // a preset and the police test chosen: the table stays on offer, as it was
+  h.tx("MENU.Speeds.value=1;MENU.Speeds.onchange(1)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 18, cm: 18, p: 1, cp: TABLES.T21 });
+  h.tx("MENU.Speeds.value=4;MENU.Speeds.onchange(4)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, cm: 18, p: 3, cp: TABLES.T21 });
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.format(5)]"), [5, "Table"]);
+  // back to it, and any course keeps it (a table runs on any course)
+  h.tx("MENU.Speeds.value=5;MENU.Speeds.onchange(5);MENU.Course.value=2;MENU.Course.onchange(2)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), TABLE);
+  h.tx("MENU.Course.value=0;MENU.Course.onchange(0)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, cm: 18, p: TABLES.T21, cp: TABLES.T21 });
+  // a bad table in the file: none on offer, the standard speeds
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:20,p:"t8.50x7",cp:"t8.5x7;"})');
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value]"), [4, 0]);
+});
+
+test("a custom table: the start screen, countdown, running screen, result and Results say it", async h => {
+  const T = TABLES.T21;
+  h.tx(`require("Storage").writeJSON("beeptest.settings.json",${JSON.stringify(TABLE)})`);
+  await open(h);
+  spyDraw(h);
+  h.tx("showReady()");
+  let drawn = h.eval("DRAWN");
+  for (const s of ["18m", "Custom table"]) assert(drawn.includes(s), `start screen: ${s}: ${drawn}`);
+  tap(h);
+  drawn = h.eval("DRAWN");
+  for (const s of ["Get ready 18m", "Custom table"]) assert(drawn.includes(s), `countdown: ${s}: ${drawn}`);
+  // level 1: 7 shuttles at 8.05 km/h (8.05 s on 18 m)
+  await h.wait(3100 + 8050);
+  assert.eq(h.eval(`[${BT}.status().m,${BT}.status().p]`), [18, T]);
+  h.tx("DRAWN=[];drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["1", "2/7", "8.05", "km/h", "18m"]) assert(drawn.includes(s), `running, level 1: ${s}: ${drawn}`);
+  h.tx(`${BT}.cancel()`);
+  // level 2, its one shuttle; level 4, 12 shuttles at 9.7 km/h, and its bar
+  startAgo(h, 18, timeAt(h, 18, 2, 0, JSON.stringify(T)) + 1, { p: JSON.stringify(T) });
+  await open(h);
+  spyDraw(h);
+  h.tx("drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["2", "1/1", "8.6"]) assert(drawn.includes(s), `running, level 2: ${s}: ${drawn}`);
+  h.tx(`${BT}.cancel()`);
+  startAgo(h, 18, timeAt(h, 18, 4, 5, JSON.stringify(T)) + 1, { p: JSON.stringify(T) });
+  await open(h);
+  spyDraw(h);
+  h.tx("BARS=[];bar=function(x1,y1,x2,y2,f,c){BARS.push([f,c])};drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["4", "6/12", "9.7", (7 + 1 + 8 + 5) * 18 + "m"]) assert(drawn.includes(s), `running, level 4: ${s}: ${drawn}`);
+  assert.near(h.eval("BARS")[1][0], (5 + 1 / (18 * 3.6 / 9.7)) / 12, 0.02, "the level bar: shuttle 6 of 12");
+  press(h, 150);
+  h.tx('DRAWN=[];MENU["Stop & save"]()');
+  drawn = h.eval("DRAWN");
+  assert(drawn.includes("4.5"), "result: " + drawn);
+  assert(drawn.some(s => /level \. shuttle +\(18m\)/.test(s)), "result's course: " + drawn);
+  assert(drawn.includes("Custom table"), "result's speeds: " + drawn);
+  tap(h);
+  drawn = h.eval("DRAWN");
+  assert(drawn.includes("Last: 4.5 (table)"), "start screen: " + drawn);
+  press(h, 150);
+  h.tx("MENU.Results()");
+  assert(/^\d+\/\d+ table 4\.5$/.test(menuItems(h)[0]), menuItems(h)[0]);
+  assert(h.eval(`g.setFont("12x20").stringWidth(${JSON.stringify(menuItems(h)[0])})`) <=
+    h.eval('g.setFont("12x20").stringWidth("15/6 police 5.4")'), "no longer than a police test's");
+});
+
+test("a custom table's last level: 99 shuttles, its number and the level bar fit, and it ends by itself", async h => {
+  const T = TABLES.T21;
+  startAgo(h, 18, timeAt(h, 18, 21, 97, JSON.stringify(T)) + 0.5, { p: JSON.stringify(T) });
+  await open(h);
+  spyDraw(h);
+  h.tx("BARS=[];bar=function(x1,y1,x2,y2,f,c){BARS.push([f,c])};drawRun()");
+  const drawn = h.eval("DRAWN");
+  for (const s of ["21", "98/99", "19.05"]) assert(drawn.includes(s), `running, level 21: ${s}: ${drawn}`);
+  assert(h.eval('g.setFont("Vector",26).stringWidth("98/99")') <= 176 / 2 - 4, "98/99 fits its half");
+  assert.near(h.eval("BARS")[1][0], (97 + 0.5 / (18 * 3.6 / 19.05)) / 99, 0.02, "the level bar");
+  await h.wait(2 * 3400 + 500);
+  assert(!h.eval(`${BT}.active()`), "it ended after level 21");
+  assert.eq(h.eval("view"), "result");
+  assert.eq([h.eval('require("Storage").readJSON("beeptest.json")[0].l'), h.eval('require("Storage").readJSON("beeptest.json")[0].s')], [21, 99]);
 });
 
 test("countdown: an app change (a long press) keeps it, and the app shows it again", async h => {

@@ -55,6 +55,13 @@
   "tcx50": "speeds4.min50.tcx",
   "csv": "speeds4.csv"
  },
+ "table": {
+  "resultText": "18m beep test result 4.11, 486 m",
+  "fileBase": "beeptest-18m-2026-06-18-11-00",
+  "tcx": "table.tcx",
+  "tcx50": "table.min50.tcx",
+  "csv": "table.csv"
+ },
  "unfinished": {
   "resultText": "15m beep test (incomplete log)",
   "fileBase": "beeptest-15m-2026-06-09-12-13",

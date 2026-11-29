@@ -106,5 +106,22 @@ function makeLog(h, start, m, dur, prog) {
     `return {t:${start * 1000},m:${m},${has ? "p:" + prog + "," : ""}l:r.l,s:r.s,d:p.total*${m},dur:${dur},max:139,avg:120,f:"beeptest.${start}.csv"}})()`);
 }
 
+/* Custom tables (the phone makes them; docs/DEVELOPMENT.md "Courses and
+   speeds"), in their one form: T3, three levels; T21, 21 levels of uneven
+   shuttles (1 to 99) and speeds with 2 decimals; T1, one level; and the
+   short one the fixtures run to its end (on 10 m: 3 s, 2.5 s and 2 s a
+   shuttle). tests/fixtures/beeplog/make.js has them too (tables.json). */
+const TABLES = {
+  T3: "t8.5x7;9x8;9.5x8",
+  T21: "t8.05x7;8.6x1;9.15x8;9.7x12;10.25x9;10.8x9;11.35x10;11.9x3;12.45x11;13x11;13.55x12;14.1x12;14.65x13;" +
+    "15.2x13;15.75x14;16.3x14;16.85x15;17.4x15;17.95x16;18.5x16;19.05x99",
+  T1: "t10x5",
+  SHORT: "t12x2;14.4x1;18x2"
+};
+/* A table's levels as [km/h, shuttles], read here (not by lib.js) */
+function levelsOf(t) {
+  return t.slice(1).split(";").map(l => l.split("x").map(Number));
+}
+
 module.exports = { BT, timeAt, startAgo, spyBuzz, spyMenu, menuItems, spyDraw, captureButton, press, tap, swipe, readFile,
-  PACKAGE, ours, untilEnd, makeLog };
+  PACKAGE, ours, untilEnd, makeLog, TABLES, levelsOf };

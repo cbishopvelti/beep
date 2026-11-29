@@ -13,8 +13,9 @@ var HISTORY = "beeptest.json";
 var COUNTDOWN = 3;
 
 /* The settings: m the course, p the speeds (an index into bt.PROGS,
-   bt.POLICE, the UK police test, always on 15m, or custom [start, inc]),
-   gps; cm and cp the last custom course and speeds the phone set, which
+   bt.POLICE, the UK police test, always on 15m, custom [start, inc] or a
+   custom table, "t8.5x7;9x8", kept as its string), gps; cm and cp the
+   last custom course and speeds the phone set, which
    Course and Speeds offer after the standard ones. Speeds lists the presets
    by their speeds, not their index (a new one has the next index): 8, 9 /
    8, 8.5 / 8.5, 9 / 8.5, 9.5, then the police test */
@@ -25,13 +26,15 @@ function readSettings() {
   s.p = bt.prog(s.p) || 0;
   s.m = bt.courseFor(s.m, s.p);
   if (s.m != 20 && s.m != 15) s.cm = s.m;
-  if (typeof s.p == "object") s.cp = s.p;
+  if (typeof s.p != "number") s.cp = s.p;
   if (!bt.course(s.cm) || s.cm == 20 || s.cm == 15) delete s.cm;
-  if (typeof bt.prog(s.cp) != "object") delete s.cp;
+  var c = bt.prog(s.cp);
+  if (c === undefined || typeof c == "number") delete s.cp;
+  else s.cp = c;
   courses = [20, 15];
   if (s.cm) courses.push(s.cm);
   speeds = [0, 1, 4, 2, bt.POLICE];
-  if (s.cp) speeds.push(bt.prog(s.cp));
+  if (s.cp) speeds.push(s.cp);
 }
 readSettings();
 
@@ -57,23 +60,27 @@ function levelKmh(l, p) {
 }
 
 // A speed progression as its first speeds, "8.0, 9.0, 9.5... km/h", or
-// "UK police test"
+// "UK police test", or "Custom table" (not parsed: a result's or the
+// setting's is valid already)
 function fmtSpeeds(p) {
+  if (typeof p == "string") return "Custom table";
   p = bt.prog(p) || 0;
   if (p === bt.POLICE) return "UK police test";
   return [1, 2, 3].map(function (l) { return levelKmh(l, p); }).join(", ") + "... km/h";
 }
 
 // A progression in the menu: "8, 9" (the first two levels), custom
-// "8.5 +0.25", or "Police 15m"
+// "8.5 +0.25", "Police 15m", or a custom table, "Table"
 function fmtProg(p) {
   if (p === bt.POLICE) return "Police 15m";
+  if (typeof p == "string") return "Table";
   return typeof p == "object" ? p[0] + " +" + p[1] : bt.PROGS[p].join(", ");
 }
 
-// A result's course, "15m", or "police" for the police test
+// A result's course, "15m", "police" for the police test, or "table" for
+// a custom table (as short: the Results list has little room)
 function fmtCourse(res) {
-  return res.p === bt.POLICE ? "police" : (res.m || 20) + "m";
+  return res.p === bt.POLICE ? "police" : typeof res.p == "string" ? "table" : (res.m || 20) + "m";
 }
 
 function fmtTime(s) {
@@ -267,7 +274,7 @@ function showMenu(stopAt) {
         }
       },
       "Speeds": {
-        value: typeof settings.p == "object" ? speeds.length - 1 : speeds.indexOf(settings.p),
+        value: typeof settings.p != "number" ? speeds.length - 1 : speeds.indexOf(settings.p),
         min: 0, max: speeds.length - 1,
         format: function (v) { return fmtProg(speeds[v]); },
         // (and the police test sets the course to 15m)
@@ -303,6 +310,11 @@ function showResult(res, back) {
   g.drawString(fmtSpeeds(res.p || 0), cx, R.y + 136);
 }
 
+// A Results item: it keeps only where its result is, not the history
+// (30 results, each maybe with a custom table's string, would stay in RAM
+// while the list shows)
+function entryItem(i, f) { return function () { showEntry(i, f); }; }
+
 function showHistory() {
   view = "menu";
   var hist = storage.readJSON(HISTORY, 1) || [];
@@ -312,7 +324,7 @@ function showHistory() {
     var d = new Date(res.t);
     var label = d.getDate() + "/" + (d.getMonth() + 1) + " " + fmtCourse(res) + " " + res.l + "." + res.s;
     while (m[label]) label += " "; // same day, course and result: keep both
-    m[label] = function () { showEntry(i, res.f); };
+    m[label] = entryItem(i, res.f);
   });
   E.showMenu(m);
 }
@@ -332,6 +344,7 @@ function showEntry(i, f) {
   var hist = storage.readJSON(HISTORY, 1) || [];
   i = findEntry(hist, i, f);
   var res = hist[i];
+  hist = undefined; // (the menus below keep this scope: only res, not all 30)
   if (!res) return showHistory();
   showResult(res, function () {
     view = "menu";
