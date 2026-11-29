@@ -19,8 +19,9 @@
 //!   too, as on a coin.
 //! - **Cut**: a label ends at the next one's mark on its ring (or at
 //!   twelve o'clock), less half the font's size: what doesn't fit is cut a
-//!   character at a time and ends with "…"; with no room for a character
-//!   and the "…", only its tick shows.
+//!   character at a time, with nothing put after the cut (a "…" would
+//!   take the room of two or three letters); with no room for a
+//!   character, only its tick shows.
 //! - **The gaps**: where a label's text (as drawn, after cutting) is over
 //!   the gap between two segments, that gap isn't drawn ([`closed_gaps`];
 //!   the Test page's segment painter meets the two segments under the
@@ -51,8 +52,6 @@ const PAD: f32 = 0.5;
 /// The room between a mark (its tick) and its text, as a fraction of the
 /// font's size, besides half the tick.
 const LEAD: f32 = 0.25;
-/// What a cut label ends with.
-pub const ELLIPSIS: char = '…';
 
 /// The font for a ring `w` thick: `None` when it would be smaller than
 /// [`FONT_MIN`].
@@ -314,8 +313,9 @@ pub fn layout(ring: Ring, marks: &[Mark], font: &Measure<'_>) -> Vec<Placed> {
 }
 
 /// `text` as it fits in `room` points: whole, or cut a character at a
-/// time (and any space or comma it then ends with) with "…" after; empty
-/// when not even a character and the "…" fit.
+/// time (and any space or comma it then ends with), with nothing put after
+/// the cut, so that a narrow place keeps as many letters as it can; empty
+/// when not even a character fits.
 fn fit(text: &str, room: f32, edges: &dyn Fn(&str) -> Vec<f32>) -> String {
     let width = |t: &str| edges(t).last().copied().unwrap_or(0.0);
     if width(text) <= room {
@@ -328,9 +328,8 @@ fn fit(text: &str, room: f32, edges: &dyn Fn(&str) -> Vec<f32>) -> String {
         if kept.is_empty() {
             continue;
         }
-        let cut = format!("{kept}{ELLIPSIS}");
-        if width(&cut) <= room {
-            return cut;
+        if width(kept) <= room {
+            return kept.to_string();
         }
     }
     String::new()
@@ -579,10 +578,11 @@ mod tests {
                 placed[0].text,
                 "Officer, Marine unit, CBRN, Method of entry"
             );
-            // 5.7's is cut by 5.8's, a shuttle on, with "…".
+            // 5.7's is cut by 5.8's, a shuttle on: its first letters, with
+            // nothing put after them.
             let cut = &placed[1].text;
-            assert!(cut.ends_with(ELLIPSIS), "{cut:?}");
-            assert!("Dog handler, Mounted".starts_with(cut.trim_end_matches(ELLIPSIS)));
+            assert!(cut.len() < "Dog handler, Mounted".len(), "{cut:?}");
+            assert!("Dog handler, Mounted".starts_with(cut.as_str()));
             assert!(cut.chars().count() > 5, "{cut:?}");
             assert_eq!(placed[2].text, "Cyclist");
             // Each written text ends before the next mark, with room.
@@ -594,32 +594,40 @@ mod tests {
             // segment.
             assert!(placed[0].from > placed[0].at + outer.seg.gap / 2.0);
             // On the whole test's ring, 5.4's, a third of a level from
-            // 5.7's, has no room for even a letter and the "…": its tick
-            // alone; nor has 5.7's, a shuttle from 5.8's. 5.8's is cut.
+            // 5.7's, keeps its first letters; 5.7's, a shuttle from 5.8's,
+            // and 6.3's, a shuttle from 6.4's, have no room for even one:
+            // their ticks alone. 5.8's is cut.
             let placed = layout(inner, &inner_marks(inner.seg), font);
-            for p in &placed[..2] {
+            let cut = &placed[0].text;
+            assert!(cut.starts_with("Of") && cut.len() < 7, "{cut:?}");
+            for p in [&placed[1], &placed[3]] {
                 assert_eq!(p.text, "", "{p:?}");
                 assert!(p.glyphs.is_empty());
                 assert_eq!((p.from, p.to), (p.at, p.at));
             }
             let cut = &placed[2].text;
-            assert!(cut.ends_with(ELLIPSIS) && cut.starts_with("Cy"), "{cut:?}");
+            assert!(cut.starts_with("Cy") && "Cyclist".starts_with(cut.as_str()));
             assert!(placed[2].to < placed[3].at);
+            // The cut ones are the first letters of their roles.
+            for (p, whole) in placed.iter().zip(crate::police::labels()) {
+                assert!(whole.text.starts_with(p.text.as_str()), "{p:?}");
+            }
             // The last runs to twelve o'clock: "DI AFO", whole.
             assert_eq!(placed[9].text, "DI AFO");
             assert!(placed[9].to < 1.0);
         });
-        // A cut never ends with a comma or a space before the "…".
+        // A cut never ends with a comma or a space, and has nothing after it.
         let edges = |t: &str| (0..=t.chars().count()).map(|i| i as f32 * 5.0).collect();
         assert_eq!(
             fit("Dog handler, Mounted", 100.0, &edges),
             "Dog handler, Mounted"
         );
-        assert_eq!(fit("Dog handler, Mounted", 65.0, &edges), "Dog handler…");
-        assert_eq!(fit("Dog handler, Mounted", 60.0, &edges), "Dog handler…");
-        assert_eq!(fit("Dog handler, Mounted", 55.0, &edges), "Dog handle…");
-        assert_eq!(fit("Dog handler, Mounted", 10.0, &edges), "D…");
-        assert_eq!(fit("Dog handler, Mounted", 9.0, &edges), "");
+        assert_eq!(fit("Dog handler, Mounted", 65.0, &edges), "Dog handler");
+        assert_eq!(fit("Dog handler, Mounted", 60.0, &edges), "Dog handler");
+        assert_eq!(fit("Dog handler, Mounted", 55.0, &edges), "Dog handler");
+        assert_eq!(fit("Dog handler, Mounted", 54.0, &edges), "Dog handle");
+        assert_eq!(fit("Dog handler, Mounted", 5.0, &edges), "D");
+        assert_eq!(fit("Dog handler, Mounted", 4.0, &edges), "");
     }
 
     #[test]
@@ -714,16 +722,16 @@ mod tests {
             assert!(placed[0].from < 5.0 / 9.0 && placed[0].to > 5.0 / 9.0);
             assert!(placed[0].to < 6.0 / 9.0);
             assert_eq!(closed_gaps(outer.seg, &placed), [5]);
-            // The whole test's ring at 10 levels: only the gap between
-            // levels 5 and 6, under 5.8's cut text; 5.4's and 5.7's,
-            // ticks alone, close none.
+            // The whole test's ring at 10 levels: the gap between levels 5
+            // and 6, under 5.8's cut text, and the one between 6 and 7,
+            // under 6.8's; 5.4's few letters and 5.7's tick close none.
             let placed = layout(inner, &inner_marks(inner.seg), font);
             assert!(
                 placed[2].from < 0.5 && placed[2].to > 0.5,
                 "{:?}",
                 placed[2]
             );
-            assert_eq!(closed_gaps(inner.seg, &placed), [5]);
+            assert_eq!(closed_gaps(inner.seg, &placed), [5, 6]);
             assert!(closed_gaps(inner.seg, &placed[..2]).is_empty());
         });
         // The segments meet at a closed gap, each reaching half of it.

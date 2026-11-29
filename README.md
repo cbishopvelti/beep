@@ -281,7 +281,7 @@ first): on the innermost ring each standard sits where the test reaches it (5.4 
 5.7 for dog handlers and the mounted branch, 6.3 for the support units, 7.6 for firearms officers,
 up to 10.5 for dynamic intervention), and on the outer ring the standards of the level you're
 running sit at the end of their shuttle. Each is a tick across the ring and its name written round
-it, cut short with "…" where the next one starts. The box under them has the level, the
+it, cut short where the next one starts. The box under them has the level, the
 shuttle and the seconds to the next beep, then your heart rate, the level's
 speed (and your GPS speed, if the watch records it), the distance and the time. **Stop & save**
 ends the test and keeps it; **Cancel** throws it away (once it has started, it asks first). When it's over the page
