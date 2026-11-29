@@ -7,7 +7,7 @@
 
    writes
      app.png        the App Loader's icon: 48x48, smooth, on a round plate
-     app-icon.js    the watch's launcher icon: 48x48 in the Bangle.js 2's
+     app-icon.js    the watch's launcher icon: 48 px in the Bangle.js 2's
                     8 colours, drawn pixel by pixel (no tracks: there's no
                     grey to draw them in), transparent outside the plate
      android/app/src/main/res/drawable/ic_launcher_foreground.xml
@@ -164,7 +164,7 @@ function watchPixels() {
     const dx = x + 0.5 - 24, dy = y + 0.5 - 24, d = Math.hypot(dx, dy);
     let a = Math.atan2(dx, -dy) * 180 / Math.PI;
     if (a < 0) a += 360;
-    if (d <= 24) px[y][x] = "K";
+    if (d < 23.5) px[y][x] = "K"; // leaves the top and bottom rows empty
     for (const [r0, r1, segs] of rings) if (d >= r0 && d <= r1)
       for (const [a0, a1, c] of segs) if (a >= a0 && a <= a1) px[y][x] = c;
   }
@@ -180,21 +180,22 @@ function watchPixels() {
 /* An Espruino image: width, height, bpp + 128 (has a transparent colour),
    that colour, then the pixels packed 3 bits each, most significant first. */
 function watchImage(rows) {
-  const N = rows.length, bits = Buffer.alloc(Math.ceil(N * N * 3 / 8));
+  const w = rows[0].length, h = rows.length, bits = Buffer.alloc(Math.ceil(w * h * 3 / 8));
   rows.join("").split("").forEach((ch, n) => {
     const c = ch == "." ? TRANSPARENT : WCOL[ch], a = (n * 3) >> 3, shift = (n * 3) & 7;
     bits[a] |= (c << (8 - shift)) >> 3;
     if (a + 1 < bits.length) bits[a + 1] |= ((c << (16 - shift)) >> 3) & 255;
   });
-  return Buffer.concat([Buffer.from([N, N, 3 + 128, TRANSPARENT]), bits]);
+  return Buffer.concat([Buffer.from([w, h, 3 + 128, TRANSPARENT]), bits]);
 }
 
 if (require.main === module) {
   const write = (file, data) => { fs.writeFileSync(path.join(ROOT, file), data); console.log("wrote", file); };
   write("app.png", png(smooth48(), 48, 48));
-  // In lines of 400 at most: the Web IDE installer sends the bundle a line at a time.
-  const b64 = watchImage(watchPixels()).toString("base64").match(/.{1,400}/g);
-  write("app-icon.js", `atob(${b64.map(l => `"${l}"`).join(" +\n  ")})\n`);
+  // 48x46, without the empty top and bottom rows: on one line, as BangleApps'
+  // checks want it, that keeps the Web IDE installer's line under 1200 characters.
+  const img = watchImage(watchPixels().slice(1, 47)).toString("base64");
+  write("app-icon.js", `atob("${img}")\n`);
   write("android/app/src/main/res/drawable/ic_launcher_foreground.xml", vector({
     mono: false, size: 108, viewport: 108, shift: 0,
     comment: "The adaptive launcher icon's mark, the Rings logo: the Test page's three\n" +
