@@ -7,7 +7,8 @@ service.
 
 Tap the screen to start (the button never starts a test). The watch buzzes once at
 the end of each shuttle and three times at each new level, and shows your level,
-shuttle, a green bar for the shuttle (to the next buzz) and a blue one for the level, your heart rate and the target speed in
+shuttle, a green bar for the shuttle (it fills over one shuttle and empties over the next, full or
+empty at each buzz) and a blue one for the level, your heart rate and the target speed in
 km/h side by side, and the distance so far.
 Press the button for a menu: before a test it has the course, speeds, GPS speed and past
 results; during a test **Back to test**, **Stop & save** and **Cancel test**.
@@ -140,9 +141,17 @@ too, after the standard ones (as `18m` and `8.5 +0.25`). On those, as on any cou
 than 20 m and 15 m with the default speeds, each level has the fewest shuttles that take
 over a minute.
 
+**Custom tables** are made in the phone app too, from its Levels with Speeds on Custom: each
+level's own speed and number of shuttles, from 1 to 21 levels (1 to 99 shuttles a level, 3 to
+25 km/h), on any course. The watch runs the table as it is, level by level, and the test ends
+after its last level. **Speeds** offers the last table the phone set as **Table**, after the
+others; the start, running and result screens say "Custom table", and Results lists such a
+result as `table` (where it would give the course), as short as a police one. Tables are made
+on the phone only (from watch app 0.0.10).
+
 A result is `level.shuttle` within its own course and speeds, so compare results run with
-the same ones (a police result only with other police results). The result screen shows
-which speeds a test used.
+the same ones (a police result only with other police results, a table's only with results on
+the same table and course). The result screen shows which speeds a test used.
 
 Cue times are worked out from the test start time, so they do not drift, even when you
 switch apps. If the watch goes flat or restarts during a test, the test is saved as it

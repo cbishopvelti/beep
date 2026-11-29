@@ -14,7 +14,8 @@ var HISTORY = "beeptest.json";
 //   2: 8.5, 9.5, 10.0...
 //   3: the UK police 15m test (POLICE): a table of its own, always 15m
 //   4: 8.5, 9.0, 9.5...
-// or a custom one, [start, inc]: start km/h at level 1, inc more each level.
+// or a custom one, [start, inc]: start km/h at level 1, inc more each level,
+// or a custom table, "t8.5x7;9x8": each level's km/h and shuttles (parseT).
 // Each level lasts about a minute, so shorter courses need more shuttles per level.
 // A preset keeps its index for good (results, logs and the phone have it):
 // a new one goes on the end, and PROGS.length is how many there are.
@@ -36,14 +37,40 @@ var POLICE_T = {
   n: [7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 12, 12],
   s: [6.9, 6.4, 6.1, 5.6, 5.5, 5.13, 4.97, 4.78, 4.59, 4.39, 4.16, 3.92, 3.85]
 };
+// A custom table (made on the phone): "t", then 1 to 21 levels joined
+// with ";", each <km/h>x<shuttles>, km/h 3 to 25 with at most 2 decimals
+// and shuttles 1 to 99, numbers as String() writes them ("t8.5x7;9x8").
+// It is valid only in that form: it must print back to itself. Kept as
+// the string everywhere (settings, history, the running test's state);
+// the last one parsed is kept here, so a running test parses its own once.
+// (Espruino's +"3.26" can be a bit off: the speed is Math.round(x * 100)
+// / 100, the same double the phone has.)
+var TMAX = 21, tab1;
+function parseT(p) {
+  if (tab1 && tab1.k === p) return tab1;
+  if (typeof p != "string" || p[0] != "t" || p.length > 200) return;
+  var a = p.slice(1).split(";"), v = [], n = [], i, x, s, c;
+  if (a.length > TMAX) return;
+  for (i = 0; i < a.length; i++) {
+    x = a[i].split("x");
+    s = Math.round(+x[0] * 100) / 100;
+    c = +x[1];
+    if (x.length != 2 || !(s >= 3 && s <= 25 && c >= 1 && c <= 99 && c == Math.floor(c)) || s + "x" + c != a[i]) return;
+    v.push(s);
+    n.push(c);
+  }
+  tab1 = { k: p, v: v, n: n };
+  return tab1;
+}
 // A course (whole metres, 5 to 100), else undefined
 function course(m) {
   return typeof m == "number" && m == Math.floor(m) && m >= 5 && m <= 100 ? m : undefined;
 }
-// A speed progression: a preset (an index into PROGS: a pair, or POLICE) or a
+// A speed progression: a preset (an index into PROGS: a pair, or POLICE), a
 // custom [start, inc] (each rounded to 2 decimals; start 3 to 25, inc 0 to
-// 5), else undefined
+// 5) or a custom table (its string), else undefined
 function prog(p) {
+  if (typeof p == "string") return parseT(p) ? p : undefined;
   if (typeof p == "number") return (PROGS[p] || p === POLICE) && p == Math.floor(p) ? p : undefined;
   if (!Array.isArray(p) || p.length != 2 || typeof p[0] != "number" || typeof p[1] != "number") return;
   var s = Math.round(p[0] * 100) / 100, i = Math.round(p[1] * 100) / 100 || 0; // (not -0)
@@ -51,10 +78,12 @@ function prog(p) {
 }
 // The course a test with progression p runs on: 15m for the police test
 function courseFor(m, p) { return prog(p) === POLICE ? 15 : course(m) || 20; }
-// A progression as text, as the log's start line and the phone have it: "0", "8.5+0.25"
+// A progression as text, as the log's start line and the phone have it:
+// "0", "8.5+0.25", a table as itself
 function progText(p) { return p && typeof p == "object" ? p[0] + "+" + p[1] : String(p || 0); }
 function speed(l, p) { // km/h at level l of progression p
   if (p === POLICE) return 15 * 3.6 / POLICE_T.s[l - 1];
+  if (typeof p == "string") return parseT(p).v[l - 1];
   if (p && typeof p == "object") return p[0] + p[1] * (l - 1);
   var s = PROGS[p] || PROGS[0];
   return l == 1 ? s[0] : s[1] + 0.5 * (l - 2);
@@ -62,18 +91,18 @@ function speed(l, p) { // km/h at level l of progression p
 // seconds (the police test's are its table's)
 function shuttleTime(m, l, p) { return p === POLICE ? POLICE_T.s[l - 1] : m * 3.6 / speed(l, p); }
 // A course and progression's table: n, shuttles per level (TESTS for the
-// standard speeds on 20 or 15m, POLICE_T's for the police test; else the
-// fewest that make a level last over a minute, the rule the standard 20m
-// table follows), and when each level starts (at[l - 1], and at[n.length]
-// the end) and how many shuttles come before it (c). Only the last one is
-// kept: custom ones can be anything.
+// standard speeds on 20 or 15m, POLICE_T's for the police test, a custom
+// table's own; else the fewest that make a level last over a minute, the
+// rule the standard 20m table follows), and when each level starts (at[l -
+// 1], and at[n.length] the end) and how many shuttles come before it (c).
+// Only the last one is kept: custom ones can be anything.
 var made = {};
 function table(m, p) {
   p = prog(p) || 0;
   m = courseFor(m, p);
   var k = m + "/" + p;
   if (made.k == k) return made;
-  var n = p === POLICE ? POLICE_T.n : !p && TESTS[m], at = [0], c = [0], t = 0, l, s, d;
+  var n = p === POLICE ? POLICE_T.n : typeof p == "string" ? parseT(p).n : !p && TESTS[m], at = [0], c = [0], t = 0, l, s, d;
   if (!n) {
     n = [];
     for (l = 1; l <= LEVELS; l++) n.push(Math.floor(60 / shuttleTime(m, l, p)) + 1);
@@ -303,7 +332,8 @@ function halt() {
 
 // Start a test on an m metre course (5 to 100). opts.gps: also record GPS
 // speed/position. opts.p: the speed progression (an index into PROGS,
-// POLICE, which is always on 15m, or a custom [start, inc], default 0).
+// POLICE, which is always on 15m, a custom [start, inc] or a custom
+// table, "t8.5x7;9x8", default 0).
 // opts.start: start time (ms, as Date.now()). In the future, it counts
 // down to it (a buzz each second, the sensors already on); in the past, it begins partway through a test, e.g.
 // start(20, {start: Date.now() - 400000}) when testing on the watch.

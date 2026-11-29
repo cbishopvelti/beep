@@ -7,8 +7,8 @@
 
    It also writes tests/fixtures/tables.json, lib.js's tables (position
    and result) over every shuttle of a set of courses and speed
-   progressions, presets (the UK police test's table too) and custom
-   (android/tests/tables.rs holds src/tables.rs to it).
+   progressions, presets (the UK police test's table too), custom speeds
+   and custom tables (android/tests/tables.rs holds src/tables.rs to it).
 
    Run: node tests/fixtures/beeplog/make.js
    Run it again after a change to beeplog.js or lib.js's tables, then the
@@ -17,6 +17,7 @@
 const fs = require("fs");
 const path = require("path");
 const BeepLog = require("../../../beeplog.js");
+const { TABLES } = require("../../helpers.js");
 
 const DIR = __dirname;
 const lib = fs.readFileSync(path.join(DIR, "../../../lib.js"), "utf8");
@@ -119,6 +120,10 @@ const LOGS = {
   // A 20 m test on 8.5, 9.0, 9.5... (progression 4, as from 0.0.9: the
   // start line's fifth field is "4"), on its tables (8 shuttles in level 1).
   speeds4: test({ start: 1781690400000, tz: 0, m: 20, prog: 4, dur: 130, seed: 11 }),
+  // A test on an 18 m course on a custom table (21 levels of uneven
+  // shuttles, as from 0.0.10: the start line's fifth field is the table's
+  // string), on its levels: level 2 is one shuttle, level 4 twelve.
+  table: test({ start: 1781776800000, tz: -60, m: 18, prog: TABLES.T21, dur: 200, gps: true, seed: 12 }),
   // The watch stopped before it wrote the end (no result).
   unfinished: test({ start: 1781000000000, tz: -120, m: 15, dur: 45, unfinished: true, seed: 5 }),
   // Readings below 50% confidence, which min50 leaves out.
@@ -192,12 +197,15 @@ console.log(`wrote ${Object.keys(LOGS).length} logs and what beeplog.js makes of
    the start of every shuttle and past the end, and the result there. A
    row is [t, level, shuttle, total, shuttleStart, nextAt, done, result
    level, result shuttle]. A table's p is the progression as JSON has it:
-   a preset's index, or a custom [start, inc]. The courses and progressions:
-   20 and 15 m on each preset of speeds (no table but the standard speeds',
-   so the rule for the others); 18 m on 8.5, 9.0, 9.5... (4); other courses
-   on the standard speeds; custom speeds on 20, 15 and 18 m; the police test
-   (3, its own table, always 15 m) on 15 m, and set to 20 m, which is the
-   same test. */
+   a preset's index, a custom [start, inc] or a custom table's string. The
+   courses and progressions: 20 and 15 m on each preset of speeds (no table
+   but the standard speeds', so the rule for the others); 18 m on 8.5, 9.0,
+   9.5... (4); other courses on the standard speeds; custom speeds on 20,
+   15 and 18 m; the police test (3, its own table, always 15 m) on 15 m,
+   and set to 20 m, which is the same test; custom tables (tests/helpers.js
+   TABLES: 3 levels, 21 levels with uneven shuttles from 1 to 99 and speeds
+   with 2 decimals, one level, and the short one) on 20 and 18 m, the short
+   one on 10 m. */
 const CASES = [];
 for (const m of [20, 15]) T.PROGS.forEach((s, i) => { if (s) CASES.push([m, i]); });
 CASES.push([18, 4]);
@@ -205,6 +213,9 @@ for (const m of [15, 20]) CASES.push([m, T.POLICE]);
 for (const m of [10, 18, 25, 40]) CASES.push([m, 0]);
 for (const m of [20, 15, 18])
   for (const prog of [[8, 0.5], [8.5, 0.25], [6, 1], [10, 0]]) CASES.push([m, prog]);
+for (const t of [TABLES.T3, TABLES.T21, TABLES.T1])
+  for (const m of [20, 18]) CASES.push([m, t]);
+CASES.push([10, TABLES.SHORT]);
 const tables = [];
 for (const [m, prog] of CASES) {
   const rows = [];

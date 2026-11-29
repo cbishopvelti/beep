@@ -18,7 +18,7 @@
 const fs = require("fs");
 const path = require("path");
 const { test, skip, assert } = require("./harness");
-const { BT, PACKAGE, ours, untilEnd, makeLog } = require("./helpers");
+const { BT, PACKAGE, ours, untilEnd, makeLog, TABLES } = require("./helpers");
 
 const WATCH_LINES = path.join(__dirname, "fixtures", "watch-lines.txt");
 const PHONE_LINES = path.join(__dirname, "fixtures", "phone-lines.txt");
@@ -50,6 +50,9 @@ const T0 = 1781517600;
 const L1 = "beeptest.1781517603.csv", L2 = "beeptest.1781517608.csv";
 /* The police part's test, run to its end */
 const L3 = "beeptest.1781517622.csv";
+/* The table part's test, on TABLES.SHORT (10 m: 2 shuttles of 3 s, 1 of
+   2.5 s, 2 of 2 s), run to its end with the Test page open */
+const L4 = "beeptest.1781518253.csv";
 
 /* The exchange: the phone connects (state, unasked); a sync deleting C,
    with the n the phone gives it (state, echoing it); the history fetched; A fetched whole; B from 0, then, after two
@@ -68,14 +71,20 @@ const L3 = "beeptest.1781517622.csv";
    Then the UK police 15 m test: chosen in the phone's Settings (state: 15
    m, p "3"), started from the phone (live and state), the Test page
    closed, run on the watch to its end after level 13 (state, with the new
-   history), its history and log fetched. Only lines the phone sends
+   history), its history and log fetched.
+   Then a custom table (TABLES.SHORT, three levels on 10 m): set from the
+   phone (state: 10 m, p the table), the Test page opened (live, idle),
+   started from the phone (live and state), a heart rate, live every
+   second (the page's repeats every 4 s) to its end after level 3, 12.5 s
+   in (live idle "saved", state with the new history), its history and log
+   fetched, the Test page closed. Only lines the phone sends
    (android/src/link.rs), so the phone's tests (android/tests/fixtures.rs)
    can replay it as it would come. */
 async function exchange(h) {
   setUp(h);
   await h.connect();
   await h.wait(3500);
-  await h.gb({ t: "beeptest-sync", police: 1, presets: 5, del: [C], n: N });
+  await h.gb({ t: "beeptest-sync", police: 1, presets: 5, table: 1, del: [C], n: N });
   let from = ours(h).length;
   await h.gb({ t: "beeptest-get", f: "beeptest.json", at: 0 });
   await untilEnd(h, "beeptest.json", from);
@@ -131,6 +140,22 @@ async function exchange(h) {
   from = ours(h).length;
   await h.gb({ t: "beeptest-get", f: L3, at: 0 });
   await untilEnd(h, L3, from);
+
+  await h.gb({ t: "beeptest-set", m: 10, gps: false, p: TABLES.SHORT });
+  await h.gb({ t: "beeptest-live", on: true });
+  await h.gb({ t: "beeptest-start", m: 10, p: TABLES.SHORT, gps: false, cd: 3 });
+  h.tx('Bangle.emit("HRM",{bpm:165,confidence:90})');
+  for (let i = 0; i < 4; i++) {
+    await h.wait(4000);
+    await h.gb({ t: "beeptest-live", on: true });
+  }
+  from = ours(h).length;
+  await h.gb({ t: "beeptest-get", f: "beeptest.json", at: 0 });
+  await untilEnd(h, "beeptest.json", from);
+  from = ours(h).length;
+  await h.gb({ t: "beeptest-get", f: L4, at: 0 });
+  await untilEnd(h, L4, from);
+  await h.gb({ t: "beeptest-live", on: false });
   return h.lines().filter(l => JSON.parse(l).package == PACKAGE);
 }
 
@@ -141,7 +166,9 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
   // (the police test's part, after the last line the Test page sent)
   const police = ev.findIndex(e => e.event == "state" && e.p == "3");
   assert(police > 0, "the police test's part");
-  const all = ev;
+  const table = ev.findIndex(e => e.event == "state" && /^t/.test(e.p));
+  assert(table > police, "the custom table's part, after it");
+  const all = ev.slice(0, table), tab = ev.slice(table);
   ev = ev.slice(0, police);
   const states = ev.filter(e => e.event == "state");
   assert.eq(states.length, 9, "nine states");
@@ -153,7 +180,8 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
     ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"], ["18", "true", "8.5+0.25"],
     ["18", "true", "8.5+0.25"], ["18", "true", "8.5+0.25"]], "the course and speeds, and the ones set");
   assert.eq(states.map(e => e.run), ["", "", "", "", L1, "", "", L2, ""], "the tests running");
-  assert(states.every(e => e.live == "1" && e.police == "1" && e.presets == "5"), "a watch with the live link, the police test and 5 presets");
+  assert(states.every(e => e.live == "1" && e.police == "1" && e.presets == "5" && e.table == "1"),
+    "a watch with the live link, the police test, 5 presets and custom tables");
   assert.eq(states.map(e => e.n), ["", N, "", "", "", "", "", "", ""], "only the sync's answer echoes its n");
   // the live events: idle when the Test page opens; the first test from its
   // countdown (t from -3) until it's cancelled; idle again (the page's
@@ -185,6 +213,25 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
   const plog = pol.filter(e => e.f == L3 && e.event == "log").map(e => e.d).join("");
   assert.eq(plog.split("\n")[0].split(",").slice(3), ["15", "3"], "its log's start line");
   assert(/\nend,619\.5,13,12,1875,/.test(plog), "its end line");
+  // the custom table: set (state), the page open (live idle), started
+  // (live and state), live every second to its end (live idle saved,
+  // state with the new history), its history and log
+  assert.eq(tab.filter(e => e.event == "state").map(e => [e.m, e.gps, e.p, e.run, e.table]),
+    [["10", "false", TABLES.SHORT, "", "1"], ["10", "false", TABLES.SHORT, L4, "1"], ["10", "false", TABLES.SHORT, "", "1"]]);
+  const tlive = tab.filter(e => e.event == "live");
+  assert.eq(tlive.filter(e => e.st == "idle"), [{ event: "live", st: "idle", f: "", end: "" },
+    { event: "live", st: "idle", f: L4, end: "saved" }, { event: "live", st: "idle", f: "", end: "" }]);
+  const trun = tlive.filter(e => e.st == "run");
+  assert.eq(trun[0], { event: "live", st: "run", f: L4, m: "10", p: TABLES.SHORT, gps: "false", t: "-3.00", bpm: "0", gs: "" });
+  assert(trun.length >= 16 && trun.every(e => e.f == L4 && e.p == TABLES.SHORT && e.m == "10"), "every second: " + trun.length);
+  assert(+trun[trun.length - 1].t > 11.9 && +trun[trun.length - 1].t < 12.5, "the last before its end: " + trun[trun.length - 1].t);
+  assert.eq(tab.filter(e => e.event == "logend").map(e => e.f), ["beeptest.json", L4]);
+  const thist = JSON.parse(tab.filter(e => e.f == "beeptest.json" && e.event == "log").map(e => e.d).join(""));
+  assert.eq([thist.length, thist[0].f, thist[0].m, thist[0].p, thist[0].l, thist[0].s, thist[0].d, thist[0].max],
+    [5, L4, 10, TABLES.SHORT, 3, 2, 50, 165], "the table's test, to its end");
+  const tlog = tab.filter(e => e.f == L4 && e.event == "log").map(e => e.d).join("");
+  assert.eq(tlog.split("\n")[0].split(",").slice(3), ["10", TABLES.SHORT], "its log's start line");
+  assert(/\nend,12\.5,3,2,50,165,165\n$/.test(tlog), "its end line: " + tlog.slice(-40));
   assert(lines.every(l => /^[\x20-\x7e]*$/.test(l)), "ASCII, one message a line");
 
   const text = lines.join("\n") + "\n";
@@ -289,6 +336,11 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
   assert(has(m => m.t == "beeptest-set" && m.p === 4) && has(m => m.t == "beeptest-start" && m.p === 4),
     "a set and a start with 8.5, 9.0, 9.5... (p 4)");
   assert(has(m => m.t == "beeptest-sync" && m.police === 1 && m.presets === 5), "a sync saying the presets the phone knows");
+  assert(lines.filter(l => /"t":"beeptest-sync"/.test(l)).every(l => JSON.parse(l.slice(4, -1)).table === 1),
+    "every sync saying the phone knows custom tables");
+  assert(has(m => m.t == "beeptest-set" && typeof m.p == "string") && has(m => m.t == "beeptest-start" && typeof m.p == "string"),
+    "a set and a start with a custom table");
+  assert(lines.filter(l => /"p":"/.test(l)).every(l => /^\x10GB\(.*"p":"t[0-9.x;]+"[,}]/.test(l)), "tables in their one form");
   assert(!h.eval(`require("beeptest").active()`), "the tests it started stopped");
   assert(!h.log.some(l => /GB Unknown/.test(l)), "none reached Android Integration");
   assert.eq(h.errors, []);
