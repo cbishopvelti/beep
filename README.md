@@ -262,7 +262,7 @@ back as soon as it's free.
 Connect to the watch first (above: through Gadgetbridge, **Allow Intents** must be on, since
 the watch says how the update went that way). Then on the app's **Watch** page, the **Watch
 app** row says which Beep Test the watch has and which the app has, with a button:
-**Install Beep Test** and the version the app carries (say **Install Beep Test 0.0.12**) when
+**Install Beep Test** and the version the app carries (say **Install Beep Test 0.0.13**) when
 the watch has never said (an older Beep Test, or none),
 **Update the watch app** when the app has a newer one, or **Send it again**. Keep the app open
 while it goes (a minute or two): the watch shows "Updating Beep Test", then starts again with

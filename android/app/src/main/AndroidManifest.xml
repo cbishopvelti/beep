@@ -21,10 +21,15 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Gadgetbridge sends the watch's lines; let the app see it on Android 11+. -->
+    <!-- Gadgetbridge sends the watch's lines; let the app see it on Android 11+.
+         And the text to speech engine that says each new level of a test
+         (Beeper.java): Android 11+ binds one only for an app that says so. -->
     <queries>
         <package android:name="com.espruino.gadgetbridge.banglejs" />
         <package android:name="nodomain.freeyourgadget.gadgetbridge" />
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <!-- enableOnBackInvokedCallback: targeting Android 16 turns on predictive

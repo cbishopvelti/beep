@@ -13,6 +13,7 @@
 | `widget.js` | `beeptest.wid.js` | Shows `level.shuttle` and heart rate on the clock while a test runs (the seconds to go while one counts down). |
 | `app.js` | `beeptest.app.js` | The screens and menus. |
 | `interface.html`, `beeplog.js` | (App Loader only) | The download page: turns a log into TCX or CSV. |
+| `app-icon.js`, `app.png` | `beeptest.img` (the launcher's icon); `app.png` in the App Loader | The Rings logo: the Test page's three rings and a heart. `node tools/icon.js` draws both, and the phone's launcher, themed and notification icons, from one geometry: change it there, not in the files it writes. The watch's is drawn pixel by pixel in its 8 colours, on a black disc so it reads on either theme. |
 | `android/` | (the phone) | The Beep Test phone app: Rust and egui, its own tests, and the Gradle project for the APK. Its files are listed in [android/README.md](../android/README.md). |
 | `tests/` | (not installed) | The emulator tests ([tests/README.md](../tests/README.md)), and in `tests/fixtures/` the files both the watch's and the phone's tests read (below). |
 
