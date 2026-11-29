@@ -223,12 +223,44 @@ test("running screen: level, shuttle, HR, km/h, distance; GPS only when on", asy
 test("running screen: a shuttle bar and a level bar, in two colours", async h => {
   startAgo(h, 20, timeAt(h, 20, 7, 4) + 2); // 2 s into shuttle 5 of 10 at level 7
   await h.load("beeptest.app.js");
-  h.tx("BARS=[];bar=function(x1,y1,x2,y2,f,c){BARS.push([f,c])};drawRun()");
+  h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([a,b,c])};drawRun()");
   const [sh, lv] = h.eval("BARS");
   const dur = h.eval(`${BT}.shuttleTime(20,7)`);
-  assert.near(sh[0], 2 / dur, 0.02, "shuttle bar");
-  assert.near(lv[0], (4 + 2 / dur) / 10, 0.02, "level bar");
-  assert(sh[1] != lv[1], "different colours");
+  // 7+8+8+9+9+10 shuttles in levels 1 to 6 and 4 of level 7: 55 run, an odd
+  // number, so this shuttle's bar is emptying (what is left of it is filled)
+  assert.eq(h.eval(`${BT}.status().total`), 55);
+  assert.eq(h.eval(`${BT}.shuttles(20).slice(0,6)`), [7, 8, 8, 9, 9, 10]);
+  assert.near(sh[0], 2 / dur, 0.02, "shuttle bar from");
+  assert.eq(sh[1], 1, "shuttle bar to");
+  assert.eq(lv[0], 0, "level bar from");
+  assert.near(lv[1], (4 + 2 / dur) / 10, 0.02, "level bar");
+  assert(sh[2] != lv[2], "different colours");
+});
+
+test("running screen: the shuttle bar fills over one shuttle and empties over the next", async h => {
+  const at = async (shuttle, into) => {
+    h.tx(`${BT}.cancel()`);
+    startAgo(h, 20, timeAt(h, 20, 1, shuttle) + into);
+    await h.load("beeptest.app.js");
+    h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([a,b,c])};drawRun()");
+    return h.eval("BARS")[0];
+  };
+  const dur = h.eval(`${BT}.shuttleTime(20,1)`); // 9 s
+  // the first shuttle of the test (none run yet): it fills from the left
+  let b = await at(0, 3);
+  assert.eq(b[0], 0);
+  assert.near(b[1], 3 / dur, 0.02, "filling");
+  // the second: full at its buzz, then it empties from the left, to nothing at the next
+  b = await at(1, 0.2);
+  assert.near(b[0], 0.2 / dur, 0.02, "full at the buzz");
+  assert.eq(b[1], 1);
+  b = await at(1, 6);
+  assert.near(b[0], 6 / dur, 0.02, "emptying");
+  assert.eq(b[1], 1);
+  // the third fills again
+  b = await at(2, 6);
+  assert.eq(b[0], 0);
+  assert.near(b[1], 6 / dur, 0.02, "filling again");
 });
 
 test("result screen after a test, tap goes back to the start screen", async h => {
@@ -469,7 +501,7 @@ test("the police test: the start screen, countdown, running screen and result sa
   h.tx("drawRun()");
   drawn = h.eval("DRAWN");
   for (const s of ["5", "4/9", "9.8", "510m"]) assert(drawn.includes(s), `running, level 5: ${s}: ${drawn}`);
-  h.tx("BARS=[];bar=function(x1,y1,x2,y2,f,c){BARS.push([f,c])};drawRun()");
+  h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([b,c])};drawRun()");
   assert.near(h.eval("BARS")[1][0], (3 + 1 / 5.5) / 9, 0.02, "the level bar: shuttle 4 of 9");
   await h.wait(5000);
   press(h, 150);
@@ -546,7 +578,7 @@ test("a custom table: the start screen, countdown, running screen, result and Re
   startAgo(h, 18, timeAt(h, 18, 4, 5, JSON.stringify(T)) + 1, { p: JSON.stringify(T) });
   await open(h);
   spyDraw(h);
-  h.tx("BARS=[];bar=function(x1,y1,x2,y2,f,c){BARS.push([f,c])};drawRun()");
+  h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([b,c])};drawRun()");
   drawn = h.eval("DRAWN");
   for (const s of ["4", "6/12", "9.7", (7 + 1 + 8 + 5) * 18 + "m"]) assert(drawn.includes(s), `running, level 4: ${s}: ${drawn}`);
   assert.near(h.eval("BARS")[1][0], (5 + 1 / (18 * 3.6 / 9.7)) / 12, 0.02, "the level bar: shuttle 6 of 12");
@@ -571,7 +603,7 @@ test("a custom table's last level: 99 shuttles, its number and the level bar fit
   startAgo(h, 18, timeAt(h, 18, 21, 97, JSON.stringify(T)) + 0.5, { p: JSON.stringify(T) });
   await open(h);
   spyDraw(h);
-  h.tx("BARS=[];bar=function(x1,y1,x2,y2,f,c){BARS.push([f,c])};drawRun()");
+  h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([b,c])};drawRun()");
   const drawn = h.eval("DRAWN");
   for (const s of ["21", "98/99", "19.05"]) assert(drawn.includes(s), `running, level 21: ${s}: ${drawn}`);
   assert(h.eval('g.setFont("Vector",26).stringWidth("98/99")') <= 176 / 2 - 4, "98/99 fits its half");
