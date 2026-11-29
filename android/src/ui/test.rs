@@ -36,6 +36,13 @@
 //! Ready and counting down, the whole test's ring is its levels, empty;
 //! done, it is the levels reached.
 //!
+//! With the UK police test, and Settings' "Role levels on the rings" on,
+//! the police roles' standards are written on the outer ring (those of the
+//! level it shows) and the innermost (those of the levels it shows), in
+//! every state: a tick at each, its name in the ring's band, the gaps
+//! between segments closed under the text (`ui/ring_text.rs`). The rings
+//! of every other test are drawn as they always were.
+//!
 //! The rings are drawn with the painter (thick polylines, straight ends), as
 //! large as the page is wide (up to [`RING_MAX`]; their widths and radii
 //! are [`geometry`]'s, thin enough that the text in the middle keeps its
@@ -48,6 +55,7 @@
 //! the buttons of each state, so a double tap on Start (or on Stop) can't
 //! start a second test (or open what comes after).
 
+use super::ring_text::{self, Segments};
 use super::status::{self, Dot};
 use super::{AMBER, App, BOLD, Dialog, GREEN, Page, RED, card, dialog, medium, text_scale};
 use crate::platform;
@@ -308,7 +316,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         // The rings' colours: the heart rate through the test, as a
         // percentage of the runner's own (`ui/heart.rs`).
         let (trail, heart) = (&app.heart.trail, &app.view.heart);
-        rings(ui, &s, n, s.phase == Phase::Ready && settled, &|t| {
+        let roles = app.view.settings.roles;
+        rings(ui, &s, n, s.phase == Phase::Ready && settled, roles, &|t| {
             trail.color_at(heart, t)
         })
     };
@@ -615,13 +624,16 @@ pub(crate) fn done_words(r: &Finished, here: bool) -> (String, bool) {
 }
 
 /// The rings, as wide as the page allows, centred, the whole test's showing
-/// `n` levels or more ([`level_segments`]): true when the ring was tapped
-/// while `tappable` (ready: the ring is Start).
+/// `n` levels or more ([`level_segments`]), with the police roles'
+/// standards on them when `roles` (Settings' "Role levels on the rings")
+/// and the test is the police test: true when the ring was tapped while
+/// `tappable` (ready: the ring is Start).
 fn rings(
     ui: &mut egui::Ui,
     s: &Snapshot,
     n: u32,
     tappable: bool,
+    roles: bool,
     hr: &dyn Fn(f64) -> Option<Color32>,
 ) -> bool {
     let d = ring_size(ui.available_width());
@@ -692,66 +704,109 @@ fn rings(
         filled_from + f64::from(turn) * s.dur
     });
     // Around it the level's shuttles, a segment each; inside it the test's
-    // levels.
+    // levels. On them, with the police test, the roles' standards
+    // (`ring_text`), the gaps under their text closed (`closed`: the
+    // segments either side meet).
+    let outer = ring_text::Ring {
+        r: g.r_level,
+        w: g.w,
+        seg: Segments::new(segments(s).0, g.r_level, SEGMENT_GAP),
+    };
+    let inner = ring_text::Ring {
+        r: g.r_test,
+        w: g.w,
+        seg: Segments::new(levels.0, g.r_test, SEGMENT_GAP),
+    };
+    let size = ring_text::font_size(g.w);
+    let labels = if roles && s.p.is_police() {
+        let font = FontId::proportional(size.unwrap_or(ring_text::FONT_MIN));
+        let height = painter.fonts_mut(|f| f.row_height(&font));
+        let edges = |t: &str| painter.fonts_mut(|f| ring_text::edges(f, t, font.clone()));
+        let measure = ring_text::Measure {
+            size,
+            height,
+            edges: &edges,
+        };
+        ring_text::place(true, s.p, s.level, outer, inner, &measure)
+    } else {
+        ring_text::Labels::default()
+    };
     // What is being run fills its segment in the same colour as what was
     // run: no paler shade for it.
     // (`span`: when segment `i` began, seconds into the test, and how long
     // it took.)
-    let paint = |r: f32,
-                 w: f32,
-                 gap_px: f32,
-                 (n, run, into): (u32, u32, f32),
-                 part: bool,
-                 span: &dyn Fn(u32) -> (f64, f64)| {
-        let gap = (gap_px / (r * TAU)).min(0.3 / n as f32);
-        for i in 0..n {
-            let a0 = i as f32 / n as f32 + gap / 2.0;
-            let a1 = (i + 1) as f32 / n as f32 - gap / 2.0;
-            arc(&painter, c, r, a0, a1, w, track, false);
-            let filled = if i < run {
-                a1
-            } else if i == run && part {
-                a0 + (a1 - a0) * into
-            } else {
-                a0
-            };
-            if filled > a0 {
+    let paint = |ring: ring_text::Ring,
+                 fill: (u32, f32, bool),
+                 span: &dyn Fn(u32) -> (f64, f64),
+                 closed: &[u32]| {
+        let (r, w, seg) = (ring.r, ring.w, ring.seg);
+        for i in 0..seg.n {
+            let (a0, a1) = seg.bounds(i);
+            let (e0, e1) = seg.ends(i, closed);
+            arc(&painter, c, r, e0, e1, w, track, false);
+            let filled = seg.filled(i, fill, closed);
+            if filled > e0 {
                 let (from, long) = span(i);
-                progress(r, a0, filled, w, false, &|turn| {
+                progress(r, e0, filled, w, false, &|turn| {
                     from + f64::from((turn - a0) / (a1 - a0)) * long
                 });
             }
         }
     };
-    paint(
-        g.r_level,
-        g.w,
-        SEGMENT_GAP,
-        segments(s),
-        s.phase == Phase::Running,
-        // Shuttle `i` of the level began that many shuttles before the one
-        // being run, each as long.
-        &|i| (began - (f64::from(s.shuttle) - f64::from(i)) * s.dur, s.dur),
-    );
-    paint(
-        g.r_test,
-        g.w,
-        SEGMENT_GAP,
-        levels,
+    // The colour painted at `turn` of a ring: what a label written there
+    // is read on.
+    let under = |ring: ring_text::Ring,
+                 fill: (u32, f32, bool),
+                 span: &dyn Fn(u32) -> (f64, f64),
+                 closed: &[u32],
+                 turn: f32| {
+        let seg = ring.seg;
+        let Some(i) = seg.at(turn, closed) else {
+            return visuals.panel_fill;
+        };
+        let filled = seg.filled(i, fill, closed);
+        if filled <= seg.ends(i, closed).0 || turn > filled {
+            track
+        } else if running {
+            let (a0, a1) = seg.bounds(i);
+            let (from, long) = span(i);
+            hr(from + f64::from((turn - a0) / (a1 - a0)) * long).unwrap_or(color)
+        } else {
+            color
+        }
+    };
+    // Shuttle `i` of the level began that many shuttles before the one
+    // being run, each as long.
+    let level_span = |i: u32| (began - (f64::from(s.shuttle) - f64::from(i)) * s.dur, s.dur);
+    // Level `i + 1`, from the test's table.
+    let test_span = |i: u32| {
+        let level = i + 1;
+        let shuttles = tables::shuttles(s.m, s.p)
+            .get(i as usize)
+            .copied()
+            .unwrap_or_default();
+        (
+            tables::level_start(s.m, level, s.p),
+            f64::from(shuttles) * tables::shuttle_time(s.m, level, s.p),
+        )
+    };
+    let (_, run, into) = segments(s);
+    let level_fill = (run, into, s.phase == Phase::Running);
+    let test_fill = (
+        levels.1,
+        levels.2,
         matches!(s.phase, Phase::Running | Phase::Done),
-        // Level `i + 1`, from the test's table.
-        &|i| {
-            let level = i + 1;
-            let shuttles = tables::shuttles(s.m, s.p)
-                .get(i as usize)
-                .copied()
-                .unwrap_or_default();
-            (
-                tables::level_start(s.m, level, s.p),
-                f64::from(shuttles) * tables::shuttle_time(s.m, level, s.p),
-            )
-        },
     );
+    let closed = ring_text::closed_gaps(outer.seg, &labels.outer);
+    paint(outer, level_fill, &level_span, &closed);
+    ring_text::paint(&painter, c, (outer.r, outer.w), &labels.outer, size, &|t| {
+        under(outer, level_fill, &level_span, &closed, t)
+    });
+    let closed = ring_text::closed_gaps(inner.seg, &labels.inner);
+    paint(inner, test_fill, &test_span, &closed);
+    ring_text::paint(&painter, c, (inner.r, inner.w), &labels.inner, size, &|t| {
+        under(inner, test_fill, &test_span, &closed, t)
+    });
     // In the middle.
     for line in centre(s) {
         let font = if line.bold {

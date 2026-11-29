@@ -21,6 +21,8 @@
 //!   **My best**, the highest level reached so far, with the number that
 //!   gives beside it ("My best (7)"). The phone's alone, like Beep on the
 //!   phone: saved at once with `Input::SetRing`, never sent to the watch.
+//! - **Role levels on the rings** (`ui/roles.rs`), with the UK police test
+//!   only.
 //!
 //! A stepper's taps are gathered for [`HOLD_S`] after the last before
 //! they're dispatched (or when the page is left), so ten taps send the
@@ -277,6 +279,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         gps_changed = toggle::show(ui, &mut gps, "Record GPS speed on the watch").changed();
         beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
         ring = ring_row(ui, stored.ring, best);
+        super::roles::row(ui, p, &mut app.view.settings.roles);
         // How it stands with the watch.
         let set = TestSettings { m, p, ..stored };
         if too_old(&watch, &set) {

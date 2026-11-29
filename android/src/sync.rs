@@ -99,8 +99,9 @@
 //!
 //! **The test settings** ([`crate::store::TestSettings`]: course, speeds,
 //! GPS speed, Beep on the phone) are the phone's, set on its Settings page
-//! ([`Input::SetTest`]; Levels on the test ring with [`Input::SetRing`], the
-//! phone's alone, as Beep on the phone is), and the watch's: a change goes to the watch at once
+//! ([`Input::SetTest`]; Levels on the test ring with [`Input::SetRing`] and
+//! Role levels on the rings with [`Input::SetRoles`], the phone's alone, as
+//! Beep on the phone is), and the watch's: a change goes to the watch at once
 //! with `beeptest-set`, and stays *pending* ([`crate::store::Pending`]) until
 //! a `state` says the watch has it, so one made while the watch is away
 //! goes when it's back (each `state` sends what's still pending, at most
@@ -179,6 +180,10 @@ pub enum Input {
     /// The user changed Settings' "Levels on the test ring": saved with
     /// the test settings, the phone's alone (nothing goes to the watch).
     SetRing(RingLevels),
+    /// The user turned Settings' "Role levels on the rings" on or off:
+    /// saved with the test settings, the phone's alone (nothing goes to
+    /// the watch).
+    SetRoles(bool),
     /// For the phone's test (`crate::run`): Start, Stop, the Test page
     /// showing, a frame.
     Test(run::Input),
@@ -398,6 +403,7 @@ impl Engine {
             Input::LinkLost => self.test_fresh(store, run::Input::Link(false), now, &mut out),
             Input::SetTest { m, p, gps, beep } => self.set_test(store, m, p, gps, beep, &mut out),
             Input::SetRing(ring) => self.set_ring(store, ring, &mut out),
+            Input::SetRoles(on) => self.set_roles(store, on, &mut out),
             Input::Opened | Input::SyncNow => self.ask(store, now_ms, &mut out),
             Input::LinkConnected => {
                 self.ask(store, now_ms, &mut out);
@@ -578,6 +584,21 @@ impl Engine {
             return;
         }
         set.ring = ring;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+    }
+
+    /// Role levels on the rings ([`Input::SetRoles`]): saved, with what's
+    /// pending for the watch as it was.
+    fn set_roles(&mut self, store: &Store, roles: bool, out: &mut Output) {
+        let (mut set, pending) = store.test_settings_pending();
+        if set.roles == roles {
+            return;
+        }
+        set.roles = roles;
         if let Err(e) = store.save_test_settings(&set, pending) {
             warn("save", "test.json", &e);
         }
@@ -2081,6 +2102,27 @@ mod tests {
         assert!(pending.m, "the course still pending");
         t.go(says(20, true, Some(Prog::Preset(1)), false));
         assert_eq!(t.store.test_settings().ring, RingLevels::Levels(12));
+        // And Role levels on the rings: on at first; off, nothing sent,
+        // nothing made pending, kept through the watch's states and beside
+        // a change that goes to it.
+        assert!(t.store.test_settings().roles);
+        assert!(t.go(Input::SetRoles(false)).is_empty());
+        assert!(!t.store.test_settings().roles);
+        assert!(!t.store.test_settings_pending().1.any());
+        assert!(t.go(Input::SetRoles(false)).is_empty(), "the same again");
+        t.go(says(20, true, Some(Prog::Preset(1)), false));
+        assert!(!t.store.test_settings().roles);
+        t.go(set(Some(15), None, None, None));
+        assert!(t.go(Input::SetRoles(true)).is_empty());
+        let (s, pending) = t.store.test_settings_pending();
+        assert_eq!((s.m, s.roles, s.ring), (15, true, RingLevels::Levels(12)));
+        assert!(pending.m, "the course still pending");
+        t.go(says(15, true, Some(Prog::Preset(1)), false));
+        assert!(t.store.test_settings().roles);
+        assert!(!t.store.test_settings_pending().1.any());
+        t.go(set(Some(20), None, None, None));
+        t.go(says(20, true, Some(Prog::Preset(1)), false));
+        assert!(!t.store.test_settings_pending().1.any());
 
         // A change made while the watch is away goes when it's back.
         t.go(set(None, None, Some(false), None));

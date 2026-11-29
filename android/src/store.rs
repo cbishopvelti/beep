@@ -8,7 +8,7 @@
 //! | `logs/<f>` | A result's log, complete. |
 //! | `logs/<f>.part` | A log still arriving: the bytes so far, appended a piece at a time. |
 //! | `watch.json` | What the watch last said ([`WatchState`]: version, course, GPS, speeds, whether it has the live link, running test, when), and the direct link's setting (`crate::watch_ble::Settings`), each owner writing only its own keys ([`update_json`]). |
-//! | `test.json` | The phone's test settings ([`TestSettings`]: course, speeds, GPS speed, Beep on the phone, Levels on the test ring) and which of them are still to go to the watch ([`Pending`]). |
+//! | `test.json` | The phone's test settings ([`TestSettings`]: course, speeds, GPS speed, Beep on the phone, Levels on the test ring, Role levels on the rings) and which of them are still to go to the watch ([`Pending`]). |
 //! | `app.json` | The theme ([`Theme`]). |
 //! | `health/` | When the watch was last heard from and last synced (`crate::health`). |
 //! | `exports/` | TCX and CSV files made to share ([`Store::export`]); Android's share sheet reads them through the `FileProvider`. |
@@ -275,8 +275,9 @@ impl WatchState {
 
 /// The phone's test settings (`test.json`): the course and speeds its own
 /// tests run, and the watch's too (they go to it with `beeptest-set`), the
-/// watch's GPS speed setting, whether the phone beeps, and how many levels
-/// the Test page's whole-test ring shows.
+/// watch's GPS speed setting, whether the phone beeps, how many levels
+/// the Test page's whole-test ring shows, and whether its rings name the
+/// police roles' standards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TestSettings {
     /// The course, metres ([`crate::tables::is_course`]).
@@ -290,6 +291,11 @@ pub struct TestSettings {
     /// Levels on the test ring (Settings' stepper, 10 by default; the
     /// phone's alone).
     pub ring: RingLevels,
+    /// Role levels on the rings (Settings' switch, shown with the UK police
+    /// test, on by default; the phone's alone): the Test page's rings name
+    /// the standard each police role needs (`crate::police`). In
+    /// `test.json` as `"roles"`.
+    pub roles: bool,
 }
 
 impl Default for TestSettings {
@@ -300,6 +306,7 @@ impl Default for TestSettings {
             gps: false,
             beep: true,
             ring: RingLevels::default(),
+            roles: true,
         }
     }
 }
@@ -1064,8 +1071,8 @@ impl Store {
 
     /// The phone's test settings, and which are still to go to the watch.
     /// Defaults (20 m, the standard speeds, no GPS speed, beeping, 10
-    /// levels on the test ring) for what `test.json` hasn't got or has
-    /// wrong.
+    /// levels on the test ring, role levels on the rings) for what
+    /// `test.json` hasn't got or has wrong.
     pub fn test_settings_pending(&self) -> (TestSettings, Pending) {
         let v = read_object(&self.test_path());
         let d = TestSettings::default();
@@ -1082,6 +1089,7 @@ impl Store {
                 .get("ring")
                 .and_then(RingLevels::from_json)
                 .unwrap_or(d.ring),
+            roles: v.get("roles").and_then(Value::as_bool).unwrap_or(d.roles),
         };
         // The police test is on 15 m, whatever the file says.
         settings.m = tables::course_for(settings.m, settings.p);
@@ -1111,6 +1119,7 @@ impl Store {
             o.insert("gps".into(), s.gps.into());
             o.insert("beep".into(), s.beep.into());
             o.insert("ring".into(), s.ring.json());
+            o.insert("roles".into(), s.roles.into());
             o.insert(
                 "pending".into(),
                 json!({"m": pending.m, "p": pending.p, "gps": pending.gps}),
@@ -1743,6 +1752,7 @@ mod tests {
             gps: true,
             beep: false,
             ring: RingLevels::Best,
+            roles: false,
         };
         let pending = Pending {
             m: true,
@@ -1815,5 +1825,39 @@ mod tests {
         assert_eq!(RingLevels::Best.step(1), RingLevels::Levels(1));
         assert_eq!(RingLevels::Levels(10).step(1), RingLevels::Levels(11));
         assert_eq!(RingLevels::Levels(21).step(1), RingLevels::Levels(21));
+    }
+
+    #[test]
+    fn role_levels_on_the_rings_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let path = dir.path().join("test.json");
+        // On at first, and in a settings file from before the setting.
+        assert!(TestSettings::default().roles && store.test_settings().roles);
+        std::fs::write(&path, r#"{"m":15,"p":3,"gps":false,"beep":true,"ring":12}"#).unwrap();
+        let s = store.test_settings();
+        assert_eq!(
+            (s.p, s.ring, s.roles),
+            (Prog::POLICE, RingLevels::Levels(12), true)
+        );
+        // Off, saved and read back beside the rest, and on again.
+        for roles in [false, true, false] {
+            store
+                .save_test_settings(&TestSettings { roles, ..s }, Pending::default())
+                .unwrap();
+            assert_eq!(store.test_settings(), TestSettings { roles, ..s });
+        }
+        let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["roles"], false);
+        // What isn't true or false is on.
+        for bad in [
+            r#""roles":0"#,
+            r#""roles":"false""#,
+            r#""roles":null"#,
+            r#""roles":[]"#,
+        ] {
+            std::fs::write(&path, format!("{{{bad}}}")).unwrap();
+            assert!(store.test_settings().roles, "{bad}");
+        }
     }
 }
