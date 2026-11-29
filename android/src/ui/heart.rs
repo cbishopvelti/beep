@@ -7,9 +7,11 @@
 //!   the finger lifts (or the page is left).
 //! - **The rings' colours** on the Test page: the heart rate through the
 //!   test is kept as it's heard ([`Trail`], by seconds into the test), and
-//!   each part of a ring is drawn in the colour of the zone the heart rate
-//!   was in when it was run ([`arc`], [`ring_color`]): one colour a zone,
-//!   changing where the zone does.
+//!   each part of a ring is drawn in the colour of the heart rate when it
+//!   was run ([`arc`]). On the level's ring and the shuttle's that is a
+//!   continuous range through the zones' colours ([`ring_color`]), each
+//!   zone's own colour at its middle. On the whole test's ring it is one
+//!   colour a zone, changing where the zone does ([`zone_ring_color`]).
 //! - **The whole test's ring**, the wide one, is as high as the heart rate
 //!   too ([`band_share`]): a fifth of its width at half the maximum or
 //!   less, all of it at the maximum, so it reads as the test's heart rate
@@ -73,10 +75,34 @@ const RING_ZONES: [Color32; 6] = [
     super::RED,
 ];
 
-/// The colour of a heart rate `percent` on the rings: its zone's, the zone
-/// being the one the Test page's box names for it (the percentage rounded:
-/// 79.5% is zone 4, as "80%" is).
+/// The percentage each of [`RING_ZONES`] is the colour of on the thin
+/// rings: each zone's middle (zone 1's 55%, zone 5's 95%), and 45% for
+/// "below zone 1".
+fn ring_stop(i: usize) -> f32 {
+    45.0 + 10.0 * i as f32
+}
+
+/// The colour of a heart rate `percent` on the level's ring and the
+/// shuttle's: a continuous range through the zones' colours, each zone's
+/// own at its middle.
 pub(crate) fn ring_color(percent: f32) -> Color32 {
+    let last = RING_ZONES.len() - 1;
+    if percent.is_nan() || percent <= ring_stop(0) {
+        return RING_ZONES[0];
+    }
+    for i in 1..=last {
+        if percent <= ring_stop(i) {
+            let t = (percent - ring_stop(i - 1)) / (ring_stop(i) - ring_stop(i - 1));
+            return RING_ZONES[i - 1].lerp_to_gamma(RING_ZONES[i], t);
+        }
+    }
+    RING_ZONES[last]
+}
+
+/// The colour of a heart rate `percent` on the whole test's ring: its
+/// zone's, the zone being the one the Test page's box names for it (the
+/// percentage rounded: 79.5% is zone 4, as "80%" is).
+pub(crate) fn zone_ring_color(percent: f32) -> Color32 {
     let rounded = if percent.is_nan() {
         0
     } else {
@@ -102,7 +128,7 @@ pub(crate) fn band_share(percent: f32) -> f32 {
 
 /// Where the zones' lines are across the whole test's ring, as shares of
 /// its width from its inner edge: where zones 2 to 5 begin, which is where
-/// [`ring_color`] changes (half a percent under each zone's first, as the
+/// [`zone_ring_color`] changes (half a percent under each zone's first, as the
 /// percentage is rounded). Zone 1's would be at the ring's numbers, and
 /// under it the ring isn't any lower.
 pub(crate) fn zone_line_shares() -> impl Iterator<Item = f32> {
@@ -223,7 +249,7 @@ impl Trail {
     }
 
     /// The heart rate `t` s into the test as a percentage of the maximum
-    /// in `heart`, which gives the rings their colour ([`ring_color`]) and
+    /// in `heart`, which gives the rings their colour ([`Fill::of`]) and
     /// the whole test's its height ([`band_share`]): `None` with no
     /// maximum set or no heart rate heard about then.
     pub fn percent_at(&self, heart: &Heart, t: f64) -> Option<f32> {
@@ -270,13 +296,22 @@ pub(crate) struct Fill {
 }
 
 impl Fill {
-    /// The fill for a heart rate `percent`: its zone's colour, over all of
-    /// the ring's width, or, for the whole test's ring (`band`), as much
-    /// as the heart rate is high ([`band_share`]).
+    /// The fill for a heart rate `percent`. On the level's ring and the
+    /// shuttle's: its colour in the continuous range ([`ring_color`]),
+    /// over all of the ring's width. On the whole test's ring (`band`):
+    /// its zone's colour ([`zone_ring_color`]), as high as the heart rate
+    /// is ([`band_share`]).
     pub fn of(percent: f32, band: bool) -> Fill {
-        Fill {
-            color: ring_color(percent),
-            share: if band { band_share(percent) } else { 1.0 },
+        if band {
+            Fill {
+                color: zone_ring_color(percent),
+                share: band_share(percent),
+            }
+        } else {
+            Fill {
+                color: ring_color(percent),
+                share: 1.0,
+            }
         }
     }
 }
@@ -285,9 +320,11 @@ impl Fill {
 /// past twelve o'clock, clockwise, `width` thick: each part as `fill_at`
 /// says for its place (the fraction of a turn), or all its width in `plain`
 /// where that's `None`. One mesh, in steps a point or so long, each in one
-/// colour (the colour at its middle: a zone's colour ends where the zone
-/// does, with no blend into the next), its top following the shares at its
-/// two ends; soft at the ring's edges.
+/// colour (the colour at its middle: on the whole test's ring a zone's
+/// colour ends where the zone does, with no blend into the next, and the
+/// thin rings' continuous range moves too little in a point to show its
+/// steps), its top following the shares at its two ends; soft at the
+/// ring's edges.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn arc(
     painter: &egui::Painter,
@@ -636,7 +673,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_rings_colour_is_the_zones_own_and_changes_where_the_zone_does() {
+    fn the_thin_rings_colour_is_each_zones_at_its_middle_and_blends_between() {
+        assert_eq!(ring_color(55.0), RING_ZONES[1]);
+        assert_eq!(ring_color(65.0), crate::ui::ACCENT);
+        assert_eq!(ring_color(75.0), crate::ui::GREEN);
+        assert_eq!(ring_color(85.0), crate::ui::AMBER);
+        assert_eq!(ring_color(95.0), crate::ui::RED);
+        assert_eq!(ring_color(130.0), crate::ui::RED);
+        assert_eq!(ring_color(0.0), ring_color(45.0));
+        assert_eq!(ring_color(f32::NAN), ring_color(45.0));
+        // Between two zones' middles: between their colours, and never a
+        // jump from one percent to the next.
+        let mid = ring_color(80.0);
+        assert_eq!(mid, crate::ui::GREEN.lerp_to_gamma(crate::ui::AMBER, 0.5));
+        let mut last = ring_color(40.0);
+        for p in 400..1000 {
+            let c = ring_color(p as f32 / 10.0);
+            let far = (0..3)
+                .map(|i| (i32::from(c.to_array()[i]) - i32::from(last.to_array()[i])).abs())
+                .max()
+                .unwrap();
+            assert!(far <= 3, "{p}: {last:?} to {c:?}");
+            last = c;
+        }
+        // The two rings' fills: this colour over all the width, and the
+        // whole test's its zone's colour, as high as the heart rate.
+        assert_eq!(
+            Fill::of(80.0, false),
+            Fill {
+                color: mid,
+                share: 1.0
+            }
+        );
+        assert_eq!(
+            Fill::of(80.0, true),
+            Fill {
+                color: crate::ui::AMBER,
+                share: band_share(80.0)
+            }
+        );
+    }
+
+    #[test]
+    fn the_whole_tests_rings_colour_is_the_zones_own_and_changes_where_the_zone_does() {
         // One colour through a zone.
         for (from, color) in [
             (50, RING_ZONES[1]),
@@ -646,19 +725,19 @@ mod tests {
             (90, crate::ui::RED),
         ] {
             for p in from..from + 10 {
-                assert_eq!(ring_color(p as f32), color, "{p}%");
+                assert_eq!(zone_ring_color(p as f32), color, "{p}%");
             }
         }
-        assert_eq!(ring_color(130.0), crate::ui::RED);
-        assert_eq!(ring_color(0.0), RING_ZONES[0]);
-        assert_eq!(ring_color(49.0), RING_ZONES[0]);
-        assert_eq!(ring_color(f32::NAN), RING_ZONES[0]);
+        assert_eq!(zone_ring_color(130.0), crate::ui::RED);
+        assert_eq!(zone_ring_color(0.0), RING_ZONES[0]);
+        assert_eq!(zone_ring_color(49.0), RING_ZONES[0]);
+        assert_eq!(zone_ring_color(f32::NAN), RING_ZONES[0]);
         // The zone the box names: the percentage rounded, so 79.5% is
         // zone 4's as "80%" is, and 79.4% zone 3's.
         for tenth in 0..1300 {
             let p = tenth as f32 / 10.0;
             let zone = heart::zone(p.round() as u32);
-            assert_eq!(ring_color(p), RING_ZONES[usize::from(zone)], "{p}%");
+            assert_eq!(zone_ring_color(p), RING_ZONES[usize::from(zone)], "{p}%");
         }
         // Every zone its own colour.
         for (i, a) in RING_ZONES.iter().enumerate() {
@@ -701,13 +780,13 @@ mod tests {
         // a zone's line while it's in the colour of the zone below, and at
         // or over it from the percentage that takes the zone's colour.
         for (line, from) in lines.iter().zip([60.0_f32, 70.0, 80.0, 90.0]) {
-            let below = ring_color(from - 1.0);
-            let above = ring_color(from);
+            let below = zone_ring_color(from - 1.0);
+            let above = zone_ring_color(from);
             assert_ne!(below, above);
             for tenth in 0..100 {
                 let p = from - 5.0 + tenth as f32 / 10.0;
                 let over = band_share(p) >= *line - 1e-6;
-                let color = ring_color(p);
+                let color = zone_ring_color(p);
                 assert_eq!(color == above, over, "{p}%: {color:?}");
                 assert!(color == above || color == below, "{p}%");
             }
@@ -739,11 +818,14 @@ mod tests {
                 assert!(long > 0.0 && long <= 1.01, "{long}");
                 assert_eq!(s.bottom, 85.0);
                 let mid = (s.ends[0].0 + s.ends[1].0) / 2.0;
-                // Its colour is its middle's zone's: zone 2's blue up to
-                // 69.5%, zone 3's green from there, plain where nothing
-                // was heard. No colour between two zones'.
+                // Its colour is its middle's, plain where nothing was
+                // heard. On the whole test's ring that is the zone's:
+                // zone 2's blue up to 69.5%, zone 3's green from there,
+                // no colour between two zones'. On a thin ring, the
+                // continuous range's.
                 let want = match percent(mid) {
                     None => plain,
+                    Some(p) if !band => ring_color(p),
                     Some(p) if p < 69.5 => blue,
                     Some(p) if p < 79.5 => green,
                     Some(_) => crate::ui::AMBER,
@@ -761,9 +843,31 @@ mod tests {
                     assert!((top - (85.0 + 30.0 * share)).abs() < 1e-3, "at {turn}");
                 }
             }
-            assert!(steps.iter().any(|s| s.color == blue));
-            assert!(steps.iter().any(|s| s.color == green));
             assert!(steps.iter().any(|s| s.color == plain));
+            // The whole test's ring has its zones' colours and no other;
+            // a thin ring goes from one to the next a little a step.
+            let colors: Vec<Color32> = steps.iter().map(|s| s.color).collect();
+            if band {
+                assert!(colors.contains(&blue) && colors.contains(&green));
+                assert!(
+                    colors
+                        .iter()
+                        .all(|c| [blue, green, crate::ui::AMBER, plain].contains(c))
+                );
+            } else {
+                let heard = colors.iter().filter(|&&c| c != plain).count();
+                for pair in colors[..heard].windows(2) {
+                    let far = (0..3)
+                        .map(|i| {
+                            (i32::from(pair[0].to_array()[i]) - i32::from(pair[1].to_array()[i]))
+                                .abs()
+                        })
+                        .max()
+                        .unwrap();
+                    assert!(far <= 3, "{pair:?}");
+                }
+                assert!(colors[..heard].iter().any(|c| ![blue, green].contains(c)));
+            }
         }
         // The whole test's ring's top is joined from step to step while a
         // heart rate is heard, and climbs with it.
@@ -838,7 +942,7 @@ mod tests {
         };
         let percent = t.percent_at(&heart, 12.0).unwrap();
         assert!((percent - 66.667).abs() < 0.01, "{percent}");
-        assert_eq!(ring_color(percent), crate::ui::ACCENT);
+        assert_eq!(zone_ring_color(percent), crate::ui::ACCENT);
         assert_eq!(t.percent_at(&Heart::default(), 12.0), None);
         assert_eq!(t.percent_at(&heart, 25.0), None);
         // Another test (its time starts again): afresh.

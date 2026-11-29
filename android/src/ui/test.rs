@@ -19,9 +19,10 @@
 //!   innermost, the wide one, is the whole test, a segment a level
 //!   ([`level_segments`]): the levels run filled, the one being run filling
 //!   as its shuttles are run. With the runner's heart heard and a maximum
-//!   set ([`Pulse`]), each part of a ring is in the colour of the zone the
-//!   heart rate was in when it was run, and the whole test's ring is as
-//!   high as the heart rate was, with the zones' boundaries dotted across
+//!   set ([`Pulse`]), each part of a ring is in the colour of the heart
+//!   rate when it was run (the two thin rings in a continuous range
+//!   through the zones' colours, the whole test's in one colour a zone),
+//!   and the whole test's ring is as high as the heart rate was, with the zones' boundaries dotted across
 //!   it (`ui/heart.rs`) and its levels' numbers along its inner edge,
 //!   under all that. It shows Settings' "Levels on the test ring"
 //!   (10, or My best: [`ring_levels`]) and grows a segment for each level
@@ -896,11 +897,11 @@ fn rings(
         );
     }
     arc(&painter, c, g.r_shuttle, 0.0, 1.0, g.w, track, false);
-    // While it runs, each part of a ring is in the colour of the zone the
-    // heart rate was in when it was run (`pulse`, by seconds into the
-    // test), where one was heard: `at` is when the part at a fraction of a
-    // turn was. The whole test's ring (`band`) is as high as the heart
-    // rate too.
+    // While it runs, each part of a ring is in the colour of the heart
+    // rate when it was run (`pulse`, by seconds into the test), where one
+    // was heard: `at` is when the part at a fraction of a turn was. The
+    // whole test's ring (`band`) is in one colour a zone, where the other
+    // two blend from zone to zone, and as high as the heart rate.
     let running = s.phase == Phase::Running;
     // (`plain`: the ring's own colour, where no heart rate gives one.)
     let progress =

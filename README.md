@@ -283,7 +283,8 @@ shows 10 levels (or as many as **Levels on the test ring** in Settings says), an
 adds a segment for each new level and shares the circle out again, up to all the test's levels (21, the police
 test's 13). Each segment has its number in it: the shuttle's on the outer ring, the level's on the
 innermost. While you run, with a watch that hears your heart and your maximum heart rate set in Settings,
-the rings are in the colour of the heart rate zone you were in as you ran each part, one colour a zone, and
+the rings are in the colour of your heart rate as you ran each part: the two thin ones in a continuous range
+through the zones' colours, the wide one in one colour a zone. And
 the wide ring is as high as your heart rate was: a fifth of its width at half your maximum or less, all of it at
 your maximum, so it draws your heart rate through the test round the circle. Four thin dotted lines across
 it are where zones 2, 3, 4 and 5 begin (60, 70, 80 and 90% of your maximum): the ring changes colour as its top
