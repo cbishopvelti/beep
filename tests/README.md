@@ -32,7 +32,7 @@ the same on every pull request (`.github/workflows/test.yml`).
 
 | File | What it tests |
 | --- | --- |
-| `engine.test.js` | The test engine (`lib.js`): timings, cues, results, resuming after an app change, cancel, heart rate and GPS logging; any course and custom speeds (the tables against values worked out in the test, what's valid, the text form); a start in the future (the countdown's buzzes, cancel, stop before 0, an app change during it or across 0, the clock set during it). |
+| `engine.test.js` | The test engine (`lib.js`): timings, cues, results, resuming after an app change, cancel, heart rate and GPS logging; any course and custom speeds (the tables against values worked out in the test, what's valid, the text form); a start in the future (the countdown's buzzes, the first at once even when setting up took a while, cancel, stop before 0, an app change during it or across 0 and a restart without one long after, the clock set during it); a test started again within the second gets a name of its own. |
 | `ui.test.js` | The screens and menus (`app.js`): tap to start, the countdown, the menus before and during a test, stop and cancel, the result screen; the menu with a custom course and speeds, and the screens that show them. |
 | `widget.test.js` | The clock widget (`widget.js`), in a test and in its countdown. |
 | `export.test.js` | The App Loader's export (`beeplog.js`): a log the watch wrote, as TCX and CSV. |

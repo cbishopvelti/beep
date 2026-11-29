@@ -111,6 +111,11 @@ var cueAt;       // when (s since the start) the next cue is due
 // If nothing ran the test for longer than this (the watch was off, or it
 // crashed), it ended when the log did, not when it was found again.
 var GAP = 20; // seconds
+// The seconds in the last test's name: a new one never has the same name
+// (a test cancelled and started again within a second), as the phone tells
+// tests apart by it.
+var lastS = 0;
+function named(f) { lastS = Math.max(lastS, parseInt(f.slice(9)) || 0); }
 
 // Vibration cues: one buzz per shuttle, three at each new level (and the start),
 // a short one each second of the countdown before it.
@@ -214,6 +219,9 @@ function countdown(k) {
 var arming;
 function go() {
   cueLevel();
+  // Past 0: an app change in the countdown is no longer what a restart
+  // without one has to go by (resume()).
+  if (st.alive < 0) { st.alive = 0; try { S.writeJSON(STATE, st); } catch (e) { } }
   logTick();
   tLog = setInterval(logTick, 1000);
   schedule();
@@ -224,8 +232,9 @@ function go() {
 // countdown). Called on start, on resume and after each beep.
 function schedule() {
   var t = now();
-  // the next whole second (a start just set up is on one already)
-  if (t < 0) return countdown(Math.ceil(t - 0.001));
+  // the next whole second; a start being set up is on one, less the time
+  // the setting up took
+  if (t < 0) return countdown(Math.ceil(t - (arming ? 0.3 : 0.001)));
   var p = position(st.m, t + 0.05, st.p);
   if (p.done) { stop(true); return; }
   cueAt = p.nextAt;
@@ -285,7 +294,10 @@ exports.start = function (m, opts) {
   opts = opts || {};
   m = course(m) || 20;
   var start = opts.start ? opts.start / 1000 : getTime();
-  st = { start: start, m: m, file: "beeptest." + Math.floor(start) + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: prog(opts.p) || 0 };
+  var s = Math.floor(start);
+  if (s <= lastS) s = lastS + 1;
+  lastS = s;
+  st = { start: start, m: m, file: "beeptest." + s + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: prog(opts.p) || 0 };
   gps.speed = gps.lat = gps.lon = NaN;
   hr.bpm = hr.conf = 0; // (the last test's reading isn't this one's)
   S.writeJSON(STATE, st);
@@ -306,6 +318,7 @@ exports.resume = function () {
   if (st) return true;
   st = S.readJSON(STATE, 1);
   if (!st || !st.start) { st = undefined; return false; }
+  named(st.file);
   var t = now(), last = t;
   // still counting down
   if (t < 0) { run(); return true; }

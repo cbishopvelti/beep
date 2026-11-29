@@ -474,3 +474,68 @@ test("the clock set in the countdown doesn't move the start", async h => {
   assert.eq(h.eval("BUZZ.filter(function(b){return b[1]==100}).length"), 2, "the rest of the countdown");
   h.tx(`${BT}.cancel()`);
 });
+
+test("the first countdown buzz plays even when setting up the test took some time", async h => {
+  // The real watch takes several ms to write the state and the log before
+  // the countdown is scheduled; the emulator's clock stands still meanwhile,
+  // so move it on by hand inside each write.
+  h.tx('global.OFF=0;(function(g){global.getTime=function(){return g()+OFF}})(getTime);' +
+    '(function(S){var w=S.writeJSON;S.writeJSON=function(a,b){OFF+=0.005;return w.call(S,a,b)}})(require("Storage"))');
+  spyBuzz(h);
+  h.tx(`${BT}.start(20,{start:(getTime()+3)*1000})`);
+  const t0 = h.eval('require("Storage").readJSON("beeptest.state.json").start');
+  await h.wait(3500);
+  const buzz = h.eval("BUZZ").map(([t, l]) => [Math.round((t - t0) * 100) / 100, l]);
+  const count = buzz.filter(b => b[1] == 100).map(b => b[0]);
+  assert.eq(count.length, 3, "a buzz on each of the 3 seconds before: " + count);
+  assert.near(count[0], -3, 0.05, "the first at once");
+  assert.near(count[1], -2, 0.015);
+  assert.near(buzz.filter(b => b[1] == 250)[0][0], 0, 0.015, "the level cue at 0");
+  h.tx(`${BT}.cancel()`);
+});
+
+test("a test cancelled and started again within the second gets a name of its own", async h => {
+  h.tx(`${BT}.start(20,{start:(Math.floor(getTime())+3.1)*1000})`);
+  const f1 = h.eval(`${BT}.status().f`);
+  h.tx(`${BT}.cancel()`);
+  h.tx(`${BT}.start(20,{start:(Math.floor(getTime())+3.6)*1000})`);
+  const f2 = h.eval(`${BT}.status().f`);
+  assert(f1 != f2, "two names: " + f1 + " " + f2);
+  assert(/^beeptest\.\d+\.csv$/.test(f2), f2);
+  // An app change in between: the boot file's resume knows the name too.
+  await h.load();
+  h.tx(`${BT}.cancel()`);
+  h.tx(`${BT}.start(20,{start:(Math.floor(getTime())+3.8)*1000})`);
+  const f3 = h.eval(`${BT}.status().f`);
+  assert(f3 != f2 && f3 != f1, "a third: " + f3);
+  h.tx(`${BT}.cancel()`);
+});
+
+test("an app change in the countdown, then a restart without one well after 0: it carries on", async h => {
+  h.tx(`${BT}.start(20,{start:Date.now()+3000})`);
+  await h.wait(1000);
+  await h.load(); // the kill handler saves alive < 0
+  await h.wait(60000);
+  switchedOff(h, 5);
+  await h.load();
+  assert(h.eval(`global.beepTest&&beepTest.active()`), "resumed");
+  assert.eq(hist(h), []);
+  const f = h.eval(`${BT}.status().f`);
+  const ts = readFile(h, f).split("\n").filter(l => /^\d/.test(l)).map(l => +l.split(",")[0]);
+  assert(ts.length >= 55, "the log kept: " + ts.length);
+  for (let i = 1; i < ts.length; i++) assert(ts[i] >= ts[i - 1], "in time order: " + ts.slice(i - 2, i + 1));
+  h.tx(`${BT}.cancel()`);
+});
+
+test("an app change in the countdown, then the watch off for a minute well after 0: saved where the log stops", async h => {
+  h.tx(`${BT}.start(20,{start:Date.now()+3000})`);
+  await h.wait(1000);
+  await h.load();
+  await h.wait(58000);
+  switchedOff(h, 60);
+  await h.load();
+  assert(!h.eval(`global.beepTest&&beepTest.active()`), "closed off");
+  const r = hist(h)[0];
+  assert(r, "a result, not a cancel");
+  assert.eq([r.l, r.s], [1, 6], "where the log stops");
+});
