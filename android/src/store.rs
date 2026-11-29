@@ -22,7 +22,10 @@
 //!  "hist":"1234:3735928559","listed":["beeptest.1764334800.csv"]}
 //! ```
 //!
-//! with `"nolog":true` on a result whose log the watch said it hasn't got.
+//! with `"nolog":true` on a result whose log the watch said it hasn't got,
+//! and `"el":7,"es":3` on one whose score was edited (the recorded `l`,
+//! `s` and `d` stay as they were), with `"ep":true` while that edit (or,
+//! with no `el`, its removal) hasn't been seen on the watch yet.
 //! `p` is the speed progression's JSON form ([`crate::tables::Prog::json`]:
 //! a preset's index, or `[start, inc]`). A result kept before the phone
 //! knew the speed progressions has no `p`, which reads as 0 (the standard
@@ -50,6 +53,22 @@
 //! it's appended), so a piece cut short by the app being killed is only
 //! fetched again.
 //!
+//! **Edited scores.** A result's score can be edited on the phone
+//! ([`Store::edit`]): to one its own test can score
+//! ([`crate::tables::is_score`]), kept beside the recorded one for good.
+//! Every result the store hands out ([`Store::results`], [`Store::result`],
+//! [`Store::bests`]) has the edited score, and the distance it gives, in
+//! its entry's `l`, `s` and `d`, so everything that shows or compares them
+//! follows it; [`TestResult::edited`] has the recorded ones. The log is
+//! never changed. On a result the watch has, the edit is *pending*
+//! ([`Store::pending_edits`]: the sync sends it, `beeptest-edit`, to a
+//! watch that takes it) until a history fetched whole shows it, or
+//! doesn't list the result (the watch no longer has it); while it's
+//! pending the phone's edit wins over the watch's entry. One that isn't
+//! pending follows the watch's history (a phone whose data was lost gets
+//! its edits back from it). A test the phone ran alone has no pending:
+//! the watch never had it.
+//!
 //! **Deleting.** A result deleted on the phone ([`Store::delete`]) goes at
 //! once, with its log, and leaves a *pending* tombstone: the watch hasn't
 //! been seen without it yet, so the next `beeptest-sync` asks the watch to
@@ -66,7 +85,7 @@
 
 use crate::beeplog;
 use crate::link::{self, Hist};
-use crate::tables::{self, Prog};
+use crate::tables::{self, Prog, Score};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
@@ -179,11 +198,114 @@ pub enum LogState {
 }
 
 /// A result on the phone: its history entry and how much of its log is
-/// here.
+/// here. An edited score is in the entry (`l`, `s`, and `d` the distance
+/// it gives), the recorded one in `edited`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestResult {
     pub entry: Entry,
     pub log: LogState,
+    /// With a score edited on the phone: the recorded one.
+    pub edited: Option<Edited>,
+}
+
+impl TestResult {
+    /// The score shown: the edited one when there is one.
+    pub fn score(&self) -> Score {
+        Score {
+            level: self.entry.l,
+            shuttle: self.entry.s,
+        }
+    }
+
+    /// The score the test recorded, edited or not.
+    pub fn recorded(&self) -> Score {
+        self.edited.map_or_else(|| self.score(), |e| e.score)
+    }
+}
+
+/// What a result with an edited score recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Edited {
+    /// The score the test recorded (`l` and `s` in the watch's history).
+    pub score: Score,
+    /// The distance it recorded, metres.
+    pub d: u32,
+    /// The edit isn't on the watch yet ([`Store::pending_edits`]).
+    pub pending: bool,
+}
+
+/// A result as `results.json` keeps it: the entry as recorded, and an
+/// edited score beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Rec {
+    entry: Entry,
+    /// The watch said it hasn't got its log.
+    nolog: bool,
+    /// The score edited on the phone (or taken from the watch's history).
+    edit: Option<Score>,
+    /// `edit` (or, `None`, the edit taken off) was made on the phone and
+    /// hasn't been seen on the watch yet.
+    pending: bool,
+}
+
+impl Rec {
+    fn new(entry: Entry) -> Rec {
+        Rec {
+            entry,
+            nolog: false,
+            edit: None,
+            pending: false,
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        let mut v = self.entry.to_json(self.nolog);
+        if let Some(e) = self.edit {
+            v["el"] = e.level.into();
+            v["es"] = e.shuttle.into();
+        }
+        if self.pending {
+            v["ep"] = true.into();
+        }
+        v
+    }
+
+    fn from_json(v: &Value) -> Option<Rec> {
+        let entry = Entry::from_json(v)?;
+        let small = |key: &str| v[key].as_u64().and_then(|n| u32::try_from(n).ok());
+        let edit = match (small("el"), small("es")) {
+            (Some(level), Some(shuttle)) => Some(Score { level, shuttle }),
+            _ => None,
+        }
+        .filter(|s| tables::is_score(entry.m, *s, entry.p));
+        Some(Rec {
+            nolog: v["nolog"].as_bool().unwrap_or(false),
+            pending: v["ep"].as_bool().unwrap_or(false) && link::is_log_name(&entry.f),
+            entry,
+            edit,
+        })
+    }
+
+    /// The result as the store hands it out: the edited score (and the
+    /// distance it gives) in the entry.
+    fn shown(&self, log: LogState) -> TestResult {
+        let mut entry = self.entry.clone();
+        let edited = self.edit.map(|s| {
+            let e = Edited {
+                score: Score {
+                    level: entry.l,
+                    shuttle: entry.s,
+                },
+                d: entry.d,
+                pending: self.pending,
+            };
+            entry.l = s.level;
+            entry.s = s.shuttle;
+            entry.d = tables::total_shuttles(entry.m, s.level, s.shuttle, entry.p) * entry.m;
+            e
+        });
+        TestResult { entry, log, edited }
+    }
 }
 
 /// A deleted result's tombstone.
@@ -233,7 +355,7 @@ impl Merged {
 
 /// What the watch last said in a `state` event, kept in `watch.json`
 /// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`,
-/// `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
+/// `edit`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
 /// anything; `p` stays `None` while
 /// the watch's app has no Speeds setting (its `state` has no `p`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -259,6 +381,9 @@ pub struct WatchState {
     /// Its last `state` said it runs custom tables (`table` `"1"`, 0.0.10
     /// on): the phone may send it one.
     pub table: bool,
+    /// Its last `state` said it keeps a score edited on the phone (`edit`
+    /// `"1"`, 0.0.11 on): the phone may send it `beeptest-edit`.
+    pub edit: bool,
     /// The running test's log file name, while one runs.
     pub run: Option<String>,
     /// When the phone got that `state`, Unix seconds. (`crate::health`'s
@@ -446,8 +571,8 @@ impl Export {
 /// `results.json`, read.
 #[derive(Debug, Default)]
 struct Data {
-    /// Each result and whether the watch said it has no log, in no order.
-    results: Vec<(Entry, bool)>,
+    /// Each result, in no order.
+    results: Vec<Rec>,
     /// Oldest deletion first.
     tombstones: Vec<(String, Tombstone)>,
     hist: Hist,
@@ -459,11 +584,8 @@ impl Data {
         let list = |key: &str| v[key].as_array().map(Vec::as_slice).unwrap_or_default();
         let mut data = Data::default();
         for r in list("results") {
-            match Entry::from_json(r) {
-                Some(e) if data.find(&e.f).is_none() => {
-                    let nolog = r["nolog"].as_bool().unwrap_or(false);
-                    data.results.push((e, nolog));
-                }
+            match Rec::from_json(r) {
+                Some(rec) if data.find(&rec.entry.f).is_none() => data.results.push(rec),
                 _ => log::warn!("results.json: left out {r}"),
             }
         }
@@ -491,7 +613,7 @@ impl Data {
 
     fn to_json(&self) -> Value {
         json!({
-            "results": self.results.iter().map(|(e, nolog)| e.to_json(*nolog)).collect::<Vec<_>>(),
+            "results": self.results.iter().map(Rec::to_json).collect::<Vec<_>>(),
             "tombstones": self.tombstones.iter()
                 .map(|(f, t)| json!({"f": f, "state": t.key()}))
                 .collect::<Vec<_>>(),
@@ -501,7 +623,7 @@ impl Data {
     }
 
     fn find(&self, f: &str) -> Option<usize> {
-        self.results.iter().position(|(e, _)| e.f == f)
+        self.results.iter().position(|r| r.entry.f == f)
     }
 
     fn tombstone(&self, f: &str) -> Option<Tombstone> {
@@ -522,6 +644,20 @@ impl Data {
                 && asked.is_none_or(|a| a.contains(f))
             {
                 *t = Tombstone::Done;
+                settled += 1;
+            }
+        }
+        settled
+    }
+
+    /// Pending edits of results the watch's history doesn't list
+    /// (`listed`): the watch hasn't got them any more (it ignores an edit of
+    /// one), so there's nothing to send. How many.
+    fn settle_edits(&mut self, listed: &[String]) -> usize {
+        let mut settled = 0;
+        for r in &mut self.results {
+            if r.pending && !listed.contains(&r.entry.f) {
+                r.pending = false;
                 settled += 1;
             }
         }
@@ -669,11 +805,8 @@ impl Store {
         let logs = self.logs_here();
         let mut out: Vec<TestResult> = data
             .results
-            .into_iter()
-            .map(|(entry, nolog)| {
-                let log = Self::state_of(&logs, &entry.f, nolog);
-                TestResult { entry, log }
-            })
+            .iter()
+            .map(|r| r.shown(Self::state_of(&logs, &r.entry.f, r.nolog)))
             .collect();
         out.sort_by(|a, b| (b.entry.t, &b.entry.f).cmp(&(a.entry.t, &a.entry.f)));
         out
@@ -682,19 +815,20 @@ impl Store {
     /// The result whose log is `f`.
     pub fn result(&self, f: &str) -> Option<TestResult> {
         let data = self.data();
-        let (entry, nolog) = data.results.into_iter().find(|(e, _)| e.f == f)?;
-        let log = self.log_state_with(f, nolog);
-        Some(TestResult { entry, log })
+        let r = data.results.into_iter().find(|r| r.entry.f == f)?;
+        let log = self.log_state_with(f, r.nolog);
+        Some(r.shown(log))
     }
 
     /// The best result on each course and speed progression, by (course
-    /// in metres, `p`) to its `f`: the furthest distance (`d`), the earlier
-    /// one on a tie. A result on one progression isn't compared with
-    /// another's: a 9.1 on 8.5, 9.5... km/h isn't one on the standard
-    /// speeds.
+    /// in metres, `p`) to its `f`: the furthest distance (`d`, an edited
+    /// score's), the earlier one on a tie. A result on one progression
+    /// isn't compared with another's: a 9.1 on 8.5, 9.5... km/h isn't one
+    /// on the standard speeds.
     pub fn bests(&self) -> BTreeMap<(u32, Prog), String> {
         let mut best: BTreeMap<(u32, Prog), Entry> = BTreeMap::new();
-        for (e, _) in self.data().results {
+        for r in self.data().results {
+            let e = r.shown(LogState::Missing).entry;
             let key = (e.m, e.p);
             let better = best.get(&key).is_none_or(|b| {
                 (e.d, std::cmp::Reverse((e.t, &e.f))) > (b.d, std::cmp::Reverse((b.t, &b.f)))
@@ -738,7 +872,9 @@ impl Store {
     /// tombstones the watch no longer lists become done; and `hist` with
     /// the names listed becomes [`Store::watch_history`]. One write.
     pub fn merge_history(&self, entries: &[Entry], hist: Hist) -> io::Result<Merged> {
-        self.merge(entries, hist, None)
+        let entries: Vec<(Entry, Option<Score>)> =
+            entries.iter().map(|e| (e.clone(), None)).collect();
+        self.merge(&entries, hist, None)
     }
 
     /// [`Store::merge_history`], but of the pending tombstones the watch no
@@ -752,14 +888,37 @@ impl Store {
         hist: Hist,
         asked: &[String],
     ) -> io::Result<Merged> {
-        self.merge(entries, hist, Some(asked))
+        let entries: Vec<(Entry, Option<Score>)> =
+            entries.iter().map(|e| (e.clone(), None)).collect();
+        self.merge(&entries, hist, Some(asked))
     }
 
-    fn merge(&self, entries: &[Entry], hist: Hist, asked: Option<&[String]>) -> io::Result<Merged> {
+    /// [`Store::merge_history_asked`] (all pending tombstones when `asked`
+    /// is `None`), with the score the watch keeps edited on each entry
+    /// ([`crate::link::parse_history_edited`]). A result whose edit is
+    /// pending keeps the phone's, and is pending no more once the watch's
+    /// is the same; any other takes the watch's (none, when it has none).
+    /// Pending edits of results the history doesn't list are settled: the
+    /// watch hasn't got them.
+    pub fn merge_history_edited(
+        &self,
+        entries: &[(Entry, Option<Score>)],
+        hist: Hist,
+        asked: Option<&[String]>,
+    ) -> io::Result<Merged> {
+        self.merge(entries, hist, asked)
+    }
+
+    fn merge(
+        &self,
+        entries: &[(Entry, Option<Score>)],
+        hist: Hist,
+        asked: Option<&[String]>,
+    ) -> io::Result<Merged> {
         self.change(|data| {
             let mut merged = Merged::default();
             let mut listed: Vec<String> = Vec::new();
-            for e in entries {
+            for (e, edit) in entries {
                 if !link::is_log_name(&e.f) || listed.contains(&e.f) {
                     continue;
                 }
@@ -767,19 +926,42 @@ impl Store {
                 if data.tombstone(&e.f).is_some() {
                     continue;
                 }
+                let edit = edit.filter(|s| tables::is_score(e.m, *s, e.p));
                 match data.find(&e.f) {
-                    Some(i) if data.results[i].0 != *e => {
-                        data.results[i].0 = e.clone();
-                        merged.updated += 1;
+                    Some(i) => {
+                        let r = &mut data.results[i];
+                        let was = r.clone();
+                        r.entry = e.clone();
+                        if !r.pending {
+                            r.edit = edit;
+                        } else if r.edit == edit {
+                            r.pending = false;
+                        }
+                        // (A recorded score edited to itself is no edit.)
+                        if r.edit
+                            == Some(Score {
+                                level: e.l,
+                                shuttle: e.s,
+                            })
+                            && !r.pending
+                        {
+                            r.edit = None;
+                        }
+                        if *r != was {
+                            merged.updated += 1;
+                        }
                     }
-                    Some(_) => {}
                     None => {
-                        data.results.push((e.clone(), false));
+                        data.results.push(Rec {
+                            edit: edit.filter(|s| (s.level, s.shuttle) != (e.l, e.s)),
+                            ..Rec::new(e.clone())
+                        });
                         merged.added += 1;
                     }
                 }
             }
             merged.settled = data.settle(&listed, asked);
+            merged.updated += data.settle_edits(&listed);
             data.hist = hist;
             data.listed = listed;
             merged
@@ -796,6 +978,7 @@ impl Store {
         self.change(|data| {
             let listed = std::mem::take(&mut data.listed);
             let settled = data.settle(&listed, Some(asked));
+            data.settle_edits(&listed);
             data.listed = listed;
             settled
         })
@@ -823,6 +1006,53 @@ impl Store {
             self.remove_logs(f)?;
         }
         Ok(had)
+    }
+
+    /// Edits result `f`'s score on the phone (the user, on its page): to
+    /// `score`, or with `None` (or the recorded score) back to the one it
+    /// recorded. The recorded score, the duration, the heart rates and the
+    /// log stay as they were. A score its own test can't have
+    /// ([`crate::tables::is_score`]) is refused, as is a result the store
+    /// hasn't got: false, and nothing written. On a result the watch has
+    /// it's pending until the watch's history shows it
+    /// ([`Store::pending_edits`]); one the phone ran alone is done at once.
+    /// True when it changed anything (the same edit again doesn't).
+    pub fn edit(&self, f: &str, score: Option<Score>) -> io::Result<bool> {
+        if !link::is_result_name(f) {
+            return Ok(false);
+        }
+        self.change(|data| {
+            let Some(i) = data.find(f) else {
+                return false;
+            };
+            let r = &mut data.results[i];
+            let e = &r.entry;
+            if score.is_some_and(|s| !tables::is_score(e.m, s, e.p)) {
+                return false;
+            }
+            let score = score.filter(|s| (s.level, s.shuttle) != (e.l, e.s));
+            if r.edit == score {
+                return false;
+            }
+            r.edit = score;
+            r.pending = link::is_log_name(f);
+            true
+        })
+    }
+
+    /// The edits made on the phone the watch hasn't been seen with yet, by
+    /// log file name: the score, or `None` for an edit taken off. What the
+    /// sync sends a watch that takes them (`beeptest-edit`).
+    pub fn pending_edits(&self) -> Vec<(String, Option<Score>)> {
+        let mut out: Vec<(String, Option<Score>)> = self
+            .data()
+            .results
+            .into_iter()
+            .filter(|r| r.pending)
+            .map(|r| (r.entry.f, r.edit))
+            .collect();
+        out.sort();
+        out
     }
 
     /// The watch says `names` were deleted there: each result and its log
@@ -865,7 +1095,7 @@ impl Store {
             .data()
             .results
             .iter()
-            .any(|(e, nolog)| e.f == f && *nolog);
+            .any(|r| r.entry.f == f && r.nolog);
         self.log_state_with(f, nolog)
     }
 
@@ -944,7 +1174,7 @@ impl Store {
         // Here after all, so not "no log" any more.
         self.change(|data| {
             if let Some(i) = data.find(f) {
-                data.results[i].1 = false;
+                data.results[i].nolog = false;
             }
         })
     }
@@ -955,7 +1185,7 @@ impl Store {
         check_name(f)?;
         self.change(|data| {
             if let Some(i) = data.find(f) {
-                data.results[i].1 = true;
+                data.results[i].nolog = true;
             }
         })?;
         self.drop_part(f)
@@ -982,8 +1212,18 @@ impl Store {
         let log = self
             .log(f)
             .ok_or_else(|| "The log hasn't come from the watch yet".to_string())?;
+        // An edited score is the TCX's summary (its notes); the laps, the
+        // samples and the CSV's rows are the log's, as recorded.
+        let summary = self
+            .result(f)
+            .filter(|r| r.edited.is_some())
+            .map(|r| beeplog::Summary {
+                level: r.entry.l,
+                shuttle: r.entry.s,
+                dist: r.entry.d,
+            });
         let text = match kind {
-            Export::Tcx => beeplog::to_tcx(&log, min_confidence)?,
+            Export::Tcx => beeplog::to_tcx_with(&log, min_confidence, summary)?,
             Export::Csv => beeplog::to_csv(&log)?,
         };
         let path = self.dir.join("exports").join(format!(
@@ -1018,6 +1258,7 @@ impl Store {
                     0
                 }),
             table: v.get("table").and_then(Value::as_bool).unwrap_or(false),
+            edit: v.get("edit").and_then(Value::as_bool).unwrap_or(false),
             run: v
                 .get("run")
                 .and_then(Value::as_str)
@@ -1053,6 +1294,7 @@ impl Store {
                 (state.presets > crate::tables::POLICE).then_some(Value::from(true)),
             );
             put("table", state.table.then_some(Value::from(true)));
+            put("edit", state.edit.then_some(Value::from(true)));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
         })
@@ -1071,8 +1313,8 @@ impl Store {
         }
         write_atomic(&self.log_path(&entry.f), log.as_bytes())?;
         self.change(|data| match data.find(&entry.f) {
-            Some(i) => data.results[i] = (entry.clone(), false),
-            None => data.results.push((entry.clone(), false)),
+            Some(i) => data.results[i] = Rec::new(entry.clone()),
+            None => data.results.push(Rec::new(entry.clone())),
         })
     }
 
@@ -1542,6 +1784,7 @@ mod tests {
             live: false,
             presets: 0,
             table: false,
+            edit: true,
             run: Some(A.into()),
             heard: Some(1_781_344_800),
         };
@@ -1741,6 +1984,241 @@ mod tests {
             .merge_history(&[entry(PHONE, 1, 20, 1)], Hist::default())
             .unwrap();
         assert!(store.results().is_empty());
+    }
+
+    /// A result recorded 8.1 on the standard 20 m test (62 shuttles).
+    fn eight_one(f: &str, t: i64) -> Entry {
+        Entry {
+            l: 8,
+            s: 1,
+            d: 1240,
+            ..entry(f, t, 20, 1240)
+        }
+    }
+
+    fn at(level: u32, shuttle: u32) -> Score {
+        Score { level, shuttle }
+    }
+
+    #[test]
+    fn an_edited_score_is_kept_beside_the_recorded_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let hist = Hist { len: 10, crc: 99 };
+        store
+            .merge_history(&[eight_one(A, 2_000), eight_one(B, 1_000)], hist)
+            .unwrap();
+        assert_eq!(
+            store.bests()[&(20, Prog::STANDARD)],
+            B,
+            "the earlier, on a tie"
+        );
+        // 7.3: 54 shuttles, 1080 m.
+        assert!(store.edit(A, Some(at(7, 3))).unwrap());
+        let r = store.result(A).unwrap();
+        assert_eq!((r.entry.l, r.entry.s, r.entry.d), (7, 3, 1080));
+        assert_eq!(r.score(), at(7, 3));
+        assert_eq!(r.recorded(), at(8, 1));
+        assert_eq!(
+            r.edited,
+            Some(Edited {
+                score: at(8, 1),
+                d: 1240,
+                pending: true
+            })
+        );
+        assert_eq!((r.entry.dur, r.entry.max, r.entry.avg), (200, 170, 150));
+        assert_eq!(r.entry.total_shuttles(), 54);
+        assert_eq!(store.pending_edits(), vec![(A.to_string(), Some(at(7, 3)))]);
+        // Kept: a new store reads it, and results.json has the recorded
+        // score beside it.
+        let again = Store::open(dir.path()).unwrap();
+        assert_eq!(again.results(), store.results());
+        let file = std::fs::read_to_string(dir.path().join("results.json")).unwrap();
+        let v: Value = serde_json::from_str(&file).unwrap();
+        let a = v["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["f"] == A)
+            .unwrap();
+        assert_eq!(
+            (&a["l"], &a["s"], &a["d"], &a["el"], &a["es"], &a["ep"]),
+            (
+                &json!(8),
+                &json!(1),
+                &json!(1240),
+                &json!(7),
+                &json!(3),
+                &json!(true)
+            )
+        );
+        // Best goes by the edited distance: B's 8.1 now.
+        assert_eq!(store.bests()[&(20, Prog::STANDARD)], B);
+        assert!(store.edit(A, Some(at(9, 2))).unwrap());
+        assert_eq!(store.bests()[&(20, Prog::STANDARD)], A);
+        // The same again changes nothing; a score the test can't have is
+        // refused; so is a result that isn't there.
+        assert!(!store.edit(A, Some(at(9, 2))).unwrap());
+        for bad in [at(9, 0), at(9, 12), at(22, 1), at(0, 1), at(21, 17)] {
+            assert!(!store.edit(A, Some(bad)).unwrap(), "{}", bad.text());
+        }
+        assert_eq!(store.result(A).unwrap().score(), at(9, 2));
+        assert!(!store.edit(C, Some(at(1, 1))).unwrap());
+        // 0.0 and 21.16 are its lowest and highest.
+        assert!(store.edit(A, Some(at(0, 0))).unwrap());
+        assert_eq!(store.result(A).unwrap().entry.d, 0);
+        assert!(store.edit(A, Some(at(21, 16))).unwrap());
+        assert_eq!(store.result(A).unwrap().entry.d, 247 * 20);
+        // Back to the recorded score: no edit, but still to go to the watch
+        // (its removal).
+        assert!(store.edit(A, None).unwrap());
+        let r = store.result(A).unwrap();
+        assert_eq!((r.score(), r.entry.d, r.edited), (at(8, 1), 1240, None));
+        assert_eq!(store.pending_edits(), vec![(A.to_string(), None)]);
+        // The recorded score as an edit is no edit.
+        assert!(store.edit(A, Some(at(7, 3))).unwrap());
+        assert!(store.edit(A, Some(at(8, 1))).unwrap());
+        assert_eq!(store.result(A).unwrap().edited, None);
+        // The log is never changed.
+        assert_eq!(store.log_state(A), LogState::Missing);
+    }
+
+    #[test]
+    fn the_watchs_history_doesnt_undo_an_edit_until_it_has_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let h1 = Hist { len: 1, crc: 1 };
+        let h2 = Hist { len: 2, crc: 2 };
+        store
+            .merge_history(&[eight_one(A, 2_000), eight_one(B, 1_000)], h1)
+            .unwrap();
+        store.edit(A, Some(at(7, 3))).unwrap();
+        // The watch's history fetched again, without the edit (it hasn't
+        // had it): the phone's stays, pending.
+        let m = store
+            .merge_history_edited(
+                &[(eight_one(A, 2_000), None), (eight_one(B, 1_000), None)],
+                h1,
+                None,
+            )
+            .unwrap();
+        assert!(!m.changed());
+        let r = store.result(A).unwrap();
+        assert_eq!((r.score(), r.edited.unwrap().pending), (at(7, 3), true));
+        // ...or with another (a phone's before): still the phone's.
+        store
+            .merge_history_edited(&[(eight_one(A, 2_000), Some(at(6, 1)))], h1, None)
+            .unwrap();
+        assert_eq!(store.result(A).unwrap().score(), at(7, 3));
+        assert_eq!(store.pending_edits().len(), 1);
+        // With it: done, and the same from then on.
+        let m = store
+            .merge_history_edited(
+                &[
+                    (eight_one(A, 2_000), Some(at(7, 3))),
+                    (eight_one(B, 1_000), None),
+                ],
+                h2,
+                None,
+            )
+            .unwrap();
+        assert!(m.changed(), "no longer pending");
+        let r = store.result(A).unwrap();
+        assert_eq!((r.score(), r.edited.unwrap().pending), (at(7, 3), false));
+        assert!(store.pending_edits().is_empty());
+        // The recorded score from the watch stays as it was beside it.
+        assert_eq!(r.recorded(), at(8, 1));
+
+        // A phone that lost its data gets the edit back from the watch.
+        let dir2 = tempfile::tempdir().unwrap();
+        let fresh = Store::open(dir2.path()).unwrap();
+        fresh
+            .merge_history_edited(
+                &[
+                    (eight_one(A, 2_000), Some(at(7, 3))),
+                    (eight_one(B, 1_000), None),
+                ],
+                h2,
+                None,
+            )
+            .unwrap();
+        assert_eq!(fresh.result(A), store.result(A));
+        assert!(fresh.pending_edits().is_empty());
+        // One the watch takes off (or another phone changed) is followed
+        // when this phone's isn't pending...
+        fresh
+            .merge_history_edited(&[(eight_one(A, 2_000), Some(at(6, 2)))], h1, None)
+            .unwrap();
+        assert_eq!(fresh.result(A).unwrap().score(), at(6, 2));
+        fresh
+            .merge_history_edited(&[(eight_one(A, 2_000), None)], h2, None)
+            .unwrap();
+        assert_eq!(fresh.result(A).unwrap().edited, None);
+        // ...and one the watch has that its test can't score is none.
+        fresh
+            .merge_history_edited(&[(eight_one(A, 2_000), Some(at(9, 0)))], h1, None)
+            .unwrap();
+        assert_eq!(fresh.result(A).unwrap().edited, None);
+
+        // A removal pending stays one until the watch has none.
+        store.edit(A, None).unwrap();
+        store
+            .merge_history_edited(&[(eight_one(A, 2_000), Some(at(7, 3)))], h2, None)
+            .unwrap();
+        assert_eq!(store.result(A).unwrap().edited, None);
+        assert_eq!(store.pending_edits(), vec![(A.to_string(), None)]);
+        store
+            .merge_history_edited(&[(eight_one(A, 2_000), None)], h1, None)
+            .unwrap();
+        assert!(store.pending_edits().is_empty());
+
+        // An edit of a result the watch no longer lists: nothing to send.
+        store.edit(B, Some(at(1, 1))).unwrap();
+        assert_eq!(store.pending_edits().len(), 1);
+        store
+            .merge_history_edited(&[(eight_one(A, 2_000), None)], h2, None)
+            .unwrap();
+        assert!(store.pending_edits().is_empty());
+        assert_eq!(
+            store.result(B).unwrap().score(),
+            at(1, 1),
+            "kept on the phone"
+        );
+        // ...also when the watch's history is still the one fetched last.
+        store.edit(B, Some(at(1, 2))).unwrap();
+        assert_eq!(store.settle_unlisted(&[]).unwrap(), 0);
+        assert!(store.pending_edits().is_empty());
+    }
+
+    #[test]
+    fn a_test_run_on_the_phone_is_edited_on_the_phone_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let e = eight_one(PHONE, 1_781_344_800_000);
+        let log = "start,1781344800000,-60,20\n0.0,0,0,1,0,0.0\nend,9.0,8,1,1240,0,0\n";
+        store.add_phone_result(&e, log).unwrap();
+        assert!(store.edit(PHONE, Some(at(7, 3))).unwrap());
+        let r = store.result(PHONE).unwrap();
+        assert_eq!((r.score(), r.entry.d), (at(7, 3), 1080));
+        assert!(!r.edited.unwrap().pending, "the watch never had it");
+        assert!(store.pending_edits().is_empty());
+        // Its TCX's notes say the edited score; its laps and samples (and
+        // the CSV) stay as the log has them.
+        let tcx = std::fs::read_to_string(store.export(PHONE, Export::Tcx, 0.0).unwrap()).unwrap();
+        assert!(
+            tcx.contains("<Notes>20m beep test result 7.3, 1080 m</Notes>"),
+            "{tcx}"
+        );
+        let csv = std::fs::read_to_string(store.export(PHONE, Export::Csv, 0.0).unwrap()).unwrap();
+        assert_eq!(csv, beeplog::to_csv(&store.log(PHONE).unwrap()).unwrap());
+        store.edit(PHONE, None).unwrap();
+        let tcx = std::fs::read_to_string(store.export(PHONE, Export::Tcx, 0.0).unwrap()).unwrap();
+        assert!(
+            tcx.contains("<Notes>20m beep test result 8.1, 1240 m</Notes>"),
+            "{tcx}"
+        );
+        assert!(store.pending_edits().is_empty());
     }
 
     #[test]

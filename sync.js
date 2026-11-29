@@ -19,7 +19,7 @@ var S = require("Storage");
 var HISTORY = "beeptest.json";
 var SETTINGS = "beeptest.settings.json";
 var STATE = "beeptest.state.json";
-var SYNC = "beeptest.sync.json"; // {del: the logs of results deleted on the watch, newest last; police: 1 once a phone said it knows p 3; presets: the most presets a phone said it knows; table: 1 once a phone said it knows custom tables}
+var SYNC = "beeptest.sync.json"; // {del: the logs of results deleted on the watch, newest last; police: 1 once a phone said it knows p 3; presets: the most presets a phone said it knows; table: 1 once a phone said it knows custom tables; edit: 1 once a phone said it edits scores}
 var PACKAGE = "com.cbishopvelti.beep";
 var ACTION = PACKAGE + ".WATCH";
 var LOG = /^beeptest\.\d+\.csv$/;
@@ -105,7 +105,8 @@ function tombstones() {
    this watch app has the live link (beeptest-live and the rest), police
    "1": it has the UK police 15m test (p 3), and presets: how many presets
    it has (p 0 to presets - 1; "5" from 0.0.9), and table "1": it takes a
-   custom table, "t8.5x7;9x8" (from 0.0.10). A preset p is left out until
+   custom table, "t8.5x7;9x8" (from 0.0.10), and edit "1": it keeps a
+   score edited on the phone (beeptest-edit, from 0.0.11). A preset p is left out until
    a phone has said it knows it (beeptest-sync's presets, or police for p
    3), and a table until one has said table 1: a phone app from before it
    refuses a whole state with a p it doesn't know, and one without p reads
@@ -128,7 +129,8 @@ function state(n) {
     live: "1",
     police: "1",
     presets: String(b.PROGS.length),
-    table: "1"
+    table: "1",
+    edit: "1"
   });
 }
 
@@ -212,13 +214,16 @@ function get(f, at) {
    entries and logs; never the running test's), then answers state,
    echoing the sync's n. police 1: the phone knows the police test;
    presets: how many presets it knows (a whole number); table 1: it knows
-   custom tables. Each kept for good, written only when it says more than
-   before. */
-function sync(del, n, police, presets, table) {
+   custom tables; edit 1: it edits scores (beeptest-edit). Each kept for
+   good, written only when it says more than before. (Nothing here depends
+   on edit yet: a phone from before it ignores a history entry's el, es
+   and ed, so the history carries them whatever the phone.) */
+function sync(del, n, police, presets, table, ed) {
   var run = running(), r = synced(), w;
   if (police === 1 && !r.police) w = r.police = 1;
   if (typeof presets == "number" && presets == Math.floor(presets) && presets > (r.presets || 0) && presets < 100) w = r.presets = presets;
   if (table === 1 && !r.table) w = r.table = 1;
+  if (ed === 1 && !r.edit) w = r.edit = 1;
   if (w) S.writeJSON(SYNC, r);
   var names = (Array.isArray(del) ? del : []).filter(function (f) {
     return typeof f == "string" && LOG.test(f) && f != run;
@@ -235,6 +240,51 @@ function sync(del, n, police, presets, table) {
     });
   }
   state(n);
+}
+
+function whole(x) {
+  return typeof x == "number" && x == Math.floor(x);
+}
+
+/* beeptest-edit: the score the runner says they reached in result f (its
+   log's name), from the phone, kept on its history entry beside the
+   recorded l, s and d, which never change: el and es, the edited level
+   and shuttle, and ed, the distance they give (the shuttles of the levels
+   before, plus es, times the course). Without l and s, or with the
+   recorded ones, the edit is taken off. A score that result's own test
+   can't have is refused: 0.0, or a level from 1 to its last and from 1 to
+   that level's shuttles (the scores lib.js result() gives). So is a
+   result the history hasn't got (the running test's isn't in it yet).
+   Taken while a test runs, as a delete is. No answer: the beeptest-sync
+   the phone sends after it answers state, with the new history's hist. */
+function edit(e) {
+  var f = e.f, l = e.l, s = e.s, hist = S.readJSON(HISTORY, 1), r, i, b, p, m, n, t, off;
+  if (typeof f != "string" || !LOG.test(f) || !Array.isArray(hist)) return;
+  for (i = 0; i < hist.length && !r; i++) if (hist[i] && hist[i].f == f) r = hist[i];
+  if (!r) return;
+  off = l === undefined && s === undefined;
+  if (!off) {
+    b = require("beeptest");
+    p = b.prog(r.p) || 0;
+    m = b.courseFor(r.m, p);
+    n = b.shuttles(m, p);
+    if (!(whole(l) && whole(s) && (l == 0 && s == 0 || l >= 1 && l <= n.length && s >= 1 && s <= n[l - 1]))) return;
+    off = l == r.l && s == r.s;
+  }
+  if (off) {
+    if (r.el === undefined && r.es === undefined && r.ed === undefined) return;
+    delete r.el;
+    delete r.es;
+    delete r.ed;
+  } else {
+    if (r.el === l && r.es === s) return;
+    for (t = s, i = 0; i < l - 1; i++) t += n[i];
+    r.el = l;
+    r.es = s;
+    r.ed = t * m;
+  }
+  S.writeJSON(HISTORY, hist);
+  Bangle.emit("beeptest", { type: "edit", data: { f: f } });
 }
 
 /* The course (5 to 100 m), GPS speed and speed progression (an index
@@ -396,12 +446,13 @@ function deleted(f) {
 
 // A message from the phone ({t:"beeptest-..."}, from the boot file's GB())
 function msg(e) {
-  if (e.t == "beeptest-sync") sync(e.del, e.n, e.police, e.presets, e.table);
+  if (e.t == "beeptest-sync") sync(e.del, e.n, e.police, e.presets, e.table, e.edit);
   else if (e.t == "beeptest-get") get(e.f, e.at);
   else if (e.t == "beeptest-set") set(e);
   else if (e.t == "beeptest-live") liveMsg(e.on);
   else if (e.t == "beeptest-start") start(e);
   else if (e.t == "beeptest-stop") stopTest(e);
+  else if (e.t == "beeptest-edit") edit(e);
 }
 
 exports.state = state;

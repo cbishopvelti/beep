@@ -424,6 +424,7 @@ mod tests {
                 avg: 160,
             },
             log,
+            edited: None,
         }
     }
 

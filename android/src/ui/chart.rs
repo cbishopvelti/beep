@@ -544,6 +544,7 @@ mod tests {
                 avg: 0,
             },
             log: LogState::Complete,
+            edited: None,
         }
     }
 

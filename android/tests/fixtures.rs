@@ -19,7 +19,9 @@
 //!   and saved, its result and log fetched. Each event must read back to
 //!   the values the watch meant, and replayed through the engine with the
 //!   phone's own inputs, the phone must send exactly the lines the watch's
-//!   script sent, follow the watch's timeline and store the result.
+//!   script sent, follow the watch's timeline and store the result. Last
+//!   comes a score edited on the phone ([`edit_part`]): the watch's answer
+//!   to the sync after it, and its history with the edit on A.
 //! - `update-watch.txt` is what the watch printed for an update from the
 //!   phone that lost lines 3 and 10 and corrupted line 20 (the watch's
 //!   `tests/update.test.js` makes it): fed to the updater, the first
@@ -30,9 +32,9 @@
 
 use beep_android::link::{self, Ended, HISTORY, Hist, Live, LiveRun, State, WatchEvent};
 use beep_android::run::{self, Phase, WatchLine};
-use beep_android::store::{Entry, LogState, Store, Tombstone};
+use beep_android::store::{Edited, Entry, LogState, Store, Tombstone};
 use beep_android::sync::{Engine, Input, Progress};
-use beep_android::tables::Prog;
+use beep_android::tables::{Prog, Score};
 use beep_android::watch_app::{self, CLEAR, CLEAR_MS, Update, Updater};
 use std::path::{Path, PathBuf};
 
@@ -77,6 +79,19 @@ const T21: &str = "t8.05x7;8.6x1;9.15x8;9.7x12;10.25x9;10.8x9;11.35x10;11.9x3;12
 const SHORT: &str = "t12x2;14.4x1;18x2";
 /// The table part's test, on [`SHORT`], run to its end.
 const L4: &str = "beeptest.1781518253.csv";
+/// When the edit part's edit is made on the phone (Unix ms), after
+/// everything before it: the `n` of the sync that goes with it is this
+/// time ([`EDIT_N`]), which the watch's script sends.
+const EDIT_AT: i64 = 1_781_600_000_000;
+const EDIT_N: &str = "1781600000000";
+
+/// The edit part's score for A (recorded 7.3, 1080 m): 5.2, 680 m.
+fn five_two() -> Score {
+    Score {
+        level: 5,
+        shuttle: 2,
+    }
+}
 
 fn table(text: &str) -> Prog {
     Prog::parse_text(text).unwrap_or_else(|| panic!("the phone reads {text}"))
@@ -105,6 +120,9 @@ fn phone_lines() -> String {
         link::set_line(Some(20), None, Some(Prog::Preset(4))),
         link::set_line(Some(18), Some(false), Some(table(T21))),
         link::set_line(Some(20), None, Some(table(T3))),
+        // A's score edited (it recorded 7.3: 5.2), and the edit taken off.
+        link::edit_line(A, Some(five_two())),
+        link::edit_line(A, None),
         // In an order the watch's test can follow: each stop ends the
         // test started just before (the first after its start, so it's
         // saved; the second in its countdown, cancelled).
@@ -171,6 +189,16 @@ fn watch_events() -> (Vec<Input>, Vec<Input>, Vec<Input>) {
 
 /// [`watch_events`], with the table part last.
 fn watch_parts() -> (Vec<Input>, Vec<Input>, Vec<Input>, Vec<Input>) {
+    let (exchange, live, police, table, _) = watch_all_parts();
+    (exchange, live, police, table)
+}
+
+/// The watch's lines, part by part: the exchange, then the live, police,
+/// table and edit parts.
+type Parts = (Vec<Input>, Vec<Input>, Vec<Input>, Vec<Input>, Vec<Input>);
+
+/// [`watch_parts`], with the edit part after the table part.
+fn watch_all_parts() -> Parts {
     let extras = watch_extras();
     let all: Vec<Input> = extras
         .iter()
@@ -183,13 +211,28 @@ fn watch_parts() -> (Vec<Input>, Vec<Input>, Vec<Input>, Vec<Input>) {
     assert!(all.len() > EXCHANGE, "a live part after the exchange");
     let (exchange, rest) = all.split_at(EXCHANGE);
     let (live, rest) = rest.split_at(police_part(&extras) - EXCHANGE);
-    let (police, table) = rest.split_at(table_part(&extras) - police_part(&extras));
+    let (police, rest) = rest.split_at(table_part(&extras) - police_part(&extras));
+    let (table, edit) = rest.split_at(edit_part(&extras) - table_part(&extras));
     (
         exchange.to_vec(),
         live.to_vec(),
         police.to_vec(),
         table.to_vec(),
+        edit.to_vec(),
     )
+}
+
+/// Where the edit part of the watch's lines starts, after the table
+/// part: the `state` answering the sync the phone sent after editing A's
+/// score ([`EDIT_N`]), then the watch's history, with the edit on A.
+fn edit_part(extras: &[std::collections::BTreeMap<String, String>]) -> usize {
+    extras
+        .iter()
+        .position(|e| {
+            e.get("event").map(String::as_str) == Some("state")
+                && e.get("n").map(String::as_str) == Some(EDIT_N)
+        })
+        .expect("an edit part")
 }
 
 /// Where the police part of the watch's lines starts: the UK police 15 m
@@ -275,9 +318,10 @@ fn watch_lines_txt_leaves_the_exchanges_results_stored() {
     );
     check_exchange_stored(&store, &events);
     // Every state from a watch with the live link and all five presets
-    // (the police test, 8.5, 9.0, 9.5...) and custom tables, as 0.0.10 is.
+    // (the police test, 8.5, 9.0, 9.5...), custom tables and edits, as
+    // 0.0.11 is.
     assert!(events.iter().all(|e| match e {
-        Input::Watch(WatchEvent::State(s)) => s.live && s.presets == 5 && s.table,
+        Input::Watch(WatchEvent::State(s)) => s.live && s.presets == 5 && s.table && s.edit,
         _ => true,
     }));
 }
@@ -381,7 +425,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     let w = store.watch_state();
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run),
-        (Some("0.0.10"), Some(15), Some(true), None)
+        (Some("0.0.11"), Some(15), Some(true), None)
     );
     // The speeds: the exchange sets p 1, which a watch without the Speeds
     // setting ignores (its states have no p), and one with it says.
@@ -1171,6 +1215,132 @@ fn watch_lines_txt_has_a_table_test() {
     let (set, pending) = store.test_settings_pending();
     assert_eq!((set.m, set.p), (10, short));
     assert!(!pending.any());
+}
+
+/// The edit part of the watch's lines (after the table part): A's score
+/// edited on the phone (it recorded 7.3, 1080 m: 5.2), the line and a sync
+/// with [`EDIT_N`] sent, the watch's answer echoing it (a `state` whose
+/// `hist` has the edit, from a watch that says `edit`), and its history
+/// fetched, with A's entry carrying `el`, `es` and `ed` beside its
+/// recorded `l`, `s` and `d`. Replayed through the phone after everything
+/// before: it sends the edit and the sync, then asks for the history, and
+/// ends with A's edited score settled (not pending), its recorded one
+/// beside it. A phone from before the edits reads the same history with
+/// A's recorded score, and nothing else in it changed.
+#[test]
+fn watch_lines_txt_has_a_score_edited_on_the_phone() {
+    let (exchange, live, police, table_events, edit) = watch_all_parts();
+    let extras = watch_extras();
+    let states: Vec<&State> = edit
+        .iter()
+        .filter_map(|e| match e {
+            Input::Watch(WatchEvent::State(s)) => Some(s),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(states.len(), 1, "the answer to the sync");
+    assert!(states[0].edit && states[0].run.is_none());
+    assert_eq!(states[0].n.as_deref(), Some(EDIT_N));
+    let hist = states[0].hist;
+    let history = pieces_of(&edit, HISTORY);
+    assert_eq!(Hist::of(&history), hist, "the history its hist says");
+    let edited = link::parse_history_edited(&history).unwrap();
+    let names: Vec<&str> = edited.iter().map(|(e, _)| e.f.as_str()).collect();
+    assert_eq!(names, [L4, L3, L2, A, B]);
+    let (a, a_edit) = &edited[3];
+    assert_eq!(
+        (a.l, a.s, a.d),
+        (7, 3, 1080),
+        "A's recorded score, as it was"
+    );
+    assert_eq!(*a_edit, Some(five_two()));
+    assert!(
+        edited
+            .iter()
+            .filter(|(e, _)| e.f != A)
+            .all(|(_, s)| s.is_none())
+    );
+    // The watch's own fields, as it writes them: el, es and ed (680 m).
+    let text = String::from_utf8(history.clone()).unwrap();
+    assert!(
+        text.contains(&format!(
+            r#""l":7,"s":3,"d":1080,"dur":400,"max":139,"avg":120,"f":"{A}","el":5,"es":2,"ed":680}}"#
+        )),
+        "{text}"
+    );
+    // A phone from before the edits reads every entry, A's as recorded.
+    let old = link::parse_history(&history).unwrap();
+    assert_eq!(
+        old,
+        edited.iter().map(|(e, _)| e.clone()).collect::<Vec<_>>()
+    );
+    assert!(
+        extras[edit_part(&extras)..]
+            .iter()
+            .all(|e| e.get("event").map(String::as_str) != Some("state")
+                || e.get("edit").map(String::as_str) == Some("1"))
+    );
+
+    // Through the phone, after everything before.
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let mut engine = Engine::new();
+    let (mut now, _) = run_exchange(&store, &mut engine, &exchange);
+    for e in live.into_iter().chain(police).chain(table_events) {
+        now += 50;
+        engine.handle(&store, e, now);
+    }
+    assert!(now < EDIT_AT);
+    assert!(store.watch_state().edit, "the watch says it takes edits");
+    let before = store.result(B).unwrap();
+    let out = engine.handle(
+        &store,
+        Input::Edit {
+            f: A.into(),
+            score: Some(five_two()),
+        },
+        EDIT_AT,
+    );
+    assert_eq!(
+        out.lines,
+        [
+            link::edit_line(A, Some(five_two())),
+            link::sync_line(&[], Some(EDIT_N)),
+        ]
+    );
+    assert_eq!(store.pending_edits(), [(A.to_string(), Some(five_two()))]);
+    let mut sent = Vec::new();
+    let mut now = EDIT_AT;
+    for e in edit {
+        now += 50;
+        sent.extend(engine.handle(&store, e, now).lines);
+    }
+    assert_eq!(sent, [link::get_line(HISTORY, 0)]);
+    assert!(
+        matches!(engine.progress(), Progress::Done { failed, .. } if failed.is_empty()),
+        "{:?}",
+        engine.progress()
+    );
+    assert!(store.pending_edits().is_empty(), "the watch has it");
+    let r = store.result(A).unwrap();
+    assert_eq!((r.entry.l, r.entry.s, r.entry.d), (5, 2, 680));
+    assert_eq!(
+        r.edited,
+        Some(Edited {
+            score: Score {
+                level: 7,
+                shuttle: 3
+            },
+            d: 1080,
+            pending: false,
+        })
+    );
+    assert_eq!((r.entry.dur, r.entry.max, r.entry.avg), (400, 139, 120));
+    assert_eq!(store.result(B).unwrap(), before);
+    assert_eq!(store.watch_history().hist, hist);
+    // The log as it was: its end line says what was recorded.
+    let end = store.log(A).unwrap().end.unwrap();
+    assert_eq!((end.level, end.shuttle, end.dist), (7.0, 3.0, 1080.0));
 }
 
 /// What the phone's `WatchReceiver` reads off Gadgetbridge's broadcast is

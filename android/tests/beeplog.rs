@@ -75,6 +75,55 @@ fn the_port_gives_what_beeplog_js_gives() {
     }
 }
 
+/// A score corrected on the phone says itself in the result text and the
+/// TCX's notes as `beeplog.js` says it (`resultText(log, res)`,
+/// `toTCX(log, {result})`), log or no end line, and the rest of the TCX is
+/// the log's, as recorded.
+#[test]
+fn an_edited_score_is_said_as_beeplog_js_says_it() {
+    let expected: serde_json::Value = serde_json::from_str(&read("expected.json")).unwrap();
+    let mut n = 0;
+    for (name, e) in expected.as_object().unwrap() {
+        let Some(ed) = e.get("edited") else { continue };
+        n += 1;
+        let log = beeplog::parse(&read(&format!("{name}.log")));
+        let r = &ed["result"];
+        let summary = beeplog::Summary {
+            level: r["l"].as_u64().unwrap() as u32,
+            shuttle: r["s"].as_u64().unwrap() as u32,
+            dist: r["d"].as_u64().unwrap() as u32,
+        };
+        assert_eq!(
+            beeplog::result_text_with(&log, Some(summary)),
+            ed["resultText"].as_str().unwrap(),
+            "{name} resultText edited"
+        );
+        assert_eq!(
+            beeplog::result_text_with(&log, None),
+            beeplog::result_text(&log),
+            "{name}"
+        );
+        same(
+            name,
+            "toTCX edited",
+            beeplog::to_tcx_with(&log, 0.0, Some(summary)),
+            want(&ed["tcx"]),
+        );
+        let (a, b) = (
+            beeplog::to_tcx(&log, 0.0).unwrap(),
+            beeplog::to_tcx_with(&log, 0.0, Some(summary)).unwrap(),
+        );
+        let differ: Vec<_> = a.lines().zip(b.lines()).filter(|(x, y)| x != y).collect();
+        assert_eq!(differ.len(), 1, "{name}: only the notes differ");
+        assert!(
+            differ[0]
+                .1
+                .contains(&ed["resultText"].as_str().unwrap().to_string())
+        );
+    }
+    assert_eq!(n, 3, "the edited fixtures are there");
+}
+
 /// Every log in the directory is in expected.json, so none is left out
 /// of the comparison by mistake.
 #[test]

@@ -637,3 +637,41 @@ test("countdown: the screen changes number on the second, locked or not", async 
   await h.wait(Math.round((-1 - t0) * 1000) - 400 + 30); // just past -1
   assert.eq(h.eval("DRAWN.filter(function(s){return /^\\d$/.test(s)})").pop(), "1");
 });
+
+/* A score edited on the phone (beeptest-edit, from 0.0.11): the start
+   screen's "Last:", the Results list, the result and its menu say it with
+   a *, the result the recorded score under it, and its distance */
+test("an edited score: Last:, Results, the result and its menu say it with a *, and the recorded one", async h => {
+  startAgo(h, 20, timeAt(h, 20, 8, 1) + 1);
+  h.tx(`${BT}.stop(false)`);
+  startAgo(h, 15, timeAt(h, 15, 3, 1) + 1);
+  h.tx(`${BT}.stop(false)`);
+  const f = h.eval('require("Storage").readJSON("beeptest.json")[1].f');
+  await open(h);
+  spyDraw(h);
+  h.tx(`require("beeptest.sync").msg({t:"beeptest-edit",f:${JSON.stringify(f)},l:7,s:3})`);
+  // the open start screen shows the newest result, which isn't the edited one
+  assert(h.eval("DRAWN").includes("Last: 3.1 (15m)"), "start screen redrawn: " + h.eval("DRAWN"));
+  const newest = h.eval('require("Storage").readJSON("beeptest.json")[0].f');
+  h.tx(`DRAWN=[];require("beeptest.sync").msg({t:"beeptest-edit",f:${JSON.stringify(newest)},l:2,s:4})`);
+  assert(h.eval("DRAWN").includes("Last: 2.4* (15m)"), "start screen: " + h.eval("DRAWN"));
+  press(h, 150);
+  h.tx("MENU.Results()");
+  const items = menuItems(h);
+  assert(/ 15m 2\.4\*$/.test(items[0]) && / 20m 7\.3\*$/.test(items[1]), JSON.stringify(items));
+  h.tx(`DRAWN=[];MENU[${JSON.stringify(items[1])}]()`);
+  const drawn = h.eval("DRAWN");
+  assert(drawn.includes("7.3*"), "the edited score: " + drawn);
+  assert(drawn.includes("* recorded 8.1  (20m)"), "the recorded one under it: " + drawn);
+  assert(drawn.some(s => /^1080m /.test(s)), "7.3's distance, 54 shuttles: " + drawn);
+  assert(h.eval('g.setFont("6x8").stringWidth("* recorded 13.12  (100m)")') <= 176, "the line fits");
+  tap(h);
+  assert.eq(h.eval('MENU[""].title'), "7.3*", "its menu's title");
+  // taken off: as recorded again
+  h.tx(`require("beeptest.sync").msg({t:"beeptest-edit",f:${JSON.stringify(f)}})`);
+  h.tx('DRAWN=[];MENU["Show again"]()');
+  const again = h.eval("DRAWN");
+  assert(again.includes("8.1") && again.includes("level . shuttle  (20m)"), again);
+  assert(again.some(s => /^1240m /.test(s)), again);
+  assert.eq(h.errors, []);
+});

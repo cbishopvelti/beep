@@ -112,12 +112,26 @@
 //! wins: the watch's. A course other than 20 or 15 and custom speeds go only
 //! to a watch whose last `state` had `live` (an older one can't run them);
 //! they stay pending until it has.
+//!
+//! **Edited scores** ([`Input::Edit`], from a result's page) are the
+//! phone's, kept in the store beside the recorded score
+//! ([`Store::edit`]), and pending for the watch until its history shows
+//! them. A watch whose `state` says `edit` (0.0.11) is sent each pending
+//! one (`beeptest-edit`, the score or none) at once, then a
+//! `beeptest-sync` with an `n` of its own, as for the deletes: the
+//! `state` that echoes it says the watch has had them, and its `hist`
+//! (changed by them) has the history fetched, which settles them
+//! ([`Store::merge_history_edited`]). Any other `state` from such a watch
+//! sends them again the same way, so one made while the watch was away,
+//! or on a watch that couldn't take it then (it's updated since), goes
+//! when it's next heard. An older watch is sent none: they stay on the
+//! phone, pending. Results the phone ran alone are never sent.
 
 use crate::health;
 use crate::link::{self, HISTORY, Hist, MAX_HISTORY, MAX_LOG, Piece, State, WatchEvent};
 use crate::run::{self, Clock, Cue, Run};
 use crate::store::{LogState, RingLevels, Store, TestSettings, WatchState};
-use crate::tables::{self, Prog};
+use crate::tables::{self, Prog, Score};
 use std::collections::BTreeMap;
 
 /// How long to wait for the watch's `state` after a `beeptest-sync` before
@@ -185,6 +199,11 @@ pub enum Input {
     /// The direct link dropped: the test in step with the watch is lost at
     /// once.
     LinkLost,
+    /// The user edited result `f`'s score (its page's Edit, Done): to
+    /// `score`, or with `None` back to the recorded one ([`Store::edit`]);
+    /// sent to a watch that takes it (see the module's docs). A score its
+    /// test can't have, or a result that isn't there, changes nothing.
+    Edit { f: String, score: Option<Score> },
 }
 
 /// What [`Engine::handle`] says to do.
@@ -314,6 +333,8 @@ struct Confirm {
     n: String,
     /// The pending deletes it carried.
     names: Vec<String>,
+    /// The pending edits that went before it.
+    edits: Vec<(String, Option<Score>)>,
     /// When it went, ms.
     at: i64,
 }
@@ -420,6 +441,18 @@ impl Engine {
                 self.ask(store, now_ms, &mut out);
             }
             Input::SetWatch { m, gps, p } => self.set_test(store, m, p, gps, None, &mut out),
+            Input::Edit { f, score } => {
+                match store.edit(&f, score) {
+                    Ok(true) => out.changed = true,
+                    Ok(false) => {}
+                    Err(e) => warn("edit", &f, &e),
+                }
+                // (Nothing for a test the phone ran alone, nor for no change
+                // to one that's on the watch already.)
+                if store.watch_state().edit && !store.pending_edits().is_empty() {
+                    self.send_pending(store, now_ms, &mut out);
+                }
+            }
             Input::Tick => {
                 self.tick(store, now_ms, &mut out);
                 self.test_fresh(store, run::Input::Frame, now, &mut out);
@@ -683,6 +716,39 @@ impl Engine {
         }
     }
 
+    /// The pending edits (each `beeptest-edit`, for a watch that takes
+    /// them: the caller knows), then a `beeptest-sync` with the pending
+    /// deletes and a new `n`: the `state` that echoes it says the watch has
+    /// had them all. Asking, from now.
+    fn send_pending(&mut self, store: &Store, now_ms: i64, out: &mut Output) {
+        let edits = store.pending_edits();
+        let names = store.pending_deletes();
+        for (f, score) in &edits {
+            out.lines.push(link::edit_line(f, *score));
+        }
+        self.last_n = now_ms.max(self.last_n + 1);
+        let n = self.last_n.to_string();
+        out.lines.push(link::sync_line(&names, Some(&n)));
+        if self.confirms.len() >= CONFIRMS {
+            self.confirms.remove(0);
+        }
+        self.confirms.push(Confirm {
+            n,
+            names,
+            edits,
+            at: now_ms,
+        });
+        self.asked_ms = Some(now_ms);
+        if self.transfer.is_none()
+            || !matches!(
+                self.progress,
+                Progress::History { .. } | Progress::Logs { .. }
+            )
+        {
+            self.progress = Progress::Asking { since_ms: now_ms };
+        }
+    }
+
     /// `beeptest-sync`, with the pending tombstones. A fetch under way
     /// goes on showing; otherwise it's asking.
     fn ask(&mut self, store: &Store, now_ms: i64, out: &mut Output) {
@@ -744,6 +810,7 @@ impl Engine {
             live: s.live,
             presets: s.presets,
             table: s.table,
+            edit: s.edit,
             run: s.run.clone(),
             heard: Some(now_ms.div_euclid(1000)),
         };
@@ -778,8 +845,15 @@ impl Engine {
         // history without them (or the same hist, for one the watch had
         // forgotten) taken as them done.
         let pending = store.pending_deletes();
+        // And the edits made on the phone, to a watch that takes them.
+        let edits = if self.state.as_ref().is_some_and(|s| s.edit) {
+            store.pending_edits()
+        } else {
+            Vec::new()
+        };
         let had = self.confirms.iter().any(|c| {
             pending.iter().all(|f| c.names.contains(f))
+                && edits.iter().all(|e| c.edits.contains(e))
                 && match echo.as_deref() {
                     Some(n) => c.n == n,
                     // A watch app from before `n`: the best guess is a
@@ -787,23 +861,11 @@ impl Engine {
                     None => (now_ms - c.at).abs() <= ANSWER_WAIT_MS,
                 }
         });
-        if had || pending.is_empty() {
+        if had || (pending.is_empty() && edits.is_empty()) {
             self.confirms.clear();
         } else {
-            self.last_n = now_ms.max(self.last_n + 1);
-            let n = self.last_n.to_string();
-            out.lines.push(link::sync_line(&pending, Some(&n)));
-            if self.confirms.len() >= CONFIRMS {
-                self.confirms.remove(0);
-            }
-            self.confirms.push(Confirm {
-                n,
-                names: pending,
-                at: now_ms,
-            });
-            self.asked_ms = Some(now_ms);
+            self.send_pending(store, now_ms, out);
             self.state = None;
-            self.progress = Progress::Asking { since_ms: now_ms };
             return;
         }
         self.asked = pending;
@@ -996,14 +1058,16 @@ impl Engine {
                 );
                 return self.again(store, f, now_ms, out);
             }
-            match link::parse_history(&history) {
-                Ok(entries) => match store.merge_history_asked(&entries, want, &self.asked) {
-                    Ok(merged) => out.changed |= merged.changed(),
-                    Err(e) => {
-                        warn("take in", HISTORY, &e);
-                        self.give_up(HISTORY);
+            match link::parse_history_edited(&history) {
+                Ok(entries) => {
+                    match store.merge_history_edited(&entries, want, Some(&self.asked)) {
+                        Ok(merged) => out.changed |= merged.changed(),
+                        Err(e) => {
+                            warn("take in", HISTORY, &e);
+                            self.give_up(HISTORY);
+                        }
                     }
-                },
+                }
                 Err(_) if len.is_none() => {
                     // No history on the watch at all: nothing listed.
                     if let Err(e) = store.merge_history_asked(&[], want, &self.asked) {
@@ -1119,6 +1183,7 @@ mod tests {
             live: false,
             presets: 3,
             table: false,
+            edit: false,
         }))
     }
 
@@ -2510,5 +2575,220 @@ mod tests {
         );
         assert_eq!(out.lines, [link::stop_line(true)]);
         assert!(!t.engine.test_active());
+    }
+
+    /// The history as a 0.0.11 watch sends it, each entry with the score
+    /// edited on it (`el`, `es` and `ed`) when it has one.
+    fn history_edited(entries: &[(Entry, Option<Score>)]) -> Vec<u8> {
+        let items: Vec<String> = entries
+            .iter()
+            .map(|(e, edit)| {
+                let mut item = String::from_utf8(history(std::slice::from_ref(e))).unwrap();
+                item = item[1..item.len() - 2].to_string();
+                if let Some(s) = edit {
+                    let d = tables::total_shuttles(e.m, s.level, s.shuttle, e.p) * e.m;
+                    item.push_str(&format!(
+                        ",\"el\":{},\"es\":{},\"ed\":{d}",
+                        s.level, s.shuttle
+                    ));
+                }
+                item.push('}');
+                item
+            })
+            .collect();
+        format!("[{}]", items.join(",")).into_bytes()
+    }
+
+    /// A `state` from a watch that takes edits (`edit`, 0.0.11) or not,
+    /// with `n` as given, and a test running or not.
+    fn says_edit(hist: Hist, edit: bool, n: Option<&str>, run: Option<&str>) -> Input {
+        let Input::Watch(WatchEvent::State(s)) = echoing(hist, run, &[], n) else {
+            unreachable!()
+        };
+        Input::Watch(WatchEvent::State(State {
+            version: if edit { "0.0.11" } else { "0.0.10" }.into(),
+            edit,
+            ..s
+        }))
+    }
+
+    fn at(level: u32, shuttle: u32) -> Score {
+        Score { level, shuttle }
+    }
+
+    /// The watch's history `h` taken in: fetched on a `state` from a
+    /// watch that takes edits or not, its logs none (so the round ends).
+    fn take_history(t: &mut T, h: &[u8], edit: bool, n: Option<&str>) {
+        let hist = Hist::of(h);
+        assert_eq!(
+            t.go(says_edit(hist, edit, n, None)),
+            [link::get_line(HISTORY, 0)]
+        );
+        t.go(piece(HISTORY, 0, h));
+        t.go(end(HISTORY, h.len() as i64));
+        for f in t.store.watch_history().listed {
+            if matches!(t.store.log_state(&f), LogState::Missing) {
+                t.go(end(&f, -1));
+            }
+        }
+        assert!(matches!(t.engine.progress(), Progress::Done { .. }));
+    }
+
+    /// An edit goes to a watch that says `edit` at once, with a sync whose
+    /// answer has the watch's history fetched, which settles it; a state
+    /// that doesn't answer that sync has it sent again; its removal goes
+    /// the same way. One the watch's history doesn't show yet stays the
+    /// phone's.
+    #[test]
+    fn an_edit_goes_to_a_watch_that_takes_it_until_its_history_shows_it() {
+        let mut t = T::new();
+        let a = entry(A, 2);
+        let b = entry(B, 1);
+        take_history(&mut t, &history(&[a.clone(), b.clone()]), true, Some(""));
+        assert!(t.store.watch_state().edit);
+        // 1.5 for A: the line, then a sync with an n of its own.
+        let lines = t.go(Input::Edit {
+            f: A.into(),
+            score: Some(at(1, 5)),
+        });
+        let n = t.now.to_string();
+        assert_eq!(
+            lines,
+            [link::edit_line(A, Some(at(1, 5))), sync_line(&[], Some(&n))]
+        );
+        assert_eq!(t.store.pending_edits(), [(A.to_string(), Some(at(1, 5)))]);
+        assert_eq!(t.store.result(A).unwrap().entry.d, 100);
+        // The answer, with the watch's new history: fetched, and done.
+        let h1 = history_edited(&[(a.clone(), Some(at(1, 5))), (b.clone(), None)]);
+        take_history(&mut t, &h1, true, Some(&n));
+        assert!(t.store.pending_edits().is_empty());
+        let r = t.store.result(A).unwrap();
+        assert_eq!((r.score(), r.recorded()), (at(1, 5), at(2, 1)));
+        // Nothing more to say.
+        assert_eq!(
+            t.go(says_edit(Hist::of(&h1), true, Some(""), None)),
+            Vec::<String>::new()
+        );
+        // Back to the recorded score: the edit taken off. The sync is
+        // lost; the watch's next state (unasked) has it sent again.
+        let lines = t.go(Input::Edit {
+            f: A.into(),
+            score: None,
+        });
+        assert_eq!(lines[0], link::edit_line(A, None));
+        assert_eq!(lines.len(), 2);
+        let lines = t.go(says_edit(Hist::of(&h1), true, Some(""), None));
+        let n = t.now.to_string();
+        assert_eq!(lines, [link::edit_line(A, None), sync_line(&[], Some(&n))]);
+        // A history fetched before the watch had it doesn't undo it...
+        assert_eq!(t.store.result(A).unwrap().edited, None);
+        // ...the answer's does: done.
+        let h2 = history(&[a.clone(), b.clone()]);
+        take_history(&mut t, &h2, true, Some(&n));
+        assert!(t.store.pending_edits().is_empty());
+        assert_eq!(t.store.result(A).unwrap().edited, None);
+        // An edit while the watch runs a test goes at once (the watch takes
+        // it, as a delete); the states while it runs send nothing, the one
+        // after it does.
+        t.go(says_edit(
+            Hist::of(&h2),
+            true,
+            Some(""),
+            Some("beeptest.1781500000.csv"),
+        ));
+        let lines = t.go(Input::Edit {
+            f: B.into(),
+            score: Some(at(0, 0)),
+        });
+        assert_eq!(lines[0], link::edit_line(B, Some(at(0, 0))));
+        assert_eq!(
+            t.go(says_edit(
+                Hist::of(&h2),
+                true,
+                Some(""),
+                Some("beeptest.1781500000.csv")
+            )),
+            Vec::<String>::new()
+        );
+        let lines = t.go(says_edit(Hist::of(&h2), true, Some(""), None));
+        assert_eq!(lines[0], link::edit_line(B, Some(at(0, 0))));
+    }
+
+    /// An older watch (no `edit` in its `state`) is never sent one: the
+    /// edit stays on the phone, pending, however often it says `state`,
+    /// and goes once it says `edit` (updated), then is settled by its
+    /// history. A test the phone ran alone is never sent.
+    #[test]
+    fn an_older_watch_isnt_sent_an_edit_until_it_takes_them() {
+        let mut t = T::new();
+        let a = entry(A, 2);
+        let b = entry(B, 1);
+        let h0 = history(&[a.clone(), b.clone()]);
+        take_history(&mut t, &h0, false, Some(""));
+        assert_eq!(
+            t.go(Input::Edit {
+                f: A.into(),
+                score: Some(at(2, 4)),
+            }),
+            Vec::<String>::new()
+        );
+        assert_eq!(t.store.result(A).unwrap().score(), at(2, 4));
+        for _ in 0..5 {
+            let lines = t.go(says_edit(Hist::of(&h0), false, Some(""), None));
+            assert!(
+                lines.iter().all(|l| !l.contains("beeptest-edit")),
+                "{lines:?}"
+            );
+            assert_eq!(t.store.pending_edits().len(), 1);
+        }
+        // Its history fetched again (a test, say) doesn't undo it.
+        let h1 = history(&[entry("beeptest.1781344900.csv", 3), a.clone(), b.clone()]);
+        take_history(&mut t, &h1, false, Some(""));
+        assert_eq!(t.store.result(A).unwrap().score(), at(2, 4));
+        assert_eq!(t.store.pending_edits().len(), 1);
+        // Updated: its state says edit, and the edit goes.
+        let lines = t.go(says_edit(Hist::of(&h1), true, Some(""), None));
+        let n = t.now.to_string();
+        assert_eq!(
+            lines,
+            [link::edit_line(A, Some(at(2, 4))), sync_line(&[], Some(&n))]
+        );
+        let h2 = history_edited(&[
+            (entry("beeptest.1781344900.csv", 3), None),
+            (a.clone(), Some(at(2, 4))),
+            (b.clone(), None),
+        ]);
+        take_history(&mut t, &h2, true, Some(&n));
+        assert!(t.store.pending_edits().is_empty());
+        assert_eq!(t.store.result(A).unwrap().score(), at(2, 4));
+
+        // A test the phone ran alone: edited here, nothing sent.
+        let phone = Entry {
+            f: "beepphone.1781344800.csv".into(),
+            ..entry("beepphone.1781344800.csv", 5)
+        };
+        t.store.add_phone_result(&phone, "start,5,0,20\n").unwrap();
+        assert_eq!(
+            t.go(Input::Edit {
+                f: phone.f.clone(),
+                score: Some(at(1, 2)),
+            }),
+            Vec::<String>::new()
+        );
+        assert_eq!(t.store.result(&phone.f).unwrap().score(), at(1, 2));
+        assert!(t.store.pending_edits().is_empty());
+        assert_eq!(
+            t.go(says_edit(Hist::of(&h2), true, Some(""), None)),
+            Vec::<String>::new()
+        );
+        // A score its test can't have changes nothing, and sends nothing.
+        assert_eq!(
+            t.go(Input::Edit {
+                f: A.into(),
+                score: Some(at(2, 9)),
+            }),
+            Vec::<String>::new()
+        );
+        assert_eq!(t.store.result(A).unwrap().score(), at(2, 4));
     }
 }
