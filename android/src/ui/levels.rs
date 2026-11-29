@@ -2,8 +2,10 @@
 //! Settings' summary of the test ("21 levels, 8.5 to 18.5 km/h, 22 min")
 //! and beside the Test page's test opens it ([`Dialog::Levels`]). A row a
 //! level, in columns: the level, its speed, its shuttles, the seconds each
-//! takes, the time by its end, how long it **Lasts** (the time between its
-//! row's Time and the one before), and the distance run by its end. The
+//! takes, the time by its end, how long it **Lasts** (the level's own
+//! time, rounded on its own, so it can be a second off the difference
+//! between its row's Time and the one before, which are each rounded to
+//! the second), and the distance run by its end. The
 //! rows scroll inside the pop-up, under headings that stay; for the police
 //! test the standard for officers (5.4) is marked in its level's row and
 //! said under the table, with where the levels past it come from. The back
@@ -22,13 +24,19 @@
 //! level** under the last row opens the editor on a new level after it,
 //! **Remove the last level** takes it off. The first edit makes custom
 //! speeds a table ([`Table::of`]: the levels shown, so nothing else moves).
+//! Custom speeds that pass 25 km/h, faster than a table can go, are the
+//! exception: the rows past it are dimmed and can't be tapped, the note
+//! says a change keeps only the levels before them ([`fast_note`]), and
+//! Remove the last level is off until the first edit (Add a level and the
+//! editor go by the levels a table keeps, [`tables::Table::of`]'s).
 //!
 //! The columns are as wide as their widest cell, the room left shared out
 //! between them ([`Table::lay_out`]); when they don't fit (a small phone,
 //! large text) the headings go short ("Lvl", "Sh"), and only then the
 //! cells go down to the small text, the room between the columns to half,
-//! and last of all the text a size smaller again (seven columns at 320 dp
-//! and the phone's text at 1.5).
+//! the text a size smaller again (seven columns at 320 dp and the phone's
+//! text at 1.5), and last of all as small as it takes, for tables that run
+//! for hours at slow speeds.
 
 use super::{App, Dialog, chip, dialog};
 use crate::beeplog::js_number;
@@ -52,8 +60,10 @@ pub const SHORT_HEADS: [&str; COLS] = ["Lvl", "km/h", "Sh", "s", "Time", "Lasts"
 /// there's little room.
 const GAP: f32 = 8.0;
 const TIGHT: f32 = 4.0;
-/// The last size the cells go down to, as a part of the small text's.
+/// The size the cells go down to, as a part of the small text's, and the
+/// least they go down to after that, for a table that still doesn't fit.
 const TINY: f32 = 12.0 / 14.0;
+const SMALLEST: f32 = 0.5;
 /// Room either side inside the pop-up, and the most it's ever wide.
 const PAD: i8 = 16;
 const WIDEST: f32 = 440.0;
@@ -179,15 +189,18 @@ pub struct Editing {
 }
 
 impl Editing {
-    /// The editor on `level` of `p` on an `m` metre course, as it is.
-    pub fn level(m: u32, p: Prog, level: u32) -> Editing {
+    /// The editor on `level` of `p` on an `m` metre course, as it is;
+    /// `None` for a level a table of it hasn't got ([`tables::Table::of`]:
+    /// custom speeds past 25 km/h).
+    pub fn level(m: u32, p: Prog, level: u32) -> Option<Editing> {
         let t = tables::Table::of(m, p);
-        Editing {
+        let v = t.speed(level);
+        (v.is_finite() && t.shuttles(level) > 0).then(|| Editing {
             level,
-            cs: (t.speed(level) * 100.0).round() as u32,
+            cs: (v * 100.0).round() as u32,
             shuttles: t.shuttles(level),
             adding: false,
-        }
+        })
     }
 
     /// The editor on a new level after the last ([`tables::Table::next_level`]);
@@ -272,9 +285,32 @@ impl Editing {
 }
 
 /// Settings' Remove the last level: the table without it; `None` with one
-/// level.
+/// level, and for custom speeds a table can't keep every level of (past
+/// 25 km/h), where it would take off more than the last.
 pub fn remove_last(m: u32, p: Prog) -> Option<Prog> {
-    tables::Table::of(m, p).without_last().map(Prog::Table)
+    let t = tables::Table::of(m, p);
+    if t.levels() < tables::levels(p) {
+        return None;
+    }
+    t.without_last().map(Prog::Table)
+}
+
+/// What's said under custom speeds that pass 25 km/h, with `kept` of
+/// their `levels` levels the ones a table keeps: "Levels 18 to 21 are over
+/// 25 km/h, faster than a table can go: a change here keeps levels 1 to
+/// 17."
+pub fn fast_note(kept: u32, levels: u32) -> String {
+    let over = if levels == kept + 1 {
+        format!("Level {levels} is")
+    } else {
+        format!("Levels {} to {levels} are", kept + 1)
+    };
+    let keeps = if kept == 1 {
+        "level 1".to_string()
+    } else {
+        format!("levels 1 to {kept}")
+    };
+    format!("{over} over 25 km/h, faster than a table can go: a change here keeps {keeps}.")
 }
 
 /// The test in a line: "21 levels, 8.5 to 18.5 km/h, 22 min" (or "21
@@ -374,10 +410,11 @@ impl Table {
     /// the headings in full (in `small`) with the cells in `body`; the
     /// short headings; the short headings with the cells in `small`; that
     /// with half the room between the columns; and that with the headings
-    /// and cells a size smaller than `small` ([`TINY`]). Each column is as
-    /// wide as its widest cell or heading, and what's left over is shared
-    /// out equally. False when even the last doesn't fit (it then shares
-    /// the width out as it comes).
+    /// and cells a size smaller than `small` ([`TINY`]); and last that
+    /// smaller still, as small as it takes, down to half of `small`
+    /// ([`SMALLEST`]). Each column is as wide as its widest cell or
+    /// heading, and what's left over is shared out equally. False when even
+    /// the last doesn't fit (it then shares the width out as it comes).
     pub fn lay_out(
         measure: impl Fn(&str, &FontId) -> f32,
         rows: &[Row],
@@ -387,6 +424,27 @@ impl Table {
     ) -> (Table, bool) {
         let cells: Vec<[String; COLS]> = rows.iter().map(Row::cells).collect();
         let tiny = FontId::new(small.size * TINY, small.family.clone());
+        let need = |heads: [&str; COLS], head_font: &FontId, font: &FontId| -> Vec<f32> {
+            (0..COLS)
+                .map(|c| {
+                    cells
+                        .iter()
+                        .map(|r| measure(&r[c], font))
+                        .fold(measure(heads[c], head_font), f32::max)
+                })
+                .collect()
+        };
+        let fit = |heads: [&'static str; COLS], head_font: &FontId, font: &FontId, gap: f32| {
+            let need = need(heads, head_font, font);
+            let spare = width - need.iter().sum::<f32>() - gap * (COLS - 1) as f32;
+            (spare >= 0.0).then(|| Table {
+                widths: need.iter().map(|n| n + spare / COLS as f32).collect(),
+                heads,
+                head_font: head_font.clone(),
+                font: font.clone(),
+                gap,
+            })
+        };
         let tries = [
             (HEADS, small, body, GAP),
             (SHORT_HEADS, small, body, GAP),
@@ -395,26 +453,22 @@ impl Table {
             (SHORT_HEADS, &tiny, &tiny, TIGHT),
         ];
         for (heads, head_font, font, gap) in tries {
-            let need: Vec<f32> = (0..COLS)
-                .map(|c| {
-                    cells
-                        .iter()
-                        .map(|r| measure(&r[c], font))
-                        .fold(measure(heads[c], head_font), f32::max)
-                })
-                .collect();
-            let spare = width - need.iter().sum::<f32>() - gap * (COLS - 1) as f32;
-            if spare >= 0.0 {
-                let widths = need.iter().map(|n| n + spare / COLS as f32).collect();
-                let table = Table {
-                    widths,
-                    heads,
-                    head_font: head_font.clone(),
-                    font: font.clone(),
-                    gap,
-                };
+            if let Some(table) = fit(heads, head_font, font, gap) {
                 return (table, true);
             }
+        }
+        // As small as it takes: the size the text's width says, then a
+        // little smaller at a time while it still doesn't (a font's widths
+        // don't quite go as its size).
+        let wide: f32 = need(SHORT_HEADS, &tiny, &tiny).iter().sum();
+        let room = width - TIGHT * (COLS - 1) as f32;
+        let mut size = tiny.size * (room / wide).min(1.0);
+        while room > 0.0 && size >= small.size * SMALLEST {
+            let font = FontId::new(size, small.family.clone());
+            if let Some(table) = fit(SHORT_HEADS, &font, &font, TIGHT) {
+                return (table, true);
+            }
+            size *= 0.97;
         }
         let table = Table {
             widths: vec![(width - TIGHT * (COLS - 1) as f32) / COLS as f32; COLS],
@@ -509,6 +563,10 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
         return;
     };
     let rows = rows(m, p);
+    // The levels a table keeps of them (fewer for custom speeds past 25
+    // km/h): only those can be changed.
+    let n = tables::levels(p);
+    let kept = tables::Table::of(m, p).levels();
     let screen = ctx.content_rect();
     let bottom = dialog::bottom(ctx);
     let outer = (screen.width() - 24.0).min(WIDEST);
@@ -546,6 +604,8 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
         // the rows, and the note and Close under them.
         let note = if p.is_police() {
             police_note()
+        } else if editable && kept < n {
+            format!("{EDIT_NOTE} {}", fast_note(kept, n))
         } else if editable {
             EDIT_NOTE.to_string()
         } else if p.is_own() {
@@ -574,36 +634,40 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
                     } else {
                         (i % 2 == 0).then_some(stripe)
                     };
-                    let name = editable.then(|| change_name(row.level));
+                    let can = editable && row.level <= kept;
+                    let name = can.then(|| change_name(row.level));
+                    let color = if editable && !can { weak } else { ink };
                     if line(
                         ui,
                         &table,
                         &row.cells(),
                         &table.font,
-                        ink,
+                        color,
                         fill,
                         name.as_deref(),
-                    ) {
-                        act = Act::Edit(Editing::level(m, p, row.level));
+                    ) && let Some(e) = Editing::level(m, p, row.level)
+                    {
+                        act = Act::Edit(e);
                     }
                 }
                 if editable {
                     ui.add_space(10.0);
-                    let n = tables::levels(p);
                     let remove = if chip::width(ui, REMOVE, TALL) <= inner {
                         REMOVE
                     } else {
                         REMOVE_SHORT
                     };
                     let add = |ui: &mut egui::Ui| {
-                        ui.add_enabled_ui(n < tables::TABLE_LEVELS, |ui| {
+                        ui.add_enabled_ui(kept < tables::TABLE_LEVELS, |ui| {
                             chip::button(ui, ADD, TALL).clicked()
                         })
                         .inner
                     };
                     let take = |ui: &mut egui::Ui| {
-                        ui.add_enabled_ui(n > 1, |ui| chip::button(ui, remove, TALL).clicked())
-                            .inner
+                        ui.add_enabled_ui(remove_last(m, p).is_some(), |ui| {
+                            chip::button(ui, remove, TALL).clicked()
+                        })
+                        .inner
                     };
                     // Side by side when they fit, else one under the other.
                     let gap = 8.0;
@@ -813,8 +877,12 @@ mod tests {
             r[0].cells(),
             ["1", "8.0", "7", "9.00", "1:03", "1:03", "140"].map(String::from)
         );
-        // Lasts: the time from the row before's Time to its own.
+        // Lasts: the level's own time, rounded on its own, so it can be a
+        // second off the difference of two rows' Times (each rounded too):
+        // level 4 lasts 64.8 s, from 3:07.6 to 4:12.4.
         assert_eq!(r[1].cells()[4..6], ["2:07", "1:04"].map(String::from));
+        assert_eq!(r[2].time, "3:08");
+        assert_eq!((r[3].time.as_str(), r[3].lasts.as_str()), ("4:12", "1:05"));
         let last = r.last().unwrap();
         assert_eq!(last.cells()[..3], ["21", "18.5", "16"].map(String::from));
         assert_eq!(last.metres, 4940);
@@ -893,7 +961,7 @@ mod tests {
     #[test]
     fn the_level_editor_changes_one_level_and_the_rest_follow() {
         let custom = Prog::custom(8.5, 0.5).unwrap();
-        let mut e = Editing::level(20, custom, 2);
+        let mut e = Editing::level(20, custom, 2).unwrap();
         assert_eq!((e.level, e.cs, e.shuttles, e.adding), (2, 900, 8, false));
         assert_eq!(e.lasts_text(20, custom), "8 shuttles, 1:04");
         // Left as it was, Done is no edit: the speeds stay custom ones.
@@ -929,7 +997,7 @@ mod tests {
             assert_eq!(now[l - 1].metres, was[l - 1].metres + 80, "level {l}");
         }
         // Speed: 0.5 km/h a step, from 3 to 25; shuttles 1 to 99.
-        let mut e = Editing::level(20, p, 1);
+        let mut e = Editing::level(20, p, 1).unwrap();
         e.step_speed(1);
         assert_eq!(e.cs, 900);
         e.cs = 2475;
@@ -959,6 +1027,43 @@ mod tests {
         assert_eq!(remove_last(20, table("t8.5x7")), None);
         // 21 levels: no more.
         assert_eq!(Editing::add(20, p), None);
+    }
+
+    /// Custom speeds past 25 km/h: a table keeps the levels before (14 +2
+    /// on 20 m: 14 to 24 km/h, 6 of 21), so the editor has only those, and
+    /// Remove the last level, which would take off 16 at once, is off.
+    #[test]
+    fn custom_speeds_past_25_kmh_edit_only_the_levels_a_table_keeps() {
+        let fast = Prog::custom(14.0, 2.0).unwrap();
+        assert_eq!(tables::levels(fast), 21);
+        assert_eq!(tables::Table::of(20, fast).levels(), 6);
+        let e = Editing::level(20, fast, 6).unwrap();
+        assert_eq!((e.cs, e.shuttles), (2400, 21));
+        assert_eq!(Editing::level(20, fast, 7), None);
+        assert_eq!(Editing::level(20, fast, 9), None);
+        assert_eq!(Editing::level(20, fast, 0), None);
+        assert_eq!(remove_last(20, fast), None);
+        // Add a level goes on from the levels kept.
+        let add = Editing::add(20, fast).unwrap();
+        assert_eq!((add.level, add.cs), (7, 2500));
+        // 8.5 +1: levels 18 to 21 are past 25 km/h.
+        let steep = Prog::custom(8.5, 1.0).unwrap();
+        assert_eq!(tables::Table::of(20, steep).levels(), 17);
+        assert_eq!(remove_last(20, steep), None);
+        assert_eq!(
+            fast_note(17, 21),
+            "Levels 18 to 21 are over 25 km/h, faster than a table can go: a change here keeps \
+             levels 1 to 17."
+        );
+        assert_eq!(
+            fast_note(20, 21),
+            "Level 21 is over 25 km/h, faster than a table can go: a change here keeps levels 1 \
+             to 20."
+        );
+        // Speeds that stay under: every level, and Remove as before.
+        let custom = Prog::custom(8.5, 0.5).unwrap();
+        assert!(Editing::level(20, custom, 21).is_some());
+        assert_eq!(remove_last(20, custom).map(tables::levels), Some(20));
     }
 
     #[test]
@@ -1021,7 +1126,37 @@ mod tests {
         let tiny = 15.0 * TINY;
         assert_eq!((t.font.size, t.head_font.size, t.gap), (tiny, tiny, TIGHT));
         assert!(sum(&t) <= 205.01);
+        // Smaller still, down to half the small text, before it gives up.
+        let (t, fits) = Table::lay_out(measure, &rows, 170.0, &body, &small);
+        assert!(fits);
+        assert!(t.font.size < tiny && t.font.size >= 7.5, "{t:?}");
+        assert_eq!(t.head_font, t.font);
+        assert!(sum(&t) <= 170.01);
         let (_, fits) = Table::lay_out(measure, &rows, 100.0, &body, &small);
         assert!(!fits);
+    }
+
+    /// A table that runs for hours at slow speeds (21 levels of 3 km/h x
+    /// 99 on 50 m: "60.00" s a shuttle, "34:39:00" by the end) at 320 dp
+    /// with the phone's text at 1.5 (264 points for the table, the body
+    /// text 25.5, the small 21): the text goes smaller than the tiny size
+    /// until it fits, not over the next column.
+    #[test]
+    fn a_table_of_hours_goes_smaller_till_it_fits() {
+        let body = FontId::proportional(25.5);
+        let small = FontId::proportional(21.0);
+        let measure = |t: &str, f: &FontId| t.chars().count() as f32 * f.size / 2.0;
+        let slow = table(&format!("t{}", vec!["3x99"; 21].join(";")));
+        let rows = rows(50, slow);
+        assert_eq!(rows[20].time, "34:39:00");
+        let (t, fits) = Table::lay_out(measure, &rows, 264.0, &body, &small);
+        assert!(fits, "{t:?}");
+        assert!(t.font.size < 21.0 * TINY, "{t:?}");
+        assert!(t.width() <= 264.01);
+        for r in &rows {
+            for (cell, w) in r.cells().iter().zip(&t.widths) {
+                assert!(measure(cell, &t.font) <= *w, "{cell:?} in {w}");
+            }
+        }
     }
 }

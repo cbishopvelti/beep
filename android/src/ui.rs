@@ -417,7 +417,9 @@ impl App {
             editing,
         }) = &mut self.dialog
         {
-            let mut e = levels::Editing::level(*m, *p, level);
+            let Some(mut e) = levels::Editing::level(*m, *p, level) else {
+                return;
+            };
             for _ in 0..more.unsigned_abs() {
                 e.step_shuttles(more.signum());
             }
@@ -498,6 +500,26 @@ impl App {
                 && self.view.result(f).is_none()
             {
                 self.dialog = None;
+            }
+            // The levels open to edit while the test's course or speeds
+            // changed (on the watch, say): they show the new ones, and a
+            // level being changed is dropped, so Done can't save a table
+            // of the old ones over them. Speeds that can't be edited shut
+            // them.
+            let s = &self.view.settings;
+            if let Some(Dialog::Levels {
+                m,
+                p,
+                editable: true,
+                editing,
+            }) = &mut self.dialog
+                && (*m, *p) != (s.m, s.p)
+            {
+                if s.p.is_own() {
+                    (*m, *p, *editing) = (s.m, s.p, None);
+                } else {
+                    self.dialog = None;
+                }
             }
         }
     }
