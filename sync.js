@@ -19,7 +19,7 @@ var S = require("Storage");
 var HISTORY = "beeptest.json";
 var SETTINGS = "beeptest.settings.json";
 var STATE = "beeptest.state.json";
-var SYNC = "beeptest.sync.json"; // {del: the logs of results deleted on the watch, newest last}
+var SYNC = "beeptest.sync.json"; // {del: the logs of results deleted on the watch, newest last; police: 1 once a phone said it knows p 3}
 var PACKAGE = "com.cbishopvelti.beep";
 var ACTION = PACKAGE + ".WATCH";
 var LOG = /^beeptest\.\d+\.csv$/;
@@ -79,9 +79,14 @@ function settings() {
   return s;
 }
 
-function tombstones() {
+function synced() {
   var r = S.readJSON(SYNC, 1);
-  return r && Array.isArray(r.del) ? r.del : [];
+  return r && typeof r == "object" ? r : {};
+}
+
+function tombstones() {
+  var r = synced();
+  return Array.isArray(r.del) ? r.del : [];
 }
 
 /* Tells the phone how the watch is: the version installed, the settings
@@ -91,10 +96,13 @@ function tombstones() {
    n of the beeptest-sync this answers (digits; "" when it answers none),
    so the phone can tell its answer from a state sent unasked, live "1":
    this watch app has the live link (beeptest-live and the rest), and
-   police "1": it has the UK police 15m test (p 3). */
+   police "1": it has the UK police 15m test (p 3). Its p 3 is left out
+   until a phone has said it knows it (beeptest-sync's police): a phone app
+   from before it refuses a whole state with a p it doesn't know, and one
+   without p reads as a watch with only the standard speeds. */
 function state(n) {
   if (!connected()) return;
-  var s = settings(), h = history();
+  var s = settings(), h = history(), b = require("beeptest");
   var info = S.readJSON("beeptest.info", 1) || {};
   send({
     event: "state",
@@ -105,7 +113,7 @@ function state(n) {
     hist: h === undefined ? "0:0" : h.length + ":" + crc(h),
     del: tombstones().join(","),
     n: typeof n == "string" && n.length <= 20 && /^\d+$/.test(n) ? n : "",
-    p: require("beeptest").progText(s.p),
+    p: s.p === b.POLICE && !synced().police ? undefined : b.progText(s.p),
     live: "1",
     police: "1"
   });
@@ -189,9 +197,14 @@ function get(f, at) {
 
 /* beeptest-sync: deletes the results the phone deleted (their history
    entries and logs; never the running test's), then answers state,
-   echoing the sync's n. */
-function sync(del, n) {
-  var run = running();
+   echoing the sync's n. police 1: the phone knows the police test, kept
+   for good (written once). */
+function sync(del, n, police) {
+  var run = running(), r;
+  if (police === 1 && !(r = synced()).police) {
+    r.police = 1;
+    S.writeJSON(SYNC, r);
+  }
   var names = (Array.isArray(del) ? del : []).filter(function (f) {
     return typeof f == "string" && LOG.test(f) && f != run;
   });
@@ -357,16 +370,17 @@ function stopTest(e) {
    beeptest.sync.json, which state() reports, so the phone deletes it too.
    The caller deletes the files and sends state. */
 function deleted(f) {
-  var del = tombstones().filter(function (d) { return d != f; });
+  var r = synced(), del = tombstones().filter(function (d) { return d != f; });
   del.push(f);
   while (del.length > KEEP) del.shift();
-  S.writeJSON(SYNC, { del: del });
+  r.del = del;
+  S.writeJSON(SYNC, r);
   gone(f);
 }
 
 // A message from the phone ({t:"beeptest-..."}, from the boot file's GB())
 function msg(e) {
-  if (e.t == "beeptest-sync") sync(e.del, e.n);
+  if (e.t == "beeptest-sync") sync(e.del, e.n, e.police);
   else if (e.t == "beeptest-get") get(e.f, e.at);
   else if (e.t == "beeptest-set") set(e);
   else if (e.t == "beeptest-live") liveMsg(e.on);

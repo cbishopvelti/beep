@@ -596,6 +596,26 @@ impl Engine {
                 ok.then_some(*mine)
             }
         }
+        // The police test is on 15 m, so with it on either side (or on the
+        // watch before) the course and the speeds are one setting: if the
+        // watch changed either since its last `state`, to other than the
+        // phone's, both become the watch's. (Field by field, a course
+        // pending on the phone would undo the police test chosen on the
+        // watch since, and the police test pending would undo a course.)
+        // A watch without the Speeds setting has the standard ones.
+        let wp = s.p.unwrap_or(Prog::STANDARD);
+        if (pending.m || pending.p)
+            && tables::is_course(s.m)
+            && (set.p.is_police() || wp.is_police() || before.p.is_some_and(Prog::is_police))
+        {
+            fn moved<V: PartialEq + Copy>(now: V, mine: V, before: Option<V>) -> bool {
+                now != mine && before.is_some_and(|b| b != now)
+            }
+            if moved(s.m, set.m, before.m) || s.p.is_some_and(|wp| moved(wp, set.p, before.p)) {
+                (set.m, set.p) = (s.m, wp);
+                (pending.m, pending.p) = (false, false);
+            }
+        }
         let (m_ok, p_ok) = (course_ok(set.m, s.live), prog_ok(set.p, s.live, s.police));
         let m = if tables::is_course(s.m) {
             field(&mut pending.m, &mut set.m, s.m, before.m, given_up, m_ok)
@@ -2174,6 +2194,81 @@ mod tests {
             [link::set_line(None, None, Some(Prog::Preset(2)))]
         );
         assert_eq!(t.store.test_settings().m, 15);
+    }
+
+    /// With the police test on either side, the course and the speeds are
+    /// merged as one: a change on the watch since its last `state` (to
+    /// either of them) wins over both, and the phone never keeps a course
+    /// other than 15 m with the police test.
+    #[test]
+    fn the_police_test_and_its_course_are_merged_as_one() {
+        let police = Prog::POLICE;
+        let raw = |t: &T| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(t.store.dir().join("test.json")).unwrap())
+                .unwrap()
+        };
+        let mine = |t: &T| {
+            let (s, pending) = t.store.test_settings_pending();
+            (s.m, s.p, pending.m, pending.p)
+        };
+
+        // 20 m set on the phone while the watch is away; Police 15m chosen
+        // on the watch (Course was 15m already): the watch's police test.
+        let mut t = T::new();
+        t.go(says_police(15, Some(Prog::STANDARD), true));
+        t.go(set(Some(20), None, None, None));
+        assert_eq!(mine(&t), (20, Prog::STANDARD, true, false));
+        let lines = t.go(says_police(15, Some(police), true));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert_eq!(mine(&t), (15, police, false, false));
+        assert_eq!(
+            (raw(&t)["m"].as_u64(), raw(&t)["p"].as_u64()),
+            (Some(15), Some(3))
+        );
+        t.go(says_police(15, Some(police), true));
+        assert_eq!(mine(&t), (15, police, false, false));
+
+        // The police test chosen on the phone while the watch is away;
+        // Course stepped to 20m on the watch: the watch's 20 m and standard
+        // speeds, and nothing sends it back to 15 m.
+        let mut t = T::new();
+        t.go(says_police(15, Some(Prog::STANDARD), true));
+        t.go(set(None, Some(police), None, None));
+        assert_eq!(mine(&t), (15, police, true, true));
+        let lines = t.go(says_police(20, Some(Prog::STANDARD), true));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert_eq!(mine(&t), (20, Prog::STANDARD, false, false));
+        assert_eq!(raw(&t)["m"].as_u64(), Some(20));
+
+        // The police test left on the phone (20 m) while the watch is away;
+        // 8.5 chosen on the watch (still on 15 m): the watch's pair.
+        let mut t = T::new();
+        t.go(says_police(15, Some(police), true));
+        t.go(set(Some(20), None, None, None));
+        assert_eq!(mine(&t), (20, Prog::STANDARD, true, true));
+        let lines = t.go(says_police(15, Some(Prog::Preset(1)), true));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert_eq!(mine(&t), (15, Prog::Preset(1), false, false));
+
+        // Nothing changed on the watch: the phone's pair goes again, whole.
+        let mut t = T::new();
+        t.go(says_police(15, Some(police), true));
+        t.go(set(Some(20), None, None, None));
+        assert_eq!(
+            t.go(says_police(15, Some(police), true)),
+            [link::set_line(Some(20), None, Some(Prog::STANDARD))]
+        );
+        t.go(says_police(20, Some(Prog::STANDARD), true));
+        assert_eq!(mine(&t), (20, Prog::STANDARD, false, false));
     }
 
     #[test]

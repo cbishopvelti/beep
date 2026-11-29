@@ -227,13 +227,16 @@ pub fn json_str(s: &str) -> String {
     out
 }
 
-/// `\x10GB({"t":"beeptest-sync","del":[...],"n":"..."})\n`: asks the
-/// watch to delete the results named in `del` (log file names) and answer
-/// `state`, which echoes `n` (a string of digits that tells this sync's
-/// answer from any other `state`). `del` is left out when there are none,
-/// and `n` when it's `None`.
+/// `\x10GB({"t":"beeptest-sync","police":1,"del":[...],"n":"..."})\n`:
+/// asks the watch to delete the results named in `del` (log file names)
+/// and answer `state`, which echoes `n` (a string of digits that tells this
+/// sync's answer from any other `state`). `del` is left out when there are
+/// none, and `n` when it's `None`. `police` says this phone knows the UK
+/// police test, `p` 3: a watch app (0.0.8 on) puts its `p` 3 in `state`
+/// only once a phone has said so, since a phone app from before it refuses
+/// a whole `state` with a `p` it doesn't know.
 pub fn sync_line(del: &[String], n: Option<&str>) -> String {
-    let mut json = String::from("{\"t\":\"beeptest-sync\"");
+    let mut json = String::from("{\"t\":\"beeptest-sync\",\"police\":1");
     if !del.is_empty() {
         let names: Vec<String> = del.iter().map(|f| json_str(f)).collect();
         json.push_str(&format!(",\"del\":[{}]", names.join(",")));
@@ -855,15 +858,15 @@ mod tests {
     fn the_lines_are_exactly_these() {
         assert_eq!(
             sync_line(&[], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\"})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into(), "beeptest.22.csv".into()], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into()], Some("1781400000050")),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
         );
         assert_eq!(
             get_line(HISTORY, 0),

@@ -204,7 +204,9 @@ the sync engine; any line that answers it (the next `get`, say) goes out from th
 the phone, when the direct link connects, and whenever the watch says `state` (which it does by
 itself when a test starts or ends, a result is deleted on it, its settings change, a phone connects,
 or going back to the clock cut a transfer off). A sync is a `beeptest-sync` line, which carries the
-deletes the watch hasn't done yet, and the watch answers `state`. Then:
+deletes the watch hasn't done yet and `police` 1 (this phone knows the UK police test: until a phone
+has said so, a watch on it leaves `p` out of `state`, since an older phone app refuses a whole
+`state` with a `p` it doesn't know), and the watch answers `state`. Then:
 
 - The phone saves what the watch said (its version, course, GPS speed, speeds when it has them,
   the running test) and
@@ -447,9 +449,12 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
   The first three are the watch's too: a change on the phone goes with `beeptest-set` at once and
   is pending until a `state` says it; a `state` that doesn't goes again, unless the watch changed
   that setting itself since its last `state` (the later change wins), or hasn't taken it after 3
-  tries; one that isn't pending follows the watch. A course other than 15 or 20 m, or custom
-  speeds, stay pending, the phone's, until a watch with the live link takes them; the police test
-  until one with `police` does. The police test is kept with `m` 15.
+  tries; one that isn't pending follows the watch. With the police test on either side (or on the
+  watch before), the course and the speeds are one setting: a change of either on the watch since
+  its last `state` makes both the watch's, so a course pending on the phone never undoes the
+  police test chosen on the watch since, nor the other way round. A course other than 15 or 20 m,
+  or custom speeds, stay pending, the phone's, until a watch with the live link takes them; the
+  police test until one with `police` does. The police test is kept (and saved) with `m` 15.
 
 ## Sharing an export
 

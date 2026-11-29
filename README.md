@@ -299,7 +299,9 @@ next beep on. Pressing Back leaves the test running: Results says so, with the w
 They're the watch's settings too: a change goes to the watch straight away, and the section
 says "not on the watch yet" until the watch has it. A change made on the watch shows on the
 phone. A watch app too old for another distance, custom speeds or the police test (one before
-0.0.8) says so, with the button to update it; until then such a test is the phone's alone. The **Watch** page shows the watch's settings in a line.
+0.0.8) says so, with the button to update it; until then such a test is the phone's alone. The
+other way round, a phone app from before the police test sees a watch set to it as on the
+standard speeds (15 m), and can't follow or list a police test until it's updated. The **Watch** page shows the watch's settings in a line.
 
 ### What syncs and when
 

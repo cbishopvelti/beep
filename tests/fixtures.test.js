@@ -75,7 +75,7 @@ async function exchange(h) {
   setUp(h);
   await h.connect();
   await h.wait(3500);
-  await h.gb({ t: "beeptest-sync", del: [C], n: N });
+  await h.gb({ t: "beeptest-sync", police: 1, del: [C], n: N });
   let from = ours(h).length;
   await h.gb({ t: "beeptest-get", f: "beeptest.json", at: 0 });
   await untilEnd(h, "beeptest.json", from);

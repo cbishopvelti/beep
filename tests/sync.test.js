@@ -620,6 +620,7 @@ test("set: a bad custom progression is ignored, field by field", async h => {
 
 test("set: the police test (p 3) is on 15 m, whatever m says; another course alone is the standard speeds", async h => {
   await h.connect();
+  await h.gb({ t: "beeptest-sync", police: 1 }); // (the phone knows it)
   await h.gb({ t: "beeptest-set", m: 18, p: 3, gps: false });
   assert.eq(settingsFile(h), { m: 15, gps: false, p: 3 }, "15 m, and 18 m isn't kept as a custom course");
   assert.eq([last(h).event, last(h).m, last(h).p, last(h).police], ["state", "15", "3", "1"]);
@@ -643,8 +644,40 @@ test("set: the police test (p 3) is on 15 m, whatever m says; another course alo
   assert.eq([last(h).m, last(h).p], ["15", "3"]);
 });
 
+/* A phone app from before the police test refuses a whole state with a p
+   it doesn't know (so nothing would sync at all): the watch leaves its p 3
+   out of state, which such a phone reads as a watch with only the standard
+   speeds, until a phone says it knows the police test (beeptest-sync's
+   police 1), which the watch keeps for good. Every other p goes as ever. */
+test("state: the police test's p only once a phone has said it knows it, kept across a load()", async h => {
+  await h.connect();
+  await h.gb({ t: "beeptest-set", m: 20, p: 1 });
+  assert.eq(last(h).p, "1", "a p every phone knows goes");
+  await h.gb({ t: "beeptest-set", p: 3 });
+  let s = last(h);
+  assert.eq([s.event, s.m, "p" in s, s.police, s.live], ["state", "15", false, "1", "1"], JSON.stringify(s));
+  assert.eq(settingsFile(h), { m: 15, p: 3 }, "the police test all the same");
+  // a sync from an older phone (no police) changes nothing
+  await h.gb({ t: "beeptest-sync", n: "7" });
+  assert.eq([last(h).n, "p" in last(h)], ["7", false]);
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.sync.json",1)'), null, "nothing written");
+  // the phone says it knows it: p "3" from now on, kept in beeptest.sync.json with the deletes
+  threeResults(h);
+  h.tx(`require("beeptest.sync").deleted(${JSON.stringify(C)})`);
+  await h.gb({ t: "beeptest-sync", police: 1, n: "8" });
+  assert.eq([last(h).n, last(h).p, last(h).del], ["8", "3", C]);
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.sync.json")'), { del: [C], police: 1 });
+  h.tx(`require("beeptest.sync").deleted(${JSON.stringify(B)})`);
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.sync.json")'), { del: [C, B], police: 1 }, "a delete keeps it");
+  await h.load();
+  await h.gb({ t: "beeptest-sync" });
+  assert.eq(last(h).p, "3", "after a load(), and a sync without it");
+  assert.eq(h.errors, []);
+});
+
 test("start: the police test from the phone with m 18 runs on 15 m by its table, to 13.12, and its log comes through get", async h => {
   await h.connect();
+  await h.gb({ t: "beeptest-sync", police: 1 });
   await h.load("beeptest.app.js");
   await h.gb({ t: "beeptest-live", on: true });
   await h.gb({ t: "beeptest-start", m: 18, p: 3, gps: false, cd: 3 });

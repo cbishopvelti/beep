@@ -1016,9 +1016,10 @@ impl Store {
     /// Saves the phone's test settings and what's still to go to the
     /// watch. (The sync engine's to write: through
     /// `crate::sync::Input::SetTest`.)
+    /// The police test is saved with `m` 15, whatever `s.m` says.
     pub fn save_test_settings(&self, s: &TestSettings, pending: Pending) -> io::Result<()> {
         update_json(&self.test_path(), |o| {
-            o.insert("m".into(), s.m.into());
+            o.insert("m".into(), tables::course_for(s.m, s.p).into());
             o.insert("p".into(), s.p.json());
             o.insert("gps".into(), s.gps.into());
             o.insert("beep".into(), s.beep.into());
@@ -1639,6 +1640,16 @@ mod tests {
         assert_eq!(store.test_settings_pending(), (s, pending));
         assert_eq!(store.test_settings(), s);
         assert!(pending.any() && !Pending::default().any());
+        // The police test is saved on 15 m, whatever course it's given.
+        let police = TestSettings {
+            m: 20,
+            p: Prog::POLICE,
+            ..s
+        };
+        store.save_test_settings(&police, pending).unwrap();
+        let raw: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("test.json")).unwrap()).unwrap();
+        assert_eq!((raw["m"].as_u64(), raw["p"].as_u64()), (Some(15), Some(3)));
         // What doesn't read is the default.
         std::fs::write(
             dir.path().join("test.json"),
