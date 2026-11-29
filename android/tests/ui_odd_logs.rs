@@ -22,7 +22,7 @@ fn entry(f: &str, t_s: i64) -> Entry {
         f: f.into(),
         t: t_s * 1000,
         m: 20,
-        p: 0,
+        p: beep_android::tables::Prog::STANDARD,
         l: 1,
         s: 1,
         d: 20,

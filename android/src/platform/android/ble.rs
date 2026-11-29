@@ -747,6 +747,10 @@ pub extern "system" fn Java_com_cbishopvelti_beep_WatchGatt_nativeState<'l>(
             close(&mut l);
             status(Status::Connecting);
             drop(l);
+            // A test in step with the watch over it is lost at once.
+            if was_up {
+                platform::dispatch(Input::LinkLost);
+            }
             // A fresh autoConnect, which waits for the watch to come back.
             // One that never got there, or dropped while being set up,
             // waits for the keeper, so a watch that keeps failing set-up

@@ -29,7 +29,7 @@ use crate::health::{self, Link};
 use crate::platform;
 use crate::store::WatchState;
 use crate::sync::{Input, Progress};
-use crate::tables;
+use crate::tables::{self, Prog};
 use crate::watch_app::{self, Update};
 use crate::watch_ble::{self, Status};
 use egui::RichText;
@@ -44,7 +44,7 @@ pub const ANSWER_WAIT: Duration = Duration::from_millis(crate::sync::ANSWER_WAIT
 pub(crate) struct Sent {
     pub m: Option<u32>,
     pub gps: Option<bool>,
-    pub p: Option<u32>,
+    pub p: Option<Prog>,
     pub at: Instant,
     /// When the watch was last heard from as it was sent
     /// (`WatchState::heard`), if something sent is what the watch had then
@@ -74,14 +74,11 @@ impl Sent {
     }
 }
 
-/// A speed progression as the watch's Speeds menu says it: its first two
-/// speeds, "8, 8.5" (km/h at levels 1 and 2).
-pub(crate) fn speeds_choice(p: u32) -> String {
-    let [a, b] = tables::PROGRESSIONS
-        .get(p as usize)
-        .copied()
-        .unwrap_or(tables::PROGRESSIONS[0]);
-    format!("{a}, {b}")
+/// A speed progression as the watch's Speeds menu says it: a preset's
+/// first two speeds, "8, 8.5" (km/h at levels 1 and 2), custom speeds as
+/// "8.5 +0.25" ([`Prog::short`]).
+pub(crate) fn speeds_choice(p: Prog) -> String {
+    p.short()
 }
 
 /// The page's settings sent and how they went.
@@ -97,7 +94,7 @@ impl State {
     /// will have already: what was sent and not yet answered, or else what
     /// the watch has. So a tap back to the watch's own value while another
     /// is on its way goes too, and replaces it.
-    pub fn send(&mut self, watch: &WatchState, m: Option<u32>, gps: Option<bool>, p: Option<u32>) {
+    pub fn send(&mut self, watch: &WatchState, m: Option<u32>, gps: Option<bool>, p: Option<Prog>) {
         let sent = self.sent.as_ref();
         let m = m.filter(|m| sent.and_then(|s| s.m).or(watch.m) != Some(*m));
         let gps = gps.filter(|g| sent.and_then(|s| s.gps).or(watch.gps) != Some(*g));
@@ -569,6 +566,7 @@ fn settings_card(app: &mut App, ui: &mut egui::Ui, watch: &WatchState) {
         // Only a watch app with the Speeds setting says which it has.
         if let Some(now) = watch.p {
             let speeds: Vec<Choice> = (0..tables::PROGRESSIONS.len() as u32)
+                .map(Prog::Preset)
                 .map(|choice| Choice {
                     text: speeds_choice(choice),
                     on: now == choice,
@@ -576,7 +574,7 @@ fn settings_card(app: &mut App, ui: &mut egui::Ui, watch: &WatchState) {
                 })
                 .collect();
             if let Some(i) = choices(ui, "Speeds", &speeds) {
-                p = Some(i as u32);
+                p = Some(Prog::Preset(i as u32));
             }
             ui.label(
                 RichText::new(format!(
@@ -700,10 +698,10 @@ mod tests {
         s.send(&watch(20, true), Some(20), Some(true), None);
         assert_eq!(s.sent, None);
         let w = WatchState {
-            p: Some(1),
+            p: Some(Prog::Preset(1)),
             ..watch(20, true)
         };
-        s.send(&w, None, None, Some(1));
+        s.send(&w, None, None, Some(Prog::Preset(1)));
         assert_eq!(s.sent, None);
     }
 
@@ -740,11 +738,14 @@ mod tests {
         s.send(&w, None, Some(false), None);
         assert_eq!(s.sent.as_ref().unwrap().at, at);
         // The speeds, the same way.
-        let w = WatchState { p: Some(0), ..w };
+        let w = WatchState {
+            p: Some(Prog::STANDARD),
+            ..w
+        };
         let mut s = State::default();
-        s.send(&w, None, None, Some(2));
-        s.send(&w, None, None, Some(0));
-        assert_eq!(s.sent.as_ref().unwrap().p, Some(0));
+        s.send(&w, None, None, Some(Prog::Preset(2)));
+        s.send(&w, None, None, Some(Prog::STANDARD));
+        assert_eq!(s.sent.as_ref().unwrap().p, Some(Prog::STANDARD));
     }
 
     #[test]
@@ -753,7 +754,7 @@ mod tests {
         let sent = Sent {
             m: None,
             gps: None,
-            p: Some(2),
+            p: Some(Prog::Preset(2)),
             at,
             after: None,
         };
@@ -763,16 +764,18 @@ mod tests {
             unanswered: false,
         };
         let mut w = WatchState {
-            p: Some(0),
+            p: Some(Prog::STANDARD),
             ..watch(20, false)
         };
         s.settle(&w, at + Duration::from_secs(1));
         assert!(s.sent.is_some());
-        w.p = Some(2);
+        w.p = Some(Prog::Preset(2));
         s.settle(&w, at + Duration::from_secs(2));
         assert_eq!(s.sent, None);
         assert_eq!(
-            (0..3).map(speeds_choice).collect::<Vec<_>>(),
+            (0..3)
+                .map(|i| speeds_choice(Prog::Preset(i)))
+                .collect::<Vec<_>>(),
             ["8, 9", "8, 8.5", "8.5, 9.5"]
         );
     }

@@ -143,7 +143,7 @@ pub(crate) struct View {
     pub results: Vec<TestResult>,
     /// The best result on each course and speed progression: (course in
     /// m, `p`) to its log's name.
-    pub bests: BTreeMap<(u32, u32), String>,
+    pub bests: BTreeMap<(u32, crate::tables::Prog), String>,
     pub watch: WatchState,
     /// The open result's log, read whole, while it's complete.
     pub log: Option<(String, beeplog::Log)>,
@@ -273,7 +273,7 @@ impl App {
     /// Sends the watch a course (20 or 15), GPS setting or speed
     /// progression, as the Watch page's controls do: the page shows it
     /// waiting for the watch's answer (the desktop's screenshots use it).
-    pub fn set_watch(&mut self, m: Option<u32>, gps: Option<bool>, p: Option<u32>) {
+    pub fn set_watch(&mut self, m: Option<u32>, gps: Option<bool>, p: Option<crate::tables::Prog>) {
         self.reload();
         self.watch.send(&self.view.watch, m, gps, p);
     }
@@ -376,6 +376,11 @@ impl App {
         if self.last_tick.is_none_or(|t| t.elapsed() >= TICK) {
             self.last_tick = Some(Instant::now());
             platform::dispatch(Input::Tick);
+        }
+        // A test counting down or running: its clock and cues every frame.
+        if platform::test_active() {
+            platform::dispatch(Input::Test(crate::run::Input::Frame));
+            ctx.request_repaint();
         }
         ctx.request_repaint_after(TICK);
         self.reload();

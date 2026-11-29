@@ -6,6 +6,7 @@
 //! (`platform::open`).
 
 use beep_android::store::Theme;
+use beep_android::tables::Prog;
 use beep_android::ui::{App, Page};
 use beep_android::{health, platform, ui};
 use egui_kittest::Harness;
@@ -123,7 +124,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
             .query_by_label("Sending the speeds 8.5, 9.5 to the watch...")
             .is_none()
     );
-    assert_eq!(store.watch_state().p, Some(2));
+    assert_eq!(store.watch_state().p, Some(Prog::Preset(2)));
     assert!(chosen(&harness, "8.5, 9.5") && !chosen(&harness, "8, 9"));
     harness.get_by_label_contains("8.5, 9.5, 10.0... km/h now");
     // A watch app without the Speeds setting: no Speeds to choose.

@@ -4,6 +4,7 @@
 //! A file of its own: the process has one store (`platform::open`).
 
 use beep_android::store::{LogState, Store};
+use beep_android::tables::Prog;
 use beep_android::ui::{App, Page};
 use beep_android::{health, platform, ui};
 use egui_kittest::Harness;
@@ -175,12 +176,12 @@ fn a_result_on_other_speeds_says_them_and_has_its_own_best() {
     let fast: Vec<_> = store
         .results()
         .into_iter()
-        .filter(|r| r.entry.p == 2)
+        .filter(|r| r.entry.p == Prog::Preset(2))
         .collect();
     assert_eq!(fast.len(), 2);
     let best = fast.iter().max_by_key(|r| r.entry.d).unwrap();
     assert_eq!(
-        store.bests().get(&(20, 2)),
+        store.bests().get(&(20, Prog::Preset(2))),
         Some(&best.entry.f),
         "{:?}",
         store.bests()
@@ -257,7 +258,7 @@ fn the_progress_legend_keeps_clear_of_its_units_on_a_narrow_screen() {
     let mut labels: Vec<String> = Vec::new();
     for r in store.results() {
         let e = &r.entry;
-        let label = if e.p == 0 {
+        let label = if e.p == Prog::STANDARD {
             format!("{} m", e.m)
         } else {
             format!("{} m, {}", e.m, beep_android::tables::speeds_text(e.p))

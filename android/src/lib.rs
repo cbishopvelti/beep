@@ -28,6 +28,7 @@ pub mod beeplog;
 pub mod health;
 pub mod link;
 pub mod platform;
+pub mod run;
 pub mod store;
 pub mod sync;
 pub mod tables;

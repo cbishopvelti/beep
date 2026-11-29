@@ -10,6 +10,7 @@
 
 use crate::beeplog::{self, LevelRow};
 use crate::store::TestResult;
+use crate::tables::Prog;
 use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, TextStyle, Vec2, pos2};
 
 /// The 15 m course's line on the standard speeds (the 20 m one is the
@@ -29,21 +30,36 @@ const OTHER_15: [Color32; 2] = [
 ];
 /// The heart rate's line.
 pub const HEART: Color32 = Color32::from_rgb(0xe0, 0x4a, 0x5a);
+/// The lines on any other course or custom speeds, picked by the course
+/// and speeds: a blue, a brown, a pink and a green.
+const OTHER: [Color32; 4] = [
+    Color32::from_rgb(0x3a, 0x9a, 0xd9),
+    Color32::from_rgb(0xa8, 0x6a, 0x3c),
+    Color32::from_rgb(0xe0, 0x6a, 0x9a),
+    Color32::from_rgb(0x4c, 0xa0, 0x4c),
+];
 
 /// The colour of the line for course `m` and speed progression `p`.
-pub fn series_color(m: u32, p: u32) -> Color32 {
-    match (m == 15, p) {
-        (false, 1 | 2) => OTHER_20[p as usize - 1],
-        (true, 1 | 2) => OTHER_15[p as usize - 1],
-        (true, _) => COURSE_15,
-        (false, _) => super::ACCENT,
+pub fn series_color(m: u32, p: Prog) -> Color32 {
+    match (m, p) {
+        (20, Prog::Preset(i @ (1 | 2))) => OTHER_20[i as usize - 1],
+        (15, Prog::Preset(i @ (1 | 2))) => OTHER_15[i as usize - 1],
+        (15, Prog::Preset(_)) => COURSE_15,
+        (20, Prog::Preset(_)) => super::ACCENT,
+        (m, p) => {
+            let k = match p {
+                Prog::Preset(i) => u64::from(i),
+                Prog::Custom { start, inc } => (start * 100.0 + inc * 7.0) as u64,
+            };
+            OTHER[((u64::from(m) + k) % OTHER.len() as u64) as usize]
+        }
     }
 }
 
 /// What the key calls a line: "20 m", and on other speeds than the
 /// standard ones "20 m, 8.0, 8.5, 9.0... km/h".
-pub fn series_label(m: u32, p: u32) -> String {
-    if p == 0 {
+pub fn series_label(m: u32, p: Prog) -> String {
+    if p == Prog::STANDARD {
         format!("{m} m")
     } else {
         format!("{m} m, {}", crate::tables::speeds_text(p))
@@ -95,18 +111,25 @@ pub fn nice_range(lo: f64, hi: f64, step: f64) -> (f64, f64) {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Series {
     pub m: u32,
-    pub p: u32,
+    pub p: Prog,
     pub points: Vec<(i64, u32)>,
 }
 
 /// The progress chart's lines: one for each course and speed progression
-/// that has results, 20 m first and the standard speeds first on each,
-/// each oldest first.
+/// that has results (results compare only with results of the same course
+/// and speeds), 20 m first, then 15 m, then the other courses, shortest
+/// first; on each the standard speeds first, then the other presets, then
+/// custom speeds; each line oldest first.
 pub fn progress_series(results: &[TestResult]) -> Vec<Series> {
-    let progressions = 0..crate::tables::PROGRESSIONS.len() as u32;
-    crate::tables::COURSES
-        .iter()
-        .flat_map(|&m| progressions.clone().map(move |p| (m, p)))
+    let rank = |m: u32| match m {
+        20 => 0,
+        15 => 1,
+        _ => 2,
+    };
+    let mut keys: Vec<(u32, Prog)> = results.iter().map(|r| (r.entry.m, r.entry.p)).collect();
+    keys.sort_by_key(|&(m, p)| (rank(m), m, p));
+    keys.dedup();
+    keys.into_iter()
         .filter_map(|(m, p)| {
             let mut points: Vec<(i64, u32)> = results
                 .iter()
@@ -500,7 +523,7 @@ mod tests {
                 f: format!("beeptest.{t_s}.csv"),
                 t: t_s * 1000,
                 m,
-                p,
+                p: Prog::Preset(p),
                 l,
                 s,
                 d: 0,
@@ -551,8 +574,14 @@ mod tests {
         assert_eq!(
             series[0].points,
             vec![
-                (1_000_000, crate::tables::total_shuttles(20, 8, 1, 0)),
-                (3_000_000, crate::tables::total_shuttles(20, 9, 4, 0)),
+                (
+                    1_000_000,
+                    crate::tables::total_shuttles(20, 8, 1, Prog::STANDARD)
+                ),
+                (
+                    3_000_000,
+                    crate::tables::total_shuttles(20, 9, 4, Prog::STANDARD)
+                ),
             ]
         );
         assert_eq!(series[1].m, 15);
@@ -581,9 +610,18 @@ mod tests {
             on(2_000_000, 15, 0, 6, 2),
         ];
         let series = progress_series(&results);
-        let lines: Vec<(u32, u32, usize)> =
+        let lines: Vec<(u32, Prog, usize)> =
             series.iter().map(|s| (s.m, s.p, s.points.len())).collect();
-        assert_eq!(lines, vec![(20, 0, 1), (20, 2, 2), (15, 0, 1), (15, 1, 1)]);
+        let pr = Prog::Preset;
+        assert_eq!(
+            lines,
+            vec![
+                (20, pr(0), 1),
+                (20, pr(2), 2),
+                (15, pr(0), 1),
+                (15, pr(1), 1)
+            ]
+        );
         // Each counted on its own tables: 9.4 is 76 shuttles on the
         // standard speeds and 80 on 8.5, 9.5, 10.0... (node, lib.js).
         assert_eq!(series[0].points, vec![(4_000_000, 76)]);
@@ -599,13 +637,42 @@ mod tests {
         }
         let all: Vec<Color32> = [20, 15]
             .into_iter()
-            .flat_map(|m| (0..3).map(move |p| series_color(m, p)))
+            .flat_map(|m| (0..3).map(move |p| series_color(m, Prog::Preset(p))))
             .collect();
         for (i, c) in all.iter().enumerate() {
             assert!(!all[..i].contains(c) && *c != HEART, "{all:?}");
         }
-        assert_eq!(series_label(20, 0), "20 m");
-        assert_eq!(series_label(15, 2), "15 m, 8.5, 9.5, 10.0... km/h");
+        assert_eq!(series_label(20, Prog::STANDARD), "20 m");
+        assert_eq!(series_label(15, pr(2)), "15 m, 8.5, 9.5, 10.0... km/h");
+        // Any other course and custom speeds: lines of their own, after.
+        let custom = Prog::custom(8.5, 0.25).unwrap();
+        let mut more = results.clone();
+        for (t, m, p) in [
+            (7_000_000, 18, custom),
+            (8_000_000, 18, pr(0)),
+            (9_000_000, 20, custom),
+        ] {
+            let mut r = on(t, m, 0, 5, 1);
+            r.entry.p = p;
+            more.push(r);
+        }
+        let keys: Vec<(u32, Prog)> = progress_series(&more).iter().map(|s| (s.m, s.p)).collect();
+        assert_eq!(
+            keys,
+            vec![
+                (20, pr(0)),
+                (20, pr(2)),
+                (20, custom),
+                (15, pr(0)),
+                (15, pr(1)),
+                (18, pr(0)),
+                (18, custom)
+            ]
+        );
+        assert_eq!(series_label(18, custom), "18 m, 8.5, 8.75, 9.0... km/h");
+        for (m, p) in keys {
+            assert_ne!(series_color(m, p), HEART);
+        }
     }
 
     #[test]
