@@ -677,6 +677,12 @@ mod tests {
         assert_eq!(compare("0.0.6", "0.0.10"), Some(Ordering::Less));
         assert_eq!(compare("0.0.9", "0.1.0"), Some(Ordering::Less));
         assert_eq!(compare("0.10", "0.0.9"), Some(Ordering::Greater));
+        // Edited scores came with 0.0.11: a watch on 0.0.10 is offered it,
+        // and one on it says edit "1".
+        assert_eq!(compare("0.0.10", "0.0.11"), Some(Ordering::Less));
+        assert!(newer("0.0.11", "0.0.10"));
+        assert!(newer("0.0.11", "0.0.9.40"));
+        assert!(!newer("0.0.10.40", "0.0.11"));
         assert!(newer("0.0.5", "0.03"));
         assert!(!newer("0.0.5", "0.0.5"));
         assert!(!newer("0.03", "0.0.5"));

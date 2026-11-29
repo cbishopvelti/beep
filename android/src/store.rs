@@ -301,11 +301,19 @@ impl Rec {
             };
             entry.l = s.level;
             entry.s = s.shuttle;
-            entry.d = tables::total_shuttles(entry.m, s.level, s.shuttle, entry.p) * entry.m;
+            entry.d = edited_distance(entry.m, s, entry.p);
             e
         });
         TestResult { entry, log, edited }
     }
+}
+
+/// The metres score `s` gives on an `m` metre course with progression `p`
+/// (the police test's on its own 15 m, as the watch's `ed`): the shuttles
+/// of the levels before it, and its own.
+pub fn edited_distance(m: u32, s: Score, p: Prog) -> u32 {
+    let m = tables::course_for(m, p);
+    tables::total_shuttles(m, s.level, s.shuttle, p) * m
 }
 
 /// A deleted result's tombstone.
@@ -2082,6 +2090,39 @@ mod tests {
         assert_eq!(store.result(A).unwrap().edited, None);
         // The log is never changed.
         assert_eq!(store.log_state(A), LogState::Missing);
+    }
+
+    /// An edited score's distance is on its own test's course and table,
+    /// as the watch's `ed`: the police test's on 15 m whatever `m` says, a
+    /// custom table's on its own levels.
+    #[test]
+    fn an_edited_distance_is_on_the_results_own_test() {
+        let table = Prog::parse_text("t12x2;14.4x1;18x2").unwrap();
+        assert_eq!(
+            edited_distance(20, at(5, 4), Prog::POLICE),
+            (7 + 8 + 8 + 8 + 4) * 15
+        );
+        assert_eq!(
+            edited_distance(15, at(5, 4), Prog::POLICE),
+            (7 + 8 + 8 + 8 + 4) * 15
+        );
+        assert_eq!(edited_distance(10, at(3, 2), table), 50);
+        assert_eq!(edited_distance(10, at(0, 0), table), 0);
+        assert_eq!(edited_distance(20, at(7, 3), Prog::STANDARD), 1080);
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let police = Entry {
+            l: 9,
+            s: 2,
+            p: Prog::POLICE,
+            ..entry(A, 2_000, 15, 1395)
+        };
+        store
+            .merge_history(&[police], Hist { len: 1, crc: 1 })
+            .unwrap();
+        assert!(!store.edit(A, Some(at(13, 13))).unwrap(), "past its 13.12");
+        assert!(store.edit(A, Some(at(13, 12))).unwrap());
+        assert_eq!(store.result(A).unwrap().entry.d, 1875);
     }
 
     #[test]
