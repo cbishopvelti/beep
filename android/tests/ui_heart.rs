@@ -88,6 +88,38 @@ fn set(dir: &std::path::Path, h: Heart) {
     platform::changed();
 }
 
+const AGE: &str = "Age";
+const RESTING: &str = "Resting heart rate, bpm";
+const MAXIMUM: &str = "Maximum heart rate, bpm";
+
+/// What the box `name` holds.
+fn shown(harness: &Harness<'_, App>, name: &str) -> String {
+    harness
+        .get_all_by_label(name)
+        .find_map(|n| n.value())
+        .unwrap_or_else(|| panic!("no box {name}"))
+}
+
+/// Taps the box `name` and types `text` into it, then Done.
+fn type_into(harness: &mut Harness<'_, App>, name: &str, text: &str) {
+    let node = harness
+        .get_all_by_label(name)
+        .find(|n| n.value().is_some())
+        .unwrap();
+    node.click();
+    harness.run_steps(2);
+    for c in text.chars() {
+        let node = harness
+            .get_all_by_label(name)
+            .find(|n| n.value().is_some())
+            .unwrap();
+        node.type_text(&c.to_string());
+        harness.run_steps(2);
+    }
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(4);
+}
+
 const MAX_TITLE: &str = "Update your maximum heart rate?";
 const MIN_TITLE: &str = "Update your resting heart rate?";
 
@@ -112,15 +144,17 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         harness.state_mut().open(Page::Settings);
         harness.run_steps(5);
 
-        // Nothing set yet.
+        // Nothing set yet: the boxes are empty.
         harness.get_by_label("Heart rate");
-        assert_eq!(harness.query_all_by_label("Not set").count(), 3);
+        for name in [AGE, RESTING, MAXIMUM] {
+            assert_eq!(shown(&harness, name), "", "{}", case(name));
+        }
         // The age's first tap: 30, and both rates from it.
         harness.get_by_label("Older").click();
         harness.run_steps(4);
-        harness.get_by_label("30");
-        harness.get_by_label("65 bpm");
-        harness.get_by_label("190 bpm");
+        assert_eq!(shown(&harness, AGE), "30");
+        assert_eq!(shown(&harness, RESTING), "65");
+        assert_eq!(shown(&harness, MAXIMUM), "190");
         harness.get_by_label_contains("At 30: resting 65, maximum 190 (220 less your age).");
         assert_eq!(
             heart::load(&store),
@@ -132,11 +166,17 @@ fn the_age_the_rates_the_question_and_the_percentage() {
             "{}",
             case("saved")
         );
-        // The age moves both with it.
+        // The age moves both with it, typed or stepped.
+        type_into(&mut harness, AGE, "40");
+        assert_eq!(shown(&harness, AGE), "40");
+        assert_eq!(shown(&harness, MAXIMUM), "180");
+        harness.get_by_label_contains("At 40: resting 65, maximum 180");
+        assert_eq!(heart::load(&store).max, Some(180), "{}", case("typed age"));
+        type_into(&mut harness, AGE, "30");
         harness.get_by_label("Older").click();
         harness.run_steps(4);
-        harness.get_by_label("31");
-        harness.get_by_label("189 bpm");
+        assert_eq!(shown(&harness, AGE), "31");
+        assert_eq!(shown(&harness, MAXIMUM), "189");
         // Either rate can then be changed, and the age keeps its own.
         harness.get_by_label("Higher maximum").click();
         harness.run_steps(4);
@@ -144,8 +184,8 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         harness.run_steps(4);
         harness.get_by_label("Lower resting").click();
         harness.run_steps(4);
-        harness.get_by_label("191 bpm");
-        harness.get_by_label("64 bpm");
+        assert_eq!(shown(&harness, MAXIMUM), "191");
+        assert_eq!(shown(&harness, RESTING), "64");
         assert_eq!(
             heart::load(&store),
             Heart {
@@ -154,6 +194,25 @@ fn the_age_the_rates_the_question_and_the_percentage() {
                 max: Some(191)
             }
         );
+        // Or typed: one past the range is brought into it when the box is
+        // left.
+        type_into(&mut harness, RESTING, "52");
+        type_into(&mut harness, MAXIMUM, "250");
+        assert_eq!(shown(&harness, RESTING), "52");
+        assert_eq!(shown(&harness, MAXIMUM), "230");
+        assert_eq!(
+            heart::load(&store),
+            Heart {
+                age: Some(31),
+                min: Some(52),
+                max: Some(230)
+            },
+            "{}",
+            case("typed rates")
+        );
+        type_into(&mut harness, RESTING, "64");
+        type_into(&mut harness, MAXIMUM, "191");
+        assert_eq!(heart::load(&store).max, Some(191));
         // Inside the card, and nothing over anything.
         let right = harness.get_by_label("Beep on the phone").rect().right();
         for name in ["Older", "Higher resting", "Higher maximum"] {
@@ -216,7 +275,7 @@ fn the_age_the_rates_the_question_and_the_percentage() {
             assert_eq!(heart::load(&store).max, Some(seen), "{}", case("updated"));
         }
         assert!(harness.query_by_label(MAX_TITLE).is_none());
-        harness.get_by_label(&format!("{seen} bpm"));
+        assert_eq!(shown(&harness, MAXIMUM), seen.to_string());
         // The resting rate the same way.
         set(
             dir.path(),

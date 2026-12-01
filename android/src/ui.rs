@@ -300,6 +300,12 @@ pub struct App {
     /// Scroll the page back to the top (after opening a page other than
     /// Results, which keeps its place: back from a result is where it was).
     to_top: bool,
+    /// The keyboard's height on the last frame (points), to scroll the
+    /// field typed in into sight when it comes up.
+    keyboard: f32,
+    /// The field the keyboard types into and where it is, kept over a frame
+    /// the field isn't drawn in sight (as the keyboard comes up over it).
+    typing: Option<(egui::Id, egui::output::IMEOutput)>,
 }
 
 impl App {
@@ -327,7 +333,16 @@ impl App {
             last_tick: None,
             text_checked: None,
             to_top: false,
+            keyboard: 0.0,
+            typing: None,
         }
+    }
+
+    /// Gives Settings' heart rate box `name` focus, as a tap would
+    /// ("Age", "Resting heart rate, bpm" or "Maximum heart rate, bpm"; the
+    /// desktop's screenshots).
+    pub fn focus_heart_box(&mut self, name: &'static str) {
+        self.heart.focus = Some(name);
     }
 
     /// The page open.
@@ -589,7 +604,24 @@ impl App {
 
         let ppp = ctx.pixels_per_point();
         let top = platform::status_bar_px() / ppp;
-        let bottom = platform::nav_bar_px() / ppp;
+        // The page ends above the keyboard while it's up: Android doesn't
+        // shrink the window for it. `bottom` is what's covered at the
+        // bottom of the screen, for what floats over the page.
+        let covered = crate::ime::keyboard_px() / ppp;
+        let bottom = (platform::nav_bar_px() / ppp).max(covered);
+        // Keep the field in sight as the keyboard comes up and while typing.
+        let reveal = covered != std::mem::replace(&mut self.keyboard, covered)
+            || (covered > 0.0
+                && ctx.input(|i| {
+                    i.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            egui::Event::Text(_)
+                                | egui::Event::Ime(_)
+                                | egui::Event::Key { pressed: true, .. }
+                        )
+                    })
+                }));
         let bar = ctx.style().visuals.panel_fill;
         let mut go_back = false;
         egui::TopBottomPanel::top("header")
@@ -625,6 +657,16 @@ impl App {
             self.open(Page::Results);
             self.reload();
         }
+        if covered > 0.0 {
+            egui::TopBottomPanel::bottom("keyboard")
+                .frame(Frame::new().fill(bar))
+                .show_separator_line(false)
+                .exact_height(covered)
+                .show(ctx, |_| {});
+        }
+        // Under the page's end: the phone's buttons, unless the keyboard's
+        // room already covers them.
+        let below = if covered > 0.0 { 0.0 } else { bottom };
         if self.page == Page::Test {
             test::running_buttons(self, ctx, bottom);
         }
@@ -673,7 +715,11 @@ impl App {
                         Page::Settings => settings::show(self, ui),
                     }
                     // Clear of the navigation bar at the end.
-                    ui.add_space(24.0 + bottom);
+                    ui.add_space(24.0 + below);
+                    let typing = self.typing.map(|(_, ime)| ime);
+                    if reveal && let Some(ime) = ctx.output(|o| o.ime).or(typing) {
+                        ui.scroll_to_rect(ime.rect.expand(12.0), None);
+                    }
                 });
                 self.pull.scrolled(scrolled.state.offset.y);
             });
@@ -685,12 +731,43 @@ impl App {
         levels::dialog(self, ctx);
         heart::dialog(self, ctx);
         test_settings::start_again_dialog(self, ctx);
-        self.drawer(ctx, top, bottom);
+        self.drawer(ctx, top, platform::nav_bar_px() / ppp);
         // Whatever a page dispatched shows from the next frame.
         self.reload();
         heart::offer(self);
         heart::track(self);
         self.tell_test_page();
+        self.keyboard_field(ctx);
+    }
+
+    /// Tells the phone's keyboard which field it types into (see
+    /// [`crate::ime`]), as blink's. A tap in the field it's in also brings
+    /// the keyboard back if it was put away.
+    fn keyboard_field(&mut self, ctx: &egui::Context) {
+        let focus = ctx.memory(|m| m.focused());
+        let ime = match ctx.output(|o| o.ime) {
+            Some(ime) => Some(ime),
+            // The field still has focus but wasn't drawn in sight (the
+            // keyboard just came up over it): it keeps the keyboard, and
+            // the page scrolls it back into view.
+            None => self
+                .typing
+                .filter(|(id, _)| Some(*id) == focus)
+                .map(|(_, ime)| ime),
+        };
+        self.typing = ime.zip(focus).map(|(ime, id)| (id, ime));
+        if let Some(ime) = ime {
+            ctx.output_mut(|o| o.ime = Some(ime));
+        }
+        let field = self.typing.map(|(id, _)| id);
+        platform::keyboard_wanted(field.is_some());
+        let tapped = ctx.input(|i| i.pointer.any_pressed());
+        if let Some((generation, kind)) = crate::ime::focused(field, tapped) {
+            platform::restart_keyboard(generation, kind, field.is_some());
+            if field.is_some() && tapped {
+                ctx.send_viewport_cmd(egui::ViewportCommand::IMEAllowed(true));
+            }
+        }
     }
 
     /// The slide-out menu, as blink's: a scrim over the page and a drawer
@@ -836,6 +913,10 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.show(ctx);
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        crate::ime::drain(ctx, &mut raw_input.events);
     }
 }
 

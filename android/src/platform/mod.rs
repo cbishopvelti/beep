@@ -374,8 +374,9 @@ pub const HAS_BLUETOOTH: bool = cfg!(target_os = "android");
 
 #[cfg(target_os = "android")]
 pub use android::{
-    beep, density, font_scale, keep_screen_on, keep_watch, leave, light_bars, nav_bar_px,
-    ready_voice, say, send_line, share_file, status_bar_px, system_dark,
+    beep, density, font_scale, keep_screen_on, keep_watch, keyboard_wanted, leave, light_bars,
+    nav_bar_px, ready_voice, restart_keyboard, say, send_line, share_file, status_bar_px,
+    system_dark,
 };
 
 #[cfg(target_os = "android")]
@@ -598,6 +599,24 @@ pub fn left() -> usize {
 /// only).
 #[cfg(not(target_os = "android"))]
 pub fn light_bars(_light: bool) {}
+
+/// Starts the phone's keyboard afresh on another field (Android only; see
+/// [`crate::ime`]).
+#[cfg(not(target_os = "android"))]
+pub fn restart_keyboard(_generation: i32, _field: crate::ime::Field, _active: bool) {}
+
+/// Whether a text field wants the keyboard. On the phone the keyboard
+/// reports itself (see [`crate::ime::keyboard_px`]); on the desktop,
+/// `BEEP_KEYBOARD=<px>` pretends one that tall comes up, to try layouts.
+#[cfg(not(target_os = "android"))]
+pub fn keyboard_wanted(wanted: bool) {
+    if let Some(px) = std::env::var("BEEP_KEYBOARD")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    {
+        crate::ime::set_keyboard_px(if wanted { px } else { 0.0 });
+    }
+}
 
 /// How much of the top of the window the status bar covers, pixels (the
 /// safe area; Android only).
