@@ -45,7 +45,7 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "5", table: "1", edit: "1" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "5", table: "1", edit: "1", shift: "1" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
 });
@@ -894,6 +894,94 @@ test("live: stops 15 s after the phone last said so, on on:false, and on a disco
   h.tx(`${BT}.stop(false)`);
   await h.wait(100);
   assert.eq(lives(h).length, n);
+});
+
+// ---------- beeptest-shift ----------
+
+test("shift: moves a countdown's start, answers live with sh; the buzzes, the live and the log follow", async h => {
+  await h.load("beeptest.app.js");
+  await h.connect();
+  spyBuzz(h);
+  await h.gb({ t: "beeptest-live", on: true });
+  const t0 = h.eval("getTime()");
+  await h.gb({ t: "beeptest-start", m: 20, p: 0, gps: false, cd: 3 });
+  const f = h.eval(`${BT}.status().f`);
+  assert.eq(ours(h).filter(e => e.event == "state").pop().shift, "1", "state says it takes beeptest-shift");
+  await h.wait(350);
+  // 0.4 s into the countdown, 0.3 s sooner: 2.3 s to go
+  await h.gb({ t: "beeptest-shift", d: -0.3, n: 1 });
+  const first = lastLive(h);
+  assert.near(+first.t, -2.3, 0.011, "live's t, by the moved start");
+  assert.eq(first, { event: "live", st: "run", f, m: "20", p: "0", gps: "false", t: first.t, bpm: "0", gs: "", sh: "1:-0.30" });
+  assert.near(h.eval(`${BT}.status().t`), -2.25, 0.02, "the test's own time");
+  // later again (0.1 s back), and one that isn't a move
+  await h.gb({ t: "beeptest-shift", d: 0.1, n: 2 });
+  assert.eq(lastLive(h).sh, "2:0.10");
+  assert.near(+lastLive(h).t, -2.35, 0.011);
+  await h.gb({ t: "beeptest-shift", d: 0, n: 3 });
+  assert.eq(lastLive(h).sh, "3:0.00");
+  assert.near(+lastLive(h).t, -2.3, 0.011);
+  await h.wait(3000);
+  // the countdown's buzzes on its whole seconds, by the moved start (2.8 s
+  // after the phone's message), then the start's
+  const buzz = h.eval("BUZZ").map(b => +(b[0] - t0).toFixed(2));
+  [0, 0.8, 1.8, 2.8].forEach((at, i) => assert.near(buzz[i], at, 0.02, "the buzzes: " + buzz));
+  // live a second after the last answer, and at the start
+  const t = lives(h).filter(e => e.st == "run" && !e.sh).map(e => +e.t);
+  [-3, -1.3, -0.3, 0].forEach((at, i) => assert.near(t[i], at, 0.011, "live: " + t));
+  // the log's start line, and the moves as changes of the clock: the
+  // start they add up to is the result's
+  const log = readFile(h, f).split("\n");
+  assert.eq(log.slice(1, 3), ["clock,-0.300", "clock,0.100"], "the log: " + log.slice(0, 4));
+  await h.gb({ t: "beeptest-stop" });
+  assert.near(history(h)[0].t, +log[0].split(",")[1] - 200, 2, "the result's start");
+});
+
+test("shift: a start moved off the whole millisecond still starts once", async h => {
+  await h.load("beeptest.app.js");
+  await h.connect();
+  spyBuzz(h);
+  await h.gb({ t: "beeptest-live", on: true });
+  await h.gb({ t: "beeptest-start", m: 20, p: 0, gps: false, cd: 3 });
+  const f = h.eval(`${BT}.status().f`);
+  await h.wait(100);
+  await h.gb({ t: "beeptest-shift", d: -0.08, n: 1 });
+  await h.wait(6000);
+  // one sample a second from the start, and the start's three buzzes once
+  const samples = readFile(h, f).split("\n").slice(2).filter(l => l).map(l => l.split(",")[0]);
+  assert.eq(samples, ["0.0", "1.0", "2.0", "3.0"], "the log");
+  assert.eq(h.eval("BUZZ").filter(b => b[1] == 250).length, 3, "the start's buzzes");
+  const go = lives(h).filter(e => Math.abs(+e.t) < 0.05);
+  assert.eq(go.length, 1, "one live at the start: " + go.map(e => e.t));
+  assert(!/^-/.test(go[0].t), "never -0.00: " + go[0].t);
+  await h.gb({ t: "beeptest-stop" });
+  await h.wait(3000);
+});
+
+test("shift: nothing is moved once the test has started, past its start, out of range or with no test", async h => {
+  await h.load("beeptest.app.js");
+  await h.connect();
+  await h.gb({ t: "beeptest-live", on: true });
+  // no test: live says so, with sh
+  await h.gb({ t: "beeptest-shift", d: -0.2, n: 4 });
+  assert.eq(lastLive(h), { event: "live", st: "idle", f: "", end: "", sh: "4:0" });
+  await h.gb({ t: "beeptest-start", m: 20, p: 0, gps: false, cd: 3 });
+  // out of range, not a number, past the start (2.8 s to go)
+  for (const d of [-2.5, 2.01, "0.1", null, undefined, -2.8, -2.0])
+    await h.gb({ t: "beeptest-shift", d, n: 5 });
+  assert.eq(lives(h).slice(-7).map(e => e.sh), ["5:0", "5:0", "5:0", "5:0", "5:0", "5:0", "5:-2.00"]);
+  assert.near(h.eval(`${BT}.status().t`), -0.6, 0.02, "moved once, by 2 s");
+  // an n that isn't a whole number from 0 to 999 is 0
+  await h.gb({ t: "beeptest-shift", d: 0.1, n: "7" });
+  assert.eq(lastLive(h).sh, "0:0.10");
+  await h.gb({ t: "beeptest-shift", d: 0.1, n: 1000 });
+  assert.eq(lastLive(h).sh, "0:0.10");
+  await h.wait(1500);
+  const before = h.eval(`${BT}.status().t`);
+  assert(before > 0, "started: " + before);
+  await h.gb({ t: "beeptest-shift", d: -0.5, n: 6 });
+  assert.eq(lastLive(h).sh, "6:0", "running: not moved");
+  assert.near(h.eval(`${BT}.status().t`), before + 0.05, 0.02);
 });
 
 test("live: a load() ends it, and the phone's next beeptest-live starts it again", async h => {

@@ -64,11 +64,13 @@ const L4 = "beeptest.1781518253.csv";
    old); the course, GPS and speeds set (state).
    Then the live link, with the app open: an 18 m course and custom speeds
    set (state); the phone's Test page opens (live, idle); a test started
-   from the phone 3 s ahead (live and state), a heart rate, live every
-   second through the countdown and the start, cancelled from the phone
-   just under 2 s in (live idle "cancelled", state); the page's repeat
+   from the phone 3 s ahead (live and state), a heart rate, its start
+   moved 0.08 s sooner as the phone asks 0.15 s on (beeptest-shift: live,
+   with sh), live every second through the countdown and the start,
+   cancelled from the phone just under 2 s in (live idle "cancelled", state); the page's repeat
    (live, idle) 5 s after it opened; GPS turned on (state); another test
-   started as the phone starts them (cd 3), with a GPS fix, the page's
+   started as the phone starts them (cd 3) and moved 0.1 s sooner 0.2 s
+   on, with a GPS fix, the page's
    repeats every 5 s answered at once, stopped from the phone 9 s in (live idle "saved", state with
    the new history); its history and log fetched; the Test page closed (no
    answer).
@@ -115,19 +117,25 @@ async function exchange(h) {
   await h.gb({ t: "beeptest-live", on: true });
   await h.gb(start);
   h.tx('Bangle.emit("HRM",{bpm:150,confidence:90})');
-  await h.wait(4850);
+  // the phone's move, 0.15 s after its start: 0.08 s sooner
+  await h.wait(100);
+  await h.gb({ t: "beeptest-shift", d: -0.08, n: 1 });
+  await h.wait(4700);
   await h.gb({ t: "beeptest-stop", cancel: true });
   await h.gb({ t: "beeptest-live", on: true });
   await h.gb({ t: "beeptest-set", gps: true });
   start.gps = true;
   await h.gb(start);
   h.tx('Bangle.emit("HRM",{bpm:162,confidence:90});Bangle.emit("GPS",{fix:1,speed:11.34,lat:51.5,lon:-0.12})');
-  await h.wait(4800);
+  // its move again, 0.2 s after the start: 0.1 s sooner
+  await h.wait(150);
+  await h.gb({ t: "beeptest-shift", d: -0.1, n: 1 });
+  await h.wait(4600);
   await h.gb({ t: "beeptest-live", on: true });
   h.tx('Bangle.emit("HRM",{bpm:171,confidence:90})');
   await h.wait(4950);
   await h.gb({ t: "beeptest-live", on: true });
-  await h.wait(2000);
+  await h.wait(1900);
   await h.gb({ t: "beeptest-stop" });
   from = ours(h).length;
   await h.gb({ t: "beeptest-get", f: "beeptest.json", at: 0 });
@@ -136,7 +144,7 @@ async function exchange(h) {
   await h.gb({ t: "beeptest-get", f: L2, at: 0 });
   await untilEnd(h, L2, from);
   await h.gb({ t: "beeptest-live", on: false });
-  await h.wait(2000);
+  await h.wait(2100);
 
   await h.gb({ t: "beeptest-set", m: 15, gps: false, p: 3 });
   await h.gb({ t: "beeptest-start", m: 15, p: 3, gps: false, cd: 3 });
@@ -209,6 +217,9 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
     { event: "live", st: "idle", f: L2, end: "saved" }]);
   const run = f => live.filter(e => e.st == "run" && e.f == f);
   assert.eq(run(L1)[0], { event: "live", st: "run", f: L1, m: "18", p: "8.5+0.25", gps: "false", t: "-3.00", bpm: "0", gs: "" });
+  // the answers to the phone's moves: the start that much sooner
+  assert.eq(live.filter(e => e.sh).map(e => [e.f, e.t, e.sh]), [[L1, "-2.77", "1:-0.08"], [L2, "-2.70", "1:-0.10"]]);
+  assert(states.every(e => e.shift == "1"), "a watch that takes beeptest-shift");
   assert(run(L1).length >= 5 && run(L2).length >= 12, "every second: " + run(L1).length + ", " + run(L2).length);
   assert.eq(run(L2)[0], { event: "live", st: "run", f: L2, m: "18", p: "8.5+0.25", gps: "true", t: "-3.00", bpm: "0", gs: "" });
   assert.eq(run(L2).slice(1).map(e => e.gs).filter(g => g != "11.3"), [], "GPS speed, 1 decimal, once there's a fix");
@@ -289,7 +300,7 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
      live (and state when it stopped a test); the others, state */
   const answers = {
     "beeptest-get": ["log", "logend", "busy"], "beeptest-live": ["live"], "beeptest-start": ["live", "state"],
-    "beeptest-stop": ["live", "state"]
+    "beeptest-stop": ["live", "state"], "beeptest-shift": ["live"]
   };
   // A's entry in the history (beeptest-edit answers nothing: the sync after it does)
   const entryOf = f => (h.eval('require("Storage").readJSON("beeptest.json",1)') || []).find(e => e.f == f);
@@ -347,6 +358,12 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
       assert.eq(h.eval("global.__FILE__"), "beeptest.app.js", "the app opened");
       await h.wait(200);
     }
+    if (m.t == "beeptest-shift") {
+      // the countdown's start moved, and live says so (t by the moved start)
+      assert.eq(live.length, 1, "one live: " + JSON.stringify(live));
+      assert.eq([live[0].st, live[0].f, live[0].sh], ["run", started, m.n + ":" + m.d.toFixed(2)], "the start moved: " + line);
+      assert(+live[0].t < 0, "in its countdown: " + live[0].t);
+    }
     if (m.t == "beeptest-stop") {
       // stopped and saved, or cancelled (no result)
       assert.eq(live, [{ event: "live", st: "idle", f: started, end: m.cancel ? "cancelled" : "saved" }], "the test ended: " + line);
@@ -356,7 +373,8 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
     }
     if (m.t == "beeptest-sync" || m.t == "beeptest-set") assert.eq(sent[0].n, m.n || "", `${m.t}'s state echoes its n`);
   }
-  for (const t of ["beeptest-sync", "beeptest-get", "beeptest-set", "beeptest-live", "beeptest-start", "beeptest-stop", "beeptest-edit"])
+  for (const t of ["beeptest-sync", "beeptest-get", "beeptest-set", "beeptest-live", "beeptest-start", "beeptest-stop", "beeptest-edit",
+    "beeptest-shift"])
     assert(seen[t], "a " + t + " line");
   // and every kind of the new ones the phone sends
   const has = f => lines.some(l => f(JSON.parse(l.slice(4, -1))));

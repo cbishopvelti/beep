@@ -229,7 +229,7 @@ function writeSample(t, p) {
 }
 
 function logTick() {
-  var t = now();
+  var t = Math.max(0, now()); // (the start's own can come a hair early)
   if (hr.bpm > 0) {
     st.hrSum += hr.bpm; st.hrN++;
     if (hr.bpm > st.hrMax) st.hrMax = hr.bpm;
@@ -290,17 +290,19 @@ function go() {
   if (st.alive < 0) { st.alive = 0; try { S.writeJSON(STATE, st); } catch (e) { } }
   logTick();
   tLog = setInterval(logTick, 1000);
-  schedule();
+  schedule(1);
   if (!arming) emit("go");
 }
 
 // Schedule the next beep (or, before the start, the next second of the
-// countdown). Called on start, on resume and after each beep.
-function schedule() {
+// countdown). Called on start, on resume and after each beep. started: from
+// the start itself, whose timer can fire a hair before 0 (a start moved by
+// the phone isn't on a whole millisecond): it's not the countdown's again.
+function schedule(started) {
   var t = now();
   // the next whole second; a start being set up is on one, less the time
   // the setting up took
-  if (t < 0) return countdown(Math.ceil(t - (arming ? 0.3 : 0.001)));
+  if (t < 0 && !started) return countdown(Math.ceil(t - (arming ? 0.3 : 0.001)));
   var p = position(st.m, t + 0.05, st.p);
   if (p.done) { stop(true); return; }
   cueAt = p.nextAt;
@@ -379,6 +381,23 @@ exports.start = function (m, opts) {
   if (on) logTick();
   emit("start");
   tellPhone();
+};
+
+// Move the start by d seconds (less than 0: sooner): the phone app lining
+// the watch's test up with its own clock (sync.js, beeptest-shift), as it
+// can't know how long its start took to get here. Only in the countdown,
+// and only while that leaves the start ahead: true if it was moved. The
+// log notes it as a clock change, which is what it is to the export.
+exports.shift = function (d) {
+  if (!st || typeof d != "number" || !(d >= -2 && d <= 2) || !(now() < 0) || !(now() - d < -0.05)) return false;
+  if (!d) return true;
+  st.start += d;
+  write("clock," + d.toFixed(3) + "\n");
+  try { S.writeJSON(STATE, st); } catch (e) { }
+  if (tBeep) clearTimeout(tBeep);
+  tBeep = undefined;
+  schedule();
+  return true;
 };
 
 // Resume a test after an app change (called from the boot file)

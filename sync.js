@@ -106,7 +106,8 @@ function tombstones() {
    "1": it has the UK police 15m test (p 3), and presets: how many presets
    it has (p 0 to presets - 1; "5" from 0.0.9), and table "1": it takes a
    custom table, "t8.5x7;9x8" (from 0.0.10), and edit "1": it keeps a
-   score edited on the phone (beeptest-edit, from 0.0.11). A preset p is left out until
+   score edited on the phone (beeptest-edit, from 0.0.11), and shift "1":
+   it takes beeptest-shift (from 0.0.14). A preset p is left out until
    a phone has said it knows it (beeptest-sync's presets, or police for p
    3), and a table until one has said table 1: a phone app from before it
    refuses a whole state with a p it doesn't know, and one without p reads
@@ -130,7 +131,8 @@ function state(n) {
     police: "1",
     presets: String(b.PROGS.length),
     table: "1",
-    edit: "1"
+    edit: "1",
+    shift: "1"
   });
 }
 
@@ -341,15 +343,17 @@ function fresh() {
 }
 
 /* The live event: the test counting down or running, or none ("idle"; with
-   the test that just ended, f, and how: end "saved" or "cancelled") */
-function liveEvent(end, f) {
+   the test that just ended, f, and how: end "saved" or "cancelled"). sh:
+   the answer to a beeptest-shift, on that one event ("<n>:<moved>") */
+function liveEvent(end, f, sh) {
+  // (t to the nearest hundredth, and never "-0.00": toFixed alone cuts)
   var i = require("beeptest").info();
-  if (!i) return send({ event: "live", st: "idle", f: f || "", end: end || "" });
+  if (!i) return send({ event: "live", st: "idle", f: f || "", end: end || "", sh: sh });
   if (live) live.run = getTime();
   send({
     event: "live", st: "run", f: i.f, m: String(i.m), p: require("beeptest").progText(i.p),
-    gps: i.gps ? "true" : "false", t: i.t.toFixed(2), bpm: String(Math.round(i.bpm) || 0),
-    gs: i.gps && !isNaN(i.gs) ? i.gs.toFixed(1) : ""
+    gps: i.gps ? "true" : "false", t: (Math.round(i.t * 100) / 100 || 0).toFixed(2), bpm: String(Math.round(i.bpm) || 0),
+    gs: i.gps && !isNaN(i.gs) ? i.gs.toFixed(1) : "", sh: sh
   });
 }
 
@@ -421,6 +425,25 @@ function start(e) {
   if (global.__FILE__ != "beeptest.app.js") setTimeout(function () { load("beeptest.app.js"); }, 300);
 }
 
+/* beeptest-shift: move the start of the test counting down by d seconds
+   (-2 to 2; less than 0 is sooner), so it starts when the phone's does:
+   the phone works d out from how long its beeptest-start took to be
+   answered. Answered at once with live, whose sh is "<n>:<d as moved>",
+   n being this message's (a whole number, 0 to 999; else 0): "1:-0.08",
+   or "1:0" when nothing was moved (no test, one already started or about
+   to, a d out of range). The second's live goes on from this one. */
+function shift(e) {
+  var b = require("beeptest"), n = e.n, d = e.d;
+  liveOn();
+  if (!(typeof n == "number" && n == Math.floor(n) && n >= 0 && n <= 999)) n = 0;
+  var moved = b.shift(d);
+  liveEvent(undefined, undefined, n + ":" + (moved ? d.toFixed(2) : "0"));
+  if (!b.active()) return;
+  if (live.t) clearTimeout(live.t);
+  live.t = undefined;
+  tick();
+}
+
 /* beeptest-stop: stop and save the test (in its countdown, cancel it), or
    with cancel: true cancel it; the engine's "done" or "cancel" sends live
    (and state). With no test, live says so. */
@@ -452,6 +475,7 @@ function msg(e) {
   else if (e.t == "beeptest-live") liveMsg(e.on);
   else if (e.t == "beeptest-start") start(e);
   else if (e.t == "beeptest-stop") stopTest(e);
+  else if (e.t == "beeptest-shift") shift(e);
   else if (e.t == "beeptest-edit") edit(e);
 }
 

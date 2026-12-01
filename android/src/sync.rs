@@ -902,6 +902,7 @@ impl Engine {
             presets: s.presets,
             table: s.table,
             edit: s.edit,
+            shift: s.shift,
             run: s.run.clone(),
             heard: Some(now_ms.div_euclid(1000)),
         };
@@ -1279,6 +1280,7 @@ mod tests {
             presets: 3,
             table: false,
             edit: false,
+            shift: false,
         }))
     }
 
@@ -2138,6 +2140,7 @@ mod tests {
                     t: 30.0,
                     bpm: 140,
                     gs: None,
+                    sh: None,
                 },
             ))));
             t.go(Input::Test(run::Input::Page(false)));
@@ -2751,6 +2754,7 @@ mod tests {
                 t: -2.9,
                 bpm: 95,
                 gs: None,
+                sh: None,
             },
         ))));
         let watch = t.store.watch_state();

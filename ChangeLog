@@ -11,3 +11,4 @@
 0.0.11: A result's score can be corrected in the Beep Test phone app (the level and shuttle you really reached): the watch's Results, result screen and "Last:" show it with a *, and the recorded score under it
 0.0.12: A score corrected on the phone while a test runs no longer makes the watch work out the running test's levels again
 0.0.13: A new icon: the rings of the phone app's Test page, with a heart in the middle
+0.0.14: A test started from the Beep Test phone app starts when the phone's does: the phone tells the watch how long its start took to arrive, and the watch moves its countdown to match
