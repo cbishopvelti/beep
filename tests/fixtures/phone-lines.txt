@@ -23,6 +23,7 @@
 GB({"t":"beeptest-start","m":20,"p":0,"gps":false,"cd":3})
 GB({"t":"beeptest-stop"})
 GB({"t":"beeptest-start","m":18,"p":[8.5,0.25],"gps":true,"cd":3})
+GB({"t":"beeptest-shift","d":-0.08,"n":1})
 GB({"t":"beeptest-stop","cancel":true})
 GB({"t":"beeptest-start","m":15,"p":3,"gps":false,"cd":3})
 GB({"t":"beeptest-stop"})

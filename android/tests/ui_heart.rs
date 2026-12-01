@@ -342,7 +342,9 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         live_run(&f, 90.0, 176);
         harness.run_steps(4);
         harness.get_by_label("98%  Zone 5 · Maximum");
-        live_run(&f, 91.0, 80);
+        // (More than run::SLEW_MAX_S on, so the page's clock moves there
+        // at once and the reading is a new sample.)
+        live_run(&f, 93.0, 80);
         harness.run_steps(4);
         harness.get_by_label("44%  Below zone 1");
         // The highest and the lowest heard; the average between them.

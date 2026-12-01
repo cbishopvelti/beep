@@ -364,7 +364,7 @@ impl Merged {
 
 /// What the watch last said in a `state` event, kept in `watch.json`
 /// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`,
-/// `edit`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
+/// `edit`, `shift`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
 /// anything; `p` stays `None` while
 /// the watch's app has no Speeds setting (its `state` has no `p`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -393,6 +393,10 @@ pub struct WatchState {
     /// Its last `state` said it keeps a score edited on the phone (`edit`
     /// `"1"`, 0.0.11 on): the phone may send it `beeptest-edit`.
     pub edit: bool,
+    /// Its last `state` said it moves a test's start when asked (`shift`
+    /// `"1"`, 0.0.14 on): the phone may send it `beeptest-shift`, and a
+    /// test started on the phone keeps the phone's time (`crate::run`).
+    pub shift: bool,
     /// The running test's log file name, while one runs.
     pub run: Option<String>,
     /// When the phone got that `state`, Unix seconds. (`crate::health`'s
@@ -1335,6 +1339,7 @@ impl Store {
                 }),
             table: v.get("table").and_then(Value::as_bool).unwrap_or(false),
             edit: v.get("edit").and_then(Value::as_bool).unwrap_or(false),
+            shift: v.get("shift").and_then(Value::as_bool).unwrap_or(false),
             run: v
                 .get("run")
                 .and_then(Value::as_str)
@@ -1371,6 +1376,7 @@ impl Store {
             );
             put("table", state.table.then_some(Value::from(true)));
             put("edit", state.edit.then_some(Value::from(true)));
+            put("shift", state.shift.then_some(Value::from(true)));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
         })
@@ -1876,6 +1882,7 @@ mod tests {
             presets: 0,
             table: false,
             edit: true,
+            shift: true,
             run: Some(A.into()),
             heard: Some(1_781_344_800),
         };

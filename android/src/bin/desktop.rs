@@ -315,6 +315,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                     t: f64::from(e.dur) - 0.5,
                     bpm: e.max,
                     gs: None,
+                    sh: None,
                 }));
                 live(Live::Idle {
                     f: Some(e.f.clone()),
@@ -429,6 +430,7 @@ impl FakeWatch {
                 t,
                 bpm: 0,
                 gs: None,
+                sh: None,
             }),
             origin: platform::mono_s() - t,
             next: 0.0,

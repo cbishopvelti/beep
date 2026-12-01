@@ -56,12 +56,13 @@ pub const MAX_DEL: usize = 30;
 /// the broadcast (Android has no way to list a bundle's string extras that
 /// is any simpler) into the map for [`parse_event`]. One left out never
 /// reaches it through Gadgetbridge: `state`'s `police`, `presets` and
-/// `table` say what the watch app can run, and `edit` that it keeps an
-/// edited score.
-pub const EXTRAS: [&str; 28] = [
+/// `table` say what the watch app can run, `edit` that it keeps an
+/// edited score, and `shift` that it takes [`shift_line`] (whose answer is
+/// `live`'s `sh`).
+pub const EXTRAS: [&str; 30] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
-    "table", "edit",
+    "table", "edit", "shift", "sh",
 ];
 /// The countdown a test started from the phone has, seconds
 /// (`beeptest-start`'s `cd`; the watch app's own `COUNTDOWN`).
@@ -332,6 +333,26 @@ pub fn start_line(m: u32, p: Prog, gps: bool, cd: u32) -> String {
     ))
 }
 
+/// `\x10GB({"t":"beeptest-shift","d":-0.08,"n":1})\n`: the watch moves
+/// the start of the test it's counting down by `d` seconds (2 decimals,
+/// within [`MAX_SHIFT_S`]; less than 0 is sooner), so that it starts when
+/// the phone's does, and answers `live` with `sh` ([`LiveRun::sh`]: `n`
+/// and what it moved). Only to a watch whose `state` says `shift`
+/// (0.0.14).
+pub fn shift_line(d: f64, n: u32) -> String {
+    let d = d.clamp(-MAX_SHIFT_S, MAX_SHIFT_S);
+    gb(&format!(
+        "{{\"t\":\"beeptest-shift\",\"d\":{d:.2},\"n\":{}}}",
+        n.min(MAX_SHIFT_N)
+    ))
+}
+
+/// The most `beeptest-shift` moves a start either way, seconds (the
+/// watch's own limit).
+pub const MAX_SHIFT_S: f64 = 2.0;
+/// The highest `n` a `beeptest-shift` has.
+pub const MAX_SHIFT_N: u32 = 999;
+
 /// `\x10GB({"t":"beeptest-stop"})\n`: stop and save the watch's test, as
 /// its own Stop does (a cancel during the countdown); with `cancel`,
 /// `{"t":"beeptest-stop","cancel":true}`: no result.
@@ -376,6 +397,9 @@ pub struct State {
     /// The watch app keeps a score edited on the phone (`edit` `"1"`, from
     /// 0.0.11): the phone may send it [`edit_line`].
     pub edit: bool,
+    /// The watch app moves a test's start when asked (`shift` `"1"`, from
+    /// 0.0.14): the phone may send it [`shift_line`].
+    pub shift: bool,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -472,6 +496,10 @@ pub struct LiveRun {
     pub bpm: u32,
     /// GPS speed, km/h; `None` with no fix or GPS off.
     pub gs: Option<f64>,
+    /// This is the answer to a [`shift_line`] (`sh`, `"<n>:<moved>"`): its
+    /// `n`, and the seconds the watch moved the start by (0 when it
+    /// didn't). `t` is already by the moved start.
+    pub sh: Option<(u32, f64)>,
 }
 
 // `t` and `gs` are checked finite.
@@ -630,6 +658,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 ),
                 table: extras.get("table").is_some_and(|l| l == "1"),
                 edit: extras.get("edit").is_some_and(|l| l == "1"),
+                shift: extras.get("shift").is_some_and(|l| l == "1"),
             }))
         }
         "live" => match get("st")? {
@@ -662,6 +691,10 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                     .get("gs")
                     .and_then(|gs| signed_decimal(gs))
                     .filter(|v| (0.0..1000.0).contains(v));
+                let sh = match extras.get("sh") {
+                    None => None,
+                    Some(sh) => Some(shifted(sh).ok_or_else(|| bad("sh", sh))?),
+                };
                 Ok(WatchEvent::Live(Live::Run(LiveRun {
                     f: f.to_string(),
                     m,
@@ -670,6 +703,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                     t,
                     bpm,
                     gs,
+                    sh,
                 })))
             }
             "idle" => {
@@ -777,6 +811,15 @@ fn course(s: &str) -> Option<u32> {
 
 /// A decimal as the watch writes one with `toFixed`: maybe a `-`, digits,
 /// maybe a point and digits (no `+`, exponent or space).
+/// `live`'s `sh`, `"<n>:<moved>"` (`"1:-0.08"`, `"1:0"`): `n` at most
+/// [`MAX_SHIFT_N`], the seconds moved within [`MAX_SHIFT_S`].
+fn shifted(s: &str) -> Option<(u32, f64)> {
+    let (n, d) = s.split_once(':')?;
+    let n = (n.len() <= 3).then(|| unsigned(n)).flatten()? as u32;
+    let d = signed_decimal(d).filter(|d| d.abs() <= MAX_SHIFT_S)?;
+    Some((n, d))
+}
+
 fn signed_decimal(s: &str) -> Option<f64> {
     let digits = s.strip_prefix('-').unwrap_or(s);
     let (whole, part) = digits.split_once('.').unwrap_or((digits, "0"));
@@ -1158,6 +1201,7 @@ mod tests {
                 presets: 3,
                 table: false,
                 edit: false,
+                shift: false,
             }))
         );
         let mut s = state();
@@ -1637,6 +1681,7 @@ mod tests {
                 t: -2.31,
                 bpm: 0,
                 gs: None,
+                sh: None,
             })))
         );
         let Ok(WatchEvent::Live(Live::Run(r))) = parse_event(&live(&[
@@ -1743,6 +1788,55 @@ mod tests {
             map(&[("event", "live")]),
         ] {
             assert!(parse_event(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    /// 0.0.14 says `shift` "1" (anything else is no): it moves a test's
+    /// start when asked ([`shift_line`]), and says so in `live`'s `sh`.
+    #[test]
+    fn shift_in_state_its_line_and_its_answer() {
+        let mut s = state();
+        let shift = |e: &BTreeMap<String, String>| match parse_event(e) {
+            Ok(WatchEvent::State(st)) => st.shift,
+            other => panic!("{other:?}"),
+        };
+        assert!(!shift(&s));
+        for (v, want) in [("1", true), ("0", false), ("", false), ("true", false)] {
+            s.insert("shift".into(), v.into());
+            assert_eq!(shift(&s), want, "{v:?}");
+        }
+        assert!(EXTRAS.contains(&"shift") && EXTRAS.contains(&"sh"));
+        // The line: d with 2 decimals, within 2 s; n to 999.
+        assert_eq!(
+            shift_line(-0.075, 1),
+            "\u{10}GB({\"t\":\"beeptest-shift\",\"d\":-0.07,\"n\":1})\n"
+        );
+        assert_eq!(
+            shift_line(0.2, 3),
+            "\u{10}GB({\"t\":\"beeptest-shift\",\"d\":0.20,\"n\":3})\n"
+        );
+        assert_eq!(
+            shift_line(-7.0, 5000),
+            "\u{10}GB({\"t\":\"beeptest-shift\",\"d\":-2.00,\"n\":999})\n"
+        );
+        // The answer: a live with sh, "<n>:<moved>".
+        let sh = |v: &str| match parse_event(&live(&[("sh", v)])) {
+            Ok(WatchEvent::Live(Live::Run(r))) => Ok(r.sh),
+            Ok(other) => panic!("{other:?}"),
+            Err(e) => Err(e),
+        };
+        assert_eq!(sh("1:-0.08"), Ok(Some((1, -0.08))));
+        assert_eq!(sh("999:2.00"), Ok(Some((999, 2.0))));
+        assert_eq!(sh("0:0"), Ok(Some((0, 0.0))));
+        for bad in [
+            "", "1", ":0", "1:", "1:2.5", "1000:0", "-1:0", "1:0:0", "1:1e0", "a:0",
+        ] {
+            assert!(sh(bad).is_err(), "{bad:?}");
+        }
+        // And none on any other live.
+        match parse_event(&live(&[])) {
+            Ok(WatchEvent::Live(Live::Run(r))) => assert_eq!(r.sh, None),
+            other => panic!("{other:?}"),
         }
     }
 

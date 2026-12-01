@@ -36,16 +36,22 @@
 //! second with `t`, the seconds since its start when it was sent. The
 //! phone puts the test's start at `received - t`, and keeps the earliest
 //! such estimate for that test (its log's name `f`): the least delayed
-//! message. Heart rate and GPS speed are shown as last heard, and blank
+//! message. The page's clock never jumps to a new estimate: it runs at
+//! most [`SLEW`] faster or slower until it's there (a move over
+//! [`SLEW_MAX_S`] is made at once). Heart rate and GPS speed are shown as last heard, and blank
 //! after [`READING_S`] without one. No `live` for [`LOST_S`] is "lost the
 //! watch": the phone carries on by its own timeline without heart rate,
 //! and picks up again when the watch is heard.
 //!
 //! - **Starting from the phone**: Start begins the countdown at once (the
 //!   start [`COUNTDOWN_S`] from now) and sends `beeptest-start` to a watch
-//!   whose last `state` had `live`. The watch's first `live` for a test
+//!   whose last `state` had `live`. With a watch that takes
+//!   `beeptest-shift` (`state`'s `shift`) the test keeps the phone's time,
+//!   and the watch is asked to move its start to it ([`Align`]); if that
+//!   can't be done the phone follows the watch after all. With an older
+//!   watch app, the watch's first `live` for a test
 //!   (while waiting, any) moves the start to the watch's (a shift of the
-//!   link's delay, during the countdown). No `live` with a test in
+//!   link's delay, during the countdown, caught up with at [`SLEW`]). No `live` with a test in
 //!   [`JOIN_WAIT_S`] (no watch, an older watch app, the link down): the
 //!   phone runs the test alone, and sends `beeptest-stop` with `cancel`, so
 //!   a `beeptest-start` that reaches the watch late doesn't leave a test
@@ -110,6 +116,33 @@ pub const UI_GONE_S: f64 = 3.0;
 const ASKED_WINDOW_S: (f64, f64) = (-2.0, JOIN_WAIT_S + 5.0);
 /// The countdown of a test started on the phone, s.
 pub const COUNTDOWN_S: f64 = link::COUNTDOWN as f64;
+/// How fast the page's clock catches up with a better idea of when the
+/// test starts (the watch's answer to Start, a `live` that came quicker
+/// than the ones before): it runs at most this much faster or slower than
+/// real time until it's there, so the rings never jump (the countdown's
+/// whole ring is only 3 s): seconds moved per second.
+pub const SLEW: f64 = 0.5;
+/// A move bigger than this is made at once, s (as when the phone was
+/// asleep: the rings would take too long to catch up).
+pub const SLEW_MAX_S: f64 = 1.5;
+/// The phone keeps its own time for a test it started when the watch can
+/// move its start ([`Align`]): it asks for a move when the middle of where
+/// the watch's start can be is further than this from its own, s.
+pub const SHIFT_NEAR_S: f64 = 0.03;
+/// The most `beeptest-shift` a test sends.
+pub const SHIFTS: u32 = 3;
+/// None is sent later than this before the start, s (the watch moves
+/// nothing once it has started).
+pub const SHIFT_BEFORE_S: f64 = 0.5;
+/// How long an answer to one is waited for, s.
+pub const SHIFT_WAIT_S: f64 = 2.0;
+/// Once no more is to be sent: with the middle of where the watch's start
+/// can be still further than this from the phone's (a move it didn't make,
+/// an answer that came too late for one), the phone follows the watch
+/// after all, s.
+pub const SHIFT_FAR_S: f64 = 0.1;
+/// A `live`'s `t` has 2 decimals: it can be this far from what it was, s.
+const T_ROUND_S: f64 = 0.005;
 /// How many tests that ended here are remembered, so the watch's `live`
 /// for one (sent before it heard the stop) doesn't bring it back.
 const ENDED: usize = 8;
@@ -375,8 +408,18 @@ struct Test {
     m: u32,
     p: Prog,
     gps: bool,
-    /// When `t` is 0, mono s.
+    /// When `t` is 0, mono s: the best idea of it so far. The page's
+    /// clock may still be catching up with it ([`Test::retime`]).
     origin: f64,
+    /// Catching up: the origin the clock had, and when (mono s) the origin
+    /// moved from it.
+    slew: Option<(f64, f64)>,
+    /// The phone keeps its own time, and lines the watch up with it.
+    /// `None`: it follows the watch's.
+    align: Option<Align>,
+    /// The next `live` says where the origin is (lining the watch up was
+    /// given up).
+    rejoin: bool,
     countdown: f64,
     with: With,
     from_phone: bool,
@@ -400,6 +443,38 @@ struct Test {
     rates: Vec<(u64, u32)>,
 }
 
+/// Lining the watch's test up with the phone's, for a test started on the
+/// phone with a watch that takes `beeptest-shift`: the phone's clock is the
+/// test's, and the watch moves its start to it.
+///
+/// The phone can't see the watch's clock, only when its messages come. A
+/// message the watch answers bounds the watch's start both ways: the
+/// answer's `t` was read after the phone sent and before the phone heard,
+/// so the start is between `sent - t` and `heard - t`. (`beeptest-start`
+/// is one: the watch starts its countdown when it comes, so no sooner than
+/// the phone's.) Any other `live` bounds it above. The phone asks for a
+/// move of the middle of that to its own start, the answer narrows it
+/// again, and so on, at most [`SHIFTS`] times, until the middle is within
+/// [`SHIFT_NEAR_S`] or the start is [`SHIFT_BEFORE_S`] away. That leaves
+/// the two starts within half the difference between the link's delay one
+/// way and the other, where following the watch is late by the whole delay
+/// of its quickest message. If the middle is still [`SHIFT_FAR_S`] off
+/// when no more can be asked, or an answer doesn't come in
+/// [`SHIFT_WAIT_S`], the phone follows the watch instead
+/// ([`Test::follow_watch`]).
+#[derive(Debug, Clone, PartialEq)]
+struct Align {
+    /// The watch's start is no sooner than this, mono s (as of the last
+    /// move it answered).
+    lo: f64,
+    /// And no later than this.
+    hi: f64,
+    /// The move asked for and not answered yet: its `n`, and when it went.
+    asked: Option<(u32, f64)>,
+    /// How many were asked for.
+    sent: u32,
+}
+
 /// What the phone knows of a test that ended on the watch unheard
 /// ([`Finished::unheard`]).
 #[derive(Debug, Clone, Copy, Default)]
@@ -416,6 +491,9 @@ impl Test {
             p,
             gps,
             origin,
+            slew: None,
+            align: None,
+            rejoin: false,
             countdown: COUNTDOWN_S,
             with,
             from_phone: false,
@@ -431,8 +509,80 @@ impl Test {
         }
     }
 
+    /// Seconds into the test at `now` (mono s), negative counting down:
+    /// by the origin the clock has reached ([`Test::shown_origin`]).
     fn t(&self, now: f64) -> f64 {
-        now - self.origin
+        now - self.shown_origin(now)
+    }
+
+    /// The origin the clock has at `now`: the origin, or on its way there
+    /// at [`SLEW`], so `t` goes on at between half and one and a half
+    /// times real time and never jumps.
+    fn shown_origin(&self, now: f64) -> f64 {
+        let Some((from, at)) = self.slew else {
+            return self.origin;
+        };
+        let moved = SLEW * (now - at).max(0.0);
+        if from > self.origin {
+            (from - moved).max(self.origin)
+        } else {
+            (from + moved).min(self.origin)
+        }
+    }
+
+    /// A better idea of the origin, at `now`: the clock catches up with it
+    /// ([`Test::shown_origin`]), unless it's more than [`SLEW_MAX_S`] off.
+    fn retime(&mut self, origin: f64, now: f64) {
+        let shown = self.shown_origin(now);
+        self.slew = ((origin - shown).abs() <= SLEW_MAX_S).then_some((shown, now));
+        self.origin = origin;
+    }
+
+    /// A `live` for the test while the phone keeps its own time
+    /// ([`Align`]): narrows where the watch's start is, and asks the watch
+    /// to move it when that's worth it; or gives it up
+    /// ([`Test::follow_watch`]).
+    fn line_up(&mut self, r: &LiveRun, now: f64, out: &mut Out) {
+        let Some(a) = &mut self.align else {
+            return;
+        };
+        match (r.sh, a.asked) {
+            (Some((n, moved)), Some((asked, at))) if n == asked => {
+                a.lo = (a.lo + moved).max(at - r.t - T_ROUND_S);
+                a.hi = (a.hi + moved).min(now - r.t + T_ROUND_S);
+                a.asked = None;
+            }
+            // A move the phone didn't ask for: where the start is now,
+            // it can't say.
+            (Some(_), _) => return self.follow_watch("a move it didn't ask for"),
+            // (One sent before a move asked for was made, if one is.)
+            (None, _) => a.hi = a.hi.min(now - r.t + T_ROUND_S),
+        }
+        if a.lo > a.hi {
+            return self.follow_watch("its times don't agree");
+        }
+        if a.asked.is_some() {
+            return;
+        }
+        // How late the watch's start is, as far as can be told.
+        let late = (a.lo + a.hi) / 2.0 - self.origin;
+        if late.abs() > SHIFT_NEAR_S && a.sent < SHIFTS && now - self.origin < -SHIFT_BEFORE_S {
+            a.sent += 1;
+            a.asked = Some((a.sent, now));
+            let d = ((-late * 100.0).round() / 100.0).clamp(-link::MAX_SHIFT_S, link::MAX_SHIFT_S);
+            log::info!("test: the watch's start is about {late:.2} s late: moving it");
+            out.lines.push(link::shift_line(d, a.sent));
+        } else if late.abs() > SHIFT_FAR_S {
+            self.follow_watch("its start can't be moved now");
+        }
+    }
+
+    /// Gives up lining the watch up with the phone (`why`, for the log):
+    /// the phone follows the watch's time from its next `live`.
+    fn follow_watch(&mut self, why: &str) {
+        log::info!("test: not lining the watch up ({why}): following it");
+        self.align = None;
+        self.rejoin = true;
     }
 
     fn following(&self) -> Option<&str> {
@@ -691,7 +841,13 @@ impl Run {
             {
                 log::info!("test: no answer from the watch: running alone");
                 test.with = With::Alone;
+                test.align = None;
                 alone = Some(test.origin);
+            }
+            if let Some((_, at)) = test.align.as_ref().and_then(|a| a.asked)
+                && now.mono - at >= SHIFT_WAIT_S
+            {
+                test.follow_watch("no answer to a move");
             }
             let ended = ui.then(|| {
                 test.cues(now.mono, out);
@@ -746,6 +902,16 @@ impl Run {
         };
         let mut test = Test::new(m, p, gps, now.mono + COUNTDOWN_S, with, now);
         test.from_phone = true;
+        // The phone's clock is the test's when the watch can move its
+        // start to it: the watch starts no sooner than the phone.
+        if watch.shift && matches!(test.with, With::Joining { .. }) {
+            test.align = Some(Align {
+                lo: test.origin,
+                hi: f64::INFINITY,
+                asked: None,
+                sent: 0,
+            });
+        }
         self.cancelled_on_watch = false;
         // The first second of the countdown plays now.
         test.cue_t -= 1e-6;
@@ -1010,15 +1176,20 @@ impl Run {
                 // Never taken over.
                 With::Alone => return,
                 With::Following { f } if *f == r.f => {
-                    if estimate < test.origin {
-                        test.origin = estimate;
+                    // (Not while the phone keeps its own time.)
+                    if test.align.is_none() && (test.rejoin || estimate < test.origin) {
+                        test.rejoin = false;
+                        test.retime(estimate, now.mono);
                     }
                     false
                 }
                 With::Joining { .. } => {
-                    // The watch's answer to Start: its timeline from now.
+                    // The watch's answer to Start: its timeline from now,
+                    // unless the watch is to move to the phone's.
                     log::info!("test: in step with the watch's {} (t {})", r.f, r.t);
-                    test.origin = estimate;
+                    if test.align.is_none() {
+                        test.retime(estimate, now.mono);
+                    }
                     test.anchored = true;
                     test.with = With::Following { f: r.f.clone() };
                     false
@@ -1047,6 +1218,16 @@ impl Run {
             return;
         };
         test.set_course(r.m, r.p, r.gps);
+        if can_live(watch) {
+            test.line_up(&r, now.mono, out);
+        } else if test.align.is_some() {
+            test.follow_watch("the watch app changed");
+        }
+        // Given up with this one: the watch's time from it.
+        if test.rejoin {
+            test.rejoin = false;
+            test.retime(estimate, now.mono);
+        }
         test.heard = Some(now.mono);
         test.heard_rate(r.bpm, r.t);
         test.bpm = Some((r.bpm, now.mono));
@@ -1367,6 +1548,7 @@ mod tests {
             t,
             bpm,
             gs: None,
+            sh: None,
         }))
     }
 
@@ -1384,25 +1566,370 @@ mod tests {
         );
         assert!(s.active() && s.from_phone && !s.anchored);
         // The watch's live 0.4 s later: its test started 2.9 s from its
-        // sending (the message took 0.3 s): the start moves 0.2 s later.
+        // sending (the message took 0.3 s): the start moves 0.3 s later.
+        // The page's clock doesn't jump back there: it runs at half speed
+        // until it's caught up, 0.6 s on.
         t.now += 0.4;
         t.go(run_event(-2.9, 0));
         let s = t.snap();
         assert!(s.anchored);
         assert_eq!(s.watch, WatchLine::InStep);
-        assert!((s.t - -2.9).abs() < 1e-9, "{}", s.t);
+        assert!((s.t - -2.6).abs() < 1e-9, "{}", s.t);
+        t.now += 0.3;
+        assert!((t.snap().t - -2.45).abs() < 1e-9, "{}", t.snap().t);
+        t.now += 0.3;
+        assert!((t.snap().t - -2.3).abs() < 1e-9, "{}", t.snap().t);
         // Later messages that took longer don't move it; one that took
-        // less does.
-        t.now += 1.0;
+        // less does (the clock catching up at one and a half times).
+        t.now += 0.4;
         t.go(run_event(-2.5, 0));
         assert!((t.snap().t - -1.9).abs() < 1e-9);
         t.now += 1.0;
         t.go(run_event(-0.85, 0));
-        assert!((t.snap().t - -0.85).abs() < 1e-9);
+        assert!((t.snap().t - -0.9).abs() < 1e-9);
+        t.now += 0.1;
+        assert!((t.snap().t - -0.75).abs() < 1e-9);
+        t.now += 0.1;
+        assert!((t.snap().t - -0.65).abs() < 1e-9);
         // Long after the join wait: still in step, not alone.
         t.frames(1005.0, 0.25);
         assert_eq!(t.snap().watch, WatchLine::InStep);
         assert_eq!(t.snap().phase, Phase::Running);
+    }
+
+    /// The countdown's ring drains its whole circle in 3 s: the watch's
+    /// answer and its `live` every second, each taking its own time to
+    /// come, never make it jump, either way.
+    #[test]
+    fn the_countdown_never_jumps() {
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        // The start line takes 0.35 s to reach the watch; its `live` every
+        // second (on its clock), each taking from 0.05 s to 0.8 s.
+        let watch_origin = 1000.35 + 3.0;
+        let delays = [0.8, 0.3, 0.05, 0.6, 0.1, 0.4];
+        let mut sent = (0..delays.len()).map(|k| (1000.45 + k as f64, delays[k]));
+        let mut next = sent.next();
+        let step = 1.0 / 60.0;
+        let mut last = t.snap().t;
+        while t.now < 1006.0 {
+            t.now += step;
+            while let Some((at, delay)) = next
+                && at + delay <= t.now
+            {
+                t.go(run_event(at - watch_origin, 0));
+                next = sent.next();
+            }
+            t.go(Input::Frame);
+            let now = t.snap().t;
+            let moved = now - last;
+            assert!(
+                moved >= step * (1.0 - SLEW) - 1e-9 && moved <= step * (1.0 + SLEW) + 1e-9,
+                "at {:.3}: {last:.3} to {now:.3}",
+                t.now
+            );
+            last = now;
+        }
+        // In step with the quickest message by then (0.05 s late, heard
+        // at the next frame).
+        let late = t.now - t.snap().t - watch_origin;
+        assert!((0.05..=0.05 + step).contains(&late), "{late}");
+    }
+
+    /// A move too big to catch up with is made at once.
+    #[test]
+    fn a_big_move_is_made_at_once() {
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        t.now += 0.5;
+        t.go(run_event(-0.5, 0));
+        // 2 s later than the phone's own start: at once.
+        assert!((t.snap().t - -0.5).abs() < 1e-9);
+    }
+
+    /// A `live` for the watch's test that answers `beeptest-shift` `n`:
+    /// it moved its start by `moved`.
+    fn shifted_event(t: f64, n: u32, moved: f64) -> Input {
+        Input::Live(Live::Run(LiveRun {
+            f: F.into(),
+            m: 20,
+            p: Prog::STANDARD,
+            gps: false,
+            t,
+            bpm: 0,
+            gs: None,
+            sh: Some((n, moved)),
+        }))
+    }
+
+    /// The phone with a watch that moves its start when asked (0.0.14).
+    fn shifting() -> T {
+        let mut t = T::new(true);
+        t.watch.shift = true;
+        t
+    }
+
+    /// With a watch that takes `beeptest-shift`, a test started on the
+    /// phone keeps the phone's time: the watch's `live` never moves it,
+    /// and the watch is asked to move its start to the phone's.
+    #[test]
+    fn a_test_started_on_the_phone_keeps_its_time_and_moves_the_watchs() {
+        let mut t = shifting();
+        let out = t.go(Input::Start);
+        assert_eq!(out.lines, [link::start_line(20, Prog::STANDARD, false, 3)]);
+        // The watch got the start 0.10 s on (its own start 3 s from
+        // then), and its live takes 0.05 s: its start is somewhere in the
+        // 0.155 s after the phone's (its `t` is rounded), so 0.08 s
+        // sooner puts it nearest.
+        t.now += 0.15;
+        let out = t.go(run_event(-3.0, 0));
+        assert_eq!(out.lines, [link::shift_line(-0.08, 1)]);
+        let s = t.snap();
+        assert!(s.anchored && s.from_phone);
+        assert_eq!(s.watch, WatchLine::InStep);
+        assert!((s.t - -2.85).abs() < 1e-9, "the phone's own: {}", s.t);
+        // The watch moved it (0.10 s after that was sent: 2.77 s to its
+        // start then), and that's near enough: nothing more is asked.
+        t.now += 0.15;
+        assert!(t.go(shifted_event(-2.77, 1, -0.08)).lines.is_empty());
+        assert!((t.snap().t - -2.7).abs() < 1e-9);
+        // Its live every second, late by whatever: the phone's time still.
+        for (at, late) in [(-2.0, 0.3), (-1.0, 0.02), (0.0, 0.2), (1.0, 0.01)] {
+            t.now = 1003.02 + at + late;
+            assert!(t.go(run_event(at, 70)).lines.is_empty());
+            let s = t.snap();
+            assert!((s.t - (t.now - 1003.0)).abs() < 1e-9, "{}", s.t);
+            assert_eq!((s.watch, s.bpm), (WatchLine::InStep, Some(70)));
+        }
+        assert_eq!(t.snap().phase, Phase::Running);
+    }
+
+    /// The watch, for the lining up: the phone's lines take `to` s to
+    /// reach it and its events `from` s to come back (each in turn, round
+    /// and round). It starts and moves its start as `sync.js` does, and
+    /// says `live` every second.
+    struct Watch {
+        to: Vec<f64>,
+        from: Vec<f64>,
+        sent: usize,
+        said: usize,
+        origin: Option<f64>,
+        tick: f64,
+        inbox: Vec<(f64, String)>,
+        outbox: Vec<(f64, Input)>,
+    }
+
+    impl Watch {
+        fn new(to: &[f64], from: &[f64]) -> Watch {
+            Watch {
+                to: to.to_vec(),
+                from: from.to_vec(),
+                sent: 0,
+                said: 0,
+                origin: None,
+                tick: f64::INFINITY,
+                inbox: Vec::new(),
+                outbox: Vec::new(),
+            }
+        }
+
+        /// The phone sent `line` at `now`.
+        fn hear(&mut self, now: f64, line: &str) {
+            let delay = self.to[self.sent % self.to.len()];
+            self.sent += 1;
+            self.inbox.push((now + delay, line.to_string()));
+        }
+
+        fn say(&mut self, at: f64, sh: Option<(u32, f64)>) {
+            let Some(origin) = self.origin else {
+                return;
+            };
+            let t = ((at - origin) * 100.0).round() / 100.0;
+            let delay = self.from[self.said % self.from.len()];
+            self.said += 1;
+            let event = match sh {
+                Some((n, moved)) => shifted_event(t, n, moved),
+                None => run_event(t, 0),
+            };
+            self.outbox.push((at + delay, event));
+        }
+
+        /// What the watch does up to `now`; its events that have reached
+        /// the phone by then, in the order it sent them.
+        fn run(&mut self, now: f64) -> Vec<Input> {
+            loop {
+                let line = self
+                    .inbox
+                    .iter()
+                    .position(|(at, _)| *at <= now && *at <= self.tick);
+                if let Some(i) = line {
+                    let (at, line) = self.inbox.remove(i);
+                    let json = line.trim().trim_start_matches("\u{10}GB(");
+                    let v: serde_json::Value =
+                        serde_json::from_str(json.trim_end_matches(')')).unwrap();
+                    match v["t"].as_str().unwrap() {
+                        "beeptest-start" => {
+                            self.origin = Some(at + v["cd"].as_f64().unwrap());
+                            self.say(at, None);
+                        }
+                        "beeptest-shift" => {
+                            let (d, n) = (v["d"].as_f64().unwrap(), v["n"].as_u64().unwrap());
+                            let t = at - self.origin.unwrap();
+                            let moved = if t < 0.0 && t - d < -0.05 { d } else { 0.0 };
+                            self.origin = Some(self.origin.unwrap() + moved);
+                            self.say(at, Some((n as u32, moved)));
+                        }
+                        _ => continue,
+                    }
+                    self.tick = at + 1.0;
+                } else if self.tick <= now {
+                    let at = self.tick;
+                    self.say(at, None);
+                    self.tick = at + 1.0;
+                } else {
+                    break;
+                }
+            }
+            let mut heard = Vec::new();
+            while let Some((at, _)) = self.outbox.first()
+                && *at <= now
+            {
+                heard.push(self.outbox.remove(0).1);
+            }
+            heard
+        }
+    }
+
+    /// The phone and that watch, a frame every 60th of a second for 6 s
+    /// from Start: where the watch's start ended up, and how many moves
+    /// were asked for. The phone's time is its own all through.
+    fn lined_up(to: &[f64], from: &[f64]) -> (f64, usize) {
+        let mut t = shifting();
+        let mut watch = Watch::new(to, from);
+        let mut moves = 0;
+        let mut lines = t.go(Input::Start).lines;
+        while t.now < 1006.0 {
+            for line in lines.drain(..) {
+                moves += usize::from(line.contains("beeptest-shift"));
+                watch.hear(t.now, &line);
+            }
+            t.now += 1.0 / 60.0;
+            for event in watch.run(t.now) {
+                lines.extend(t.go(event).lines);
+            }
+            lines.extend(t.go(Input::Frame).lines);
+            let s = t.snap();
+            assert!((s.t - (t.now - 1003.0)).abs() < 1e-9, "{}", s.t);
+            assert_ne!(s.watch, WatchLine::Alone);
+        }
+        (watch.origin.unwrap() - 1003.0, moves)
+    }
+
+    #[test]
+    fn the_watch_ends_up_within_half_the_links_difference() {
+        // The same delay both ways: one move, and the two start together
+        // (to the hundredth of a second a move has, and the frame the
+        // phone hears the watch in).
+        let (off, moves) = lined_up(&[0.1], &[0.1]);
+        assert!(off.abs() <= 0.02 && moves == 1, "{off} {moves}");
+        let (off, moves) = lined_up(&[0.4], &[0.4]);
+        assert!(off.abs() <= 0.02 && moves == 1, "{off} {moves}");
+        // Slower one way than the other: off by half the difference, as
+        // the phone can't tell which way is the slow one.
+        let (off, moves) = lined_up(&[0.3], &[0.05]);
+        assert!((off - 0.125).abs() <= 0.02 && moves == 1, "{off} {moves}");
+        let (off, moves) = lined_up(&[0.05], &[0.3]);
+        assert!((off + 0.125).abs() <= 0.02 && moves == 1, "{off} {moves}");
+        // Delays that vary: each answer narrows it, and another move
+        // follows when that shows the first was off.
+        let (off, moves) = lined_up(&[0.35, 0.05, 0.1], &[0.05, 0.3, 0.02]);
+        assert!(
+            off.abs() <= 0.06 && (1..=3).contains(&moves),
+            "{off} {moves}"
+        );
+        let (off, moves) = lined_up(&[0.05, 0.3, 0.2], &[0.4, 0.05, 0.05]);
+        assert!(
+            off.abs() <= 0.06 && (1..=3).contains(&moves),
+            "{off} {moves}"
+        );
+        // Hardly any delay: nothing to move.
+        let (off, moves) = lined_up(&[0.02], &[0.02]);
+        assert!(off.abs() <= 0.03 && moves == 0, "{off} {moves}");
+    }
+
+    /// A move the watch doesn't answer in 2 s: the phone can't know when
+    /// the watch starts, so it follows the watch's time after all.
+    #[test]
+    fn with_no_answer_to_a_move_the_phone_follows_the_watch() {
+        let mut t = shifting();
+        t.go(Input::Start);
+        t.now += 0.4;
+        assert_eq!(t.go(run_event(-3.0, 0)).lines, [link::shift_line(-0.2, 1)]);
+        // Its live go on as they were (it never got the move).
+        t.now = 1001.5;
+        assert!(t.go(run_event(-1.9, 0)).lines.is_empty());
+        assert!((t.snap().t - -1.5).abs() < 1e-9, "the phone's still");
+        t.frames(1002.5, 0.1);
+        t.now = 1002.5;
+        assert!(t.go(run_event(-0.9, 0)).lines.is_empty());
+        // The watch's start is 0.4 s after the phone's: the clock makes
+        // for it at half speed, and is there 0.8 s on.
+        assert!((t.snap().t - -0.5).abs() < 1e-9, "{}", t.snap().t);
+        t.now += 0.8;
+        assert!((t.snap().t - -0.1).abs() < 1e-9, "{}", t.snap().t);
+        // And from then a quicker live moves it, as with an older watch.
+        t.now = 1004.3;
+        t.go(run_event(1.0, 0));
+        t.now += 0.2;
+        assert!((t.snap().t - 1.2).abs() < 1e-9, "{}", t.snap().t);
+    }
+
+    /// A link too slow to line the watch up over (its answer to Start
+    /// took most of the countdown): the phone follows the watch at once.
+    #[test]
+    fn over_a_slow_link_the_phone_follows_the_watch() {
+        let mut t = shifting();
+        t.go(Input::Start);
+        t.now += 2.7;
+        assert!(t.go(run_event(-2.0, 0)).lines.is_empty());
+        // (More than `SLEW_MAX_S` off: at once.)
+        assert!((t.snap().t - -2.0).abs() < 1e-9, "{}", t.snap().t);
+        assert_eq!(t.snap().watch, WatchLine::InStep);
+    }
+
+    /// The watch says it moved nothing (its test had started): where its
+    /// start is, is as it was, and with that too far off to leave, the
+    /// phone follows it.
+    #[test]
+    fn a_move_the_watch_refuses_leaves_it_where_it_was() {
+        let mut t = shifting();
+        t.go(Input::Start);
+        t.now += 1.2;
+        assert_eq!(t.go(run_event(-3.0, 0)).lines, [link::shift_line(-0.6, 1)]);
+        t.now += 1.4;
+        // Too late for another (0.4 s to the phone's start), and the
+        // watch's start is some 0.6 s off: the phone follows it, its
+        // clock at half speed until it's there.
+        assert!(t.go(shifted_event(-1.8, 1, 0.0)).lines.is_empty());
+        assert!((t.snap().t - -0.4).abs() < 1e-9, "{}", t.snap().t);
+        t.now += 1.0;
+        assert!((t.snap().t - 0.1).abs() < 1e-9, "{}", t.snap().t);
+    }
+
+    /// An answer to a move the phone never asked for (another phone's,
+    /// say): the phone can't say where the watch's start is, and follows.
+    #[test]
+    fn a_move_not_asked_for_ends_the_lining_up() {
+        let mut t = shifting();
+        t.go(Input::Start);
+        t.now += 0.04;
+        assert!(t.go(run_event(-3.0, 0)).lines.is_empty(), "near enough");
+        t.now += 0.5;
+        assert!(t.go(shifted_event(-2.0, 7, 0.4)).lines.is_empty());
+        // Its start is 0.54 s sooner than the phone's: the clock catches
+        // up at one and a half times.
+        t.now += 0.2;
+        assert!((t.snap().t - -2.16).abs() < 1e-9, "{}", t.snap().t);
     }
 
     #[test]
@@ -1657,6 +2184,7 @@ mod tests {
             t,
             bpm: 150,
             gs: None,
+            sh: None,
         }))
     }
 

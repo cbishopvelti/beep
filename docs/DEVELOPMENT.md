@@ -56,6 +56,7 @@ from Bangle.js" for a printed line that starts with `{`
 | `beeptest-start` | `m`, `p`, `gps` as `beeptest-set`; `cd`: seconds to the start, a whole number from 0 to 10 (anything else: 3) | Saves `m`, `p` and `gps` as `beeptest-set` does, then starts a test with the settings `cd` seconds from now (the countdown, below), unless one is counting down or running already (then nothing starts). Either way it turns the live link on (as `beeptest-live`) and answers `live` and `state`, in either order. If Beep Test isn't on the watch's screen, it opens it 0.3 s later (the boot file resumes the test armed in storage), so the runner sees the countdown. |
 | `beeptest-edit` | `f`: a result's log file name; `l` and `s`: the score the runner says they reached, level and shuttle, whole numbers (both, or neither) | Keeps the score on that result's history entry as `el` and `es`, and `ed`, the metres it gives (the shuttles of the levels before `el`, plus `es`, times the result's course: the police test's on 15 m), beside the recorded `l`, `s` and `d`, which never change. Without `l` and `s`, or with the recorded score, takes the edit off. Refused (nothing written): a score the result's own test can't have (0.0, or a level from 1 to its last and a shuttle from 1 to that level's shuttles, on its own `p`: the standard test to 21.16, the police test to 13.12, a table to its last level's last shuttle), half a score, numbers that aren't whole, and a result the history hasn't got (nor the running test's, which isn't in it yet). Taken while a test runs, as a delete is, its result's shuttles read without touching the running test's table (`lib.js` `counts()`; from 0.0.12, where an edit made the next cue work that table out again). Emits `Bangle.emit("beeptest", {type: "edit"})` so an open app's start screen shows it. No answer: the phone sends a `beeptest-sync` after its edits, and its `state` says the new `hist`. From 0.0.11. |
 | `beeptest-stop` | `cancel`: true (may be absent) | Stops and saves the test, as the watch's own Stop & save does (in its countdown: cancels it). With `cancel` true, cancels it: no result, its log deleted. Turns the live link on and answers `live` (and `state` when it stopped a test). |
+| `beeptest-shift` | `d`: seconds to move the start by, a number from -2 to 2 (less than 0: sooner); `n`: a whole number from 0 to 999 (anything else: 0) | Moves the start of the test counting down by `d`, so that it starts when the phone's does: the countdown's buzzes and the start follow, and the log notes it as a `clock` line (as a change of the watch's clock, which is what it is to the export). Nothing is moved when no test is counting down (none, or one already started), when the move would leave less than 0.05 s to the start, or when `d` isn't a number in range. Turns the live link on and answers `live` at once, with `sh` (`"<n>:<d>"`, or `"<n>:0"` when nothing was moved); the second's `live` goes on from that one. From 0.0.14 (`state`'s `shift`). |
 
 **Watch to phone.** A Gadgetbridge intent message, which Gadgetbridge
 broadcasts when Allow Intents is on, sent as blink's watch app does:
@@ -72,8 +73,8 @@ is sent when no phone is connected (`NRF.getSecurityStatus().connected`).
 
 | `event` | Extras | When |
 | --- | --- | --- |
-| `state` | `v` (the version installed, from `beeptest.info`), `m` (the course, `"20"`, `"15"`, `"18"`...), `gps` (`"true"` or `"false"`), `run` (the log file name of the test running or counting down, or `""`), `hist` (`"<length>:<crc>"` of the history as the phone gets it, `"0:0"` when there's none), `del` (log file names of results deleted on the watch, comma-separated, newest last, at most 30; `""` when none), `n` (the `n` of the `beeptest-sync` this answers; `""` in any other `state`, and for an `n` that isn't 1 to 20 digits), `p` (the speeds in their text form, `"0"`, `"8.5+0.25"` or a table, `"t8.5x7;9x8"`, read as the app reads them: the standard ones, `"0"`, unless the setting is valid; a preset past the first three only once a phone has said it knows it in a `beeptest-sync` (`presets`, or `police` for `p` 3), a table only once one has said `table` 1, and left out before that), `live` (`"1"`: this watch app has the live link and takes any course and custom speeds; from 0.0.7), `police` (`"1"`: it takes the UK police test, `p` 3; from 0.0.8), `presets` (how many presets it takes, `p` 0 to `presets` - 1: `"5"` from 0.0.9, with 8.5, 9.0, 9.5..., `p` 4), `table` (`"1"`: it takes custom tables; from 0.0.10) and `edit` (`"1"`: it keeps a score edited on the phone, `beeptest-edit`; from 0.0.11) | The answer to `beeptest-sync` and `beeptest-set`. Also sent unasked when a test is armed or starts, ends or is cancelled, when a result is deleted on the watch, when Course, Speeds or GPS speed is changed on the watch, 3 s after a phone connects (after Android Integration's own hello), and half a second after a `load()` that cut a transfer off (below). |
-| `live` | `st` (`"run"`: a test counting down or running; `"idle"`: none), `f` (`run`: the test's log file name, its identity; `idle`: the test that just ended, on the one event sent when it ends, else `""`). `run` only: `m` (`"18"`), `p` (text form), `gps` (`"true"` or `"false"`), `t` (seconds since the test's start when this was sent, 2 decimals, negative in the countdown: `"-2.31"`, `"83.07"`), `bpm` (heart rate now, rounded; `"0"` when there's none, as at the start of a countdown until the sensor gives one: a test doesn't take the last one's reading), `gs` (GPS speed, km/h with 1 decimal, whatever the GPS says; `""` with no fix or GPS speed off; the phone shows none for one it can't use, 1000 km/h or more). `idle` only: `end` (`"saved"` or `"cancelled"` on the event sent when a test ends, with its `f`; else `""`) | While the live link is on (`beeptest-live`): the answer to `beeptest-live`, `-start` and `-stop`; when a test is armed, starts (at 0), is stopped, cancelled or ends (from the watch or the phone); and every second while one counts down or runs. |
+| `state` | `v` (the version installed, from `beeptest.info`), `m` (the course, `"20"`, `"15"`, `"18"`...), `gps` (`"true"` or `"false"`), `run` (the log file name of the test running or counting down, or `""`), `hist` (`"<length>:<crc>"` of the history as the phone gets it, `"0:0"` when there's none), `del` (log file names of results deleted on the watch, comma-separated, newest last, at most 30; `""` when none), `n` (the `n` of the `beeptest-sync` this answers; `""` in any other `state`, and for an `n` that isn't 1 to 20 digits), `p` (the speeds in their text form, `"0"`, `"8.5+0.25"` or a table, `"t8.5x7;9x8"`, read as the app reads them: the standard ones, `"0"`, unless the setting is valid; a preset past the first three only once a phone has said it knows it in a `beeptest-sync` (`presets`, or `police` for `p` 3), a table only once one has said `table` 1, and left out before that), `live` (`"1"`: this watch app has the live link and takes any course and custom speeds; from 0.0.7), `police` (`"1"`: it takes the UK police test, `p` 3; from 0.0.8), `presets` (how many presets it takes, `p` 0 to `presets` - 1: `"5"` from 0.0.9, with 8.5, 9.0, 9.5..., `p` 4), `table` (`"1"`: it takes custom tables; from 0.0.10) `edit` (`"1"`: it keeps a score edited on the phone, `beeptest-edit`; from 0.0.11) and `shift` (`"1"`: it takes `beeptest-shift`; from 0.0.14) | The answer to `beeptest-sync` and `beeptest-set`. Also sent unasked when a test is armed or starts, ends or is cancelled, when a result is deleted on the watch, when Course, Speeds or GPS speed is changed on the watch, 3 s after a phone connects (after Android Integration's own hello), and half a second after a `load()` that cut a transfer off (below). |
+| `live` | `st` (`"run"`: a test counting down or running; `"idle"`: none), `f` (`run`: the test's log file name, its identity; `idle`: the test that just ended, on the one event sent when it ends, else `""`). `run` only: `m` (`"18"`), `p` (text form), `gps` (`"true"` or `"false"`), `t` (seconds since the test's start when this was sent, 2 decimals, negative in the countdown: `"-2.31"`, `"83.07"`), `bpm` (heart rate now, rounded; `"0"` when there's none, as at the start of a countdown until the sensor gives one: a test doesn't take the last one's reading), `gs` (GPS speed, km/h with 1 decimal, whatever the GPS says; `""` with no fix or GPS speed off; the phone shows none for one it can't use, 1000 km/h or more). `idle` only: `end` (`"saved"` or `"cancelled"` on the event sent when a test ends, with its `f`; else `""`). On the answer to a `beeptest-shift` only: `sh` (`"<n>:<d>"`: its `n`, and the seconds the start was moved, 2 decimals, `"1:-0.08"`; `"1:0"` when it wasn't; `t` is by the moved start) | While the live link is on (`beeptest-live`): the answer to `beeptest-live`, `-start`, `-stop` and `-shift`; when a test is armed, starts (at 0), is stopped, cancelled or ends (from the watch or the phone); and every second while one counts down or runs. |
 | `log` | `f`, `at` (where this piece starts in the file), `crc` (`E.CRC32` of `d`), `d` (the piece: up to 1000 bytes of the file, as text) | A piece of the file asked for, in order, one per 50 ms timer tick so the watch stays responsive. |
 | `logend` | `f`, `len` (the file's length in bytes, or `-1` if it isn't there) | After the last piece. Also `-1` when the file being sent is deleted (on the watch, or by a sync). A transfer stops with nothing sent when the phone disconnects. |
 | `busy` | `f` | A `beeptest-get` while a test is running: nothing is sent; ask again after the next `state` (which comes when the test ends). |
@@ -236,7 +237,27 @@ Each `live` is cheap to make (`lib.js` `info()`, no table work), and one
 due within 60 ms of a cue waits until 30 ms after it, so the buzzes stay on
 time. The phone works out the test's timeline from `t` (received time
 minus `t`, keeping the earliest) and the rest from its own tables; see
-`android/README.md`. A followed test that a `state` no longer lists in
+`android/README.md`.
+
+**Whose clock.** A test started on the watch is the watch's: the phone
+follows it, late by the delay of the quickest `live` it has heard. A test
+started on the phone is the phone's, when the watch takes `beeptest-shift`
+(`state`'s `shift`): the watch starts its countdown when `beeptest-start`
+arrives, so later than the phone by the link's delay, and the phone has it
+move its start back. The phone can't see the watch's clock, only when
+messages come: an answer's `t` was read after the phone sent what it
+answers and before the phone heard it, so the watch's start is between
+`sent - t` and `heard - t` on the phone's clock. The phone asks for a move
+of the middle of that to its own start (`d`, to the hundredth of a
+second), the answer (`sh`) narrows it again, and it asks again if the
+middle is still more than 0.03 s off, at most 3 times and not in the last
+half second before the start. That leaves the two starts within half the
+difference between the link's delay one way and the other. If a move
+isn't answered in 2 s, or the middle is still more than 0.1 s off when no
+more can be asked (an answer to the start that took most of the
+countdown), the phone follows the watch instead, as with a watch app from
+before 0.0.14. `live`'s `t` is rounded to the nearest hundredth (and never
+`"-0.00"`). A followed test that a `state` no longer lists in
 `run` ended on the watch even if no `live` said so: the phone takes its
 score from the history the sync brings, not from its own clock.
 
@@ -390,9 +411,11 @@ entry, and on its log's start line) and the others as one without them, so
 the phone reads both. Its second half (from line 22) is the live link with
 the app open, and only lines the phone sends, in the order and at about the
 times it sends them: an 18 m course and custom speeds set, the Test page
-opened, a test started from the phone 3 s ahead and cancelled from it just
+opened, a test started from the phone 3 s ahead, its start moved 0.08 s
+sooner 0.15 s on (`beeptest-shift`, as the phone asks when the start's
+answer took that long) and cancelled from it just
 under 2 s in, the page's repeat, GPS turned on, another test started 3 s
-ahead with a GPS fix and stopped and saved 9 s in (`live` every second,
+ahead with a GPS fix, moved 0.1 s sooner 0.2 s on, and stopped and saved 9 s in (`live` every second,
 and at once for each repeat), then the new history and that test's log
 fetched, and the page closed; then the police test set (15 m, `p` 3), started from
 the phone 3 s ahead (one `live`, then the page closed, so no more), run
@@ -412,13 +435,15 @@ fixed time (`T0`), so its file names and times are the same in every run.
 the watch meant (`t` with 2 decimals, `p` as text, `gs`), and replays the
 whole file through the phone's engine with the phone's own inputs (the
 settings, the Test page, Start, Cancel, Stop & save): the phone must send
-exactly the lines the script sent, follow both tests on the watch's
-timeline, and end with the second's result and log stored.
+exactly the lines the script sent (its two `beeptest-shift` among them,
+with the `d` the script has), keep both tests on its own time, and end
+with the second's result and log stored.
 `phone-lines.txt` has one of each line the phone sends, `beeptest-live`
 (on and off), `-set` and `-start` (the standard speeds, custom speeds on
 18 m, the police test, `p` 3, 8.5, 9.0, 9.5..., `p` 4, and a custom
 table, 21 levels on 18 m; a set with the 3 level one on 20 m), every
-`beeptest-sync` with `"table":1` and `"edit":1`, `beeptest-edit` (an edit,
+`beeptest-sync` with `"table":1` and `"edit":1`, `beeptest-shift` (in a
+countdown), `beeptest-edit` (an edit,
 then the same result's edit taken off),
 and `-stop` (and with `cancel`) included, in an order the watch can
 follow: `tests/fixtures.test.js` checks what each does (the settings
