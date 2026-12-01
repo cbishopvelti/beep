@@ -1,9 +1,13 @@
 //! Settings' "Heart rate" section, the pop-up that asks whether to take a
 //! rate a test saw, and the zone colours (`crate::heart`).
 //!
-//! - **Age**, **Resting** and **Maximum**, each a stepper (hold a button to
-//!   run through the numbers). Setting the age sets the other two from it;
-//!   either can then be changed. What the steppers gathered is saved when
+//! - **Age**, **Resting** and **Maximum**, each a box to type the number
+//!   into (the phone's number pad, [`crate::ime`]) between "−" and "+"
+//!   (hold one to run through the numbers). A number typed is taken as soon
+//!   as it's one the box allows, and when the box is left (Done, or a tap
+//!   elsewhere) one past its range is brought to the nearest it allows and
+//!   an empty box goes back to what it held. Setting the age sets the other
+//!   two from it; either can then be changed. What changed is saved when
 //!   the finger lifts (or the page is left).
 //! - **The rings' colours** on the Test page: the heart rate through the
 //!   test is kept as it's heard ([`Trail`], by seconds into the test), and
@@ -37,6 +41,9 @@ const FIRST_MAX: u32 = 190;
 #[derive(Debug, Default)]
 pub(crate) struct State {
     draft: Option<Heart>,
+    /// The box to give focus to on the next frame, by its name (the
+    /// desktop's screenshots).
+    pub focus: Option<&'static str>,
     /// The heart rate through the test that's running.
     pub trail: Trail,
 }
@@ -424,50 +431,76 @@ pub(crate) fn from_age_words(age: u32) -> String {
     )
 }
 
-fn value(v: Option<u32>, unit: &str) -> String {
-    v.map_or_else(|| "Not set".to_string(), |v| format!("{v}{unit}"))
-}
-
 /// Draws the section (its heading is the page's).
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let h = app.heart.draft.unwrap_or(app.view.heart);
     let mut next = h;
+    let focus = app.heart.focus.take();
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
-        let dir = stepper(
+        let age = Number {
+            name: "Age",
+            focus: focus == Some("Age"),
+            value: h.age,
+            unit: "",
+            range: AGE,
+        };
+        match stepper(
             ui,
             "Age",
-            &value(h.age, ""),
+            age,
             ("Younger", h.age.is_none_or(|a| a > AGE.0)),
             ("Older", h.age.is_none_or(|a| a < AGE.1)),
-        );
-        if dir != 0 {
-            let age = h.age.map_or(FIRST_AGE, |a| a.saturating_add_signed(dir));
-            next = h.with_age(age);
+        ) {
+            Some(Change::By(dir)) => {
+                next = h.with_age(h.age.map_or(FIRST_AGE, |a| a.saturating_add_signed(dir)));
+            }
+            Some(Change::To(age)) => next = h.with_age(age),
+            None => {}
         }
         // Each rate's own range, short of the other.
         let top = h.max.map_or(MIN.1, |m| m.saturating_sub(GAP).min(MIN.1));
-        let dir = stepper(
+        let resting = Number {
+            name: "Resting heart rate, bpm",
+            focus: focus == Some("Resting heart rate, bpm"),
+            value: h.min,
+            unit: "bpm",
+            range: MIN,
+        };
+        match stepper(
             ui,
             "Resting heart rate",
-            &value(h.min, " bpm"),
+            resting,
             ("Lower resting", h.min.is_none_or(|m| m > MIN.0)),
             ("Higher resting", h.min.is_none_or(|m| m < top)),
-        );
-        if dir != 0 {
-            let first = heart::min_for_age(h.age.unwrap_or(FIRST_AGE));
-            next = h.with_min(h.min.map_or(first, |m| m.saturating_add_signed(dir)));
+        ) {
+            Some(Change::By(dir)) => {
+                let first = heart::min_for_age(h.age.unwrap_or(FIRST_AGE));
+                next = h.with_min(h.min.map_or(first, |m| m.saturating_add_signed(dir)));
+            }
+            Some(Change::To(min)) => next = h.with_min(min),
+            None => {}
         }
         let bottom = h.min.map_or(MAX.0, |m| (m + GAP).max(MAX.0));
-        let dir = stepper(
+        let maximum = Number {
+            name: "Maximum heart rate, bpm",
+            focus: focus == Some("Maximum heart rate, bpm"),
+            value: h.max,
+            unit: "bpm",
+            range: MAX,
+        };
+        match stepper(
             ui,
             "Maximum heart rate",
-            &value(h.max, " bpm"),
+            maximum,
             ("Lower maximum", h.max.is_none_or(|m| m > bottom)),
             ("Higher maximum", h.max.is_none_or(|m| m < MAX.1)),
-        );
-        if dir != 0 {
-            next = h.with_max(h.max.map_or(FIRST_MAX, |m| m.saturating_add_signed(dir)));
+        ) {
+            Some(Change::By(dir)) => {
+                next = h.with_max(h.max.map_or(FIRST_MAX, |m| m.saturating_add_signed(dir)));
+            }
+            Some(Change::To(max)) => next = h.with_max(max),
+            None => {}
         }
         let small = |ui: &mut egui::Ui, words: &str| {
             ui.add(egui::Label::new(RichText::new(words).small().weak()).wrap());
@@ -539,17 +572,42 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+/// A number a row's box holds: `name` for TalkBack and the tests (and
+/// `focus` to give the box focus), the
+/// `value` saved (`None` until set, shown as an empty box), its `unit`
+/// beside the box, and the `range` it allows.
+#[derive(Clone, Copy)]
+struct Number {
+    name: &'static str,
+    /// Give the box focus, as a tap would.
+    focus: bool,
+    value: Option<u32>,
+    unit: &'static str,
+    range: (u32, u32),
+}
+
+/// What a row asks for: a step down or up (-1, 1), or a number typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Change {
+    By(i32),
+    To(u32),
+}
+
+/// The most digits a box takes.
+const DIGITS: usize = 3;
+
 /// A stepper's row, as the Beep test section's (a copy, with buttons that
-/// repeat while held): `label` on the left, then "−", the value and "+" (each
-/// button named for TalkBack and the tests, and on only while it can go
-/// that way). Under the label when they don't fit beside it. -1, 0 or 1.
+/// repeat while held, and the number in a box to type into): `label` on
+/// the left, then "−", the box with its unit, and "+" (each button named
+/// for TalkBack and the tests, and on only while it can go that way).
+/// Under the label when they don't fit beside it.
 fn stepper(
     ui: &mut egui::Ui,
     label: &str,
-    value: &str,
+    number: Number,
     (less, can_less): (&str, bool),
     (more, can_more): (&str, bool),
-) -> i32 {
+) -> Option<Change> {
     const TALL: f32 = 40.0;
     let font = egui::TextStyle::Body.resolve(ui.style());
     let width = |t: &str| {
@@ -558,47 +616,137 @@ fn stepper(
             .size()
             .x
     };
-    // The value's room: its longest ("Not set", "100 bpm"), so the buttons
-    // don't move as it changes.
-    let value_w = width("000 bpm").max(width(value)) + 8.0;
+    // The box fits the longest number ("000") and the unit's room the
+    // longest unit, so the boxes line up and the buttons don't move.
+    let box_w = width("000") + 12.0;
+    let unit_w = width("bpm");
+    let value_w = box_w + 2.0 + unit_w;
     let controls = TALL + value_w + TALL + 2.0 * 6.0;
     let beside = width(label) + ui.spacing().item_spacing.x + controls <= ui.available_width();
-    let mut dir = 0;
-    let mut add = |ui: &mut egui::Ui| {
+    let mut change = None;
+    let mut add = |ui: &mut egui::Ui, label: egui::Id| {
         ui.spacing_mut().item_spacing.x = 6.0;
         if round_button(ui, "−", less, can_less) {
-            dir = -1;
+            change = Some(Change::By(-1));
         }
         ui.allocate_ui_with_layout(
             Vec2::new(value_w, TALL),
-            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-            |ui| ui.label(RichText::new(value).strong()),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if let Some(n) = number_box(ui, number, box_w, label) {
+                    change = Some(Change::To(n));
+                }
+                ui.add_sized(
+                    Vec2::new(unit_w, TALL),
+                    egui::Label::new(RichText::new(number.unit).weak()).selectable(false),
+                );
+            },
         );
         if round_button(ui, "+", more, can_more) {
-            dir = 1;
+            change = Some(Change::By(1));
         }
     };
     if beside {
         ui.horizontal(|ui| {
             ui.set_min_height(TALL);
-            ui.label(label);
+            let label = ui.label(label).id;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Right to left: drawn from the "+" back.
                 ui.allocate_ui_with_layout(
                     Vec2::new(controls, TALL),
                     egui::Layout::left_to_right(egui::Align::Center),
-                    &mut add,
+                    |ui| add(ui, label),
                 );
             });
         });
     } else {
-        ui.label(label);
+        let label = ui.label(label).id;
         ui.horizontal(|ui| {
             ui.set_min_height(TALL);
-            add(ui);
+            add(ui, label);
         });
     }
-    dir
+    change
+}
+
+/// The box a row's number is typed into, `width` wide, named by its row's
+/// `label` and `number.name`. While it has focus it shows what's typed
+/// (digits only, [`DIGITS`] of them), all of it chosen when it's tapped so
+/// the first digit replaces it. Returns a number to take: what's typed as
+/// soon as it's in the range, and when the box is left, what's typed
+/// brought into the range (nothing when it's empty, so it shows the saved
+/// value again). `None` too when that's the value already.
+fn number_box(ui: &mut egui::Ui, number: Number, width: f32, label: egui::Id) -> Option<u32> {
+    let id = ui.make_persistent_id(number.name);
+    let typing = id.with("typing");
+    let kept: Option<String> = ui.data(|d| d.get_temp(typing));
+    let fresh = kept.is_none();
+    let mut text = kept.unwrap_or_else(|| number.value.map_or_else(String::new, |v| v.to_string()));
+    let out = egui::TextEdit::singleline(&mut text)
+        .id(id)
+        // `width` with the frame's margin.
+        .desired_width(width - 8.0)
+        .margin(egui::Margin::symmetric(4, 2))
+        .char_limit(DIGITS)
+        .horizontal_align(egui::Align::Center)
+        .vertical_align(egui::Align::Center)
+        .min_size(Vec2::new(width, 36.0))
+        .hint_text("–")
+        .show(ui);
+    crate::ime::number(id);
+    let response = out.response.labelled_by(label);
+    // An outline, so it reads as a box to type into on either theme: the
+    // accent while it has focus.
+    let stroke = if response.has_focus() {
+        egui::Stroke::new(1.5_f32, super::ACCENT)
+    } else {
+        egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color().gamma_multiply(0.6))
+    };
+    ui.painter().rect_stroke(
+        response.rect,
+        ui.visuals().widgets.inactive.corner_radius,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    if number.focus {
+        response.request_focus();
+        response.scroll_to_me(None);
+    }
+    response.widget_info(|| egui::WidgetInfo {
+        label: Some(number.name.to_owned()),
+        ..egui::WidgetInfo::text_edit(ui.is_enabled(), &text, &text, "")
+    });
+    text.retain(|c| c.is_ascii_digit());
+    let typed = text.parse::<u32>().ok();
+    let (low, high) = number.range;
+    let mut take = None;
+    if response.has_focus() {
+        // Just given focus (by a tap, or Done on another box).
+        if fresh {
+            select_all(ui.ctx(), id, &text);
+        }
+        if response.changed() {
+            take = typed.filter(|n| (low..=high).contains(n));
+        }
+        ui.data_mut(|d| d.insert_temp(typing, text));
+    } else {
+        ui.data_mut(|d| d.remove::<String>(typing));
+        if response.lost_focus() {
+            take = typed.map(|n| n.clamp(low, high));
+        }
+    }
+    take.filter(|&n| Some(n) != number.value)
+}
+
+/// Chooses all of the box `id`'s `text`, as when it was tapped.
+fn select_all(ctx: &egui::Context, id: egui::Id, text: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    if let Some(mut state) = egui::text_edit::TextEditState::load(ctx, id) {
+        let all = CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()));
+        state.cursor.set_char_range(Some(all));
+        state.store(ctx, id);
+    }
 }
 
 /// A round outlined button with `text` ("−", "+") in it, named `name`.
@@ -960,7 +1108,108 @@ mod tests {
             from_age_words(35),
             "At 35: resting 65, maximum 185 (220 less your age). Change either if you know yours."
         );
-        assert_eq!(value(None, " bpm"), "Not set");
-        assert_eq!(value(Some(65), " bpm"), "65 bpm");
+    }
+
+    /// A page with the maximum's row on it, holding `value`, and what the
+    /// row asked for on each frame.
+    struct Row {
+        value: Option<u32>,
+        asked: Vec<Change>,
+    }
+
+    fn row(value: Option<u32>) -> egui_kittest::Harness<'static, Row> {
+        egui_kittest::Harness::builder()
+            .with_size([411.0, 200.0])
+            .build_ui_state(
+                |ui, row: &mut Row| {
+                    let number = Number {
+                        name: "Maximum heart rate, bpm",
+                        focus: false,
+                        value: row.value,
+                        unit: "bpm",
+                        range: MAX,
+                    };
+                    let asked = stepper(
+                        ui,
+                        "Maximum heart rate",
+                        number,
+                        ("Lower maximum", true),
+                        ("Higher maximum", true),
+                    );
+                    if let Some(c) = asked {
+                        row.asked.push(c);
+                        row.value = Some(match c {
+                            Change::By(d) => row.value.unwrap_or(190).saturating_add_signed(d),
+                            Change::To(n) => n,
+                        });
+                    }
+                },
+                Row {
+                    value,
+                    asked: Vec::new(),
+                },
+            )
+    }
+
+    fn type_in(h: &mut egui_kittest::Harness<'static, Row>, text: &str) {
+        use egui_kittest::kittest::Queryable as _;
+        h.get_by_label("Maximum heart rate, bpm").click();
+        h.run();
+        for c in text.chars() {
+            h.get_by_label("Maximum heart rate, bpm")
+                .type_text(&c.to_string());
+            h.run();
+        }
+    }
+
+    #[test]
+    fn a_number_typed_is_taken_once_its_in_range() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut h = row(Some(185));
+        h.run();
+        assert_eq!(
+            h.get_by_label("Maximum heart rate, bpm").value().as_deref(),
+            Some("185")
+        );
+        // Tapped, it's all chosen: the first digit replaces it. "1" and
+        // "19" are short of 100, "192" is taken as it's typed.
+        type_in(&mut h, "192");
+        assert_eq!(h.state().asked, vec![Change::To(192)]);
+        // Done leaves the box, with nothing more to take.
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(h.state().asked, vec![Change::To(192)]);
+        assert_eq!(h.state().value, Some(192));
+        // Letters aren't kept.
+        type_in(&mut h, "2x0");
+        assert_eq!(
+            h.get_by_label("Maximum heart rate, bpm").value().as_deref(),
+            Some("20")
+        );
+    }
+
+    #[test]
+    fn leaving_the_box_brings_what_was_typed_into_range() {
+        let mut h = row(Some(185));
+        h.run();
+        // 99 is under the maximum's 100: taken as 100 when the box is left.
+        type_in(&mut h, "99");
+        assert!(h.state().asked.is_empty());
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(h.state().asked, vec![Change::To(100)]);
+        // An empty box goes back to what it held.
+        type_in(&mut h, "");
+        h.key_press(egui::Key::Backspace);
+        h.run();
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(h.state().asked, vec![Change::To(100)]);
+        assert_eq!(h.state().value, Some(100));
+        // And the buttons still step it.
+        use egui_kittest::kittest::Queryable as _;
+        h.get_by_label("Higher maximum").click();
+        h.run();
+        assert_eq!(h.state().value, Some(101));
     }
 }

@@ -172,6 +172,130 @@ pub fn init_activity(vm: *mut std::ffi::c_void, activity: *mut std::ffi::c_void)
         Ok(())
     })();
     check(&mut env, "init", r);
+    let r = attach_keyboard(&mut env, &activity);
+    check(&mut env, "keyboard", r);
+}
+
+/// Gives the keyboard a text box to talk to (`TextInputStub`), so a field
+/// can bring it up and what's typed reaches the app. See [`crate::ime`].
+fn attach_keyboard(env: &mut JNIEnv, activity: &JObject) -> JResult<()> {
+    let Some(jvm) = JVM.get() else { return Ok(()) };
+    let stub = app_class(env, jvm.ctx.as_obj(), &format!("{PKG}.TextInputStub"))?;
+    env.call_static_method(
+        &stub,
+        "attach",
+        "(Landroid/app/Activity;)V",
+        &[JValue::Object(activity)],
+    )?;
+    Ok(())
+}
+
+/// Starts the keyboard afresh on another field, or puts it away when no
+/// field has focus (`TextInputStub.restart`).
+pub fn restart_keyboard(generation: i32, field: crate::ime::Field, active: bool) {
+    let Some(activity) = activity() else {
+        return;
+    };
+    with_env(
+        |env, ctx| {
+            let stub = app_class(env, ctx, &format!("{PKG}.TextInputStub"))?;
+            env.call_static_method(
+                &stub,
+                "restart",
+                "(Landroid/app/Activity;IIZ)V",
+                &[
+                    JValue::Object(activity.as_obj()),
+                    JValue::Int(generation),
+                    JValue::Int(field.as_int()),
+                    JValue::Bool(active.into()),
+                ],
+            )?;
+            Ok(())
+        },
+        "restart the keyboard",
+    );
+}
+
+/// The phone's keyboard reports itself ([`crate::ime::keyboard_px`]).
+pub fn keyboard_wanted(_wanted: bool) {}
+
+fn ime_text(env: &mut JNIEnv, text: &JString) -> Option<String> {
+    match env.get_string(text) {
+        Ok(s) => Some(s.into()),
+        Err(e) => {
+            log::error!("keyboard: {e}");
+            None
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_TextInputStub_nativeCompose<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    generation: i32,
+    text: JString<'l>,
+) {
+    if let Some(text) = ime_text(&mut env, &text) {
+        crate::ime::push(generation, crate::ime::Input::Compose(text));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_TextInputStub_nativeCommit<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    generation: i32,
+    text: JString<'l>,
+) {
+    if let Some(text) = ime_text(&mut env, &text) {
+        crate::ime::push(generation, crate::ime::Input::Commit(text));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_TextInputStub_nativeDelete<'l>(
+    _env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    generation: i32,
+    before: i32,
+    after: i32,
+) {
+    let (before, after) = (before.max(0) as usize, after.max(0) as usize);
+    crate::ime::push(generation, crate::ime::Input::Delete { before, after });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_TextInputStub_nativeRecompose<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    generation: i32,
+    back: i32,
+    text: JString<'l>,
+) {
+    if let Some(text) = ime_text(&mut env, &text) {
+        let back = back.max(0) as usize;
+        crate::ime::push(generation, crate::ime::Input::Recompose { back, text });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_TextInputStub_nativeKey<'l>(
+    _env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    generation: i32,
+    code: i32,
+) {
+    crate::ime::push(generation, crate::ime::Input::Key(code));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_TextInputStub_nativeKeyboard<'l>(
+    _env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    px: i32,
+) {
+    crate::ime::set_keyboard_px(px.max(0) as f32);
 }
 
 /// The app's files directory (`Context.getFilesDir`), once [`init`] ran.
