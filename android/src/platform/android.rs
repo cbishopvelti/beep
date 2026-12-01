@@ -659,6 +659,55 @@ pub fn keep_screen_on(on: bool) {
     );
 }
 
+/// Keeps the app running while a test counts down or runs (`TestService`,
+/// a foreground service, with its notification), or lets it go. With it,
+/// swiping the app away in Recents doesn't end the process at once: the
+/// activity finishes and the service hears its task went, and each calls
+/// [`crate::platform::closing`], which stops the test, the watch's too.
+/// Android refuses to start it while the app is in the background (a test
+/// the watch started then): that's logged, and the test goes on without.
+pub fn keep_running(on: bool) {
+    with_env(
+        |env, ctx| {
+            let class = app_class(env, ctx, &format!("{PKG}.TestService"))?;
+            let intent = env.new_object(
+                "android/content/Intent",
+                "(Landroid/content/Context;Ljava/lang/Class;)V",
+                &[JValue::Object(ctx), JValue::Object(&class)],
+            )?;
+            if on {
+                env.call_method(
+                    ctx,
+                    "startForegroundService",
+                    "(Landroid/content/Intent;)Landroid/content/ComponentName;",
+                    &[JValue::Object(&intent)],
+                )?;
+            } else {
+                env.call_method(
+                    ctx,
+                    "stopService",
+                    "(Landroid/content/Intent;)Z",
+                    &[JValue::Object(&intent)],
+                )?;
+            }
+            Ok(())
+        },
+        if on {
+            "start the test service"
+        } else {
+            "stop the test service"
+        },
+    );
+}
+
+/// Waits, at most `max`, for the direct link to have written what it was
+/// given ([`ble::flush`]); Gadgetbridge's broadcast has gone once sent.
+pub fn flush_link(max: std::time::Duration) {
+    if crate::watch_ble::direct() {
+        ble::flush(max);
+    }
+}
+
 /// Back on the first page: the app goes to the background, as back does
 /// for an app with nowhere to go back to. winit reports every key as
 /// handled, so Android never does it itself. `moveTaskToBack`, not
@@ -819,7 +868,7 @@ struct Channel {
 
 /// Builds a notification in `channel` (made first: a service can start
 /// before the activity ever did) that opens the app when tapped.
-/// `WatchService`'s is the only one.
+/// `WatchService`'s and `TestService`'s.
 fn notification<'l>(
     env: &mut JNIEnv<'l>,
     ctx: &JObject,
@@ -1018,4 +1067,76 @@ pub extern "system" fn Java_com_cbishopvelti_beep_BootReceiver_nativeBoot<'l>(
         }
         Ok(())
     });
+}
+
+// --- The test, as the app closes ---------------------------------------------
+
+/// `TestService`'s notification's id (`WatchService`'s is 2).
+const TEST_NOTIFICATION: i32 = 3;
+
+/// `TestService` started ([`keep_running`]): into the foreground with its
+/// notification, at once (Android ends an app whose service doesn't), then
+/// stopped again if the test is already over.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_TestService_nativeStarted<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    service: JObject<'l>,
+) {
+    receive(&mut env, &service, "test service", |env| {
+        let channel = Channel {
+            id: "test",
+            name: "Test running",
+            // IMPORTANCE_LOW: an icon in the status bar, no sound.
+            importance: 2,
+        };
+        let n = notification(
+            env,
+            &service,
+            &channel,
+            "Beep test running",
+            "Closing Beep Test stops the test, on your watch too.",
+        );
+        let r = n.and_then(|n| {
+            env.call_method(
+                &service,
+                "startForeground",
+                "(ILandroid/app/Notification;)V",
+                &[JValue::Int(TEST_NOTIFICATION), JValue::Object(&n)],
+            )
+            .map(|_| ())
+        });
+        let started = r.is_ok();
+        check(env, "test service", r);
+        if !started || !super::test_active() {
+            env.call_method(&service, "stopSelf", "()V", &[])?;
+        }
+        Ok(())
+    });
+}
+
+/// The app is closing: `MainActivity` finishing (just before it ends the
+/// process), or `TestService` hearing the app's task was swiped away. Both
+/// may come: [`crate::platform::closing`] stops the test once.
+fn closing(what: &str) {
+    init_logging();
+    if std::panic::catch_unwind(crate::platform::closing).is_err() {
+        log::error!("{what} panicked");
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_TestService_nativeClosing<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+) {
+    closing("test service closing");
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_MainActivity_nativeClosing<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+) {
+    closing("app closing");
 }

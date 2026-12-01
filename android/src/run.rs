@@ -65,6 +65,9 @@
 //!   followed again (the watch's `live` sent before it heard the stop can
 //!   still come) until the watch's `idle` for it: the watch's events come
 //!   in order, so a `live` of that name after it is a new test.
+//! - **Closing the app** ([`Input::Closed`]: swiped away in Recents) ends
+//!   the test as Stop & save does, the watch's too, playing nothing: the
+//!   watch, hearing nothing more, would otherwise run on alone.
 //! - **An end the phone didn't hear**: a followed test the watch no longer
 //!   has, with no `idle` saying how it ended, isn't given a score by the
 //!   phone's clock. It's done "on the watch" ([`Finished::unheard`]) until a
@@ -220,6 +223,10 @@ pub enum Input {
     /// A sync round finished with the watch's history fetched: a result
     /// the phone waits for is here now, or isn't coming.
     Synced,
+    /// The app is being closed (swiped away in Recents): the test ends as
+    /// Stop & save ends it, the watch's with it, so the watch doesn't run
+    /// on alone. Nothing is played: the app is going.
+    Closed,
 }
 
 impl Input {
@@ -613,6 +620,12 @@ impl Run {
         match input {
             Input::Start => self.start(watch, settings, now, &mut out),
             Input::Stop { cancel } => self.stop(store, cancel, watch, now, &mut out),
+            Input::Closed => {
+                if self.active() {
+                    log::info!("test: the app is closing: stop");
+                }
+                self.stop(store, false, watch, now, &mut out);
+            }
             Input::New => {
                 self.cancelled_on_watch = false;
                 if matches!(self.state, State::Done(_)) {
@@ -1960,6 +1973,59 @@ mod tests {
         assert_eq!(t.go(Input::Page(false)).lines, [link::live_line(false)]);
         t.now += 10.0;
         assert!(t.go(Input::Frame).lines.is_empty());
+    }
+
+    /// Closing the app (swiped away in Recents) ends the test as Stop &
+    /// save does, the watch's too, and plays nothing: the app is going.
+    #[test]
+    fn closing_the_app_stops_the_test_on_the_watch() {
+        // Running in step with the watch: Stop & save there.
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        t.now += 0.3;
+        t.go(run_event(-2.8, 0));
+        t.now += 20.0;
+        t.go(Input::Frame);
+        let out = t.go(Input::Closed);
+        assert_eq!(out.lines, [link::stop_line(false), link::live_line(false)]);
+        assert!(out.cues.is_empty() && out.say.is_empty());
+        assert_eq!(t.snap().phase, Phase::Done);
+        // Closed again (the activity and the service both say so): nothing.
+        assert!(t.go(Input::Closed).lines.is_empty());
+
+        // A test started on the watch and followed here: stopped too.
+        let mut t = T::new(true);
+        t.go(Input::Page(true));
+        t.go(run_event(42.0, 150));
+        assert_eq!(t.snap().phase, Phase::Running);
+        assert_eq!(t.go(Input::Closed).lines[0], link::stop_line(false));
+
+        // In the countdown: cancelled there, as Stop is then.
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        t.now += 0.3;
+        t.go(run_event(-2.8, 0));
+        assert_eq!(t.go(Input::Closed).lines[0], link::stop_line(true));
+        assert_eq!(t.snap().phase, Phase::Ready);
+
+        // Still waiting for the watch to join: cancelled there.
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        t.now += 1.0;
+        assert_eq!(t.go(Input::Closed).lines[0], link::stop_line(true));
+
+        // Run on the phone alone: kept as its result, nothing sent.
+        let mut t = T::new(false);
+        t.go(Input::Start);
+        t.now += 40.0;
+        t.go(Input::Frame);
+        let out = t.go(Input::Closed);
+        assert!(out.lines.is_empty() && out.cues.is_empty() && out.changed);
+        assert_eq!(t.store.results().len(), 1);
+
+        // No test: nothing.
+        let mut t = T::new(true);
+        assert!(t.go(Input::Closed).lines.is_empty());
     }
 
     #[test]

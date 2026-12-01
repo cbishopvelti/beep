@@ -397,6 +397,11 @@ impl Writer {
         self.busy = false;
     }
 
+    /// Nothing waiting and no write under way.
+    pub fn is_idle(&self) -> bool {
+        !self.busy && self.queue.is_empty()
+    }
+
     /// The write couldn't start (the stack was busy): it goes again first.
     pub fn retry(&mut self, chunk: Vec<u8>) {
         for b in chunk.into_iter().rev() {
@@ -603,7 +608,9 @@ mod tests {
     #[test]
     fn writes_go_one_at_a_time_in_pieces() {
         let mut w = Writer::new();
+        assert!(w.is_idle());
         w.push(&[b'a'; 50]);
+        assert!(!w.is_idle());
         let first = w.next_write().unwrap();
         assert_eq!(first.len(), 20);
         // The next waits for the first to go through.
@@ -616,7 +623,10 @@ mod tests {
         assert_eq!(w.next_write().unwrap(), again);
         w.written();
         assert_eq!(w.next_write().unwrap().len(), 10);
+        // The last piece under way: not yet.
+        assert!(!w.is_idle());
         w.written();
+        assert!(w.is_idle());
         assert_eq!(w.next_write(), None);
 
         // A bigger MTU, and the watch saying wait.

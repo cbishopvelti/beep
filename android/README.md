@@ -37,7 +37,7 @@ The pages, from the menu (from the desktop build with demo data; more in `screen
 | `src/health.rs` | When the watch was last heard from and last synced (files in `health/`), how long ago that was in words, and times in the phone's time zone. |
 | `src/watch_ble.rs` | The direct link to the watch, without Gadgetbridge (Settings, off by default): the setting (in `watch.json`), what Settings and Watch say about it, and the bytes on the wire (writes in MTU-sized pieces with the watch's XON/XOFF, what it prints read back a line at a time, the clock line). See "The watch without Gadgetbridge" below. |
 | `src/platform/mod.rs` | The process's one store, sync engine and watch app updater: every input goes through `platform::dispatch`, which runs it under one lock and sends the lines it returns (the sync's wait while an update is on its way), plays the test's cues (each only with the settings that let it: `run::Cue::plays`), then says each new level as Say at each new level has it (`say`), and keeps the screen on while it runs, getting the voice ready as it starts when there's anything to say (`ready_voice`). The monotonic clock the test keeps (`mono_s`). The desktop's versions of the platform calls (they log; the tests read back the lines, cues, what's said, the voice and the screen). |
-| `src/platform/android.rs` | Android over JNI: sending a line (the Gadgetbridge broadcast, or the direct link), `WatchReceiver`'s broadcast (which needs no UI: the process may have started just for it), `BootReceiver`, the share sheet, the theme and the system bars, the back key on Test (`leave`), the safe area, the density and the font size, the test's cues (`Beeper.play`'s numbers, the roles' bell 4), what's said at each new level (`Beeper.say`, `Beeper.voice` to start the voice, and `Beeper.hush` as the app leaves the screen) and keeping the screen on (`Beeper`), and the logcat tag (`LOG_TAG`). |
+| `src/platform/android.rs` | Android over JNI: sending a line (the Gadgetbridge broadcast, or the direct link), `WatchReceiver`'s broadcast (which needs no UI: the process may have started just for it), `BootReceiver`, the share sheet, the theme and the system bars, the back key on Test (`leave`), the safe area, the density and the font size, the test's cues (`Beeper.play`'s numbers, the roles' bell 4), what's said at each new level (`Beeper.say`, `Beeper.voice` to start the voice, and `Beeper.hush` as the app leaves the screen) keeping the screen on (`Beeper`), `TestService` while a test runs and closing the app mid-test (`keep_running`, the `nativeClosing`s), and the logcat tag (`LOG_TAG`). |
 | `src/platform/android/ble.rs` | The direct link's Bluetooth calls, ported from blink's: the GATT connection to the watch's UART service (`WatchGatt` reports it), the scan for watches (`WatchScan`) for the picker and to find the watch again after Bluetooth restarts, whether Location is off where scanning needs it, and `WatchService`, the foreground service that keeps it while the app is closed. |
 | `src/platform/android/ui_loop.rs` | blink's event loop wrapper, which lets the loop sleep while the app is in the background (eframe 0.33 would otherwise spin a CPU core), and syncs when the app comes back to the front (and tells the direct link, which starts a scan begun in the background again); leaving hushes the phone's test (`hush`). |
 | `src/ui.rs` | The shell around the pages, as blink's: the theme and fonts (the text sizes times the phone's font size setting, up to 1.3), the cards and buttons, the header and the slide-out menu (a tap on the scrim shuts it, and so does a drag to the left, which it follows: let go past a third of its width or with a flick and it shuts, else it springs back open; `DrawerMotion`, with blink's tests), the back key (the menu, then a pop-up, then a result back to Results, then back to Test, the page the app opens on; on Test it moves the app to the background, `platform::leave`), the safe area, and `Input::Opened` and `Input::Tick` for the sync engine. |
@@ -504,6 +504,18 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
   (`run::Input::Synced`) brings the watch's result, whose score it then shows, or finishes,
   after a `state` since, without one: then it was cancelled, and the page is ready again. A
   `state` without the test while the watch is joining is left alone (it may predate the start).
+- **Closing the app** (swiped away in Recents) stops the test, as Stop & save does: a test in step
+  with the watch is stopped and saved there too (cancelled in its countdown, or while the watch
+  is joining), and one run alone is saved on the phone (`run::Input::Closed`,
+  `platform::closing`). Without that the watch, hearing nothing more, would run on alone. While a
+  test counts down or runs the app keeps `TestService` going, a foreground service with a
+  notification ("Beep test running"; `platform::keep_running`), since without one Android may end
+  the process at once on a swipe, with nothing run. With it, the service's `onTaskRemoved` and
+  `MainActivity`'s `onDestroy` (finishing) both say so, and the first stops the test; over the
+  direct link it then waits up to 1.5 s for the line to be written before the process ends.
+  Back and Home only hide the app, and the test goes on. Android won't start the service from
+  the background (a test the watch starts while the app is hidden): that's logged, and such a
+  test isn't stopped by a swipe.
 - **A test run alone** is saved on the phone as a result of its own, `beepphone.<secs>.csv`, a log
   in the watch's CSV format (without heart rate) and its entry in `results.json`; its delete
   leaves no tombstone, since the watch never had it.
@@ -576,13 +588,14 @@ Each stub's native methods and the Rust functions they land in (names as JNI man
 | `ThemeStub` | none: Rust calls its static `lightBars(Activity, boolean)` | `platform/android.rs` |
 | `TextInputStub` (a `View`) | `nativeCompose(int generation, String)`, `nativeCommit(int, String)`, `nativeDelete(int, int before, int after)`, `nativeRecompose(int, int back, String)`, `nativeKey(int, int keyCode)`, `nativeKeyboard(int px)`; Rust calls its static `attach(Activity)` and `restart(Activity, int generation, int field, boolean active)` | `platform/android.rs`, `ime.rs` |
 | `Beeper` | none: Rust calls its static `play(int cue)` (0 a countdown tick, 1 a shuttle, 2 a level, 3 the end, 4 a police role's bell), `voice(Context)` (starts the text to speech engine), `say(Context, String)` (says a new level once the cues just played are over), `hush()` (the app has left the screen: drops the line waiting and stops the one being said) and `screen(Activity, boolean)` (off also hushes the voice) | `platform/android.rs` |
-| `MainActivity` (the `NativeActivity`, the manifest's launcher) | none: its `onDestroy` ends the process | none |
+| `MainActivity` (the `NativeActivity`, the manifest's launcher) | `nativeClosing()`, when it's finishing (swiped away), before its `onDestroy` ends the process | `platform/android.rs` |
+| `TestService` (a foreground `Service`, while a test counts down or runs) | `nativeStarted(Service)`, `nativeClosing()` (`onTaskRemoved`: swiped away) | `platform/android.rs` |
 
 **Why `MainActivity`.** `NativeActivity.onDestroy` blocks Android's main thread until
 `android_main` returns, and it never does: winit 0.30 drops `onDestroy`, and it allows one event
 loop per process, so `android_main` couldn't run again in that process anyway. When the activity
-is destroyed and the process lives on (swiped away in Recents while `WatchService` keeps the
-process, or a configuration change), the main thread would hang, and every broadcast with it,
+is destroyed and the process lives on (swiped away in Recents while `WatchService` or
+`TestService` keeps the process, or a configuration change), the main thread would hang, and every broadcast with it,
 until Android killed the app for not answering. So `MainActivity` ends the process first.
 `WatchService` is `START_STICKY`, so Android starts it again in a new process, and the next launch
 gets a new process too. The manifest's `configChanges` lists every change the window takes as it is
@@ -740,3 +753,8 @@ What to check first on a phone, in this order (the app's logcat, [above](#buildi
    a couple of seconds.
 12. **`MainActivity` ending the process** when the activity is destroyed: Android starts
    `WatchService` again, and the app opens again cleanly.
+13. **Swiping the app away during a test** (through Gadgetbridge, and with the direct link): the
+   "Beep test running" notification is up while a test counts down or runs, and goes after it;
+   swiping the app away in Recents mid-test stops the watch's test and saves it (it's on Results
+   after the next sync), in the countdown cancels it, and with the watch off saves the phone's own
+   result; Back or Home leaves it running.

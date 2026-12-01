@@ -229,7 +229,11 @@ screen (so the watch stops streaming 15 s after it goes to the background,
 and a stop on the watch is still heard when the runner has gone back to
 Results). If the watch doesn't answer a `beeptest-start` within 3 s, the
 phone runs the test alone and sends `beeptest-stop` with `cancel` after it,
-so a start that reaches the watch late is undone.
+so a start that reaches the watch late is undone. Closing the phone app
+(swiped away in Recents) during a test sends `beeptest-stop` first (with
+`cancel` in the countdown), so the watch doesn't run on alone; Back or Home
+only hides the app, and the test goes on (`android/README.md`, "Closing
+the app").
 The watch keeps that in `sync.js`'s RAM only (no storage writes): a
 `load()` ends it, and the phone's next `beeptest-live` starts it again.
 Each `live` is cheap to make (`lib.js` `info()`, no table work), and one

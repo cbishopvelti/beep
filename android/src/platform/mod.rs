@@ -42,7 +42,9 @@
 //! the rings" and "Bell at each role's level" are: `run::Cue::plays`), then
 //! says what Settings' "Say at each new level" has of each level begun
 //! ([`say`], `run::NewLevel::words`), and keeps the screen on while a test
-//! counts down or runs ([`keep_screen_on`]), getting the voice ready as it
+//! counts down or runs ([`keep_screen_on`]), and the app running with it
+//! ([`keep_running`]: closing the app then stops the test, the watch's
+//! too, through [`closing`]), getting the voice ready as it
 //! starts when any of those three is on ([`ready_voice`]: it goes with the
 //! tones once the test is over). The cues and what's said come only from
 //! the UI's frames, so only while the app is on screen; a line still
@@ -181,9 +183,28 @@ pub fn dispatch(input: Input) {
             ready_voice();
         }
         keep_screen_on(active);
+        keep_running(active);
     }
     repaint();
 }
+
+/// The app is being closed (swiped away in Recents; on Android the
+/// activity finishing, or `TestService` hearing its task was removed): a
+/// test counting down or running ends as Stop & save ends it, and so does
+/// the watch's in step with it ([`crate::run::Input::Closed`]), so the
+/// watch doesn't run on alone. Then waits (at most [`CLOSING_WAIT`]) for
+/// the direct link to have written the line, since the process ends next.
+/// Nothing with no test.
+pub fn closing() {
+    if !test_active() {
+        return;
+    }
+    dispatch(Input::Test(crate::run::Input::Closed));
+    flush_link(CLOSING_WAIT);
+}
+
+/// How long [`closing`] waits for the direct link to write the stop.
+pub const CLOSING_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// The phone's test now, for the Test page ([`crate::run::Run::snapshot`]):
 /// `watch` and `settings` as the page last loaded them from the store.
@@ -374,9 +395,9 @@ pub const HAS_BLUETOOTH: bool = cfg!(target_os = "android");
 
 #[cfg(target_os = "android")]
 pub use android::{
-    beep, density, font_scale, keep_screen_on, keep_watch, keyboard_wanted, leave, light_bars,
-    nav_bar_px, ready_voice, restart_keyboard, say, send_line, share_file, status_bar_px,
-    system_dark,
+    beep, density, flush_link, font_scale, keep_running, keep_screen_on, keep_watch,
+    keyboard_wanted, leave, light_bars, nav_bar_px, ready_voice, restart_keyboard, say, send_line,
+    share_file, status_bar_px, system_dark,
 };
 
 #[cfg(target_os = "android")]
@@ -523,6 +544,32 @@ static KEPT_ON: AtomicBool = AtomicBool::new(false);
 pub fn screen_kept_on() -> bool {
     KEPT_ON.load(Ordering::Relaxed)
 }
+
+/// Keeps the app running while a test counts down or runs, or lets it go
+/// (Android: `TestService`, a foreground service, so that swiping the app
+/// away in Recents closes it in order, through [`closing`], and doesn't
+/// just end the process). [`dispatch`] calls it with [`keep_screen_on`].
+/// The desktop logs it; [`kept_running`] says the last.
+#[cfg(not(target_os = "android"))]
+pub fn keep_running(on: bool) {
+    log::info!("kept running: {on}");
+    KEPT_RUNNING.store(on, Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "android"))]
+static KEPT_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// What [`keep_running`] was last told (the desktop only, for the tests).
+#[cfg(not(target_os = "android"))]
+pub fn kept_running() -> bool {
+    KEPT_RUNNING.load(Ordering::Relaxed)
+}
+
+/// Waits, at most `max`, for the lines sent to have gone (Android: the
+/// direct link's writes; Gadgetbridge's broadcast has gone once sent). The
+/// desktop has nothing to wait for.
+#[cfg(not(target_os = "android"))]
+pub fn flush_link(_max: std::time::Duration) {}
 
 /// Offers the file at `path` (in the store's `exports/`) to other apps
 /// with the share sheet (Android, through the `FileProvider`). On the
