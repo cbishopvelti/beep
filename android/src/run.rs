@@ -36,7 +36,9 @@
 //! second with `t`, the seconds since its start when it was sent. The
 //! phone puts the test's start at `received - t`, and keeps the earliest
 //! such estimate for that test (its log's name `f`): the least delayed
-//! message. Heart rate and GPS speed are shown as last heard, and blank
+//! message. The page's clock never jumps to a new estimate: it runs at
+//! most [`SLEW`] faster or slower until it's there (a move over
+//! [`SLEW_MAX_S`] is made at once). Heart rate and GPS speed are shown as last heard, and blank
 //! after [`READING_S`] without one. No `live` for [`LOST_S`] is "lost the
 //! watch": the phone carries on by its own timeline without heart rate,
 //! and picks up again when the watch is heard.
@@ -45,7 +47,7 @@
 //!   start [`COUNTDOWN_S`] from now) and sends `beeptest-start` to a watch
 //!   whose last `state` had `live`. The watch's first `live` for a test
 //!   (while waiting, any) moves the start to the watch's (a shift of the
-//!   link's delay, during the countdown). No `live` with a test in
+//!   link's delay, during the countdown, caught up with at [`SLEW`]). No `live` with a test in
 //!   [`JOIN_WAIT_S`] (no watch, an older watch app, the link down): the
 //!   phone runs the test alone, and sends `beeptest-stop` with `cancel`, so
 //!   a `beeptest-start` that reaches the watch late doesn't leave a test
@@ -110,6 +112,15 @@ pub const UI_GONE_S: f64 = 3.0;
 const ASKED_WINDOW_S: (f64, f64) = (-2.0, JOIN_WAIT_S + 5.0);
 /// The countdown of a test started on the phone, s.
 pub const COUNTDOWN_S: f64 = link::COUNTDOWN as f64;
+/// How fast the page's clock catches up with a better idea of when the
+/// test starts (the watch's answer to Start, a `live` that came quicker
+/// than the ones before): it runs at most this much faster or slower than
+/// real time until it's there, so the rings never jump (the countdown's
+/// whole ring is only 3 s): seconds moved per second.
+pub const SLEW: f64 = 0.5;
+/// A move bigger than this is made at once, s (as when the phone was
+/// asleep: the rings would take too long to catch up).
+pub const SLEW_MAX_S: f64 = 1.5;
 /// How many tests that ended here are remembered, so the watch's `live`
 /// for one (sent before it heard the stop) doesn't bring it back.
 const ENDED: usize = 8;
@@ -375,8 +386,12 @@ struct Test {
     m: u32,
     p: Prog,
     gps: bool,
-    /// When `t` is 0, mono s.
+    /// When `t` is 0, mono s: the best idea of it so far. The page's
+    /// clock may still be catching up with it ([`Test::retime`]).
     origin: f64,
+    /// Catching up: the origin the clock had, and when (mono s) the origin
+    /// moved from it.
+    slew: Option<(f64, f64)>,
     countdown: f64,
     with: With,
     from_phone: bool,
@@ -416,6 +431,7 @@ impl Test {
             p,
             gps,
             origin,
+            slew: None,
             countdown: COUNTDOWN_S,
             with,
             from_phone: false,
@@ -431,8 +447,33 @@ impl Test {
         }
     }
 
+    /// Seconds into the test at `now` (mono s), negative counting down:
+    /// by the origin the clock has reached ([`Test::shown_origin`]).
     fn t(&self, now: f64) -> f64 {
-        now - self.origin
+        now - self.shown_origin(now)
+    }
+
+    /// The origin the clock has at `now`: the origin, or on its way there
+    /// at [`SLEW`], so `t` goes on at between half and one and a half
+    /// times real time and never jumps.
+    fn shown_origin(&self, now: f64) -> f64 {
+        let Some((from, at)) = self.slew else {
+            return self.origin;
+        };
+        let moved = SLEW * (now - at).max(0.0);
+        if from > self.origin {
+            (from - moved).max(self.origin)
+        } else {
+            (from + moved).min(self.origin)
+        }
+    }
+
+    /// A better idea of the origin, at `now`: the clock catches up with it
+    /// ([`Test::shown_origin`]), unless it's more than [`SLEW_MAX_S`] off.
+    fn retime(&mut self, origin: f64, now: f64) {
+        let shown = self.shown_origin(now);
+        self.slew = ((origin - shown).abs() <= SLEW_MAX_S).then_some((shown, now));
+        self.origin = origin;
     }
 
     fn following(&self) -> Option<&str> {
@@ -1011,14 +1052,14 @@ impl Run {
                 With::Alone => return,
                 With::Following { f } if *f == r.f => {
                     if estimate < test.origin {
-                        test.origin = estimate;
+                        test.retime(estimate, now.mono);
                     }
                     false
                 }
                 With::Joining { .. } => {
                     // The watch's answer to Start: its timeline from now.
                     log::info!("test: in step with the watch's {} (t {})", r.f, r.t);
-                    test.origin = estimate;
+                    test.retime(estimate, now.mono);
                     test.anchored = true;
                     test.with = With::Following { f: r.f.clone() };
                     false
@@ -1384,25 +1425,85 @@ mod tests {
         );
         assert!(s.active() && s.from_phone && !s.anchored);
         // The watch's live 0.4 s later: its test started 2.9 s from its
-        // sending (the message took 0.3 s): the start moves 0.2 s later.
+        // sending (the message took 0.3 s): the start moves 0.3 s later.
+        // The page's clock doesn't jump back there: it runs at half speed
+        // until it's caught up, 0.6 s on.
         t.now += 0.4;
         t.go(run_event(-2.9, 0));
         let s = t.snap();
         assert!(s.anchored);
         assert_eq!(s.watch, WatchLine::InStep);
-        assert!((s.t - -2.9).abs() < 1e-9, "{}", s.t);
+        assert!((s.t - -2.6).abs() < 1e-9, "{}", s.t);
+        t.now += 0.3;
+        assert!((t.snap().t - -2.45).abs() < 1e-9, "{}", t.snap().t);
+        t.now += 0.3;
+        assert!((t.snap().t - -2.3).abs() < 1e-9, "{}", t.snap().t);
         // Later messages that took longer don't move it; one that took
-        // less does.
-        t.now += 1.0;
+        // less does (the clock catching up at one and a half times).
+        t.now += 0.4;
         t.go(run_event(-2.5, 0));
         assert!((t.snap().t - -1.9).abs() < 1e-9);
         t.now += 1.0;
         t.go(run_event(-0.85, 0));
-        assert!((t.snap().t - -0.85).abs() < 1e-9);
+        assert!((t.snap().t - -0.9).abs() < 1e-9);
+        t.now += 0.1;
+        assert!((t.snap().t - -0.75).abs() < 1e-9);
+        t.now += 0.1;
+        assert!((t.snap().t - -0.65).abs() < 1e-9);
         // Long after the join wait: still in step, not alone.
         t.frames(1005.0, 0.25);
         assert_eq!(t.snap().watch, WatchLine::InStep);
         assert_eq!(t.snap().phase, Phase::Running);
+    }
+
+    /// The countdown's ring drains its whole circle in 3 s: the watch's
+    /// answer and its `live` every second, each taking its own time to
+    /// come, never make it jump, either way.
+    #[test]
+    fn the_countdown_never_jumps() {
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        // The start line takes 0.35 s to reach the watch; its `live` every
+        // second (on its clock), each taking from 0.05 s to 0.8 s.
+        let watch_origin = 1000.35 + 3.0;
+        let delays = [0.8, 0.3, 0.05, 0.6, 0.1, 0.4];
+        let mut sent = (0..delays.len()).map(|k| (1000.45 + k as f64, delays[k]));
+        let mut next = sent.next();
+        let step = 1.0 / 60.0;
+        let mut last = t.snap().t;
+        while t.now < 1006.0 {
+            t.now += step;
+            while let Some((at, delay)) = next
+                && at + delay <= t.now
+            {
+                t.go(run_event(at - watch_origin, 0));
+                next = sent.next();
+            }
+            t.go(Input::Frame);
+            let now = t.snap().t;
+            let moved = now - last;
+            assert!(
+                moved >= step * (1.0 - SLEW) - 1e-9 && moved <= step * (1.0 + SLEW) + 1e-9,
+                "at {:.3}: {last:.3} to {now:.3}",
+                t.now
+            );
+            last = now;
+        }
+        // In step with the quickest message by then (0.05 s late, heard
+        // at the next frame).
+        let late = t.now - t.snap().t - watch_origin;
+        assert!((0.05..=0.05 + step).contains(&late), "{late}");
+    }
+
+    /// A move too big to catch up with is made at once.
+    #[test]
+    fn a_big_move_is_made_at_once() {
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        t.now += 0.5;
+        t.go(run_event(-0.5, 0));
+        // 2 s later than the phone's own start: at once.
+        assert!((t.snap().t - -0.5).abs() < 1e-9);
     }
 
     #[test]

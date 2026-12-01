@@ -688,7 +688,11 @@ fn watch_lines_txt_has_tests_started_from_the_phone() {
                 (snap.phase, snap.watch, snap.anchored, snap.from_phone),
                 (Phase::Countdown, WatchLine::InStep, true, true)
             );
-            assert!((snap.t + 3.0).abs() < 1e-6, "{}", snap.t);
+            // Its clock 0.15 s behind the watch's: it doesn't jump
+            // there, but catches up at half speed over 0.3 s.
+            assert!((snap.t + 2.85).abs() < 1e-6, "{}", snap.t);
+            let snap = phone.snap(p0 + recv + 0.3);
+            assert!((snap.t + 2.7).abs() < 1e-6, "{}", snap.t);
         }
     }
     let snap = phone.snap(p0 + 5.0);

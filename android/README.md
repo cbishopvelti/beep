@@ -478,7 +478,10 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
   a wall clock. On Android that's `CLOCK_BOOTTIME` (`elapsedRealtime`'s), which counts the time
   the phone was asleep: a test run alone with the phone locked is where it should be on waking
   (Rust's `Instant` is `CLOCK_MONOTONIC`, which stops while the phone sleeps). For a `live` with `st: "run"`, the test started at `received - t`; messages arrive
-  late by a varying amount, so it keeps the earliest such estimate for a test (`f`). Level,
+  late by a varying amount, so it keeps the earliest such estimate for a test (`f`). The page's
+  clock doesn't jump to a new estimate: it runs up to half as fast again, or half as fast, until
+  it's there (`run::SLEW`; more than 1.5 s off, it jumps), so the rings move smoothly; the
+  countdown's ring drains its whole circle in 3 s, where a jump of the link's delay showed. Level,
   shuttle, time left, speed and distance are worked out from `tables.rs` every frame. Heart rate
   and GPS speed are shown as last heard, and blank after 5 s without one.
 - **Start** begins the phone's own countdown at once (3 s), and sends `beeptest-start` with the
