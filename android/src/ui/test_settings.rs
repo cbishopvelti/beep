@@ -45,6 +45,7 @@
 use super::chip::{self, Choice};
 use super::{App, Dialog, card, dialog, toggle};
 use super::{levels, status};
+use crate::link;
 use crate::platform;
 use crate::store::{Pending, RingLevels, TestSettings, WatchState};
 use crate::sync::Input;
@@ -126,16 +127,19 @@ pub fn speeds_chips() -> Vec<String> {
 /// What isn't on the watch yet, for the line that says so: "The distance
 /// and speeds", or `None` when everything is.
 pub(crate) fn pending_words(p: Pending) -> Option<String> {
-    let names: Vec<&str> = [(p.m, "distance"), (p.p, "speeds"), (p.gps, "GPS setting")]
-        .into_iter()
-        .filter_map(|(on, name)| on.then_some(name))
-        .collect();
+    let names: Vec<&str> = [
+        (p.m, "distance"),
+        (p.p, "speeds"),
+        (p.gps, "GPS setting"),
+        (p.miss, "Auto stop"),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect();
     let list = match names.as_slice() {
         [] => return None,
         [a] => (*a).to_string(),
-        [a, b] => format!("{a} and {b}"),
-        [a, b, c] => format!("{a}, {b} and {c}"),
-        _ => unreachable!(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
     Some(format!("The {list}"))
 }
@@ -201,6 +205,43 @@ pub(super) fn start_again_dialog(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+/// Auto stop: the watch's turn detection stops a test after `miss` beeps
+/// missed in a row (a stepper: Off, 1 to [`link::MAX_MISS`] late). The
+/// choice made, if one was.
+fn auto_stop(ui: &mut egui::Ui, miss: u8, watch: &WatchState) -> Option<u8> {
+    let value = if miss == 0 {
+        "Off".to_string()
+    } else {
+        format!("{miss} late")
+    };
+    let dir = stepper(
+        ui,
+        "Auto stop",
+        &value,
+        ("Stop sooner", miss > 0),
+        ("Stop later", miss < link::MAX_MISS),
+    );
+    let chosen = (dir != 0)
+        .then(|| (i32::from(miss) + dir).clamp(0, i32::from(link::MAX_MISS)) as u8)
+        .filter(|&n| n != miss);
+    let words = if watch.version.is_some() && watch.miss.is_none() {
+        "Needs Beep Test 0.0.15 on the watch: update it there to turn this on.".to_string()
+    } else if miss == 0 {
+        "Off: a test runs until you stop it.".to_string()
+    } else {
+        format!(
+            "The watch's compass sees you turn at each end. Late to turn for a beep: two short \
+             buzzes. {} in a row stops the test, scored to the last shuttle in time.",
+            match miss {
+                1 => "One late".to_string(),
+                n => format!("{n} late"),
+            }
+        )
+    };
+    ui.add(egui::Label::new(RichText::new(words).small().weak()).wrap());
+    chosen
+}
+
 /// Whether the watch's app is too old for `set` (a course other than 20 or
 /// 15 m, or custom speeds, before the live link; the police test before
 /// 0.0.8; a table before 0.0.10), so they stay on the phone.
@@ -237,6 +278,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut gps = stored.gps;
     let mut beep = stored.beep;
     let (mut gps_changed, mut beep_changed) = (false, false);
+    let mut set_miss = None;
     let watch = app.view.watch.clone();
     let mut show_levels = false;
     // My best's levels, as the ring shows them (no more than the test has).
@@ -372,6 +414,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         ui.add_space(2.0);
         gps_changed = toggle::show(ui, &mut gps, "Record GPS speed on the watch").changed();
+        set_miss = auto_stop(ui, stored.miss, &watch);
         beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
         super::say::rows(ui, &mut app.view.settings.say);
         ring = ring_row(ui, stored.ring, best);
@@ -439,6 +482,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             gps,
             beep,
         });
+    }
+    if let Some(miss) = set_miss {
+        platform::dispatch(Input::SetMiss(miss));
+        // Shown now, as the ring's levels are.
+        app.view.settings.miss = miss;
     }
     if let Some(ring) = ring {
         platform::dispatch(Input::SetRing(ring));
@@ -653,11 +701,14 @@ mod tests {
             m: true,
             p: true,
             gps: true,
+            miss: true,
         };
         assert_eq!(
             pending_words(all).unwrap(),
-            "The distance, speeds and GPS setting"
+            "The distance, speeds, GPS setting and Auto stop"
         );
+        let miss = Pending { miss: true, ..none };
+        assert_eq!(pending_words(miss).unwrap(), "The Auto stop");
     }
 
     #[test]

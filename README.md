@@ -51,6 +51,30 @@ and position in the log (and the TCX export). It is off by default: on 20 m / 15
 GPS speed lags and is only accurate to a few metres, it rarely gets a fix indoors, and it
 uses a lot of battery. The target speed for the level is always shown.
 
+### Auto stop (turn detection)
+
+The beep test's rule is that you're out after two beeps in a row that you don't reach the line
+for. With **Auto stop** on (the menu: **Off**, or **1** to **5 late** in a row; **2 late** at
+first) the watch's compass watches you turn at each end, and stops the test for you:
+
+* The compass sees which way you're facing. In the middle of each shuttle (where you must be
+  running that way) the watch learns what "out" and "back" look like, so it works whichever way
+  the course lies and however you wear the watch. Its reading is averaged over a second, so the
+  swing of your arm evens out, and readings while the watch buzzes are left out (the motor is a
+  magnet).
+* You must have turned by about 1.5 s after a beep. If you haven't (or you've stopped), it's a
+  late beep: **two short buzzes**, and the test screen says **LATE 1/2** in red.
+* Turn in time for the next beep and the count starts again. That many late in a row stops
+  the test: the score is the last shuttle you reached in time (the time and heart rate log run
+  to when it stopped), and the result says "stopped: 2 late".
+* Until the watch can tell out from back clearly (the first shuttle or two, or if the compass
+  can't, near steel or with the watch badly placed), no beep counts as late: it never stops a
+  test it isn't sure about. Stop & save works as ever.
+
+It's the watch's alone: the phone can't see you turn. The Beep Test phone app sets it with the
+rest (Settings, Auto stop), shows a late beep on its Test page while it follows the watch, and
+says on a result that Auto stop ended it.
+
 ### Buttons and swipes
 
 | | Short press | Long press or swipe right |
@@ -362,6 +386,9 @@ corrected on the phone only; the watch shows them.
   and up come from. Other Speeds free Distance again. The Test page has the same Levels button
   beside the test it's about to run.
 * **Record GPS speed on the watch**, and **Beep on the phone**.
+* **Auto stop**: the watch stops a test after so many beeps in a row you're late to turn for
+  (**Off**, or 1 to 5 late, with **-** and **+**; 2 at first): [Auto stop](#auto-stop-turn-detection).
+  It needs Beep Test 0.0.15 on the watch, and says so on an older one.
 * **Levels on the test ring**: how many levels the Test page's innermost ring shows, 1 to 21
   with **-** and **+** (10 at first). One below 1 is **My best**: the highest level you've
   reached so far on the distance and speeds you're running (on any test if you've none on
@@ -375,7 +402,7 @@ corrected on the phone only; the watch shows them.
   at the same level and shuttle of that test (5.4 is level 5, shuttle 4, of whatever you run),
   as a guide: it isn't the same effort as the police test's 5.4.
 
-Distance, Speeds and GPS speed are the watch's settings too (Beep on the phone, Levels on
+Distance, Speeds, GPS speed and Auto stop are the watch's settings too (Beep on the phone, Levels on
 the test ring and Police role levels on the rings are the phone's alone): a change goes to the watch straight away, and the section
 says "not on the watch yet" until the watch has it. A change made on the watch shows on the
 phone. A watch app too old for another distance, custom speeds, the police test (one before

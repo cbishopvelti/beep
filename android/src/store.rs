@@ -120,6 +120,10 @@ pub struct Entry {
     /// Highest and average heart rate, bpm (0 when none was read).
     pub max: u32,
     pub avg: u32,
+    /// The watch's turn detection stopped it (Auto stop): for this many
+    /// beeps missed in a row (`late`, 0.0.15 on). The score is the last
+    /// shuttle made in time.
+    pub late: Option<u32>,
 }
 
 impl Entry {
@@ -155,6 +159,9 @@ impl Entry {
         if nolog {
             v["nolog"] = true.into();
         }
+        if let Some(late) = self.late {
+            v["late"] = late.into();
+        }
         v
     }
 
@@ -180,6 +187,7 @@ impl Entry {
             dur: small("dur")?,
             max: small("max")?,
             avg: small("avg")?,
+            late: small("late").filter(|&n| n > 0),
         })
     }
 }
@@ -364,7 +372,7 @@ impl Merged {
 
 /// What the watch last said in a `state` event, kept in `watch.json`
 /// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`,
-/// `edit`, `shift`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
+/// `edit`, `shift`, `miss`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
 /// anything; `p` stays `None` while
 /// the watch's app has no Speeds setting (its `state` has no `p`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -397,6 +405,10 @@ pub struct WatchState {
     /// `"1"`, 0.0.14 on): the phone may send it `beeptest-shift`, and a
     /// test started on the phone keeps the phone's time (`crate::run`).
     pub shift: bool,
+    /// Its Auto stop setting (`miss`, 0.0.15 on: beeps missed in a row
+    /// that stop a test, 0 off); `None` while its app has no turn
+    /// detection.
+    pub miss: Option<u8>,
     /// The running test's log file name, while one runs.
     pub run: Option<String>,
     /// When the phone got that `state`, Unix seconds. (`crate::health`'s
@@ -457,6 +469,10 @@ pub struct TestSettings {
     /// Say at each new level (Settings' three switches, all on by default;
     /// the phone's alone). In `test.json` as `"say"`.
     pub say: Say,
+    /// Auto stop (Settings' Off, 1 to 5; the watch's turn detection): a
+    /// test on the watch stops after this many beeps missed in a row, 0
+    /// off. [`link::DEFAULT_MISS`] at first. Goes to the watch.
+    pub miss: u8,
 }
 
 impl Default for TestSettings {
@@ -470,6 +486,7 @@ impl Default for TestSettings {
             roles: false,
             bell: true,
             say: Say::default(),
+            miss: link::DEFAULT_MISS,
         }
     }
 }
@@ -587,11 +604,12 @@ pub struct Pending {
     pub m: bool,
     pub p: bool,
     pub gps: bool,
+    pub miss: bool,
 }
 
 impl Pending {
     pub fn any(self) -> bool {
-        self.m || self.p || self.gps
+        self.m || self.p || self.gps || self.miss
     }
 }
 
@@ -1340,6 +1358,11 @@ impl Store {
             table: v.get("table").and_then(Value::as_bool).unwrap_or(false),
             edit: v.get("edit").and_then(Value::as_bool).unwrap_or(false),
             shift: v.get("shift").and_then(Value::as_bool).unwrap_or(false),
+            miss: v
+                .get("miss")
+                .and_then(Value::as_u64)
+                .filter(|&n| n <= link::MAX_MISS as u64)
+                .map(|n| n as u8),
             run: v
                 .get("run")
                 .and_then(Value::as_str)
@@ -1377,6 +1400,7 @@ impl Store {
             put("table", state.table.then_some(Value::from(true)));
             put("edit", state.edit.then_some(Value::from(true)));
             put("shift", state.shift.then_some(Value::from(true)));
+            put("miss", state.miss.map(Value::from));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
         })
@@ -1431,6 +1455,11 @@ impl Store {
                 .unwrap_or_else(old_roles),
             bell: v.get("bell").and_then(Value::as_bool).unwrap_or(d.bell),
             say: v.get("say").map_or(d.say, Say::from_json),
+            miss: v
+                .get("miss")
+                .and_then(Value::as_u64)
+                .filter(|&n| n <= link::MAX_MISS as u64)
+                .map_or(d.miss, |n| n as u8),
         };
         // The police test is on 15 m, whatever the file says.
         settings.m = tables::course_for(settings.m, settings.p);
@@ -1440,6 +1469,7 @@ impl Store {
             m: flag("m"),
             p: flag("p"),
             gps: flag("gps"),
+            miss: flag("miss"),
         };
         (settings, pending)
     }
@@ -1464,9 +1494,10 @@ impl Store {
             o.remove("roles");
             o.insert("bell".into(), s.bell.into());
             o.insert("say".into(), s.say.json());
+            o.insert("miss".into(), s.miss.into());
             o.insert(
                 "pending".into(),
-                json!({"m": pending.m, "p": pending.p, "gps": pending.gps}),
+                json!({"m": pending.m, "p": pending.p, "gps": pending.gps, "miss": pending.miss}),
             );
         })
     }
@@ -1564,6 +1595,7 @@ mod tests {
             dur: 200,
             max: 170,
             avg: 150,
+            late: None,
         }
     }
 
@@ -1883,6 +1915,7 @@ mod tests {
             table: false,
             edit: true,
             shift: true,
+            miss: Some(4),
             run: Some(A.into()),
             heard: Some(1_781_344_800),
         };
@@ -2369,6 +2402,7 @@ mod tests {
             ring: RingLevels::Best,
             roles: false,
             bell: false,
+            miss: 3,
             say: Say {
                 level: false,
                 speed: true,
@@ -2379,6 +2413,7 @@ mod tests {
             m: true,
             p: false,
             gps: true,
+            miss: false,
         };
         store.save_test_settings(&s, pending).unwrap();
         assert_eq!(store.test_settings_pending(), (s, pending));

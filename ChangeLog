@@ -12,3 +12,4 @@
 0.0.12: A score corrected on the phone while a test runs no longer makes the watch work out the running test's levels again
 0.0.13: A new icon: the rings of the phone app's Test page, with a heart in the middle
 0.0.14: A test started from the Beep Test phone app starts when the phone's does: the phone tells the watch how long its start took to arrive, and the watch moves its countdown to match
+0.0.15: Turn detection: the compass tells when you turn at each end, two short buzzes say you were late for a beep, and a test stops by itself after 2 late in a row (Auto stop in the menu: Off, or 1 to 5 in a row), scoring the last shuttle you made in time; set from the Beep Test phone app too

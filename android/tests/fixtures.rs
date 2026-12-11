@@ -120,6 +120,9 @@ fn phone_lines() -> String {
         link::set_line(Some(20), None, Some(Prog::Preset(4))),
         link::set_line(Some(18), Some(false), Some(table(T21))),
         link::set_line(Some(20), None, Some(table(T3))),
+        // Auto stop off, then after 3 late (the tests below run with it).
+        link::miss_line(0),
+        link::miss_line(3),
         // A's score edited (it recorded 7.3: 5.2), and the edit taken off.
         link::edit_line(A, Some(five_two())),
         link::edit_line(A, None),
@@ -343,6 +346,7 @@ fn run_exchange(store: &Store, engine: &mut Engine, events: &[Input]) -> (i64, V
         dur: 30,
         max: 139,
         avg: 120,
+        late: None,
     };
     store
         .merge_history(std::slice::from_ref(&c), Hist { len: 1, crc: 1 })
@@ -380,6 +384,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
             dur: 400,
             max: 139,
             avg: 120,
+            late: None,
         }
     );
     // B ran on speed progression 1, its entry and log as an engine with
@@ -426,8 +431,8 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     assert_eq!(store.watch_history().listed, vec![A, B]);
     let w = store.watch_state();
     assert_eq!(
-        (w.version.as_deref(), w.m, w.gps, w.run),
-        (Some("0.0.14"), Some(15), Some(true), None)
+        (w.version.as_deref(), w.m, w.gps, w.run, w.miss),
+        (Some("0.0.15"), Some(15), Some(true), None, Some(2))
     );
     // The speeds: the exchange sets p 1, which a watch without the Speeds
     // setting ignores (its states have no p), and one with it says.
@@ -542,6 +547,8 @@ fn watch_lines_txt_live_events_are_read_as_the_watch_meant_them() {
             bpm,
             gs,
             sh: (d != 0.0).then_some((1, d)),
+            miss: Some(2),
+            late: None,
         })
     };
     let run =
@@ -971,6 +978,8 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
             bpm: 0,
             gs: None,
             sh: None,
+            miss: Some(2),
+            late: None,
         })]
     );
     // Through the phone's sync engine as they come: it asks for the new

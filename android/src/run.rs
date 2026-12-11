@@ -377,6 +377,9 @@ pub struct Snapshot {
     /// GPS speed as last heard, km/h, when the test records it and there
     /// was a fix in the last [`READING_S`].
     pub gps_speed: Option<f64>,
+    /// The watch's turn detection (Auto stop), while it can tell the
+    /// runner's turns: beeps missed in a row, and how many stop the test.
+    pub late: Option<(u8, u8)>,
     /// When done.
     pub result: Option<Finished>,
     /// Ready, because the test followed was cancelled on the watch (or
@@ -430,6 +433,10 @@ struct Test {
     /// The heart rate and when it was heard.
     bpm: Option<(u32, f64)>,
     gs: Option<(f64, f64)>,
+    /// The watch's turn detection, as its last `live` said: beeps missed in
+    /// a row now, and how many stop the test (`None`: off, or it can't
+    /// tell the runner's turns yet).
+    late: Option<(u8, u8)>,
     /// The cues up to this `t` are done.
     cue_t: f64,
     /// The wall clock at `t` 0, Unix ms (a test run alone is dated by it).
@@ -501,6 +508,7 @@ impl Test {
             heard: None,
             bpm: None,
             gs: None,
+            late: None,
             cue_t: now.mono - origin,
             wall_origin_ms: now.wall_ms + ((origin - now.mono) * 1000.0).round() as i64,
             boundaries: tables::boundaries(m, p),
@@ -1232,6 +1240,7 @@ impl Run {
         test.heard_rate(r.bpm, r.t);
         test.bpm = Some((r.bpm, now.mono));
         test.gs = r.gs.map(|g| (g, now.mono));
+        test.late = r.miss.zip(r.late).map(|(miss, late)| (late, miss));
     }
 
     /// What the Test page draws at `now` (mono s). `watch` and `settings`
@@ -1271,6 +1280,7 @@ impl Run {
             total: 0,
             bpm: None,
             gps_speed: None,
+            late: None,
             result: None,
             cancelled_on_watch: false,
         };
@@ -1342,6 +1352,7 @@ impl Run {
                     .gs
                     .filter(|&(_, at)| live && test.gps && recent(at))
                     .map(|(g, _)| g);
+                s.late = test.late.filter(|_| live);
                 s
             }
         }
@@ -1452,6 +1463,7 @@ pub fn phone_log(
         dur: end.round() as u32,
         max: 0,
         avg: 0,
+        late: None,
     };
     (s, entry)
 }
@@ -1549,6 +1561,8 @@ mod tests {
             bpm,
             gs: None,
             sh: None,
+            miss: None,
+            late: None,
         }))
     }
 
@@ -1659,6 +1673,8 @@ mod tests {
             bpm: 0,
             gs: None,
             sh: Some((n, moved)),
+            miss: None,
+            late: None,
         }))
     }
 
@@ -2185,6 +2201,8 @@ mod tests {
             bpm: 150,
             gs: None,
             sh: None,
+            miss: None,
+            late: None,
         }))
     }
 
@@ -2859,6 +2877,7 @@ mod tests {
             dur: 85,
             max: 171,
             avg: 150,
+            late: None,
         };
         t.store
             .merge_history(std::slice::from_ref(&e), link::Hist::default())

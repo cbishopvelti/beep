@@ -569,6 +569,7 @@ mod tests {
                 dur: 0,
                 max: 0,
                 avg: 0,
+                late: None,
             },
             log: LogState::Complete,
             edited: None,

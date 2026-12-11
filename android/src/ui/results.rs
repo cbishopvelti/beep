@@ -453,6 +453,7 @@ mod tests {
                 dur: 543,
                 max: 187,
                 avg: 160,
+                late: None,
             },
             log,
             edited: None,

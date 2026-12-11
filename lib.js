@@ -173,6 +173,7 @@ var log;         // StorageFile
 var hr = { bpm: 0, conf: 0 };
 var gps = { speed: NaN, lat: NaN, lon: NaN }; // speed km/h, NaN = no fix
 var tBeep, tLog;
+var quiet = 0;   // getTime() until which the motor buzzes (turns(): no compass then)
 var cueAt;       // when (s since the start) the next cue is due
 // If nothing ran the test for longer than this (the watch was off, or it
 // crashed), it ended when the log did, not when it was found again.
@@ -187,10 +188,12 @@ function named(f) { lastS = Math.max(lastS, parseInt(f.slice(9)) || 0); }
 // a short one each second of the countdown before it.
 // The motor is already at full power, so a longer buzz is the way to a stronger one.
 // The first buzz starts at once, before anything else the caller does.
-var SHUTTLE_BUZZ = 300, LEVEL_BUZZ = 250, GAP_BUZZ = 150, COUNT_BUZZ = 100; // ms
+// Two short ones say a beep was missed (turn detection).
+var SHUTTLE_BUZZ = 300, LEVEL_BUZZ = 250, GAP_BUZZ = 150, COUNT_BUZZ = 100, MISS_BUZZ = 100; // ms
 function cueShuttle() { cue(1, SHUTTLE_BUZZ); }
 function cueLevel() { cue(3, LEVEL_BUZZ); }
 function cue(n, len) {
+  hush(n * len + (n - 1) * GAP_BUZZ);
   var p = Bangle.buzz(len, 1);
   for (var i = 1; i < n; i++) {
     p = p.then(function () { return new Promise(function (r) { setTimeout(r, GAP_BUZZ); }); })
@@ -198,6 +201,11 @@ function cue(n, len) {
   }
   return p;
 }
+
+// The vibration motor is a spinning magnet: the compass readings while it
+// buzzes (and a little after), and those before, are left out of the turn
+// detection
+function hush(ms) { quiet = Math.max(quiet, getTime() + ms / 1000 + 0.1); }
 
 function onHRM(h) { hr.bpm = h.bpm; hr.conf = h.confidence; }
 function onGPS(f) {
@@ -252,6 +260,112 @@ function onSetTime(t) {
   try { S.writeJSON(STATE, st); } catch (e) { }
 }
 
+// ---------- turn detection ----------
+// With misses set (st.ms, 1 to 5; 0 is off), the compass tells when the
+// runner turns, and ms beeps in a row reached late (or not at all) stop the
+// test, as the test's rules have it (two in a row), its score the last
+// shuttle reached in time. A turn is the body facing the other way: the
+// compass's reading (in the watch's own axes, averaged over a second, so
+// over a stride's arm swing) goes from where it is on the shuttles out to
+// where it is on those back. Those two are learnt as the test goes, from
+// the middle of each shuttle (where the runner must be running that way),
+// so it works whichever way the course lies and however the watch is
+// worn. Until they are far enough apart for the readings' spread (SURE),
+// no beep counts: a false stop is worse than none.
+// st.tn, kept with the state across app changes:
+//   a, b: the mean reading going out (odd shuttles) and back, na, nb: how
+//   many it's from; v: the readings' mean squared spread about them;
+//   sd: the side the runner is on (1 out, -1 back, 0 can't tell), fl: when
+//   they last turned, pc: when the last beep was checked (s from the
+//   start); k: the next beep to check (the shuttles done when it goes);
+//   x: beeps missed in a row; g: the last made in time (shuttles done)
+var MISS = 2;            // misses in a row that stop a test, unless set
+var BLK = 0.25, WIN = 4; // s in a block of readings, blocks averaged
+var LATE = 1.5;          // s after a beep the runner must have turned by (the middle of the average: about 2 s really)
+var SURE = 4;            // (half the gap between out and back)^2 / spread needed to tell
+var mag;                 // the readings: {t: when this block ends, c: its [x, y, z, n, start], w: the blocks}
+
+// A misses setting: 0 (off) to 5, else MISS
+function misses(v) { return typeof v == "number" && v >= 0 && v <= 5 && v == Math.floor(v) ? v : MISS; }
+
+function onMag(r) {
+  var t = getTime(), b = mag, s, i;
+  if (!st || !st.tn) return;
+  // (after a buzz, only what came after it: a turn during a level's cue
+  // is seen once the cue is over)
+  if (t < quiet) { mag = undefined; return; }
+  if (!b || t > b.t + 3) b = mag = { t: t + BLK, c: [0, 0, 0, 0, t], w: [] };
+  if (t >= b.t) {
+    if (b.c[3]) b.w.push(b.c);
+    if (b.w.length > WIN) b.w.shift();
+    b.c = [0, 0, 0, 0, t];
+    b.t = t + BLK;
+    if (b.w.length == WIN) {
+      s = [0, 0, 0, 0];
+      b.w.forEach(function (c) { for (i = 0; i < 4; i++) s[i] += c[i]; });
+      // (at the middle of the time they're from)
+      turns([s[0] / s[3], s[1] / s[3], s[2] / s[3]], (b.w[0][4] + t) / 2 - st.start);
+      if (!st) return; // (stopped)
+    }
+  }
+  b.c[0] += r.x; b.c[1] += r.y; b.c[2] += r.z; b.c[3]++;
+}
+
+// Whether the readings going out and back are far enough apart to tell
+function sure(T) {
+  var d2 = 0, i;
+  for (i = 0; i < 3; i++) d2 += (T.a[i] - T.b[i]) * (T.a[i] - T.b[i]);
+  return T.na >= 4 && T.nb >= 4 && d2 / 4 > SURE * T.v ? d2 : 0;
+}
+
+// The averaged reading v (x, y, z), from t s after the start
+function turns(v, t) {
+  var T = st.tn, p = position(st.m, t, st.p), out = p.total % 2 == 0, d2 = sure(T), q = 0, c, n, e = 0, i;
+  if (t < 0 || p.done) return;
+  if (!d2) T.sd = 0;
+  else {
+    // 1 out, -1 back; a turn once past 0.4 the other way
+    for (i = 0; i < 3; i++) q += (v[i] - (T.a[i] + T.b[i]) / 2) * (T.a[i] - T.b[i]);
+    q = q * 2 / d2;
+    if (q > 0.4 && T.sd != 1 || q < -0.4 && T.sd != -1) {
+      if (T.sd) T.fl = t;
+      T.sd = q > 0 ? 1 : -1;
+    }
+  }
+  // the middle of a shuttle, while the runner is keeping up
+  if (!T.x && t - p.shuttleStart > 1.5 && p.nextAt - t > 0.5) {
+    c = out ? T.a : T.b;
+    n = Math.min(40, out ? ++T.na : ++T.nb);
+    for (i = 0; i < 3; i++) { c[i] += (v[i] - c[i]) / n; e += (v[i] - c[i]) * (v[i] - c[i]); }
+    T.v += (e - T.v) / Math.min(T.na + T.nb, 40);
+  }
+  // each beep LATE s on: turned since the last, and facing the next shuttle's way?
+  p = position(st.m, t - LATE, st.p);
+  while (T.k <= p.total) {
+    if (!T.sd) { T.x = 0; T.g = T.k; } // can't tell: as made
+    else if (T.sd == (T.k % 2 ? -1 : 1) && T.fl > T.pc) { T.x = 0; T.g = T.k; }
+    else if (++T.x >= st.ms) return stop(false, undefined, T.g);
+    else { cue(2, MISS_BUZZ); emit("miss", { x: T.x, k: T.k }); }
+    T.pc = t;
+    T.k++;
+  }
+}
+
+// When the beep after the g-th shuttle went (s from the start)
+function beepAt(g) {
+  var T = table(st.m, st.p), l = 1;
+  while (l < T.n.length && T.c[l] < g) l++;
+  return T.at[l - 1] + (g - T.c[l - 1]) * shuttleTime(st.m, l, st.p);
+}
+
+// The detector, as the app and the phone show it: the test's misses
+// setting (of), the beeps missed in a row (x), and whether it can tell
+// turns yet (ok); none with it off
+function turnInfo() {
+  var T = st.tn;
+  if (T) return { of: st.ms, x: T.x, ok: !!T.sd };
+}
+
 function emit(type, data) { Bangle.emit("beeptest", { type: type, data: data }); }
 
 // Tell the Beep Test phone app, if it's connected (sync.js)
@@ -271,6 +385,7 @@ function countdown(k) {
   function due() {
     tBeep = undefined;
     if (k < 0) {
+      hush(COUNT_BUZZ);
       Bangle.buzz(COUNT_BUZZ, 1);
       countdown(k + 1);
     } else go();
@@ -331,6 +446,12 @@ function run() {
     Bangle.on("GPS", onGPS);
     Bangle.setGPSPower(1, "beeptest");
   }
+  if (st.ms) {
+    if (!st.tn) st.tn = { a: [0, 0, 0], b: [0, 0, 0], na: 0, nb: 0, v: 0, sd: 0, fl: -1, pc: 0, k: 1, x: 0, g: 0 };
+    mag = undefined;
+    Bangle.on("mag", onMag);
+    Bangle.setCompassPower(1, "beeptest");
+  }
   log = S.open(st.file, "a");
   if (!setTime0) { setTime0 = global.setTime; global.setTime = onSetTime; }
   if (now() >= 0) tLog = setInterval(logTick, 1000);
@@ -349,12 +470,19 @@ function halt() {
     Bangle.removeListener("GPS", onGPS);
     Bangle.setGPSPower(0, "beeptest");
   }
+  if (st && st.ms) {
+    Bangle.removeListener("mag", onMag);
+    Bangle.setCompassPower(0, "beeptest");
+    mag = undefined;
+  }
 }
 
 // Start a test on an m metre course (5 to 100). opts.gps: also record GPS
 // speed/position. opts.p: the speed progression (an index into PROGS,
 // POLICE, which is always on 15m, a custom [start, inc] or a custom
 // table, "t8.5x7;9x8", default 0).
+// opts.ms: misses in a row that stop it (turn detection, 1 to 5; 0 or
+// none: off).
 // opts.start: start time (ms, as Date.now()). In the future, it counts
 // down to it (a buzz each second, the sensors already on); in the past, it begins partway through a test, e.g.
 // start(20, {start: Date.now() - 400000}) when testing on the watch.
@@ -367,7 +495,7 @@ exports.start = function (m, opts) {
   var s = Math.floor(start);
   if (s <= lastS) s = lastS + 1;
   lastS = s;
-  st = { start: start, m: m, file: "beeptest." + s + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: p };
+  st = { start: start, m: m, file: "beeptest." + s + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: p, ms: opts.ms > 0 ? misses(opts.ms) : 0 };
   gps.speed = gps.lat = gps.lon = NaN;
   hr.bpm = hr.conf = 0; // (the last test's reading isn't this one's)
   S.writeJSON(STATE, st);
@@ -461,9 +589,11 @@ function cancel() {
 }
 
 // Stop the test. at: seconds since start when the runner dropped out (default now).
+// upTo: the shuttles reached in time, when turn detection stopped it (the
+// score is theirs; the time and the log go on to now).
 // Before the start (in the countdown) there's nothing to save: it's a cancel.
 // (Espruino doesn't hoist functions in modules, so exports go after the definition.)
-function stop(completed, at) {
+function stop(completed, at, upTo) {
   if (!st) return;
   var t = at !== undefined ? at : now();
   if (!completed && !(t >= 0)) return cancel();
@@ -471,12 +601,13 @@ function stop(completed, at) {
   var p = position(st.m, t, st.p);
   if (completed) { p = position(st.m, 1e9, st.p); t = p.nextAt; }
   writeSample(t, p);
-  var r = result(st.m, p, st.p);
+  var q = upTo !== undefined ? position(st.m, beepAt(upTo) + 0.001, st.p) : p, r = result(st.m, q, st.p);
   var res = {
     t: Math.round(st.start * 1000), m: st.m, p: st.p || 0, l: r.l, s: r.s,
-    d: p.total * st.m, dur: Math.round(t),
+    d: q.total * st.m, dur: Math.round(t),
     max: st.hrMax, avg: st.hrN ? Math.round(st.hrSum / st.hrN) : 0, f: st.file
   };
+  if (upTo !== undefined) res.late = st.tn.x; // (stopped for so many beeps missed)
   write("end," + t.toFixed(1) + "," + res.l + "," + res.s + "," + res.d + "," + res.max + "," + res.avg + "\n");
   log = undefined;
   var hist = S.readJSON(HISTORY, 1) || [];
@@ -505,7 +636,7 @@ exports.status = function () {
     m: st.m, t: t, level: p.level, shuttle: p.shuttle, shuttles: shuttles(st.m, st.p)[p.level - 1], p: st.p || 0,
     total: p.total, dist: p.total * st.m, speed: speed(p.level, st.p),
     left: p.nextAt - t, dur: p.nextAt - p.shuttleStart, bpm: hr.bpm,
-    gps: st.gps, gpsSpeed: gps.speed, f: st.file
+    gps: st.gps, gpsSpeed: gps.speed, f: st.file, turn: turnInfo()
   };
 };
 
@@ -514,7 +645,7 @@ exports.status = function () {
 exports.info = function () {
   if (!st) return;
   var t = now();
-  return { f: st.file, m: st.m, p: st.p, gps: st.gps, t: t, bpm: hr.bpm, gs: gps.speed, next: cueAt - t };
+  return { f: st.file, m: st.m, p: st.p, gps: st.gps, t: t, bpm: hr.bpm, gs: gps.speed, next: cueAt - t, turn: turnInfo() };
 };
 
 exports.TESTS = TESTS;
@@ -527,6 +658,8 @@ exports.counts = counts;
 // The tables kept, for the tests: made's key and tab1's string.
 exports.kept = function () { return [made.k, tab1 && tab1.k]; };
 exports.PROGS = PROGS;
+exports.misses = misses;
+exports.MISS = MISS;
 exports.POLICE = POLICE;
 exports.courseFor = courseFor;
 exports.course = course;

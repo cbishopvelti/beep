@@ -39,7 +39,7 @@ test("button on the start screen opens the menu and never starts a test", async 
   await open(h);
   press(h, 150);
   assert.eq(h.eval("view"), "menu");
-  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "GPS speed", "Results", "Exit"]);
+  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "GPS speed", "Auto stop", "Results", "Exit"]);
   assert(!h.eval(`${BT}.active()`));
   assert.eq(h.eval("MENU.Course.format(MENU.Course.value)"), "20m");
   assert.eq(h.eval("MENU.Course.max"), 1, "only 20m and 15m");
@@ -137,6 +137,38 @@ test("course, speeds and GPS choices are remembered and used", async h => {
   await h.wait(3100);
   assert.eq(h.eval(`[${BT}.status().m,${BT}.status().gps,${BT}.status().p,${BT}.status().speed]`), [15, true, 2, 8.5]);
   assert.eq(h.eval("GPS_USERS"), { beeptest: 1 });
+});
+
+test("Auto stop: 2 late by default, Off to 5 in the menu, remembered and used; the running screen says LATE; the result says it stopped", async h => {
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval('[MENU["Auto stop"].value,MENU["Auto stop"].min,MENU["Auto stop"].max]'), [2, 0, 5]);
+  assert.eq(h.eval('[0,1,2,5].map(MENU["Auto stop"].format)'), ["Off", "1 late", "2 late", "5 late"]);
+  h.tx('MENU["Auto stop"].onchange(3)');
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").miss'), 3);
+  await h.load("beeptest.app.js");
+  spyMenu(h);
+  h.tx("showMenu()");
+  assert.eq(h.eval('MENU["Auto stop"].value'), 3);
+  h.tx('MENU["Start test"]()');
+  await h.wait(3100);
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.state.json",1).ms'), 3);
+  assert.eq(h.eval("MAG_USERS"), { beeptest: 1 });
+  // a beep missed: the line under the bars says so, in place of the course
+  h.tx(`${BT}.status=(function(o){return function(){var s=o();s.turn={of:3,x:1,ok:true};return s}})(${BT}.status)`);
+  spyDraw(h);
+  h.tx("drawRun()");
+  assert(h.eval("DRAWN").some(d => /^LATE 1\/3  \d+\.\ds$/.test(d)), "LATE 1/3: " + h.eval("DRAWN"));
+  h.tx("showResult({t:Date.now(),m:20,p:0,l:4,s:2,d:500,dur:260,max:0,avg:0,late:3},showReady)");
+  assert(h.eval("DRAWN").includes("stopped: 3 late  (20m)"), h.eval("DRAWN"));
+  h.tx(`${BT}.cancel()`);
+  // Off: no compass
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{miss:0})');
+  await h.load("beeptest.app.js");
+  h.tx("startCountdown()");
+  await h.wait(3100);
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.state.json",1).ms'), 0);
+  assert.eq(h.eval("MAG_USERS"), {});
 });
 
 test("button during the countdown cancels it", async h => {
