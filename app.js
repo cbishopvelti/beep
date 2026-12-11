@@ -14,7 +14,9 @@ var COUNTDOWN = 3;
 
 /* The settings: m the course, p the speeds (an index into bt.PROGS,
    bt.POLICE, the UK police test, always on 15m, custom [start, inc] or a
-   custom table, "t8.5x7;9x8", kept as its string), gps; cm and cp the
+   custom table, "t8.5x7;9x8", kept as its string), gps, miss (the beeps
+   missed in a row that stop a test, from turn detection: 0 off, 1 to 5,
+   default 2); cm and cp the
    last custom course and speeds the phone set, which
    Course and Speeds offer after the standard ones. Speeds lists the presets
    by their speeds, not their index (a new one has the next index): 8, 9 /
@@ -154,7 +156,7 @@ function showReady() {
 // and its "start" event brings up the countdown screen (below), as for a
 // test the phone starts. It carries on at the clock, like the test.
 function startCountdown() {
-  bt.start(settings.m, { gps: settings.gps, p: settings.p, start: (getTime() + COUNTDOWN) * 1000 });
+  bt.start(settings.m, { gps: settings.gps, p: settings.p, ms: bt.misses(settings.miss), start: (getTime() + COUNTDOWN) * 1000 });
 }
 
 // The countdown screen, from the engine's status (t < 0). It redraws on
@@ -219,7 +221,12 @@ function drawRun() {
   g.drawRect(R.x + 4, by, R.x2 - 4, by + 19);
   bar(R.x + 6, by + 2, R.x2 - 6, by + 8, odd ? f : 0, odd ? 1 : f, cS);
   bar(R.x + 6, by + 11, R.x2 - 6, by + 17, 0, lf, cL);
-  g.setFont("6x8").setFontAlign(0, -1).drawString(s.m + "m  " + Math.max(0, s.left).toFixed(1) + "s", cx, by + 22);
+  // a beep missed (turn detection): red, how many of the misses that stop it
+  var tn = s.turn, late = tn && tn.x > 0;
+  g.setFont("6x8").setFontAlign(0, -1);
+  if (late) g.setColor(dark ? "#f44" : "#c00");
+  g.drawString((late ? "LATE " + tn.x + "/" + tn.of : s.m + "m") + "  " + Math.max(0, s.left).toFixed(1) + "s", cx, by + 22);
+  g.setColor(g.theme.fg);
   // heart rate and target speed side by side, the same size
   var ry = by + 32;
   heart(R.x + 14, ry + 10, 8);
@@ -297,6 +304,13 @@ function showMenu(stopAt) {
         value: !!settings.gps,
         onchange: function (v) { settings.gps = v; storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
       },
+      // turn detection: stop after so many beeps missed in a row
+      "Auto stop": {
+        value: bt.misses(settings.miss),
+        min: 0, max: 5,
+        format: function (v) { return v ? v + " late" : "Off"; },
+        onchange: function (v) { settings.miss = v; storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
+      },
       "Results": showHistory,
       "Exit": function () { load(); }
     };
@@ -312,7 +326,7 @@ function showResult(res, back) {
   // an edited score (from the phone) with the recorded one under it
   var ed = res.el !== undefined;
   g.setFont("Vector", 40).drawString(fmtScore(res), cx, R.y + 14);
-  g.setFont("6x8").drawString((ed ? "* recorded " + res.l + "." + res.s : "level . shuttle") + "  (" + (res.m || 20) + "m)", cx, R.y + 56);
+  g.setFont("6x8").drawString((ed ? "* recorded " + res.l + "." + res.s : res.late ? "stopped: " + res.late + " late" : "level . shuttle") + "  (" + (res.m || 20) + "m)", cx, R.y + 56);
   g.setFont("6x8", 2);
   g.drawString((ed && res.ed !== undefined ? res.ed : res.d) + "m  " + fmtTime(res.dur), cx, R.y + 76);
   g.drawString("HR " + (res.avg || "--") + " / " + (res.max || "--"), cx, R.y + 100);
