@@ -55,6 +55,8 @@
 //!   results past 150, the question whether to update it opens).
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
+//! - `BEEP_LATE`: the pretend watch's turn detection says this many beeps
+//!   missed in a row (`0`: turning in time; unset: it can't tell yet).
 //! - `BEEP_SHOT`: a PNG to write a second after it opens, then it quits.
 //!
 //! ```sh
@@ -433,8 +435,11 @@ impl FakeWatch {
                 bpm: 0,
                 gs: None,
                 sh: None,
-                miss: None,
-                late: None,
+                // Its turn detection: Auto stop as the phone's Settings
+                // have it, and `BEEP_LATE` beeps missed in a row (none:
+                // it can't tell the runner's turns yet).
+                miss: Some(store.test_settings().miss).filter(|&n| n > 0),
+                late: std::env::var("BEEP_LATE").ok().and_then(|v| v.parse().ok()),
             }),
             origin: platform::mono_s() - t,
             next: 0.0,
