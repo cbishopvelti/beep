@@ -615,7 +615,33 @@ fn readings(
             small_reading(&mut cols[0], "Distance", &format!("{} m", s.dist), None);
             small_reading(&mut cols[1], "Time", &super::duration(s.t), None);
         });
+        if let Some(words) = late_words(s.late) {
+            ui.add_space(4.0);
+            ui.vertical_centered(|ui| {
+                let text = RichText::new(words.0);
+                ui.add(
+                    egui::Label::new(if words.1 {
+                        text.color(RED).strong()
+                    } else {
+                        text.small().weak()
+                    })
+                    .wrap(),
+                );
+            });
+        }
     });
+}
+
+/// The watch's turn detection on the Test page: late for beeps in a row
+/// (and so marked), or turning in time, with the number that stops the
+/// test; nothing while it can't tell the runner's turns, or with it off.
+pub(crate) fn late_words(late: Option<(u8, u8)>) -> Option<(String, bool)> {
+    let (x, of) = late?;
+    Some(if x > 0 {
+        (format!("Late for the beep: {x} of {of}"), true)
+    } else {
+        (format!("Turning in time · stops after {of} late"), false)
+    })
 }
 
 /// How high the running test's heart rate graph is, points.
@@ -1444,6 +1470,7 @@ mod tests {
             total: 9,
             bpm: Some(150),
             gps_speed: None,
+            late: None,
             result: None,
             cancelled_on_watch: false,
         }
@@ -1760,6 +1787,7 @@ mod tests {
             dur: 0,
             max: 0,
             avg: 0,
+            late: None,
         }
     }
 

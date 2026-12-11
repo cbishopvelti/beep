@@ -141,6 +141,7 @@ pub fn test_log(
         dur: t_end.round() as u32,
         max: hr_max,
         avg,
+        late: None,
     };
     (text, entry)
 }
@@ -223,6 +224,8 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         edit: crate::watch_app::newer(version, "0.0.10"),
         // Moving a test's start to the phone's, with 0.0.14.
         shift: crate::watch_app::newer(version, "0.0.13"),
+        // Turn detection (Auto stop), with 0.0.15.
+        miss: crate::watch_app::newer(version, "0.0.14").then_some(crate::link::DEFAULT_MISS),
         run: running.then(|| format!("beeptest.{}.csv", now_s - 95)),
         heard: Some(now_s - 240),
     })?;

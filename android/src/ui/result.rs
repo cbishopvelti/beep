@@ -224,6 +224,9 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool, watch_edit: bool) -> O
             };
             status::fact(ui, label, speeds);
         }
+        if let Some(late) = e.late {
+            status::fact(ui, "Stopped", &late_words(late));
+        }
         status::fact(ui, "Distance", &format!("{} m", e.d));
         status::fact(ui, "Time", &super::duration(f64::from(e.dur)));
         status::fact(
@@ -239,6 +242,15 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool, watch_edit: bool) -> O
         );
     });
     act
+}
+
+/// Why a test turn detection stopped ended: "by Auto stop, 2 beeps late
+/// in a row".
+pub(crate) fn late_words(late: u32) -> String {
+    match late {
+        1 => "by Auto stop, a beep late".to_string(),
+        n => format!("by Auto stop, {n} beeps late in a row"),
+    }
 }
 
 /// The score large, the course after it, and Edit at the right; the

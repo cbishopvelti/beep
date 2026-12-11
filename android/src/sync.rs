@@ -209,6 +209,12 @@ pub enum Input {
     /// on or off (all three, as they are now): saved with the test
     /// settings, the phone's alone (nothing goes to the watch).
     SetSay(Say),
+    /// The user chose Settings' Auto stop (0 off, 1 to
+    /// [`link::MAX_MISS`] beeps missed in a row): saved with the test
+    /// settings and sent to the watch, whose turn detection does it
+    /// (pending until it says it has it, as the course; kept pending for a
+    /// watch app without it, which gets it once it's updated).
+    SetMiss(u8),
     /// For the phone's test (`crate::run`): Start, Stop, the Test page
     /// showing, a frame.
     Test(run::Input),
@@ -454,6 +460,7 @@ impl Engine {
             Input::SetRoles(on) => self.set_roles(store, on, &mut out),
             Input::SetBell(on) => self.set_bell(store, on, &mut out),
             Input::SetSay(say) => self.set_say(store, say, &mut out),
+            Input::SetMiss(miss) => self.set_miss(store, miss, &mut out),
             Input::Opened | Input::SyncNow => self.ask(store, now_ms, &mut out),
             Input::LinkConnected => {
                 self.ask(store, now_ms, &mut out);
@@ -705,6 +712,27 @@ impl Engine {
         out.changed = true;
     }
 
+    /// Auto stop ([`Input::SetMiss`]): saved and pending, and sent to a
+    /// watch that has it.
+    fn set_miss(&mut self, store: &Store, miss: u8, out: &mut Output) {
+        let (mut set, mut pending) = store.test_settings_pending();
+        let miss = miss.min(link::MAX_MISS);
+        if set.miss == miss && !pending.miss {
+            return;
+        }
+        set.miss = miss;
+        pending.miss = true;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+        if store.watch_state().miss.is_some() {
+            out.lines.push(link::miss_line(miss));
+            self.set_tries = 1;
+        }
+    }
+
     /// The pending test settings, on a `state` from the watch (`before` is
     /// what its last one said): those it says are done, those changed on
     /// the watch since (or that it hasn't taken after [`SET_TRIES`] tries)
@@ -786,11 +814,34 @@ impl Engine {
                 None
             }
         };
-        if (m, gps, p) != (None, None, None) && !given_up {
-            out.lines.push(link::set_line(m, gps, p));
+        // A watch app without turn detection keeps it pending (it goes
+        // once the app is updated), but it isn't waited for.
+        let miss = match s.miss {
+            Some(wm) => field(
+                &mut pending.miss,
+                &mut set.miss,
+                wm,
+                before.miss,
+                given_up,
+                true,
+            ),
+            None => None,
+        };
+        if (m, gps, p, miss) != (None, None, None, None) && !given_up {
+            if (m, gps, p) != (None, None, None) {
+                out.lines.push(link::set_line(m, gps, p));
+            }
+            if let Some(miss) = miss {
+                out.lines.push(link::miss_line(miss));
+            }
             self.set_tries += 1;
         }
-        if !pending.any() {
+        if !(crate::store::Pending {
+            miss: pending.miss && s.miss.is_some(),
+            ..pending
+        })
+        .any()
+        {
             self.set_tries = 0;
         }
         police_turns_roles_on(was.p, &mut set);
@@ -903,6 +954,7 @@ impl Engine {
             table: s.table,
             edit: s.edit,
             shift: s.shift,
+            miss: s.miss,
             run: s.run.clone(),
             heard: Some(now_ms.div_euclid(1000)),
         };
@@ -1242,6 +1294,7 @@ mod tests {
             dur: 71,
             max: 150,
             avg: 130,
+            late: None,
         }
     }
 
@@ -1281,6 +1334,7 @@ mod tests {
             table: false,
             edit: false,
             shift: false,
+            miss: None,
         }))
     }
 
@@ -2141,6 +2195,8 @@ mod tests {
                     bpm: 140,
                     gs: None,
                     sh: None,
+                    miss: None,
+                    late: None,
                 },
             ))));
             t.go(Input::Test(run::Input::Page(false)));
@@ -2200,6 +2256,69 @@ mod tests {
 
     fn set(m: Option<u32>, p: Option<Prog>, gps: Option<bool>, beep: Option<bool>) -> Input {
         Input::SetTest { m, p, gps, beep }
+    }
+
+    /// A `state` with Auto stop `miss` (`None`: a watch app without it).
+    fn says_miss(miss: Option<u8>) -> Input {
+        let Input::Watch(WatchEvent::State(s)) = says(20, false, Some(Prog::STANDARD), true) else {
+            unreachable!()
+        };
+        Input::Watch(WatchEvent::State(State { miss, ..s }))
+    }
+
+    #[test]
+    fn auto_stop_goes_to_the_watch_and_comes_from_it_and_waits_for_an_older_one() {
+        let mut t = T::new();
+        assert_eq!(
+            t.store.test_settings().miss,
+            link::DEFAULT_MISS,
+            "2 at first"
+        );
+        // The watch's becomes the phone's while none is pending.
+        t.go(says_miss(Some(3)));
+        assert_eq!(t.store.test_settings().miss, 3);
+        assert!(!t.store.test_settings_pending().1.any());
+        // Changed on the phone: sent at once, pending until the watch says it.
+        assert_eq!(t.go(Input::SetMiss(0)), [link::miss_line(0)]);
+        assert_eq!(
+            link::miss_line(0),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"miss\":0})\n"
+        );
+        assert!(t.store.test_settings_pending().1.miss);
+        let lines = t.go(says_miss(Some(3)));
+        assert!(lines.contains(&link::miss_line(0)), "sent again: {lines:?}");
+        assert_eq!(t.store.test_settings().miss, 0);
+        let lines = t.go(says_miss(Some(0)));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert!(!t.store.test_settings_pending().1.any());
+        // Changed on the watch since: the watch's.
+        t.go(says_miss(Some(4)));
+        assert_eq!(t.store.test_settings().miss, 4);
+        // At most 5.
+        assert_eq!(t.go(Input::SetMiss(9)), [link::miss_line(5)]);
+        t.go(says_miss(Some(5)));
+        // A watch app without turn detection: nothing sent, kept pending
+        // for when it's updated, and the other settings aren't held up.
+        t.go(says_miss(None));
+        assert!(t.go(Input::SetMiss(1)).is_empty());
+        let lines = t.go(says_miss(None));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert_eq!(t.store.test_settings_pending().0.miss, 1);
+        assert!(t.store.test_settings_pending().1.miss);
+        // Updated (it says 2, its own first setting): the phone's goes.
+        let lines = t.go(says_miss(Some(2)));
+        assert!(lines.contains(&link::miss_line(1)), "{lines:?}");
+        assert_eq!(t.store.test_settings().miss, 1);
+        t.go(says_miss(Some(1)));
+        assert!(!t.store.test_settings_pending().1.any());
+        // The watch's state keeps it.
+        assert_eq!(t.store.watch_state().miss, Some(1));
     }
 
     #[test]
@@ -2755,6 +2874,8 @@ mod tests {
                 bpm: 95,
                 gs: None,
                 sh: None,
+                miss: None,
+                late: None,
             },
         ))));
         let watch = t.store.watch_state();
