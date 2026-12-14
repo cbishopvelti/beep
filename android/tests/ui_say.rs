@@ -128,6 +128,7 @@ fn say_at_each_new_level_has_three_switches() {
                     level: want[0],
                     speed: want[1],
                     bpm: want[2],
+                    role: true,
                 },
                 "{}",
                 case(s)
@@ -157,6 +158,7 @@ fn say_at_each_new_level_has_three_switches() {
             level: false,
             speed: false,
             bpm: false,
+            role: true,
         };
         assert_eq!(store.test_settings().say, off);
         drop(h);

@@ -110,11 +110,13 @@ fn a_new_level_is_said_as_settings_have_it() {
     assert_eq!(beeps, []);
     assert_eq!(said, ["Level 2. 9 kilometres an hour. Heart rate 130."]);
 
-    // All off: nothing said, and no voice got ready.
+    // All off: nothing said, and no voice got ready (Say each role
+    // reached is on, but the roles aren't on the rings).
     let off = Say {
         level: false,
         speed: false,
         bpm: false,
+        role: true,
     };
     platform::dispatch(Input::SetSay(off));
     assert_eq!(store.test_settings().say, off);
