@@ -259,6 +259,11 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             app.show_levels(20, p);
         }
         "results" => app.open(Page::Results),
+        // Results showing the 15 m standard test's alone.
+        "results-15" => {
+            app.open(Page::Results);
+            app.set_results_filter(Some((15, beep_android::tables::Prog::STANDARD)));
+        }
         "menu" => {
             app.open(Page::Results);
             app.open_menu();
