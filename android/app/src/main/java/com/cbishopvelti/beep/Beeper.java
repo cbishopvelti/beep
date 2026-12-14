@@ -76,8 +76,11 @@ public final class Beeper {
     /** What the line waiting to be said is posted under, on {@link #MAIN}. */
     private static final Object LINE = new Object();
 
-    /** By cue: 0 a countdown tick, 1 a shuttle, 2 a level, 3 the end, 4 a role's bell. */
-    private static final AudioTrack[] TRACKS = new AudioTrack[5];
+    /**
+     * By cue: 0 a countdown tick, 1 a shuttle, 2 a level, 3 the end, 4 a
+     * role's bell, 5 a beep reached late.
+     */
+    private static final AudioTrack[] TRACKS = new AudioTrack[6];
     /** How long each cue's sound is, ms (once it's made). */
     private static final long[] LENGTHS = new long[TRACKS.length];
     /** What {@link #screen} was last told. */
@@ -320,6 +323,8 @@ public final class Beeper {
                 return beeps(1000, LEVEL_BEEP_S, 2, LEVEL_GAP_S);
             case 4: // A role's standard reached: a bell, after the beeps.
                 return bell();
+            case 5: // A beep reached late: two short and low, unlike any beep.
+                return beeps(520, 0.1, 2, 0.08);
             default: // The end: one long, lower.
                 return beeps(740, 0.9, 1, 0);
         }

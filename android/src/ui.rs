@@ -598,6 +598,12 @@ impl App {
         }
         // A test counting down or running: its clock and cues every frame.
         if platform::test_active() {
+            // The phone's sensors' readings first (its turn detection, on
+            // a test it runs alone), then the frame.
+            let readings = platform::take_motion();
+            if !readings.is_empty() {
+                platform::dispatch(Input::Test(crate::run::Input::Motion(readings)));
+            }
             platform::dispatch(Input::Test(crate::run::Input::Frame));
             ctx.request_repaint();
         }

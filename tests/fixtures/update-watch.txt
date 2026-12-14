@@ -1,2 +1,2 @@
-{"t":"intent","target":"broadcastreceiver","action":"com.cbishopvelti.beep.WATCH","extra":{"event":"updated","ok":"false","resend":"3,10,20","why":"","version":"0.0.14"},"package":"com.cbishopvelti.beep"}
-{"t":"intent","target":"broadcastreceiver","action":"com.cbishopvelti.beep.WATCH","extra":{"event":"updated","ok":"true","resend":"","why":"","version":"0.0.14"},"package":"com.cbishopvelti.beep"}
+{"t":"intent","target":"broadcastreceiver","action":"com.cbishopvelti.beep.WATCH","extra":{"event":"updated","ok":"false","resend":"3,10,20","why":"","version":"0.0.15"},"package":"com.cbishopvelti.beep"}
+{"t":"intent","target":"broadcastreceiver","action":"com.cbishopvelti.beep.WATCH","extra":{"event":"updated","ok":"true","resend":"","why":"","version":"0.0.15"},"package":"com.cbishopvelti.beep"}
