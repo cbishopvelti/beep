@@ -359,6 +359,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         let pulse = Pulse {
             percent: &|t| trail.percent_at(heart, t),
             zones: heart.max.is_some(),
+            heard: trail.heard() && heart.max.is_some(),
         };
         rings(ui, &s, n, s.phase == Phase::Ready && settled, roles, &pulse)
     };
@@ -866,6 +867,10 @@ pub(crate) struct Pulse<'a> {
     /// Whether the runner has a maximum, so the zones mean something: the
     /// whole test's ring has their lines across it while a test runs.
     pub zones: bool,
+    /// Whether any heart rate was heard through the test: then the whole
+    /// test's ring is low where none was ([`Fill::at`]), and it keeps the
+    /// heart rate once the test is done.
+    pub heard: bool,
 }
 
 /// The rings, as wide as the page allows, centred, the whole test's showing
@@ -925,13 +930,19 @@ fn rings(
     // was heard: `at` is when the part at a fraction of a turn was. The
     // whole test's ring (`band`) is in one colour a zone, where the other
     // two blend from zone to zone, and as high as the heart rate.
+    // Once it's done, the whole test's ring keeps the heart rate it was
+    // run at (the other two show only the last shuttle and level).
     let running = s.phase == Phase::Running;
+    let traced = |band: bool| running || (band && s.phase == Phase::Done && pulse.heard);
     // (`plain`: the ring's own colour, where no heart rate gives one.)
+    let fill_of = |at: f64, band: bool, plain: Color32| {
+        Fill::at((pulse.percent)(at), band, pulse.heard, plain)
+    };
     let progress =
         |ring: (f32, f32, bool), a0: f32, a1: f32, plain: Color32, at: &dyn Fn(f32) -> f64| {
             let (r, w, band) = ring;
-            if running {
-                let fill_at = |turn: f32| Some(Fill::of((pulse.percent)(at(turn))?, band));
+            if traced(band) {
+                let fill_at = |turn: f32| fill_of(at(turn), band, plain);
                 super::heart::arc(&painter, c, r, a0, a1, w, plain, fill_at);
             } else {
                 arc(&painter, c, r, a0, a1, w, plain, false);
@@ -1074,14 +1085,13 @@ fn rings(
         let filled = seg.filled(i, fill, closed);
         if filled <= seg.ends(i, closed).0 || turn > filled {
             track
-        } else if running {
+        } else if traced(band) {
             let (a0, a1) = seg.bounds(i);
             let (from, long) = span(i);
             let at = from + f64::from((turn - a0) / (a1 - a0)) * long;
-            let Some(percent) = (pulse.percent)(at) else {
+            let Some(fill) = fill_of(at, band, plain) else {
                 return plain;
             };
-            let fill = Fill::of(percent, band);
             if fill.share + 1e-3 >= reach {
                 fill.color
             } else {
@@ -1157,7 +1167,7 @@ fn rings(
     // inside it, so none of its gaps is closed.
     paint(inner, true, test_color, test_fill, &test_span, &[]);
     // Where the zones begin, across it, while the heart rate draws it.
-    if running && pulse.zones {
+    if traced(true) && pulse.zones {
         super::heart::zone_lines(&painter, c, inner.r, inner.w, text);
     }
     // (The numbers reach as high as a thin ring is.)

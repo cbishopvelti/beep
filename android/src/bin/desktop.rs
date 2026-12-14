@@ -31,7 +31,7 @@
 //!   that installs it), `watch-updating` (that, pressed), `test` (the Test
 //!   page: ready, or with `--running` the watch's test), `test-countdown`
 //!   (Start pressed, the watch answering), `test-done` (the watch's test
-//!   just saved), `settings`, `settings-custom` (an 18 m course and
+//!   just saved; with `BEEP_HEART`, its heart rate heard on the way), `settings`, `settings-custom` (an 18 m course and
 //!   custom speeds, 8.5 km/h and 0.25 more a level), `settings-preset4`
 //!   (8.5, 9.0, 9.5...), `settings-police` (the UK police test, which
 //!   fixes the distance at 15 m), `levels` (Settings with every level of
@@ -327,6 +327,11 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                     f: Some(e.f.clone()),
                     end: Some(Ended::Saved),
                 });
+                // With the runner's heart set, the heart rate the page
+                // heard through it, which the whole test's ring keeps.
+                if std::env::var_os("BEEP_HEART").is_some() {
+                    app.demo_heart_trail(f64::from(e.dur), e.max);
+                }
             }
             app.open(Page::Test);
         }
