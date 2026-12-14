@@ -57,7 +57,13 @@
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
 //! - `BEEP_LATE`: the pretend watch's turn detection says this many beeps
 //!   missed in a row (`0`: turning in time; unset: it can't tell yet).
-//! - `BEEP_SHOT`: a PNG to write a second after it opens, then it quits.
+//! - `BEEP_SHOT`: a PNG to write a second after it opens (`BEEP_SHOT_AFTER`
+//!   s), then it quits.
+//! - `BEEP_PAGE=test-phone`: a test started on the phone alone, with no
+//!   watch. `BEEP_PHONE_RUNNER` pretends a runner has the phone
+//!   (`beep_android::turns::pretend`: `late`, `stop`, `still`, or one in
+//!   time), and `BEEP_FAST=<n>` runs the phone's clock n times as fast, so
+//!   a minute of it is in a screenshot.
 //!
 //! ```sh
 //! BEEP_DATA=/tmp/beep-demo BEEP_PAGE=watch BEEP_THEME=dark BEEP_SHOT=watch-dark.png \
@@ -115,7 +121,12 @@ fn main() -> eframe::Result {
             let page = std::env::var("BEEP_PAGE").unwrap_or_default();
             open(&mut app, &store, &page);
             // The watch's side of the live link, for the Test page.
-            let fake = if page == "test-countdown" {
+            let fake = if page == "test-phone" {
+                // The phone alone: no watch (`BEEP_PHONE_RUNNER` pretends
+                // one has it, `BEEP_FAST` hurries it on).
+                platform::dispatch(Input::Test(run::Input::Start));
+                None
+            } else if page == "test-countdown" {
                 platform::dispatch(Input::Test(run::Input::Start));
                 let s = store.test_settings();
                 // The watch heard the start 0.1 s after it was sent.
@@ -292,7 +303,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                 app.edit_levels(20, p);
             }
         }
-        "test" | "test-countdown" => app.open(Page::Test),
+        "test" | "test-countdown" | "test-phone" => app.open(Page::Test),
         // The UK police test, its roles' standards on the rings.
         "test-police" => {
             platform::dispatch(Input::SetTest {
@@ -517,7 +528,7 @@ impl eframe::App for Desktop {
                 eprintln!("can't write {}: {e}", path.display());
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        } else if !self.asked && self.started.elapsed() >= Duration::from_secs(1) {
+        } else if !self.asked && self.started.elapsed() >= shot_after() {
             self.asked = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
@@ -533,6 +544,15 @@ impl eframe::App for Desktop {
             raw_input.focused = true;
         }
     }
+}
+
+/// How long after it opens the screenshot is taken: `BEEP_SHOT_AFTER` s,
+/// or a second.
+fn shot_after() -> Duration {
+    std::env::var("BEEP_SHOT_AFTER")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .map_or(Duration::from_secs(1), Duration::from_secs_f64)
 }
 
 /// Writes `image` as an RGBA PNG: zlib with stored blocks, which every

@@ -615,7 +615,12 @@ fn readings(
             small_reading(&mut cols[0], "Distance", &format!("{} m", s.dist), None);
             small_reading(&mut cols[1], "Time", &super::duration(s.t), None);
         });
-        if let Some(words) = late_words(s.late) {
+        let words = if s.off_you {
+            Some(("Phone isn't on you: Auto stop is off".to_string(), false))
+        } else {
+            late_words(s.late)
+        };
+        if let Some(words) = words {
             ui.add_space(4.0);
             ui.vertical_centered(|ui| {
                 let text = RichText::new(words.0);
@@ -632,7 +637,8 @@ fn readings(
     });
 }
 
-/// The watch's turn detection on the Test page: late for beeps in a row
+/// Turn detection on the Test page (the watch's, or the phone's on a test
+/// it runs alone): late for beeps in a row
 /// (and so marked), or turning in time, with the number that stops the
 /// test; nothing while it can't tell the runner's turns, or with it off.
 pub(crate) fn late_words(late: Option<(u8, u8)>) -> Option<(String, bool)> {
@@ -772,6 +778,12 @@ fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
         }
         return;
     };
+    // Auto stop ended it: the phone's, or the watch's (with its result).
+    let late = r.late.or_else(|| {
+        r.f.as_deref()
+            .and_then(|f| app.view.result(f))
+            .and_then(|res| res.entry.late)
+    });
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.spacing_mut().interact_size.y = 22.0;
@@ -792,6 +804,9 @@ fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
                 "Last level's speed",
                 &format!("{} kmh", tables::speed_text_for(s.speed, s.p)),
             );
+        }
+        if let Some(late) = late {
+            status::fact(ui, "Stopped", &super::result::late_words(late));
         }
     });
     let here = r.f.as_deref().is_some_and(|f| app.view.result(f).is_some());
@@ -1451,6 +1466,7 @@ mod tests {
 
     fn snap(phase: Phase) -> Snapshot {
         Snapshot {
+            off_you: false,
             phase,
             watch: WatchLine::InStep,
             m: 20,
@@ -1603,6 +1619,7 @@ mod tests {
         };
         let done = |score: Score, unheard| Snapshot {
             result: Some(Finished {
+                late: None,
                 m: 15,
                 p: Prog::POLICE,
                 score,
@@ -1707,6 +1724,7 @@ mod tests {
             left: 120.0,
             speed: 25.0,
             result: Some(Finished {
+                late: None,
                 m: 15,
                 p: Prog::STANDARD,
                 score: Score {
@@ -1969,6 +1987,7 @@ mod tests {
     #[test]
     fn done_says_where_the_result_is() {
         let r = Finished {
+            late: None,
             m: 20,
             p: Prog::STANDARD,
             score: Score {

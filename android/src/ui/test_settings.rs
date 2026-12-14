@@ -205,7 +205,8 @@ pub(super) fn start_again_dialog(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// Auto stop: the watch's turn detection stops a test after `miss` beeps
+/// Auto stop: turn detection (the watch's, or the phone's on a test it runs
+/// alone) stops a test after `miss` beeps
 /// missed in a row (a stepper: Off, 1 to [`link::MAX_MISS`] late). The
 /// choice made, if one was.
 fn auto_stop(ui: &mut egui::Ui, miss: u8, watch: &WatchState) -> Option<u8> {
@@ -224,17 +225,21 @@ fn auto_stop(ui: &mut egui::Ui, miss: u8, watch: &WatchState) -> Option<u8> {
     let chosen = (dir != 0)
         .then(|| (i32::from(miss) + dir).clamp(0, i32::from(link::MAX_MISS)) as u8)
         .filter(|&n| n != miss);
-    let words = if watch.version.is_some() && watch.miss.is_none() {
-        "Needs Beep Test 0.0.15 on the watch: update it there to turn this on.".to_string()
-    } else if miss == 0 {
+    let words = if miss == 0 {
         "Off: a test runs until you stop it.".to_string()
     } else {
         format!(
-            "The watch's compass sees you turn at each end. Late to turn for a beep: two short \
-             buzzes. {} in a row stops the test, scored to the last shuttle in time.",
+            "The watch sees you turn at each end (with no watch, the phone does, in a pocket or \
+             armband). Late to turn for a beep: two short buzzes. {} in a row stops the test, \
+             scored to the last shuttle in time.{}",
             match miss {
                 1 => "One late".to_string(),
                 n => format!("{n} late"),
+            },
+            if watch.version.is_some() && watch.miss.is_none() {
+                " The watch needs Beep Test 0.0.15 for it: update it there."
+            } else {
+                ""
             }
         )
     };
