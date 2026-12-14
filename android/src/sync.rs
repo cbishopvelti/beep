@@ -245,6 +245,10 @@ pub struct Output {
     /// What to say now, after the cues: each level begun (as Say at each
     /// new level has it: `crate::platform::dispatch` words it).
     pub say: Vec<run::NewLevel>,
+    /// The police roles' standards completed now, one with each bell
+    /// ([`run::Out::reached`]): said before [`Output::say`] with Say each
+    /// role reached.
+    pub reached: Vec<run::Reached>,
     /// Whether the store changed in a way the pages show (results, logs,
     /// the watch's state): the UI reloads. [`Engine::progress`] may change
     /// without it.
@@ -604,6 +608,7 @@ impl Engine {
         out.lines.extend(o.lines);
         out.cues.extend(o.cues);
         out.say.extend(o.say);
+        out.reached.extend(o.reached);
         out.changed |= o.changed;
     }
 
@@ -2446,6 +2451,7 @@ mod tests {
             level: false,
             speed: false,
             bpm: false,
+            role: false,
         };
         assert!(t.go(Input::SetSay(none)).is_empty());
         let (s, pending) = t.store.test_settings_pending();

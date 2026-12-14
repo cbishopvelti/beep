@@ -40,10 +40,12 @@
 //! plays the cues it returns ([`beep`], the beeps when the test settings'
 //! "Beep on the phone" is on, the police roles' bell when "Role levels on
 //! the rings" and "Bell at each role's level" are: `run::Cue::plays`), then
-//! says what Settings' "Say at each new level" has of each level begun
-//! ([`say`], `run::NewLevel::words`), and keeps the screen on while a test
-//! counts down or runs ([`keep_screen_on`]), getting the voice ready as it
-//! starts when any of those three is on ([`ready_voice`]: it goes with the
+//! says, in one line, the roles whose standard was just reached with "Say
+//! each role reached" (`run::Reached::words`) and what Settings' "Say at
+//! each new level" has of each level begun ([`say`],
+//! `run::NewLevel::words`), and keeps the screen on while a test counts
+//! down or runs ([`keep_screen_on`]), getting the voice ready as it starts
+//! when any of those is on ([`ready_voice`], `TestSettings::speaks`: it goes with the
 //! tones once the test is over). The cues and what's said come only from
 //! the UI's frames, so only while the app is on screen; a line still
 //! waiting for its cues to end, or being said, is dropped as the test ends
@@ -61,7 +63,7 @@
 //! whichever thread the input came on.
 
 use crate::link::{self, WatchEvent};
-use crate::run::{Clock, Snapshot};
+use crate::run::{self, Clock, Snapshot};
 use crate::store::{Store, TestSettings, WatchState};
 use crate::sync::{Engine, Input, Output, Progress};
 use crate::watch_app::{self, Update, Updater};
@@ -114,7 +116,7 @@ pub fn dispatch(input: Input) {
     let Some(store) = store() else {
         return log::error!("input before the store opened: {input:?}");
     };
-    let (changed, cues, said, active, motion) = {
+    let (changed, cues, said, reached, active, motion) = {
         let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
         let engine = engine.get_or_insert_with(Engine::new);
         let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -148,11 +150,13 @@ pub fn dispatch(input: Input) {
         let mut changed = false;
         let mut cues = Vec::new();
         let mut said = Vec::new();
+        let mut reached = Vec::new();
         if !(updating && only_asks) {
             let output = engine.handle_at(&store, input, clock);
             changed = send(&output, updating);
             cues = output.cues;
             said = output.say;
+            reached = output.reached;
         }
         // The update is over: sync (any round started meanwhile had its
         // lines held back), unless it installed and the watch's own state
@@ -167,6 +171,7 @@ pub fn dispatch(input: Input) {
             changed,
             cues,
             said,
+            reached,
             engine.test_active(),
             engine.wants_motion(),
         )
@@ -174,18 +179,18 @@ pub fn dispatch(input: Input) {
     if changed {
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
-    if !cues.is_empty() || !said.is_empty() {
+    if !cues.is_empty() || !said.is_empty() || !reached.is_empty() {
         let settings = store.test_settings();
-        for cue in cues.into_iter().filter(|c| c.plays(&settings)) {
+        for cue in run::sounds(&cues, &settings) {
             beep(cue);
         }
         // After the beeps: the voice waits for them to finish.
-        for text in said.iter().filter_map(|l| l.words(settings.say)) {
+        if let Some(text) = run::words(&reached, &said, &settings) {
             say(&text);
         }
     }
     if SCREEN_ON.swap(active, Ordering::Relaxed) != active {
-        if active && store.test_settings().say.any() {
+        if active && store.test_settings().speaks() {
             ready_voice();
         }
         keep_screen_on(active);

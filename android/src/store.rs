@@ -506,6 +506,21 @@ pub struct TestSettings {
     pub miss: u8,
 }
 
+impl TestSettings {
+    /// The phone says something during a test: at each new level, or as
+    /// each role's standard is reached (with the roles on the rings). It
+    /// gets its voice ready for one then.
+    pub fn speaks(&self) -> bool {
+        self.say.any() || self.says_roles()
+    }
+
+    /// The roles whose standard the test just completed are said
+    /// (`crate::run::Reached`).
+    pub fn says_roles(&self) -> bool {
+        self.roles && self.say.role
+    }
+}
+
 impl Default for TestSettings {
     fn default() -> TestSettings {
         TestSettings {
@@ -535,6 +550,11 @@ pub struct Say {
     pub speed: bool,
     /// "Heart rate over the last level".
     pub bpm: bool,
+    /// "Say each role reached", under Police role levels on the rings
+    /// (only while that's on): the roles whose standard the test just
+    /// completed (`crate::run::Reached::words`), with the bell. In
+    /// `test.json`'s `"say"` as `"role"`.
+    pub role: bool,
 }
 
 impl Default for Say {
@@ -543,19 +563,20 @@ impl Default for Say {
             level: true,
             speed: true,
             bpm: true,
+            role: true,
         }
     }
 }
 
 impl Say {
-    /// Any of the three is on: the phone gets its voice ready for a test.
+    /// Any of the three at each new level is on.
     pub fn any(self) -> bool {
         self.level || self.speed || self.bpm
     }
 
     /// As `test.json` has it.
     pub fn json(self) -> Value {
-        json!({"level": self.level, "speed": self.speed, "bpm": self.bpm})
+        json!({"level": self.level, "speed": self.speed, "bpm": self.bpm, "role": self.role})
     }
 
     /// From `test.json`'s value: each part that isn't true or false is on.
@@ -565,6 +586,7 @@ impl Say {
             level: on("level"),
             speed: on("speed"),
             bpm: on("bpm"),
+            role: on("role"),
         }
     }
 }
@@ -2546,6 +2568,7 @@ mod tests {
                 level: false,
                 speed: true,
                 bpm: false,
+                role: false,
             },
         };
         let pending = Pending {
@@ -2717,7 +2740,7 @@ mod tests {
         let path = dir.path().join("test.json");
         // All on at first, and in a settings file from before the setting.
         let all = Say::default();
-        assert!(all.level && all.speed && all.bpm && all.any());
+        assert!(all.level && all.speed && all.bpm && all.role && all.any());
         assert_eq!(store.test_settings().say, all);
         std::fs::write(&path, r#"{"m":15,"p":3,"beep":false,"bell":false}"#).unwrap();
         let s = store.test_settings();
@@ -2731,6 +2754,7 @@ mod tests {
             level: false,
             speed: false,
             bpm: false,
+            role: false,
         };
         assert!(!off.any());
         for say in [
@@ -2743,6 +2767,8 @@ mod tests {
                 ..all
             },
             Say { bpm: false, ..all },
+            Say { role: false, ..all },
+            Say { role: true, ..off },
             off,
             all,
         ] {
@@ -2758,14 +2784,14 @@ mod tests {
         assert_eq!(
             (&raw["say"], &raw["bell"]),
             (
-                &json!({"level": false, "speed": false, "bpm": false}),
+                &json!({"level": false, "speed": false, "bpm": false, "role": false}),
                 &json!(false)
             )
         );
         // A part that isn't true or false is on; the others as they are.
         for (bad, want) in [
             (
-                r#""say":{"level":0,"speed":false,"bpm":false}"#,
+                r#""say":{"level":0,"speed":false,"bpm":false,"role":false}"#,
                 Say { level: true, ..off },
             ),
             (
@@ -2773,9 +2799,15 @@ mod tests {
                 Say { bpm: false, ..all },
             ),
             (
-                r#""say":{"level":false,"speed":false,"bpm":null}"#,
+                r#""say":{"level":false,"speed":false,"bpm":null,"role":false}"#,
                 Say { bpm: true, ..off },
             ),
+            // A file from before Say each role reached: on.
+            (
+                r#""say":{"level":false,"speed":false,"bpm":false}"#,
+                Say { role: true, ..off },
+            ),
+            (r#""say":{"role":"no"}"#, all),
             (r#""say":7"#, all),
             (r#""say":null"#, all),
         ] {

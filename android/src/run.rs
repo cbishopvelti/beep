@@ -27,7 +27,9 @@
 //! and the mean of the heart rates the watch sent over the level just
 //! finished, which the test keeps for that, a sum by level), dropped with
 //! its cue when that's late; [`NewLevel::words`] says it in Settings'
-//! "Say at each new level".
+//! "Say at each new level". With each bell come the roles whose standard it
+//! is ([`Reached`]), said ahead of a new level's words with Settings' "Say
+//! each role reached".
 //!
 //! **In step with the watch.** The phone sends `beeptest-live` while the
 //! Test page shows or a test counts down or runs ([`Input::Page`], again
@@ -167,8 +169,14 @@ pub enum Cue {
     /// level and shuttle, or the level's end for one past its shuttles): a
     /// bell, once a standard however many
     /// roles share it. It comes with that instant's shuttle or level cue,
-    /// after it.
+    /// after it. With a shuttle's it's played in the beep's place, at once
+    /// ([`Cue::Bell`], [`sounds`]); with a level's two beeps, after them.
     Role,
+    /// A role's bell in a shuttle's beep's place, on the beat (not after
+    /// the beep): what [`sounds`] makes of a [`Cue::Shuttle`] and the
+    /// [`Cue::Role`] that comes with it, when the bell plays. Never in
+    /// [`Out::cues`].
+    Bell,
 }
 
 impl Cue {
@@ -178,7 +186,7 @@ impl Cue {
     /// doing the buzzing).
     pub fn plays(self, settings: &TestSettings) -> bool {
         match self {
-            Cue::Role => settings.roles && settings.bell,
+            Cue::Role | Cue::Bell => settings.roles && settings.bell,
             _ => settings.beep,
         }
     }
@@ -222,6 +230,70 @@ impl NewLevel {
         }
         (!parts.is_empty()).then(|| parts.join(" "))
     }
+}
+
+/// A police role's standard completed during a test, with its bell
+/// ([`Cue::Role`]): the roles that need it, their short names
+/// (`crate::police::Role::short`), as the phone says it
+/// (`crate::platform::say`), before what's said of a level begun at the
+/// same instant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reached {
+    pub roles: Vec<&'static str>,
+}
+
+impl Reached {
+    /// What the phone says with Settings' "Say each role reached" on: the
+    /// roles, the last two joined by "and" ("PSU level achieved.",
+    /// "Dog handler and Mounted level achieved.").
+    pub fn words(&self) -> String {
+        let names = match self.roles.as_slice() {
+            [] => return String::new(),
+            [one] => one.to_string(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        };
+        format!("{names} level achieved.")
+    }
+}
+
+/// The sounds the phone plays for `cues` (one instant's, in order), as
+/// `settings` have them: each that [`Cue::plays`], except that a shuttle's
+/// beep followed by a role's bell that plays is the bell alone, in the
+/// beep's place ([`Cue::Bell`]), whether the phone beeps or not. A level's
+/// two beeps keep the bell after them.
+pub fn sounds(cues: &[Cue], settings: &TestSettings) -> Vec<Cue> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cues.len() {
+        if cues[i] == Cue::Shuttle
+            && cues.get(i + 1) == Some(&Cue::Role)
+            && Cue::Role.plays(settings)
+        {
+            out.push(Cue::Bell);
+            i += 2;
+            continue;
+        }
+        if cues[i].plays(settings) {
+            out.push(cues[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// What the phone says at one instant of a test, as `settings` have it:
+/// the roles whose standard was just completed (with Say each role
+/// reached and the roles on the rings), then each level begun (Say at
+/// each new level), in one line, as each line said cuts short the one
+/// before. `None` when there's nothing to say.
+pub fn words(reached: &[Reached], levels: &[NewLevel], settings: &TestSettings) -> Option<String> {
+    let roles = reached
+        .iter()
+        .filter(|_| settings.says_roles())
+        .map(Reached::words);
+    let levels = levels.iter().filter_map(|l| l.words(settings.say));
+    let text: Vec<String> = roles.chain(levels).collect();
+    (!text.is_empty()).then(|| text.join(" "))
 }
 
 /// The time, as the engine is given it.
@@ -287,6 +359,9 @@ pub struct Out {
     pub cues: Vec<Cue>,
     /// What to say now, after the cues: each level begun.
     pub say: Vec<NewLevel>,
+    /// The roles' standards completed now, one with each [`Cue::Role`]:
+    /// said before [`Out::say`].
+    pub reached: Vec<Reached>,
     /// The store changed (a result the phone ran alone was saved).
     pub changed: bool,
 }
@@ -469,9 +544,9 @@ struct Test {
     /// The wall clock at `t` 0, Unix ms (a test run alone is dated by it).
     wall_origin_ms: i64,
     boundaries: Vec<Boundary>,
-    /// Which of them end a shuttle that is a role's standard
-    /// ([`role_boundaries`]).
-    roles: Vec<usize>,
+    /// Which of them end a shuttle that is a role's standard, with the
+    /// roles that need it ([`role_boundaries`]).
+    roles: Vec<(usize, Vec<&'static str>)>,
     /// The heart rates heard from the watch, by level (the first at 0):
     /// their sum and how many, for [`NewLevel::bpm`].
     rates: Vec<(u64, u32)>,
@@ -668,8 +743,11 @@ impl Test {
                 _ => Cue::Shuttle,
             };
             out.cues.push(cue);
-            if self.roles.contains(&i) {
+            if let Some((_, roles)) = self.roles.iter().find(|(at, _)| *at == i) {
                 out.cues.push(Cue::Role);
+                out.reached.push(Reached {
+                    roles: roles.clone(),
+                });
             }
             if cue == Cue::Level && b.level >= 2 {
                 out.say.push(self.new_level(b.level));
@@ -1454,19 +1532,24 @@ impl Run {
 /// a shuttle that is a police role's standard (`crate::police::labels`,
 /// one a standard), with any speeds: on another test than the police
 /// test, the same level and shuttle of its table (the level's end for one
-/// past its shuttles), as the Test page's labels.
-fn role_boundaries(m: u32, p: Prog) -> Vec<usize> {
+/// past its shuttles), as the Test page's labels. Each with the roles
+/// that need it (`crate::police::ROLES`' short names, in order): those of
+/// standards that fall on the same boundary together.
+fn role_boundaries(m: u32, p: Prog) -> Vec<(usize, Vec<&'static str>)> {
     let tab = tables::shuttles(tables::course_for(m, p), p);
-    let mut out: Vec<usize> = crate::police::labels()
+    let mut out: Vec<(usize, Vec<&'static str>)> = Vec::new();
+    for r in crate::police::ROLES
         .iter()
-        .filter(|l| l.level >= 1 && l.level as usize <= tab.len())
-        .map(|l| {
-            let i = l.level as usize - 1;
-            let before: u32 = tab[..i].iter().sum();
-            (before + l.shuttle.min(tab[i])) as usize
-        })
-        .collect();
-    out.dedup();
+        .filter(|r| r.level >= 1 && r.level as usize <= tab.len())
+    {
+        let i = r.level as usize - 1;
+        let before: u32 = tab[..i].iter().sum();
+        let at = (before + r.shuttle.min(tab[i])) as usize;
+        match out.last_mut() {
+            Some((last, roles)) if *last == at => roles.push(r.short),
+            _ => out.push((at, vec![r.short])),
+        }
+    }
     out
 }
 
@@ -2449,6 +2532,163 @@ mod tests {
         assert_eq!((count(Cue::Level), count(Cue::Shuttle)), (13, 125 - 13));
     }
 
+    /// The roles said with each bell, run on the phone alone: one
+    /// [`Reached`] with each [`Cue::Role`], in the same frame, naming the
+    /// roles of that standard in order; nothing else.
+    #[test]
+    fn each_bell_comes_with_the_roles_it_is_for() {
+        let mut t = T::new(false);
+        t.settings.m = 15;
+        t.settings.p = Prog::POLICE;
+        t.go(Input::Start);
+        let mut reached = Vec::new();
+        while t.now < 1003.0 + 625.0 {
+            t.now += 0.05;
+            let out = t.go(Input::Frame);
+            let bells = out.cues.iter().filter(|c| **c == Cue::Role).count();
+            assert_eq!(bells, out.reached.len(), "{out:?}");
+            reached.extend(out.reached.into_iter().map(|r| r.roles));
+        }
+        let want: Vec<Vec<&str>> = vec![
+            vec!["Officer", "Marine unit", "CBRN", "Method of entry"],
+            vec!["Dog handler", "Mounted"],
+            vec!["Cyclist"],
+            vec!["PSU"],
+            vec!["Air support"],
+            vec!["Diver"],
+            vec!["Marine tactical"],
+            vec!["AFO"],
+            vec!["ARV"],
+            vec!["DI AFO"],
+        ];
+        assert_eq!(reached, want);
+    }
+
+    /// On a table whose levels are shorter than the standards' shuttles,
+    /// the standards past a level's end fall on its last shuttle, the next
+    /// level's start: one bell for them all, said before the new level.
+    #[test]
+    fn standards_past_a_levels_end_are_said_with_the_next_level() {
+        let p =
+            Prog::parse_text("t8x7;8.5x7;9x7;9.5x7;10x3;10.5x4;11x8;11.5x8;12x8;12.5x8").unwrap();
+        let mut t = T::new(false);
+        (t.settings.m, t.settings.p) = (20, p);
+        t.go(Input::Start);
+        let mut at_levels = Vec::new();
+        let mut alone = Vec::new();
+        while t.now < 1003.0 + tables::test_length(20, p) + 0.5 {
+            t.now += 0.05;
+            let out = t.go(Input::Frame);
+            for r in out.reached.iter().map(|r| r.words()) {
+                match out.say.first() {
+                    Some(l) => at_levels.push((r, l.level)),
+                    None => alone.push(r),
+                }
+            }
+        }
+        assert_eq!(
+            at_levels,
+            [
+                (
+                    "Officer, Marine unit, CBRN, Method of entry, Dog handler, Mounted and \
+                     Cyclist level achieved."
+                        .to_string(),
+                    6
+                ),
+                ("Air support and Diver level achieved.".to_string(), 7),
+            ]
+        );
+        assert_eq!(
+            alone,
+            [
+                "PSU level achieved.",
+                "Marine tactical level achieved.",
+                "AFO level achieved.",
+                "ARV level achieved.",
+                "DI AFO level achieved."
+            ]
+        );
+    }
+
+    /// What's said at an instant: the roles with Say each role reached and
+    /// the roles on the rings, then the level as Say at each new level has
+    /// it, in one line.
+    #[test]
+    fn the_roles_reached_are_said_before_the_new_level() {
+        let psu = Reached { roles: vec!["PSU"] };
+        let two = Reached {
+            roles: vec!["Dog handler", "Mounted"],
+        };
+        assert_eq!(psu.words(), "PSU level achieved.");
+        assert_eq!(two.words(), "Dog handler and Mounted level achieved.");
+        let seven = NewLevel {
+            level: 7,
+            speed: "12.0".into(),
+            bpm: None,
+        };
+        let on = TestSettings {
+            roles: true,
+            ..TestSettings::default()
+        };
+        assert_eq!(
+            super::words(
+                std::slice::from_ref(&psu),
+                std::slice::from_ref(&seven),
+                &on
+            )
+            .as_deref(),
+            Some("PSU level achieved. Level 7. 12 kilometres an hour.")
+        );
+        assert_eq!(
+            super::words(std::slice::from_ref(&psu), &[], &on).as_deref(),
+            Some("PSU level achieved.")
+        );
+        // Say each role reached off, or the roles off the rings: the level
+        // alone.
+        let quiet = TestSettings {
+            say: Say {
+                role: false,
+                ..Say::default()
+            },
+            ..on
+        };
+        for s in [quiet, TestSettings::default()] {
+            assert_eq!(
+                super::words(std::slice::from_ref(&psu), std::slice::from_ref(&seven), &s)
+                    .as_deref(),
+                Some("Level 7. 12 kilometres an hour."),
+                "{s:?}"
+            );
+            assert_eq!(
+                super::words(std::slice::from_ref(&psu), &[], &s),
+                None,
+                "{s:?}"
+            );
+        }
+        // And the role alone with the new level's words all off.
+        let roles_only = TestSettings {
+            say: Say {
+                level: false,
+                speed: false,
+                bpm: false,
+                role: true,
+            },
+            ..on
+        };
+        assert_eq!(
+            super::words(&[two], &[seven], &roles_only).as_deref(),
+            Some("Dog handler and Mounted level achieved.")
+        );
+        assert!(
+            roles_only.speaks()
+                && !TestSettings {
+                    roles: false,
+                    ..roles_only
+                }
+                .speaks()
+        );
+    }
+
     #[test]
     fn the_bell_is_dropped_when_late_and_never_on_other_tests() {
         // Back on screen 0.6 s after 5.4 was completed: dropped, with its
@@ -2601,6 +2841,38 @@ mod tests {
         // Off at first with the roles; the bell's own switch on.
         let d = TestSettings::default();
         assert!(!Cue::Role.plays(&d) && Cue::Role.plays(&TestSettings { roles: true, ..d }));
+    }
+
+    /// A role's bell takes a shuttle's beep's place, on the beat, when it
+    /// plays (whether the phone beeps or not); a level's two beeps keep it
+    /// after them; without the bell, the beeps as they are.
+    #[test]
+    fn the_bell_rings_in_the_shuttles_beeps_place() {
+        let set = |beep, roles, bell| TestSettings {
+            beep,
+            roles,
+            bell,
+            ..TestSettings::default()
+        };
+        use Cue::*;
+        for beep in [false, true] {
+            let on = set(beep, true, true);
+            assert_eq!(sounds(&[Shuttle, Role], &on), [Bell], "{beep}");
+            let level: &[Cue] = if beep { &[Level, Role] } else { &[Role] };
+            assert_eq!(sounds(&[Level, Role], &on), level, "{beep}");
+            assert_eq!(
+                sounds(&[Shuttle], &on),
+                if beep { &[Shuttle][..] } else { &[] }
+            );
+            for off in [set(beep, false, true), set(beep, true, false)] {
+                let want: &[Cue] = if beep { &[Shuttle] } else { &[] };
+                assert_eq!(sounds(&[Shuttle, Role], &off), want, "{off:?}");
+            }
+        }
+        // The countdown's last tick and the start, the end: as they are.
+        let on = set(true, true, true);
+        assert_eq!(sounds(&[Tick, Level], &on), [Tick, Level]);
+        assert_eq!(sounds(&[End], &on), [End]);
     }
 
     #[test]
@@ -3391,6 +3663,7 @@ mod tests {
             level: false,
             speed: false,
             bpm: true,
+            role: true,
         };
         assert_eq!(words(&level("9.0", None), only_bpm), None);
         assert_eq!(
