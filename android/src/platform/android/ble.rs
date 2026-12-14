@@ -621,6 +621,26 @@ pub fn send(text: &str) -> bool {
     true
 }
 
+/// Waits, at most `max`, until what [`send`] was given has been written
+/// (or the link is down): the app is closing ([`crate::platform::closing`])
+/// and the process ends next. The writes' callbacks come on a binder
+/// thread, so this may wait on the main thread.
+pub fn flush(max: Duration) {
+    let until = Instant::now() + max;
+    loop {
+        {
+            let l = link();
+            if !l.ready || l.writer.is_idle() {
+                return;
+            }
+        }
+        if Instant::now() >= until {
+            return log::warn!("watch link: closing with lines not yet written");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Starts the next write, if one can go.
 fn pump(env: &mut JNIEnv, l: &mut Link) {
     if !l.ready {

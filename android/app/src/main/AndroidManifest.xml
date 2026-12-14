@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- TestService: the app kept running while a test counts down or runs. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
@@ -76,6 +78,19 @@
             android:name=".WatchService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- Keeps the app running while a test counts down or runs, so that
+             swiping it away in Recents closes it in order: the test is
+             stopped, on the watch too (onTaskRemoved), instead of the
+             process just ending and the watch running on alone. -->
+        <service
+            android:name=".TestService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="A timed fitness test in progress, kept in step with a smartwatch: closing the app stops it on the watch too." />
+        </service>
 
         <!-- Starts WatchService again after a reboot or an app update, when
              the direct link is on. -->
