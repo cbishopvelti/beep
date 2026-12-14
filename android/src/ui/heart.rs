@@ -262,6 +262,11 @@ impl Trail {
     pub fn percent_at(&self, heart: &Heart, t: f64) -> Option<f32> {
         Some(heart.percent_of(f64::from(self.bpm_at(t)?))? as f32)
     }
+
+    /// Whether any heart rate was heard through the test.
+    pub fn heard(&self) -> bool {
+        !self.samples.is_empty()
+    }
 }
 
 impl App {
@@ -303,6 +308,24 @@ pub(crate) struct Fill {
 }
 
 impl Fill {
+    /// The fill at a place of a ring, for the heart rate `percent` heard
+    /// there (as [`Fill::of`]); `None`, the ring whole in its own colour,
+    /// where none was. On the whole test's ring of a test the heart was
+    /// heard through (`heard`), a place none was heard at (before the
+    /// watch's first reading, while it was lost) is as low as the ring
+    /// goes, in its own colour (`plain`): whole, it would read as a heart
+    /// at its maximum.
+    pub fn at(percent: Option<f32>, band: bool, heard: bool, plain: Color32) -> Option<Fill> {
+        match percent {
+            Some(p) => Some(Fill::of(p, band)),
+            None if band && heard => Some(Fill {
+                color: plain,
+                share: BAND_BASE,
+            }),
+            None => None,
+        }
+    }
+
     /// The fill for a heart rate `percent`. On the level's ring and the
     /// shuttle's: its colour in the continuous range ([`ring_color`]),
     /// over all of the ring's width. On the whole test's ring (`band`):
@@ -914,6 +937,37 @@ mod tests {
         for from in [50.0, 60.0, 70.0, 80.0] {
             assert!((high(from) - high(90.0)).abs() < 1e-6, "{from}");
         }
+    }
+
+    /// Where no heart rate was heard, the whole test's ring is as low as
+    /// it goes once the heart was heard at all, so the start of a test,
+    /// before the watch's first reading, doesn't read as a heart at its
+    /// maximum; whole, as before, with no heart rate in the whole test.
+    #[test]
+    fn the_whole_tests_ring_is_low_where_no_heart_rate_was_heard() {
+        let plain = Color32::from_rgb(1, 2, 3);
+        assert_eq!(
+            Fill::at(None, true, true, plain),
+            Some(Fill {
+                color: plain,
+                share: BAND_BASE
+            })
+        );
+        assert_eq!(Fill::at(None, true, false, plain), None);
+        // The thin rings are whole in their own colour there, as before.
+        assert_eq!(Fill::at(None, false, true, plain), None);
+        for band in [false, true] {
+            assert_eq!(
+                Fill::at(Some(75.0), band, true, plain),
+                Some(Fill::of(75.0, band))
+            );
+        }
+        // And a trail knows whether it heard any.
+        let mut trail = Trail::default();
+        trail.record(true, 1.0, None);
+        assert!(!trail.heard());
+        trail.record(true, 9.0, Some(98));
+        assert!(trail.heard());
     }
 
     #[test]
