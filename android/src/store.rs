@@ -25,7 +25,8 @@
 //! with `"nolog":true` on a result whose log the watch said it hasn't got,
 //! and `"el":7,"es":3` on one whose score was edited (the recorded `l`,
 //! `s` and `d` stay as they were), with `"ep":true` while that edit (or,
-//! with no `el`, its removal) hasn't been seen on the watch yet.
+//! with no `el`, its removal) hasn't been seen on the watch yet, and
+//! `"note":"Windy, wet grass"` on one with a note typed on the phone.
 //! `p` is the speed progression's JSON form ([`crate::tables::Prog::json`]:
 //! a preset's index, `[start, inc]`, or a custom table's string,
 //! `"t8.5x7;9x8"`). A result kept before the phone
@@ -69,6 +70,12 @@
 //! pending follows the watch's history (a phone whose data was lost gets
 //! its edits back from it). A test the phone ran alone has no pending:
 //! the watch never had it.
+//!
+//! **Notes.** A result can have a note, typed on its page
+//! ([`Store::set_note`]): the phone's alone. It never goes to the watch
+//! (which has no room to show it, nor keys to type it), so a history from
+//! the watch leaves it as it is, and it goes with the result when that's
+//! deleted. A TCX shared from the result carries it in its notes.
 //!
 //! **Deleting.** A result deleted on the phone ([`Store::delete`]) goes at
 //! once, with its log, and leaves a *pending* tombstone: the watch hasn't
@@ -207,6 +214,8 @@ pub struct TestResult {
     pub log: LogState,
     /// With a score edited on the phone: the recorded one.
     pub edited: Option<Edited>,
+    /// The note typed on the phone ([`Store::set_note`]), empty when none.
+    pub note: String,
 }
 
 impl TestResult {
@@ -247,6 +256,8 @@ struct Rec {
     /// `edit` (or, `None`, the edit taken off) was made on the phone and
     /// hasn't been seen on the watch yet.
     pending: bool,
+    /// The note typed on the phone, empty when none.
+    note: String,
 }
 
 impl Rec {
@@ -256,6 +267,7 @@ impl Rec {
             nolog: false,
             edit: None,
             pending: false,
+            note: String::new(),
         }
     }
 
@@ -267,6 +279,9 @@ impl Rec {
         }
         if self.pending {
             v["ep"] = true.into();
+        }
+        if !self.note.is_empty() {
+            v["note"] = self.note.clone().into();
         }
         v
     }
@@ -282,6 +297,7 @@ impl Rec {
         Some(Rec {
             nolog: v["nolog"].as_bool().unwrap_or(false),
             pending: v["ep"].as_bool().unwrap_or(false) && link::is_log_name(&entry.f),
+            note: v["note"].as_str().map(tidy_note).unwrap_or_default(),
             entry,
             edit,
         })
@@ -305,8 +321,23 @@ impl Rec {
             entry.d = edited_distance(entry.m, s, entry.p);
             e
         });
-        TestResult { entry, log, edited }
+        TestResult {
+            entry,
+            log,
+            edited,
+            note: self.note.clone(),
+        }
     }
+}
+
+/// The most a note keeps, in characters.
+pub const NOTE_MAX: usize = 2000;
+
+/// A note as it's kept: without the blank space and lines at its start and
+/// end, and no longer than [`NOTE_MAX`] characters.
+pub fn tidy_note(note: &str) -> String {
+    let kept: String = note.trim().chars().take(NOTE_MAX).collect();
+    kept.trim_end().to_string()
 }
 
 /// The metres score `s` gives on an `m` metre course with progression `p`
@@ -1120,6 +1151,28 @@ impl Store {
         })
     }
 
+    /// Sets result `f`'s note (the user, on its page) to `note`
+    /// ([`tidy_note`]: an empty one takes it off). The phone's alone:
+    /// nothing goes to the watch. False, and nothing written, when it's
+    /// the note already, or the store hasn't got the result.
+    pub fn set_note(&self, f: &str, note: &str) -> io::Result<bool> {
+        if !link::is_result_name(f) {
+            return Ok(false);
+        }
+        let note = tidy_note(note);
+        self.change(|data| {
+            let Some(i) = data.find(f) else {
+                return false;
+            };
+            let r = &mut data.results[i];
+            if r.note == note {
+                return false;
+            }
+            r.note = note;
+            true
+        })
+    }
+
     /// The edits made on the phone the watch hasn't been seen with yet, by
     /// log file name: the score, or `None` for an edit taken off. What the
     /// sync sends a watch that takes them (`beeptest-edit`).
@@ -1292,18 +1345,21 @@ impl Store {
         let log = self
             .log(f)
             .ok_or_else(|| "The log hasn't come from the watch yet".to_string())?;
-        // An edited score is the TCX's summary (its notes); the laps, the
-        // samples and the CSV's rows are the log's, as recorded.
-        let summary = self
-            .result(f)
+        // An edited score is the TCX's summary (its notes), and the note
+        // follows it there; the laps, the samples and the CSV's rows are
+        // the log's, as recorded.
+        let result = self.result(f);
+        let summary = result
+            .as_ref()
             .filter(|r| r.edited.is_some())
             .map(|r| beeplog::Summary {
                 level: r.entry.l,
                 shuttle: r.entry.s,
                 dist: r.entry.d,
             });
+        let note = result.map(|r| r.note).unwrap_or_default();
         let text = match kind {
-            Export::Tcx => beeplog::to_tcx_with(&log, min_confidence, summary)?,
+            Export::Tcx => beeplog::to_tcx_noted(&log, min_confidence, summary, &note)?,
             Export::Csv => beeplog::to_csv(&log)?,
         };
         let path = self.dir.join("exports").join(format!(
@@ -2350,6 +2406,89 @@ mod tests {
             "{tcx}"
         );
         assert!(store.pending_edits().is_empty());
+    }
+
+    #[test]
+    fn a_note_is_the_phones_alone_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let hist = Hist { len: 10, crc: 99 };
+        store
+            .merge_history(&[eight_one(A, 2_000), eight_one(B, 1_000)], hist)
+            .unwrap();
+        assert_eq!(store.result(A).unwrap().note, "");
+        // Kept tidy: no blank space or lines at either end.
+        assert!(store.set_note(A, "\n  Windy,\nwet grass  \n\n").unwrap());
+        assert_eq!(store.result(A).unwrap().note, "Windy,\nwet grass");
+        assert!(!store.set_note(A, "Windy,\nwet grass").unwrap(), "the same");
+        assert!(!store.set_note(C, "no such result").unwrap());
+        assert!(!store.set_note("../x", "not a name").unwrap());
+        // Nothing for the watch: no pending edit, and its history (with
+        // or without an edit) leaves the note alone.
+        assert!(store.pending_edits().is_empty());
+        let h2 = Hist { len: 11, crc: 98 };
+        store
+            .merge_history_edited(&[(eight_one(A, 2_000), Some(at(7, 3)))], h2, None)
+            .unwrap();
+        let r = store.result(A).unwrap();
+        assert_eq!(
+            (r.score(), r.note.as_str()),
+            (at(7, 3), "Windy,\nwet grass")
+        );
+        // Kept in results.json, and read back.
+        let file = std::fs::read_to_string(dir.path().join("results.json")).unwrap();
+        let v: Value = serde_json::from_str(&file).unwrap();
+        let a = v["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["f"] == A)
+            .unwrap();
+        assert_eq!(a["note"], "Windy,\nwet grass");
+        assert!(file.matches("\"note\"").count() == 1, "none on B: {file}");
+        assert_eq!(Store::open(dir.path()).unwrap().results(), store.results());
+        // As long as it may be, and no longer.
+        let long = "a".repeat(NOTE_MAX + 50);
+        assert!(store.set_note(A, &long).unwrap());
+        assert_eq!(store.result(A).unwrap().note.chars().count(), NOTE_MAX);
+        // An empty one takes it off.
+        assert!(store.set_note(A, " \n ").unwrap());
+        assert_eq!(store.result(A).unwrap().note, "");
+        let file = std::fs::read_to_string(dir.path().join("results.json")).unwrap();
+        assert!(!file.contains("\"note\""), "{file}");
+        // It goes with its result.
+        store.set_note(B, "gone soon").unwrap();
+        store.delete(B).unwrap();
+        assert!(store.result(B).is_none());
+    }
+
+    #[test]
+    fn a_notes_in_its_tcx() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let e = eight_one(PHONE, 1_781_344_800_000);
+        let log = "start,1781344800000,-60,20\n0.0,0,0,1,0,0.0\nend,9.0,8,1,1240,0,0\n";
+        store.add_phone_result(&e, log).unwrap();
+        store
+            .set_note(PHONE, "Sports hall <A&B>\nfelt good")
+            .unwrap();
+        let tcx = std::fs::read_to_string(store.export(PHONE, Export::Tcx, 0.0).unwrap()).unwrap();
+        assert!(
+            tcx.contains(
+                "<Notes>20m beep test result 8.1, 1240 m\nSports hall &lt;A&amp;B&gt;\nfelt good</Notes>"
+            ),
+            "{tcx}"
+        );
+        // After an edited score too.
+        store.edit(PHONE, Some(at(7, 3))).unwrap();
+        let tcx = std::fs::read_to_string(store.export(PHONE, Export::Tcx, 0.0).unwrap()).unwrap();
+        assert!(
+            tcx.contains("<Notes>20m beep test result 7.3, 1080 m\nSports hall"),
+            "{tcx}"
+        );
+        // The CSV is the log's, as recorded.
+        let csv = std::fs::read_to_string(store.export(PHONE, Export::Csv, 0.0).unwrap()).unwrap();
+        assert!(!csv.contains("Sports hall"));
     }
 
     #[test]

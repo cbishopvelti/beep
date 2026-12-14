@@ -269,6 +269,17 @@ pub fn to_tcx_with(
     min_confidence: f64,
     edited: Option<Summary>,
 ) -> Result<String, String> {
+    to_tcx_noted(log, min_confidence, edited, "")
+}
+
+/// [`to_tcx_with`], with the result's note (typed on the phone, empty for
+/// none) after the result in the activity's notes, on a line of its own.
+pub fn to_tcx_noted(
+    log: &Log,
+    min_confidence: f64,
+    edited: Option<Summary>,
+    note: &str,
+) -> Result<String, String> {
     let min_conf = or(min_confidence, 0.0);
     let samples = &log.samples;
     if samples.is_empty() {
@@ -367,10 +378,12 @@ pub fn to_tcx_with(
         ));
         x.push("   </Lap>".into());
     }
-    x.push(format!(
-        "   <Notes>{}</Notes>",
-        esc(&result_text_with(log, edited))
-    ));
+    let mut notes = result_text_with(log, edited);
+    if !note.trim().is_empty() {
+        notes.push('\n');
+        notes.push_str(note.trim());
+    }
+    x.push(format!("   <Notes>{}</Notes>", esc(&notes)));
     x.push(
         "   <Creator xsi:type=\"Device_t\"><Name>Bangle.js Beep Test</Name><UnitId>0</UnitId>\
          <ProductID>0</ProductID><Version><VersionMajor>0</VersionMajor>\
