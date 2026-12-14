@@ -50,7 +50,7 @@ if (isNaN(START)) throw new Error("BEEP_TEST_TIME: can't read " + process.env.BE
    (tools/install.js), straight from metadata.json. */
 function extraFiles() {
   // Test-only boot code (runs first): record who asked for GPS and HRM power
-  // in GPS_USERS and HRM_USERS, e.g. GPS_USERS.beeptest == 1. (The emulator
+  // in GPS_USERS, HRM_USERS and MAG_USERS, e.g. GPS_USERS.beeptest == 1. (The emulator
   // has no GPS or heart rate sensor: tests emit "GPS" and "HRM" events.)
   const spy = (fn, list) =>
     `(function(){var o=Bangle.${fn};global.${list}={};` +
@@ -65,7 +65,7 @@ function extraFiles() {
   const bt = "(function(){NRF.getSecurityStatus=function(){return {connected:require(\"Storage\").list(/^test\\.bt$/).length>0}};" +
     "global.SENT=[];Bluetooth.println=function(s){if(s)SENT.push(s)};})();\n";
   const files = [
-    { name: "0test.boot.js", content: spy("setGPSPower", "GPS_USERS") + spy("setHRMPower", "HRM_USERS") + bt },
+    { name: "0test.boot.js", content: spy("setGPSPower", "GPS_USERS") + spy("setHRMPower", "HRM_USERS") + spy("setCompassPower", "MAG_USERS") + bt },
     { name: "messages", content: "exports.clearAll=function(){};exports.pushMessage=function(m){(global.MESSAGES=global.MESSAGES||[]).push(m)};\n" }
   ];
   const android = JSON.parse(fs.readFileSync(path.join(APPS, "apps/android/metadata.json")));

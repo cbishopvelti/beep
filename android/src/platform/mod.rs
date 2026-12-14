@@ -84,6 +84,8 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 static REPAINT: Mutex<Option<egui::Context>> = Mutex::new(None);
 /// Whether [`keep_screen_on`] was last told on.
 static SCREEN_ON: AtomicBool = AtomicBool::new(false);
+/// What [`motion_sensors`] was last told.
+static MOTION_ON: AtomicBool = AtomicBool::new(false);
 
 /// The process's one store, opened on `files_dir` the first time (the
 /// activity and the broadcast receivers run in the same process and share
@@ -114,7 +116,7 @@ pub fn dispatch(input: Input) {
     let Some(store) = store() else {
         return log::error!("input before the store opened: {input:?}");
     };
-    let (changed, cues, said, reached, active) = {
+    let (changed, cues, said, reached, active, motion) = {
         let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
         let engine = engine.get_or_insert_with(Engine::new);
         let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -165,7 +167,14 @@ pub fn dispatch(input: Input) {
         if sync && !updating && !(installed && engine.progress().active()) {
             changed |= send(&engine.handle_at(&store, Input::SyncNow, clock), false);
         }
-        (changed, cues, said, reached, engine.test_active())
+        (
+            changed,
+            cues,
+            said,
+            reached,
+            engine.test_active(),
+            engine.wants_motion(),
+        )
     };
     if changed {
         GENERATION.fetch_add(1, Ordering::Relaxed);
@@ -185,6 +194,9 @@ pub fn dispatch(input: Input) {
             ready_voice();
         }
         keep_screen_on(active);
+    }
+    if MOTION_ON.swap(motion, Ordering::Relaxed) != motion {
+        motion_sensors(motion);
     }
     repaint();
 }
@@ -345,7 +357,27 @@ pub fn now_ms() -> i64 {
 pub fn mono_s() -> f64 {
     static START: OnceLock<f64> = OnceLock::new();
     let now = boot_s();
-    now - *START.get_or_init(|| now)
+    (now - *START.get_or_init(|| now)) * fast()
+}
+
+/// The desktop's `BEEP_FAST`: its clock runs that many times as fast (for
+/// screenshots of a test well under way). 1 on the phone.
+fn fast() -> f64 {
+    #[cfg(not(target_os = "android"))]
+    {
+        static FAST: OnceLock<f64> = OnceLock::new();
+        *FAST.get_or_init(|| {
+            std::env::var("BEEP_FAST")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .filter(|&f: &f64| f > 0.0)
+                .unwrap_or(1.0)
+        })
+    }
+    #[cfg(target_os = "android")]
+    {
+        1.0
+    }
 }
 
 /// `CLOCK_BOOTTIME`, seconds: monotonic, and counting suspend (a Linux
@@ -379,8 +411,8 @@ pub const HAS_BLUETOOTH: bool = cfg!(target_os = "android");
 #[cfg(target_os = "android")]
 pub use android::{
     beep, density, font_scale, keep_screen_on, keep_watch, keyboard_wanted, leave, light_bars,
-    nav_bar_px, ready_voice, restart_keyboard, say, send_line, share_file, status_bar_px,
-    system_dark,
+    motion_sensors, nav_bar_px, ready_voice, restart_keyboard, say, send_line, share_file,
+    status_bar_px, system_dark, take_motion,
 };
 
 #[cfg(target_os = "android")]
@@ -521,6 +553,51 @@ pub fn keep_screen_on(on: bool) {
 
 #[cfg(not(target_os = "android"))]
 static KEPT_ON: AtomicBool = AtomicBool::new(false);
+
+/// Starts the phone's motion sensors (the rotation vector and the
+/// accelerometer), or stops them: a test the phone runs alone with Auto
+/// stop on ([`crate::turns`]). [`dispatch`] calls it as that starts and
+/// ends. The desktop has none: it can pretend a runner carries it
+/// (`BEEP_PHONE_RUNNER`, [`take_motion`]).
+#[cfg(not(target_os = "android"))]
+pub fn motion_sensors(on: bool) {
+    log::info!("motion sensors: {on}");
+    *DESK_MOTION.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// The desktop's pretend runner: when its readings got to, mono s.
+#[cfg(not(target_os = "android"))]
+static DESK_MOTION: Mutex<Option<f64>> = Mutex::new(None);
+
+/// The sensors' readings since the last call (the UI's frame passes them
+/// on: `crate::run::Input::Motion`), oldest first, timed on [`mono_s`]'s
+/// clock. The desktop, with `BEEP_PHONE_RUNNER` set, pretends a runner has
+/// the phone ([`crate::turns::pretend`]: `late` for one who's late from
+/// the 6th beep on, `still` for the phone left on the floor, anything else
+/// one who turns in time).
+#[cfg(not(target_os = "android"))]
+pub fn take_motion() -> Vec<crate::turns::Motion> {
+    let Ok(how) = std::env::var("BEEP_PHONE_RUNNER") else {
+        return Vec::new();
+    };
+    if !MOTION_ON.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+    let snap = test_snapshot(&WatchState::default(), &TestSettings::default());
+    let now = mono_s();
+    let mut last = DESK_MOTION.lock().unwrap_or_else(|e| e.into_inner());
+    let from = last.unwrap_or(now - 0.1).max(now - 5.0);
+    *last = Some(now);
+    let mut out = Vec::new();
+    let mut at = from + 0.02;
+    while at <= now {
+        // (the snapshot's `t` is now's)
+        let t = snap.t - (now - at);
+        out.extend(crate::turns::pretend(&how, snap.m, snap.p, t, at));
+        at += 0.02;
+    }
+    out
+}
 
 /// What [`keep_screen_on`] was last told (the desktop only, for the tests).
 #[cfg(not(target_os = "android"))]

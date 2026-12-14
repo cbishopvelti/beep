@@ -97,6 +97,7 @@
 use crate::link::{self, Ended, Live, LiveRun};
 use crate::store::{Entry, Say, Store, TestSettings, WatchState};
 use crate::tables::{self, Boundary, Prog, Score};
+use crate::turns::{Motion, OnYou, Turned, Turns};
 
 /// How often `beeptest-live` goes again while the Test page shows, s.
 pub const LIVE_REPEAT_S: f64 = 5.0;
@@ -160,6 +161,9 @@ pub enum Cue {
     Level,
     /// The end of the test: one long beep.
     End,
+    /// A beep reached late (the phone's own turn detection, on a test it
+    /// runs alone: [`crate::turns`]): two short, low beeps.
+    Late,
     /// A shuttle that is a police role's standard completed
     /// (`crate::police`; on another test than the police test, the same
     /// level and shuttle, or the level's end for one past its shuttles): a
@@ -303,7 +307,7 @@ pub struct Clock {
 }
 
 /// What the test is told (through `crate::sync::Input`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Input {
     /// Start pressed: a test of the phone's settings.
     Start,
@@ -317,6 +321,10 @@ pub enum Input {
     Live(Live),
     /// The UI's frame, or the sync's tick: the cues, the waits, the end.
     Frame,
+    /// The phone's sensors' readings since the last frame (the UI's, just
+    /// before it): its turn detection, on a test it runs alone
+    /// ([`Run::wants_motion`]).
+    Motion(Vec<Motion>),
     /// The direct link to the watch connected (`true`) or dropped.
     Link(bool),
     /// The watch's `state` came: `run`, the test it's counting down or
@@ -332,7 +340,12 @@ impl Input {
     fn is_ui(&self) -> bool {
         matches!(
             self,
-            Input::Start | Input::Stop { .. } | Input::New | Input::Page(_) | Input::Frame
+            Input::Start
+                | Input::Stop { .. }
+                | Input::New
+                | Input::Page(_)
+                | Input::Frame
+                | Input::Motion(_)
         )
     }
 }
@@ -408,6 +421,9 @@ pub struct Finished {
     /// `dist` and `dur` are 0 until the watch's result comes with the
     /// sync, and then they're the watch's.
     pub unheard: bool,
+    /// The phone's turn detection stopped it, after this many beeps in a
+    /// row reached late (a test it ran alone).
+    pub late: Option<u32>,
 }
 
 /// Everything the Test page draws, at one moment.
@@ -452,6 +468,13 @@ pub struct Snapshot {
     /// GPS speed as last heard, km/h, when the test records it and there
     /// was a fix in the last [`READING_S`].
     pub gps_speed: Option<f64>,
+    /// The watch's turn detection (Auto stop), while it can tell the
+    /// runner's turns: beeps missed in a row, and how many stop the test.
+    /// On a test the phone runs alone, the phone's own.
+    pub late: Option<(u8, u8)>,
+    /// A test the phone runs alone with Auto stop on, and the phone has
+    /// been still a while: it isn't on the runner, and can't see turns.
+    pub off_you: bool,
     /// When done.
     pub result: Option<Finished>,
     /// Ready, because the test followed was cancelled on the watch (or
@@ -505,6 +528,17 @@ struct Test {
     /// The heart rate and when it was heard.
     bpm: Option<(u32, f64)>,
     gs: Option<(f64, f64)>,
+    /// The watch's turn detection, as its last `live` said: beeps missed in
+    /// a row now, and how many stop the test (`None`: off, or it can't
+    /// tell the runner's turns yet).
+    late: Option<(u8, u8)>,
+    /// Auto stop's setting when it started (0 off).
+    ms: u8,
+    /// The phone's own turn detection: running alone with Auto stop on.
+    turns: Option<Turns>,
+    /// It stopped it: scored to this `t` (just past the last beep reached
+    /// in time), after this many late.
+    scored_to: Option<(f64, u8)>,
     /// The cues up to this `t` are done.
     cue_t: f64,
     /// The wall clock at `t` 0, Unix ms (a test run alone is dated by it).
@@ -576,6 +610,10 @@ impl Test {
             heard: None,
             bpm: None,
             gs: None,
+            late: None,
+            ms: 0,
+            turns: None,
+            scored_to: None,
             cue_t: now.mono - origin,
             wall_origin_ms: now.wall_ms + ((origin - now.mono) * 1000.0).round() as i64,
             boundaries: tables::boundaries(m, p),
@@ -752,7 +790,8 @@ impl Test {
             let pos = tables::position(self.m, 1e9, self.p);
             (pos.next_at, pos)
         } else {
-            (t, tables::position(self.m, t, self.p))
+            let at = self.scored_to.map_or(t, |s| s.0.min(t));
+            (t, tables::position(self.m, at, self.p))
         };
         Finished {
             m: self.m,
@@ -764,6 +803,17 @@ impl Test {
             on_phone,
             completed,
             unheard: false,
+            late: self
+                .scored_to
+                .filter(|_| !completed)
+                .map(|s| u32::from(s.1)),
+        }
+    }
+
+    /// The phone runs it alone: its own turn detection, with Auto stop on.
+    fn detect(&mut self) {
+        if self.ms > 0 && self.turns.is_none() && matches!(self.with, With::Alone) {
+            self.turns = Some(Turns::new(self.m, self.p, self.ms));
         }
     }
 }
@@ -862,6 +912,7 @@ impl Run {
             Input::WatchRun(run) => self.watch_run(store, run, now, &mut out),
             Input::Synced => self.synced(store),
             Input::Frame => {}
+            Input::Motion(readings) => self.motion(store, &readings, now, &mut out),
             Input::Link(up) => {
                 if up {
                     // The watch forgot the live link when the link
@@ -894,6 +945,46 @@ impl Run {
         out
     }
 
+    /// The phone's own turn detection wants its sensors' readings
+    /// ([`Input::Motion`]).
+    pub fn wants_motion(&self) -> bool {
+        matches!(&self.state, State::Test(t) if t.turns.is_some())
+    }
+
+    /// The sensors' readings: a beep reached late is cued, and Auto stop's
+    /// number of them in a row ends the test, scored to the last beep
+    /// reached in time (its time and log run to now, as the watch's).
+    fn motion(&mut self, store: &Store, readings: &[Motion], now: Clock, out: &mut Out) {
+        let State::Test(test) = &mut self.state else {
+            return;
+        };
+        let at: Vec<f64> = readings.iter().map(|r| test.t(r.t())).collect();
+        let Some(turns) = test.turns.as_mut() else {
+            return;
+        };
+        let mut stop = None;
+        for (r, t) in readings.iter().zip(at) {
+            match turns.motion(r, t) {
+                Some(Turned::Miss { x, k }) => {
+                    log::info!("test: late for beep {k} ({x} in a row)");
+                    out.cues.push(Cue::Late);
+                }
+                Some(Turned::Stop { g }) => {
+                    stop = Some((turns.beep_at(g) + 0.001, turns.x));
+                    break;
+                }
+                None => {}
+            }
+        }
+        if let Some(to) = stop {
+            log::info!("test: Auto stop, {} late in a row", to.1);
+            test.scored_to = Some(to);
+            test.turns = None;
+            let t = test.t(now.mono);
+            self.end(store, t, false, out);
+        }
+    }
+
     /// The app is on screen: the UI gave an input in the last
     /// [`UI_GONE_S`].
     fn on_screen(&self, now: f64) -> bool {
@@ -920,6 +1011,7 @@ impl Run {
                 log::info!("test: no answer from the watch: running alone");
                 test.with = With::Alone;
                 test.align = None;
+                test.detect();
                 alone = Some(test.origin);
             }
             if let Some((_, at)) = test.align.as_ref().and_then(|a| a.asked)
@@ -980,6 +1072,8 @@ impl Run {
         };
         let mut test = Test::new(m, p, gps, now.mono + COUNTDOWN_S, with, now);
         test.from_phone = true;
+        test.ms = settings.miss.min(link::MAX_MISS);
+        test.detect();
         // The phone's clock is the test's when the watch can move its
         // start to it: the watch starts no sooner than the phone.
         if watch.shift && matches!(test.with, With::Joining { .. }) {
@@ -1310,6 +1404,7 @@ impl Run {
         test.heard_rate(r.bpm, r.t);
         test.bpm = Some((r.bpm, now.mono));
         test.gs = r.gs.map(|g| (g, now.mono));
+        test.late = r.miss.zip(r.late).map(|(miss, late)| (late, miss));
     }
 
     /// What the Test page draws at `now` (mono s). `watch` and `settings`
@@ -1349,6 +1444,8 @@ impl Run {
             total: 0,
             bpm: None,
             gps_speed: None,
+            late: None,
+            off_you: false,
             result: None,
             cancelled_on_watch: false,
         };
@@ -1420,6 +1517,11 @@ impl Run {
                     .gs
                     .filter(|&(_, at)| live && test.gps && recent(at))
                     .map(|(g, _)| g);
+                s.late = test.late.filter(|_| live);
+                if let Some(turns) = test.turns.as_ref().filter(|_| !live && t >= 0.0) {
+                    s.late = turns.sure().then_some((turns.x, turns.ms));
+                    s.off_you = turns.on_you() == OnYou::No;
+                }
                 s
             }
         }
@@ -1535,6 +1637,7 @@ pub fn phone_log(
         dur: end.round() as u32,
         max: 0,
         avg: 0,
+        late: done.late,
     };
     (s, entry)
 }
@@ -1632,6 +1735,8 @@ mod tests {
             bpm,
             gs: None,
             sh: None,
+            miss: None,
+            late: None,
         }))
     }
 
@@ -1742,6 +1847,8 @@ mod tests {
             bpm: 0,
             gs: None,
             sh: Some((n, moved)),
+            miss: None,
+            late: None,
         }))
     }
 
@@ -2167,6 +2274,110 @@ mod tests {
         assert!(t.store.results().is_empty());
     }
 
+    /// Frames every 0.1 s until `until`, each after the readings of a
+    /// runner (`crate::turns::pretend`'s `how`) since the last: the cues
+    /// played.
+    fn frames_carried(t: &mut T, how: &str, until: f64) -> Vec<(f64, Cue)> {
+        let mut cues = Vec::new();
+        while t.now < until && t.run.active() {
+            let from = t.now;
+            t.now = (t.now + 0.1).min(until);
+            if t.run.wants_motion() {
+                let snap = t.snap();
+                let mut readings = Vec::new();
+                let mut at = from + 0.02;
+                while at <= t.now + 1e-9 {
+                    readings.extend(crate::turns::pretend(
+                        how,
+                        snap.m,
+                        snap.p,
+                        snap.t - (t.now - at),
+                        at,
+                    ));
+                    at += 0.02;
+                }
+                for c in t.go(Input::Motion(readings)).cues {
+                    cues.push((t.now, c));
+                }
+            }
+            for c in t.go(Input::Frame).cues {
+                cues.push((t.now, c));
+            }
+        }
+        cues
+    }
+
+    /// Auto stop on the phone alone: its sensors only while it runs a test
+    /// alone with Auto stop on; a runner late for a beep gets the late
+    /// cue, and one late for two in a row is stopped, scored to the last
+    /// beep made, kept with how many late; one turning in time, or a phone
+    /// left still (which the page says), is never stopped.
+    #[test]
+    fn the_phone_alone_stops_a_test_turned_late_for_twice() {
+        let mut t = T::new(false);
+        assert!(!t.run.wants_motion());
+        t.go(Input::Start);
+        assert!(t.run.wants_motion());
+        let cues = frames_carried(&mut t, "stop", 1003.0 + 120.0);
+        let late: Vec<f64> = cues
+            .iter()
+            .filter(|c| c.1 == Cue::Late)
+            .map(|c| c.0 - 1003.0)
+            .collect();
+        // Beep 6 (54 s: shuttles of 9 s at 8 km/h on 20 m) missed: one late
+        // cue, about 2 s after it; beep 7 (the level's, 63 s) stops it.
+        assert_eq!(late.len(), 1, "{cues:?}");
+        assert!((55.0..57.0).contains(&late[0]), "{late:?} {cues:?}");
+        assert_eq!(cues.last().unwrap().1, Cue::End);
+        let s = t.snap();
+        assert_eq!(s.phase, Phase::Done);
+        assert!(!t.run.wants_motion());
+        let done = s.result.unwrap();
+        assert_eq!(
+            (done.score.text(), done.dist, done.late),
+            ("1.5".to_string(), 100, Some(2))
+        );
+        // (Its time is to when it stopped.)
+        assert!((64.0..66.0).contains(&done.dur), "{}", done.dur);
+        let r = t.store.result(done.f.as_deref().unwrap()).unwrap();
+        assert_eq!((r.entry.l, r.entry.s, r.entry.late), (1, 5, Some(2)));
+
+        // In time: no late cue, no stop, and the page shows it turning in time.
+        let mut t = T::new(false);
+        t.go(Input::Start);
+        let cues = frames_carried(&mut t, "", 1003.0 + 120.0);
+        assert!(
+            cues.iter().all(|c| c.1 != Cue::Late && c.1 != Cue::End),
+            "{cues:?}"
+        );
+        let s = t.snap();
+        assert_eq!(
+            (s.phase, s.late, s.off_you),
+            (Phase::Running, Some((0, 2)), false)
+        );
+
+        // Still: never stopped, and it says the phone isn't on the runner.
+        let mut t = T::new(false);
+        t.go(Input::Start);
+        let cues = frames_carried(&mut t, "still", 1003.0 + 120.0);
+        assert!(
+            cues.iter().all(|c| c.1 != Cue::Late && c.1 != Cue::End),
+            "{cues:?}"
+        );
+        let s = t.snap();
+        assert_eq!((s.phase, s.late, s.off_you), (Phase::Running, None, true));
+
+        // Auto stop off: no sensors.
+        let mut t = T::new(false);
+        t.settings.miss = 0;
+        t.go(Input::Start);
+        assert!(!t.run.wants_motion());
+        // With the watch: its detection, not the phone's.
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        assert!(!t.run.wants_motion());
+    }
+
     /// The UK police test on the phone alone (a 0.0.7 watch hasn't got it:
     /// it isn't asked, and the page says it needs updating): its table's
     /// levels, shuttles and speeds, every cue on the table's times, the end
@@ -2268,6 +2479,8 @@ mod tests {
             bpm: 150,
             gs: None,
             sh: None,
+            miss: None,
+            late: None,
         }))
     }
 
@@ -2665,6 +2878,7 @@ mod tests {
     #[test]
     fn the_phones_log_is_the_watchs_format() {
         let done = Finished {
+            late: None,
             m: 20,
             p: Prog::STANDARD,
             score: Score {
@@ -3131,6 +3345,7 @@ mod tests {
             dur: 85,
             max: 171,
             avg: 150,
+            late: None,
         };
         t.store
             .merge_history(std::slice::from_ref(&e), link::Hist::default())

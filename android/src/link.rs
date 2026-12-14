@@ -58,12 +58,18 @@ pub const MAX_DEL: usize = 30;
 /// reaches it through Gadgetbridge: `state`'s `police`, `presets` and
 /// `table` say what the watch app can run, `edit` that it keeps an
 /// edited score, and `shift` that it takes [`shift_line`] (whose answer is
-/// `live`'s `sh`).
-pub const EXTRAS: [&str; 30] = [
+/// `live`'s `sh`); `state`'s and `live`'s `miss` and `live`'s `late` are
+/// turn detection's (Auto stop).
+pub const EXTRAS: [&str; 32] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
-    "table", "edit", "shift", "sh",
+    "table", "edit", "shift", "sh", "miss", "late",
 ];
+/// The most beeps missed in a row Auto stop can be set to (0 is off).
+pub const MAX_MISS: u8 = 5;
+/// Auto stop's setting until one is chosen: the test's own rule, two
+/// beeps missed in a row.
+pub const DEFAULT_MISS: u8 = 2;
 /// The countdown a test started from the phone has, seconds
 /// (`beeptest-start`'s `cd`; the watch app's own `COUNTDOWN`).
 pub const COUNTDOWN: u32 = 3;
@@ -293,6 +299,17 @@ pub fn set_line(m: Option<u32>, gps: Option<bool>, p: Option<Prog>) -> String {
     gb(&json)
 }
 
+/// `\x10GB({"t":"beeptest-set","miss":2})\n`: the watch's Auto stop (turn
+/// detection): a test stops after `miss` beeps missed in a row, 0 is off,
+/// at most [`MAX_MISS`]. Only to a watch whose `state` has `miss` (0.0.15
+/// on).
+pub fn miss_line(miss: u8) -> String {
+    gb(&format!(
+        "{{\"t\":\"beeptest-set\",\"miss\":{}}}",
+        miss.min(MAX_MISS)
+    ))
+}
+
 /// `\x10GB({"t":"beeptest-edit","f":"...","l":7,"s":3})\n`: the score
 /// the runner says they reached in result `f` (its log's name), which the
 /// watch keeps on its history entry beside the recorded one (`el`, `es`,
@@ -400,6 +417,10 @@ pub struct State {
     /// The watch app moves a test's start when asked (`shift` `"1"`, from
     /// 0.0.14): the phone may send it [`shift_line`].
     pub shift: bool,
+    /// Its Auto stop setting (`miss`, from 0.0.15: beeps missed in a row
+    /// that stop a test, 0 off): `None` from a watch app without turn
+    /// detection (or a `miss` that isn't 0 to [`MAX_MISS`]).
+    pub miss: Option<u8>,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -500,6 +521,12 @@ pub struct LiveRun {
     /// `n`, and the seconds the watch moved the start by (0 when it
     /// didn't). `t` is already by the moved start.
     pub sh: Option<(u32, f64)>,
+    /// Its Auto stop (`miss`): beeps missed in a row that stop it; `None`
+    /// with it off, or from a watch app without turn detection.
+    pub miss: Option<u8>,
+    /// Beeps missed in a row now (`late`); `None` while the watch can't
+    /// tell the runner's turns yet, or with Auto stop off.
+    pub late: Option<u8>,
 }
 
 // `t` and `gs` are checked finite.
@@ -542,6 +569,18 @@ fn shown(s: &str) -> String {
     } else {
         format!("{cut:?}")
     }
+}
+
+/// A whole number from 0 to `max` written with at most 2 digits, else
+/// `None` (`miss` and `late`: one that isn't is as none, and the rest of
+/// the event stands).
+fn small(v: &str, max: u8) -> Option<u8> {
+    (1..=2)
+        .contains(&v.len())
+        .then(|| unsigned(v))
+        .flatten()
+        .filter(|&n| n <= max as u64)
+        .map(|n| n as u8)
 }
 
 /// Checks the extras of a watch event (all strings, as Gadgetbridge gives
@@ -659,6 +698,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 table: extras.get("table").is_some_and(|l| l == "1"),
                 edit: extras.get("edit").is_some_and(|l| l == "1"),
                 shift: extras.get("shift").is_some_and(|l| l == "1"),
+                miss: extras.get("miss").and_then(|v| small(v, MAX_MISS)),
             }))
         }
         "live" => match get("st")? {
@@ -704,6 +744,11 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                     bpm,
                     gs,
                     sh,
+                    miss: extras
+                        .get("miss")
+                        .and_then(|v| small(v, MAX_MISS))
+                        .filter(|&n| n > 0),
+                    late: extras.get("late").and_then(|v| small(v, 99)),
                 })))
             }
             "idle" => {
@@ -963,6 +1008,8 @@ fn history_entry(v: &serde_json::Value) -> Option<crate::store::Entry> {
         dur: small("dur")?,
         max: small("max")?,
         avg: small("avg")?,
+        // (Stopped by turn detection, for so many beeps late in a row.)
+        late: small("late").filter(|&n| n > 0 && n <= 99),
     })
 }
 
@@ -1202,6 +1249,7 @@ mod tests {
                 table: false,
                 edit: false,
                 shift: false,
+                miss: None,
             }))
         );
         let mut s = state();
@@ -1617,6 +1665,7 @@ mod tests {
                 dur: 400,
                 max: 139,
                 avg: 120,
+                late: None,
             }
         );
         assert_eq!((entries[1].t, entries[1].dur), (1_781_258_400_000, 151));
@@ -1682,6 +1731,8 @@ mod tests {
                 bpm: 0,
                 gs: None,
                 sh: None,
+                miss: None,
+                late: None,
             })))
         );
         let Ok(WatchEvent::Live(Live::Run(r))) = parse_event(&live(&[
@@ -1838,6 +1889,57 @@ mod tests {
             Ok(WatchEvent::Live(Live::Run(r))) => assert_eq!(r.sh, None),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// 0.0.15's turn detection: `state`'s `miss` (Auto stop, 0 to 5),
+    /// `live`'s `miss` and `late`, a history entry's `late`, and the line
+    /// that sets it. What isn't right is as none: the rest stands.
+    #[test]
+    fn auto_stop_in_state_live_the_history_and_its_line() {
+        let mut s = state();
+        let miss = |e: &BTreeMap<String, String>| match parse_event(e) {
+            Ok(WatchEvent::State(st)) => st.miss,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(miss(&s), None, "a watch app without it");
+        for (v, want) in [
+            ("0", Some(0)),
+            ("2", Some(2)),
+            ("5", Some(5)),
+            ("6", None),
+            ("", None),
+            ("-1", None),
+            ("02", Some(2)),
+            ("2.0", None),
+            ("x", None),
+        ] {
+            s.insert("miss".into(), v.into());
+            assert_eq!(miss(&s), want, "{v:?}");
+        }
+        assert!(EXTRAS.contains(&"miss") && EXTRAS.contains(&"late"));
+        let run = |pairs: &[(&str, &str)]| match parse_event(&live(pairs)) {
+            Ok(WatchEvent::Live(Live::Run(r))) => (r.miss, r.late),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(run(&[]), (None, None), "from before it");
+        assert_eq!(run(&[("miss", ""), ("late", "")]), (None, None), "off");
+        assert_eq!(run(&[("miss", "0"), ("late", "")]), (None, None), "off");
+        assert_eq!(
+            run(&[("miss", "2"), ("late", "")]),
+            (Some(2), None),
+            "can't tell yet"
+        );
+        assert_eq!(run(&[("miss", "2"), ("late", "0")]), (Some(2), Some(0)));
+        assert_eq!(run(&[("miss", "3"), ("late", "2")]), (Some(3), Some(2)));
+        assert_eq!(run(&[("miss", "9"), ("late", "abc")]), (None, None));
+        assert_eq!(
+            miss_line(3),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"miss\":3})\n"
+        );
+        assert_eq!(miss_line(8), miss_line(MAX_MISS));
+        let h = br#"[{"t":1781344800000,"m":20,"l":4,"s":2,"d":500,"dur":300,"max":170,"avg":150,"f":"beeptest.1781344800.csv","late":2},{"t":1781258400000,"m":20,"l":3,"s":1,"d":300,"dur":200,"max":0,"avg":0,"f":"beeptest.1781258400.csv"}]"#;
+        let e = parse_history(h).unwrap();
+        assert_eq!((e[0].late, e[1].late), (Some(2), None));
     }
 
     /// 0.0.11 says `edit` "1" (anything else is no); its history entries

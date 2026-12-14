@@ -574,7 +574,8 @@ pub fn beep(cue: crate::run::Cue) {
         Cue::Level => 2,
         Cue::End => 3,
         Cue::Role => 4,
-        Cue::Bell => 5,
+        Cue::Late => 5,
+        Cue::Bell => 6,
     };
     with_env(
         |env, ctx| {
@@ -584,6 +585,74 @@ pub fn beep(cue: crate::run::Cue) {
         },
         "beep",
     );
+}
+
+/// Starts the phone's motion sensors or stops them (`Motion.start` /
+/// `Motion.stop`): a test it runs alone with Auto stop on
+/// (`crate::turns`).
+pub fn motion_sensors(on: bool) {
+    with_env(
+        |env, ctx| {
+            let motion = app_class(env, ctx, &format!("{PKG}.Motion"))?;
+            if on {
+                env.call_static_method(
+                    &motion,
+                    "start",
+                    "(Landroid/content/Context;)V",
+                    &[JValue::Object(ctx)],
+                )?;
+            } else {
+                env.call_static_method(&motion, "stop", "()V", &[])?;
+            }
+            Ok(())
+        },
+        "motion sensors",
+    );
+}
+
+/// The motion sensors' readings since the last call (`Motion.take`: its
+/// clock now, then 6 numbers a reading: when, by `elapsedRealtimeNanos`'s
+/// clock in s; 0 for the rotation vector or 1 for the accelerometer; and
+/// its values), timed on [`super::mono_s`]'s clock.
+pub fn take_motion() -> Vec<crate::turns::Motion> {
+    use crate::turns::Motion;
+    let mut raw: Vec<f64> = Vec::new();
+    let mono = super::mono_s();
+    with_env(
+        |env, ctx| {
+            let motion = app_class(env, ctx, &format!("{PKG}.Motion"))?;
+            let a = env.call_static_method(&motion, "take", "()[D", &[])?.l()?;
+            if a.is_null() {
+                return Ok(());
+            }
+            let a = jni::objects::JDoubleArray::from(a);
+            let n = env.get_array_length(&a)? as usize;
+            raw.resize(n, 0.0);
+            env.get_double_array_region(&a, 0, &mut raw)?;
+            Ok(())
+        },
+        "motion readings",
+    );
+    let Some((&now, rest)) = raw.split_first() else {
+        return Vec::new();
+    };
+    rest.chunks_exact(6)
+        .filter_map(|r| {
+            // (Both clocks are CLOCK_BOOTTIME's: only the start differs.)
+            let t = mono - (now - r[0]);
+            match r[1] as i32 {
+                0 => Some(Motion::Turn {
+                    t,
+                    q: [r[2], r[3], r[4], r[5]],
+                }),
+                1 => Some(Motion::Accel {
+                    t,
+                    a: [r[2], r[3], r[4]],
+                }),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// Says `text` (a new level, `crate::run::NewLevel::words`): `Beeper.say`,
