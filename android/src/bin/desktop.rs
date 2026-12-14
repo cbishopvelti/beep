@@ -47,7 +47,8 @@
 //!   past 5.4), `result-edit` (`result` with the score editor open, a
 //!   level down and two shuttles up from the recorded score, not yet
 //!   Done) or `result-edited` (`result` with that score saved, on a watch
-//!   that keeps edits, 0.0.11, not synced yet), or `settings-heart`
+//!   that keeps edits, 0.0.11, not synced yet), `result-note` (`result`
+//!   with a note saved on it, which Results then shows too), or `settings-heart`
 //!   (Settings with the maximum heart rate's box tapped: with
 //!   `BEEP_KEYBOARD=<px>`, a keyboard that tall is pretended).
 //! - `BEEP_HEART`: the runner's heart, saved as Settings would: an age
@@ -198,7 +199,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         results.iter().find(|r| want(r)).map(|r| r.entry.f.clone())
     };
     let result = match page {
-        "result" | "delete" | "result-edit" | "result-edited" => {
+        "result" | "delete" | "result-edit" | "result-edited" | "result-note" => {
             find(&|r| r.log == LogState::Complete)
         }
         "result-gps" => find(&|r| gps(&r.entry.f)),
@@ -375,6 +376,16 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         platform::dispatch(Input::Edit {
             f: r.entry.f.clone(),
             score: Some(up),
+        });
+    }
+    if page == "result-note"
+        && let Some(f) = &result
+    {
+        platform::dispatch(Input::Note {
+            f: f.clone(),
+            note: "Sports hall, a bit slippy by the far line.\nFelt strong to level 8, \
+                   then my calves went."
+                .into(),
         });
     }
     if let Some(f) = result {

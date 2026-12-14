@@ -572,6 +572,7 @@ mod tests {
             },
             log: LogState::Complete,
             edited: None,
+            note: String::new(),
         }
     }
 

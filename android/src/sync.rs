@@ -220,6 +220,10 @@ pub enum Input {
     /// sent to a watch that takes it (see the module's docs). A score its
     /// test can't have, or a result that isn't there, changes nothing.
     Edit { f: String, score: Option<Score> },
+    /// The user typed a note on result `f`'s page ([`Store::set_note`]; an
+    /// empty one takes it off). The phone's alone: nothing goes to the
+    /// watch.
+    Note { f: String, note: String },
 }
 
 /// What [`Engine::handle`] says to do.
@@ -490,6 +494,10 @@ impl Engine {
                     }
                 }
             }
+            Input::Note { f, note } => match store.set_note(&f, &note) {
+                Ok(changed) => out.changed = changed,
+                Err(e) => warn("note", &f, &e),
+            },
             Input::Tick => {
                 self.tick(store, now_ms, &mut out);
                 self.test_fresh(store, run::Input::Frame, now, &mut out);
