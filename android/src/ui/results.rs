@@ -50,6 +50,31 @@ pub(crate) struct CardText {
     pub log: Option<&'static str>,
     /// "Edited · recorded 8.1", when its score was edited.
     pub edited: Option<String>,
+    /// The start of its note, when it has one ([`note_line`]).
+    pub note: Option<String>,
+}
+
+/// The most of a note a card shows, in characters.
+const NOTE_LINE: usize = 60;
+
+/// What a card shows of a note: its first line, cut at a word to
+/// [`NOTE_LINE`] characters with "…" after it when there's more; `None`
+/// for no note.
+pub(crate) fn note_line(note: &str) -> Option<String> {
+    let note = note.trim();
+    let first = note.lines().next()?.trim_end();
+    let mut line: String = first.chars().take(NOTE_LINE).collect();
+    let cut = line.len() < first.len();
+    if cut && let Some(i) = line.rfind(' ').filter(|&i| i > NOTE_LINE / 2) {
+        line.truncate(i);
+    }
+    if cut || first.len() < note.len() {
+        line = format!(
+            "{}…",
+            line.trim_end().trim_end_matches(['.', ',', ';', ':'])
+        );
+    }
+    Some(line)
 }
 
 /// What a card says under an edited score.
@@ -115,6 +140,7 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
             LogState::NoLog => Some("No heart rate log"),
         },
         edited: r.edited.map(|e| edited_text(e.score)),
+        note: note_line(&r.note),
     }
 }
 
@@ -307,6 +333,9 @@ fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i64) -> bool 
         }
         if let Some(log) = text.log {
             ui.label(RichText::new(log).small().weak());
+        }
+        if let Some(note) = &text.note {
+            ui.add(egui::Label::new(RichText::new(note).italics()).wrap());
         }
     });
     let id = ui.id().with(("result-card", &r.entry.f));
@@ -542,6 +571,7 @@ mod tests {
             },
             log,
             edited: None,
+            note: String::new(),
         }
     }
 
@@ -584,6 +614,39 @@ mod tests {
             ]
         );
         assert!(test_types(&[]).is_empty());
+    }
+
+    /// A card shows a note's first line, cut at a word when it's long.
+    #[test]
+    fn a_card_shows_the_start_of_a_note() {
+        assert_eq!(note_line(""), None);
+        assert_eq!(note_line(" \n "), None);
+        assert_eq!(note_line("Windy").as_deref(), Some("Windy"));
+        assert_eq!(
+            note_line("Windy\nwet grass").as_deref(),
+            Some("Windy…"),
+            "more lines"
+        );
+        assert_eq!(
+            note_line("Windy.\nWet grass").as_deref(),
+            Some("Windy…"),
+            "no full stop before the dots"
+        );
+        let long =
+            "Sports hall floor, a bit slippy near the far line, felt strong until level nine";
+        let line = note_line(long).unwrap();
+        assert_eq!(
+            line,
+            "Sports hall floor, a bit slippy near the far line, felt…"
+        );
+        assert!(line.chars().count() <= NOTE_LINE + 1);
+        let r = result(LogState::Complete);
+        assert_eq!(card_text(&r, 1_795_000_000).note, None);
+        let r = TestResult {
+            note: "Hall".into(),
+            ..r
+        };
+        assert_eq!(card_text(&r, 1_795_000_000).note.as_deref(), Some("Hall"));
     }
 
     /// An edited score (the store hands it out in the entry) says so,

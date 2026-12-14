@@ -372,6 +372,11 @@ impl App {
                 self.test_settings.flush();
                 self.heart.flush(&mut self.error, &self.store);
             }
+            // A note being typed is saved as its page is left.
+            if let Page::Result(f) = &self.page {
+                let saved = self.view.result(f).map(|r| r.note.as_str());
+                self.result.save_note(f, saved);
+            }
             self.to_top = page != Page::Results;
             self.page = page;
             self.result = result::State::default();
