@@ -1,7 +1,8 @@
 //! The two charts, drawn with egui's painter (no plotting crate): the
 //! progress chart on Results (each course's results over time, as shuttles
-//! completed in all, a line a course and speed progression, since their
-//! shuttles aren't the same) and the heart rate over a test on a result's
+//! completed in all, a dot a result in a colour a course and speed
+//! progression, since their shuttles aren't the same, with no lines
+//! between them) and the heart rate over a test on a result's
 //! page, with its levels marked as bands.
 //!
 //! What's worked out is apart from the drawing ([`Scale`], [`nice_range`],
@@ -389,9 +390,8 @@ pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) {
             .iter()
             .map(|&(t, n)| scale.at(plot, t as f64, f64::from(n)))
             .collect();
-        if points.len() > 1 {
-            painter.add(Shape::line(points.clone(), Stroke::new(2.0_f32, color)));
-        }
+        // Dots alone: a line between them would say the shuttles went
+        // up or down in between, which no test says.
         for p in points {
             painter.circle_filled(p, 3.5, color);
         }
@@ -507,13 +507,14 @@ pub fn heart_rate_in(
     }
 }
 
-/// A key under a chart: a short line in each colour and what it is.
+/// A key under a chart: a dot in each colour (as the chart's results)
+/// and what it is.
 pub fn legend(ui: &mut egui::Ui, items: &[(Color32, String)]) {
     ui.scope(|ui| legend_lines(ui, items));
 }
 
 fn legend_lines(ui: &mut egui::Ui, items: &[(Color32, String)]) {
-    const SWATCH: f32 = 18.0;
+    const SWATCH: f32 = 10.0;
     const GAP: f32 = 6.0;
     // Its lines a line apart (a row is a touch's height at the least).
     ui.spacing_mut().interact_size.y = 0.0;
@@ -536,10 +537,8 @@ fn legend_lines(ui: &mut egui::Ui, items: &[(Color32, String)]) {
                 egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text.as_str())
             });
             let y = rect.center().y;
-            ui.painter().line_segment(
-                [pos2(rect.left(), y), pos2(rect.left() + SWATCH, y)],
-                Stroke::new(3.0_f32, *color),
-            );
+            ui.painter()
+                .circle_filled(pos2(rect.left() + SWATCH / 2.0, y), 4.0, *color);
             let at = pos2(rect.left() + SWATCH + GAP, y - galley.size().y / 2.0);
             ui.painter().galley(at, galley, ui.visuals().text_color());
         }
@@ -572,6 +571,7 @@ mod tests {
             },
             log: LogState::Complete,
             edited: None,
+            note: String::new(),
         }
     }
 
