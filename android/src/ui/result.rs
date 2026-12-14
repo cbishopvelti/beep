@@ -4,6 +4,8 @@
 //! and, once it's edited, "Edited. Recorded: 8.1" and Back to the recorded
 //! score (`Input::Edit`; the log and what's drawn from it are as
 //! recorded);
+//! Notes, a box to type a note in (the phone's alone, `Input::Note`:
+//! saved when the box is left, the page is, or a file is shared);
 //! the heart rate over the test (`beeplog::hr_series`) with the levels
 //! marked; a row per level (`beeplog::level_rows`: time, average and max
 //! heart rate, GPS speed when recorded); Share TCX and Share CSV
@@ -18,7 +20,7 @@ use super::{App, Dialog, Page, card, chart, dialog, medium, section, status, tog
 use crate::beeplog::{self, LevelRow, Log};
 use crate::health;
 use crate::platform;
-use crate::store::{Export, LogState, TestResult};
+use crate::store::{self, Export, LogState, TestResult};
 use crate::sync::{Input, Progress};
 use egui::{Color32, RichText};
 
@@ -33,6 +35,12 @@ pub(crate) struct State {
     pub leave_out_low: bool,
     /// What the last share said.
     pub said: Option<Said>,
+    /// The note as typed, while it's being typed and until it's saved
+    /// ([`State::save_note`]).
+    pub note: Option<String>,
+    /// The keyboard came up for the note's box: when it goes (Back puts it
+    /// away), the box is left, and the note saved.
+    pub keyboard_up: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +52,20 @@ pub(crate) enum Said {
 }
 
 impl State {
+    /// Saves the note being typed on result `f` (whose note is `saved`,
+    /// `None` when it's gone), when it's changed.
+    pub(crate) fn save_note(&mut self, f: &str, saved: Option<&str>) {
+        let Some(typed) = self.note.take() else {
+            return;
+        };
+        if saved.is_some_and(|saved| store::tidy_note(&typed) != saved) {
+            platform::dispatch(Input::Note {
+                f: f.to_string(),
+                note: typed,
+            });
+        }
+    }
+
     fn min_confidence(&self) -> f64 {
         if self.leave_out_low {
             LOW_CONFIDENCE
@@ -139,6 +161,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, f: &str) {
         None => {}
     }
     ui.add_space(8.0);
+    note_box(app, ui, &r);
+    ui.add_space(8.0);
     let fetching =
         matches!(platform::progress(), Progress::Logs { f: ref now, .. } if *now == r.entry.f);
     match (missing_words(r.log, fetching), &app.view.log) {
@@ -164,6 +188,60 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, f: &str) {
     if super::secondary(ui, "Delete this result", Some(super::RED)) {
         app.dialog = Some(Dialog::Delete(f.to_string()));
     }
+}
+
+/// What the empty note box says.
+pub(crate) const NOTE_HINT: &str = "How it went: the floor, the weather, how you felt";
+
+/// Notes: a box for the result's note, as tall as what's in it (three lines
+/// at the least). What's typed is kept on the page ([`State::note`]) and
+/// saved when the box is left.
+fn note_box(app: &mut App, ui: &mut egui::Ui, r: &TestResult) {
+    let f = &r.entry.f;
+    section(ui, "Notes");
+    card(ui, |ui| {
+        let id = ui.make_persistent_id(("note", f));
+        let mut text = app.result.note.clone().unwrap_or_else(|| r.note.clone());
+        let out = egui::TextEdit::multiline(&mut text)
+            .id(id)
+            .desired_width(f32::INFINITY)
+            .desired_rows(3)
+            .char_limit(store::NOTE_MAX)
+            .hint_text(NOTE_HINT)
+            .margin(egui::Margin::symmetric(6, 6))
+            .show(ui);
+        let response = out.response;
+        // An outline, so it reads as a box to type into on either theme:
+        // the accent while it has focus (as Settings' heart rate boxes).
+        let stroke = if response.has_focus() {
+            egui::Stroke::new(1.5_f32, super::ACCENT)
+        } else {
+            egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color().gamma_multiply(0.6))
+        };
+        ui.painter().rect_stroke(
+            response.rect,
+            ui.visuals().widgets.inactive.corner_radius,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+        response.widget_info(|| egui::WidgetInfo {
+            label: Some("Notes".to_owned()),
+            ..egui::WidgetInfo::text_edit(ui.is_enabled(), &text, &text, NOTE_HINT)
+        });
+        if response.has_focus() || response.changed() {
+            app.result.note = Some(text);
+        }
+        // The keyboard put away (Back, on the phone) leaves the box too.
+        let keyboard = crate::ime::keyboard_px() > 0.0;
+        if response.has_focus() && app.result.keyboard_up && !keyboard {
+            response.surrender_focus();
+            app.result.save_note(f, Some(&r.note));
+        }
+        app.result.keyboard_up = response.has_focus() && keyboard;
+        if response.lost_focus() {
+            app.result.save_note(f, Some(&r.note));
+        }
+    });
 }
 
 /// What the summary's buttons ask for.
@@ -351,6 +429,9 @@ fn with_log(app: &mut App, ui: &mut egui::Ui, log: &Log, f: &str) {
             .weak(),
         );
         if let Some(kind) = shared {
+            // The note as typed goes in the TCX.
+            let saved = app.view.result(f).map(|r| r.note.clone());
+            app.result.save_note(f, saved.as_deref());
             app.result.said = share(app, f, kind, min_conf);
         }
         match &app.result.said {
