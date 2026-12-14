@@ -270,6 +270,8 @@ pub struct App {
     /// The result page's own state (the confidence option, what a share
     /// said).
     pub(crate) result: result::State,
+    /// Results' own state (the test type it shows).
+    pub(crate) results: results::State,
     /// The Test page's own state (when its state last changed).
     pub(crate) test: test::State,
     /// Settings' "Beep test" section's (stepper taps not sent yet).
@@ -317,6 +319,7 @@ impl App {
             view: View::default(),
             dialog: None,
             result: result::State::default(),
+            results: results::State::default(),
             test: test::State::default(),
             test_settings: test_settings::State::default(),
             heart: heart::State::default(),
@@ -348,6 +351,17 @@ impl App {
     /// The page open.
     pub fn page(&self) -> &Page {
         &self.page
+    }
+
+    /// The test type Results shows (a course and speed progression), or
+    /// `None` for all of them.
+    pub fn results_filter(&self) -> Option<(u32, crate::tables::Prog)> {
+        self.results.filter
+    }
+
+    /// Shows test type `filter` on Results (the desktop's screenshots).
+    pub fn set_results_filter(&mut self, filter: Option<(u32, crate::tables::Prog)>) {
+        self.results.filter = filter;
     }
 
     /// Opens `page` (and what it shows read again).
