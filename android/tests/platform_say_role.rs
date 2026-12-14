@@ -87,9 +87,9 @@ fn a_role_reached_is_said_as_settings_have_it() {
     });
     assert!(store.test_settings().roles);
 
-    // On: the shuttle's beep, the bell, then the roles said.
+    // On: the bell in the shuttle's beep's place, then the roles said.
     let (beeps, said, ready) = psu("beeptest.1781344800.csv");
-    assert_eq!(beeps, [Cue::Shuttle, Cue::Role]);
+    assert_eq!(beeps, [Cue::Bell]);
     assert_eq!(said, ["PSU level achieved."]);
     assert!(ready);
 
@@ -109,8 +109,14 @@ fn a_role_reached_is_said_as_settings_have_it() {
     platform::dispatch(Input::SetSay(Say { role: false, ..all }));
     assert!(!store.test_settings().say.role);
     let (beeps, said, _) = psu("beeptest.1781345000.csv");
-    assert_eq!(beeps, [Cue::Shuttle, Cue::Role]);
+    assert_eq!(beeps, [Cue::Bell]);
     assert_eq!(said, Vec::<String>::new());
+
+    // Bell at each role's level off: the shuttle's beep, as ever.
+    platform::dispatch(Input::SetBell(false));
+    let (beeps, _, _) = psu("beeptest.1781345050.csv");
+    assert_eq!(beeps, [Cue::Shuttle]);
+    platform::dispatch(Input::SetBell(true));
 
     // On again, with the roles off the rings: neither.
     platform::dispatch(Input::SetSay(all));

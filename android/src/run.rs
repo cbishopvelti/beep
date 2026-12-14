@@ -165,8 +165,14 @@ pub enum Cue {
     /// level and shuttle, or the level's end for one past its shuttles): a
     /// bell, once a standard however many
     /// roles share it. It comes with that instant's shuttle or level cue,
-    /// after it.
+    /// after it. With a shuttle's it's played in the beep's place, at once
+    /// ([`Cue::Bell`], [`sounds`]); with a level's two beeps, after them.
     Role,
+    /// A role's bell in a shuttle's beep's place, on the beat (not after
+    /// the beep): what [`sounds`] makes of a [`Cue::Shuttle`] and the
+    /// [`Cue::Role`] that comes with it, when the bell plays. Never in
+    /// [`Out::cues`].
+    Bell,
 }
 
 impl Cue {
@@ -176,7 +182,7 @@ impl Cue {
     /// doing the buzzing).
     pub fn plays(self, settings: &TestSettings) -> bool {
         match self {
-            Cue::Role => settings.roles && settings.bell,
+            Cue::Role | Cue::Bell => settings.roles && settings.bell,
             _ => settings.beep,
         }
     }
@@ -244,6 +250,31 @@ impl Reached {
         };
         format!("{names} level achieved.")
     }
+}
+
+/// The sounds the phone plays for `cues` (one instant's, in order), as
+/// `settings` have them: each that [`Cue::plays`], except that a shuttle's
+/// beep followed by a role's bell that plays is the bell alone, in the
+/// beep's place ([`Cue::Bell`]), whether the phone beeps or not. A level's
+/// two beeps keep the bell after them.
+pub fn sounds(cues: &[Cue], settings: &TestSettings) -> Vec<Cue> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cues.len() {
+        if cues[i] == Cue::Shuttle
+            && cues.get(i + 1) == Some(&Cue::Role)
+            && Cue::Role.plays(settings)
+        {
+            out.push(Cue::Bell);
+            i += 2;
+            continue;
+        }
+        if cues[i].plays(settings) {
+            out.push(cues[i]);
+        }
+        i += 1;
+    }
+    out
 }
 
 /// What the phone says at one instant of a test, as `settings` have it:
@@ -2597,6 +2628,38 @@ mod tests {
         // Off at first with the roles; the bell's own switch on.
         let d = TestSettings::default();
         assert!(!Cue::Role.plays(&d) && Cue::Role.plays(&TestSettings { roles: true, ..d }));
+    }
+
+    /// A role's bell takes a shuttle's beep's place, on the beat, when it
+    /// plays (whether the phone beeps or not); a level's two beeps keep it
+    /// after them; without the bell, the beeps as they are.
+    #[test]
+    fn the_bell_rings_in_the_shuttles_beeps_place() {
+        let set = |beep, roles, bell| TestSettings {
+            beep,
+            roles,
+            bell,
+            ..TestSettings::default()
+        };
+        use Cue::*;
+        for beep in [false, true] {
+            let on = set(beep, true, true);
+            assert_eq!(sounds(&[Shuttle, Role], &on), [Bell], "{beep}");
+            let level: &[Cue] = if beep { &[Level, Role] } else { &[Role] };
+            assert_eq!(sounds(&[Level, Role], &on), level, "{beep}");
+            assert_eq!(
+                sounds(&[Shuttle], &on),
+                if beep { &[Shuttle][..] } else { &[] }
+            );
+            for off in [set(beep, false, true), set(beep, true, false)] {
+                let want: &[Cue] = if beep { &[Shuttle] } else { &[] };
+                assert_eq!(sounds(&[Shuttle, Role], &off), want, "{off:?}");
+            }
+        }
+        // The countdown's last tick and the start, the end: as they are.
+        let on = set(true, true, true);
+        assert_eq!(sounds(&[Tick, Level], &on), [Tick, Level]);
+        assert_eq!(sounds(&[End], &on), [End]);
     }
 
     #[test]

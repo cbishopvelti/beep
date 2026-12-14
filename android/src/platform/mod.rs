@@ -172,7 +172,7 @@ pub fn dispatch(input: Input) {
     }
     if !cues.is_empty() || !said.is_empty() || !reached.is_empty() {
         let settings = store.test_settings();
-        for cue in cues.into_iter().filter(|c| c.plays(&settings)) {
+        for cue in run::sounds(&cues, &settings) {
             beep(cue);
         }
         // After the beeps: the voice waits for them to finish.

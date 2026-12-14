@@ -23,8 +23,9 @@ import java.util.Locale;
  * AudioTrack on the media volume (no permission needed), and kept until the
  * test is over. Playing one rewinds only its own track, so a cue cuts its
  * own last one short and never another's: the police roles' bell, which
- * comes with a shuttle's or a level's beeps, rings over them, and its
- * samples start with silence so it's heard after them.
+ * comes with a level's beeps, rings over them, and its samples start with
+ * silence so it's heard after them. In a shuttle's beep's place it's a
+ * track of its own, the same bell without the silence, on the beat.
  * The Rust side decides when: a cue that's late is never played.
  *
  * The voice is Android's text to speech, made as a test starts
@@ -76,8 +77,12 @@ public final class Beeper {
     /** What the line waiting to be said is posted under, on {@link #MAIN}. */
     private static final Object LINE = new Object();
 
-    /** By cue: 0 a countdown tick, 1 a shuttle, 2 a level, 3 the end, 4 a role's bell. */
-    private static final AudioTrack[] TRACKS = new AudioTrack[5];
+    /**
+     * By cue: 0 a countdown tick, 1 a shuttle, 2 a level, 3 the end, 4 a
+     * role's bell after a level's beeps, 5 a role's bell in a shuttle's
+     * beep's place.
+     */
+    private static final AudioTrack[] TRACKS = new AudioTrack[6];
     /** How long each cue's sound is, ms (once it's made). */
     private static final long[] LENGTHS = new long[TRACKS.length];
     /** What {@link #screen} was last told. */
@@ -319,20 +324,22 @@ public final class Beeper {
             case 2: // A level (and the start): two.
                 return beeps(1000, LEVEL_BEEP_S, 2, LEVEL_GAP_S);
             case 4: // A role's standard reached: a bell, after the beeps.
-                return bell();
+                return bell(BELL_AFTER_S);
+            case 5: // A role's standard reached, in a shuttle's beep's place.
+                return bell(0);
             default: // The end: one long, lower.
                 return beeps(740, 0.9, 1, 0);
         }
     }
 
     /**
-     * The police roles' bell: after {@link #BELL_AFTER_S} of silence, two
+     * The police roles' bell: after {@code after} s of silence, two
      * rising notes, each struck (a fast rise) and dying away, with a quiet
      * partial {@link #BELL_PARTIAL} times its pitch that dies faster, so it
      * rings like a bell rather than beeps.
      */
-    private static short[] bell() {
-        int lead = (int) (BELL_AFTER_S * RATE);
+    private static short[] bell(double after) {
+        int lead = (int) (after * RATE);
         int step = (int) (BELL_STEP_S * RATE);
         int one = (int) (BELL_NOTE_S * RATE);
         double[] mix = new double[lead + step + one];

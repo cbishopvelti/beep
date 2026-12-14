@@ -574,6 +574,7 @@ pub fn beep(cue: crate::run::Cue) {
         Cue::Level => 2,
         Cue::End => 3,
         Cue::Role => 4,
+        Cue::Bell => 5,
     };
     with_env(
         |env, ctx| {
