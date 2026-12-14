@@ -38,6 +38,9 @@ pub(crate) struct State {
     /// The note as typed, while it's being typed and until it's saved
     /// ([`State::save_note`]).
     pub note: Option<String>,
+    /// The keyboard came up for the note's box: when it goes (Back puts it
+    /// away), the box is left, and the note saved.
+    pub keyboard_up: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,6 +231,13 @@ fn note_box(app: &mut App, ui: &mut egui::Ui, r: &TestResult) {
         if response.has_focus() || response.changed() {
             app.result.note = Some(text);
         }
+        // The keyboard put away (Back, on the phone) leaves the box too.
+        let keyboard = crate::ime::keyboard_px() > 0.0;
+        if response.has_focus() && app.result.keyboard_up && !keyboard {
+            response.surrender_focus();
+            app.result.save_note(f, Some(&r.note));
+        }
+        app.result.keyboard_up = response.has_focus() && keyboard;
         if response.lost_focus() {
             app.result.save_note(f, Some(&r.note));
         }

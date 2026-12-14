@@ -3,7 +3,7 @@
 //! `TextInputStub` reports it on the phone): Notes on a result's page is a
 //! box that brings the keyboard up and stays in sight above it; what's
 //! typed is kept while the store changes under it (a sync), saved as the
-//! page is left (the back key) and shown on its card on Results; it's
+//! keyboard is put away and as the page is left (the back key) and shown on its card on Results; it's
 //! there again when the page is opened again, and emptied it goes. Nothing
 //! goes to the watch. A file of its own: the keyboard and the store are
 //! the process's.
@@ -90,6 +90,18 @@ fn a_note_is_typed_on_a_result_and_kept() {
         field(&harness).value().as_deref(),
         Some("Hall floor, slippy\nfelt strong")
     );
+
+    // The keyboard put away (the phone's first Back): the box is left,
+    // and the note saved.
+    ime::set_keyboard_px(0.0);
+    harness.run_steps(4);
+    assert!(!field(&harness).is_focused());
+    assert_eq!(
+        store.result(&f).unwrap().note,
+        "Hall floor, slippy\nfelt strong"
+    );
+    assert_eq!(harness.state().page(), &Page::Result(f.clone()));
+    ime::set_keyboard_px(KEYBOARD);
 
     // Back: saved, and its card on Results starts with it.
     harness.key_press(egui::Key::BrowserBack);
