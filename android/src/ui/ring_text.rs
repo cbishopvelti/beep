@@ -53,7 +53,7 @@
 //!   whole roles (the first one cut by characters only when it alone
 //!   doesn't fit) until it doesn't.
 //! - **The middle**: a spoke stops short of whatever is written in the
-//!   middle (Start, the countdown, the score: `avoid`), and of the centre
+//!   middle (Start, the countdown: `avoid`), and of the centre
 //!   itself ([`SPOKE_KEEP`]), each spoke's room for that taken before they
 //!   are turned apart, so they are spread by the lengths they're drawn at.
 //!   What the middle leaves is as many of its roles, from the first, as fit
@@ -1126,6 +1126,7 @@ mod tests {
             level,
             shuttle,
             result: (phase == Phase::Done).then_some(Finished {
+                late: None,
                 m: ready.m,
                 p,
                 score,

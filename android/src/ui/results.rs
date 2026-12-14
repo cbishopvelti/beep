@@ -13,7 +13,11 @@
 //! button (`Input::SyncNow`) with what the sync is doing
 //! (`Progress::words`), and a small progress chart of results over time
 //! with a line per course and progression that has results
-//! (`Entry::total_shuttles`, `ui/chart.rs`). With no
+//! (`Entry::total_shuttles`, `ui/chart.rs`), a dot a result and no lines
+//! between them. With results of more than one test type (a course and
+//! speed progression: [`test_types`]), a row of chips above the chart,
+//! "All" and one a type with its dots' colour (so the chart's key), that
+//! shows that type's results alone, chart and cards ([`State`]). With no
 //! results, how to connect the watch, with the button that puts Beep Test
 //! on it when the watch needs it (`ui::watch::update_offer`). Tapping a card opens it
 //! (`Page::Result`).
@@ -23,6 +27,7 @@ use crate::health;
 use crate::platform;
 use crate::store::{LogState, TestResult};
 use crate::sync::{Input, Progress};
+use crate::tables::Prog;
 use egui::{Frame, Margin, RichText};
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -45,6 +50,31 @@ pub(crate) struct CardText {
     pub log: Option<&'static str>,
     /// "Edited · recorded 8.1", when its score was edited.
     pub edited: Option<String>,
+    /// The start of its note, when it has one ([`note_line`]).
+    pub note: Option<String>,
+}
+
+/// The most of a note a card shows, in characters.
+const NOTE_LINE: usize = 60;
+
+/// What a card shows of a note: its first line, cut at a word to
+/// [`NOTE_LINE`] characters with "…" after it when there's more; `None`
+/// for no note.
+pub(crate) fn note_line(note: &str) -> Option<String> {
+    let note = note.trim();
+    let first = note.lines().next()?.trim_end();
+    let mut line: String = first.chars().take(NOTE_LINE).collect();
+    let cut = line.len() < first.len();
+    if cut && let Some(i) = line.rfind(' ').filter(|&i| i > NOTE_LINE / 2) {
+        line.truncate(i);
+    }
+    if cut || first.len() < note.len() {
+        line = format!(
+            "{}…",
+            line.trim_end().trim_end_matches(['.', ',', ';', ':'])
+        );
+    }
+    Some(line)
 }
 
 /// What a card says under an edited score.
@@ -110,6 +140,7 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
             LogState::NoLog => Some("No heart rate log"),
         },
         edited: r.edited.map(|e| edited_text(e.score)),
+        note: note_line(&r.note),
     }
 }
 
@@ -128,8 +159,22 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         how_to_connect(app, ui);
         return;
     }
-    if app.view.results.len() >= 2 {
-        let series = chart::progress_series(&app.view.results);
+    let types = test_types(&app.view.results);
+    // A type whose results have all gone: all of them again.
+    if app.results.filter.is_some_and(|f| !types.contains(&f)) {
+        app.results.filter = None;
+    }
+    let filter = app.results.filter;
+    if types.len() >= 2
+        && let Some(pick) = type_filter(ui, &types, filter)
+    {
+        app.results.filter = pick;
+    }
+    let filter = app.results.filter;
+    let shows = |r: &TestResult| filter.is_none_or(|f| (r.entry.m, r.entry.p) == f);
+    if app.view.results.iter().filter(|r| shows(r)).count() >= 2 {
+        let mut series = chart::progress_series(&app.view.results);
+        series.retain(|s| filter.is_none_or(|f| (s.m, s.p) == f));
         card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             // The units by the heading, so a legend with long speed
@@ -146,16 +191,19 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 });
             });
             chart::progress(ui, &series, 130.0);
-            let items: Vec<_> = series
-                .iter()
-                .map(|s| (chart::series_color(s.m, s.p), chart::series_label(s.m, s.p)))
-                .collect();
-            chart::legend(ui, &items);
+            // With the filter above, its chips are the key.
+            if types.len() < 2 {
+                let items: Vec<_> = series
+                    .iter()
+                    .map(|s| (chart::series_color(s.m, s.p), chart::series_label(s.m, s.p)))
+                    .collect();
+                chart::legend(ui, &items);
+            }
         });
         ui.add_space(4.0);
     }
     let mut open = None;
-    for r in &app.view.results {
+    for r in app.view.results.iter().filter(|r| shows(r)) {
         let best = app.view.is_best(r);
         if result_card(ui, r, best, now) {
             open = Some(r.entry.f.clone());
@@ -165,6 +213,70 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         app.open(Page::Result(f));
     }
 }
+
+/// Results' own state: the test type it shows, `None` for all of them.
+/// Kept while the app runs, whichever page is open.
+#[derive(Debug, Default)]
+pub struct State {
+    pub filter: Option<(u32, Prog)>,
+}
+
+/// The test types in `results`, a course and speed progression each (as
+/// the chart's colours and Best: a result compares only with its own
+/// type's), in the chart's order (20 m first, the standard speeds first).
+pub(crate) fn test_types(results: &[TestResult]) -> Vec<(u32, Prog)> {
+    chart::progress_series(results)
+        .into_iter()
+        .map(|s| (s.m, s.p))
+        .collect()
+}
+
+/// What the filter calls a test type, short enough for a chip: "20 m";
+/// on other speeds, how the watch's Speeds menu says them after the
+/// course, "20 m · 8.5, 9.5", "20 m · 8.5 +0.25" or "20 m · Table"; the
+/// police test (always on 15 m), "UK police".
+pub(crate) fn type_label(m: u32, p: Prog) -> String {
+    if p.is_police() {
+        "UK police".into()
+    } else if p == Prog::STANDARD {
+        format!("{m} m")
+    } else {
+        format!("{m} m · {}", p.short())
+    }
+}
+
+/// The filter: "All", then a chip a test type with the colour of its
+/// dots on the chart, so it's the chart's key too. What was tapped:
+/// `Some(None)` for All, `Some(Some(type))` for a type.
+fn type_filter(
+    ui: &mut egui::Ui,
+    types: &[(u32, Prog)],
+    on: Option<(u32, Prog)>,
+) -> Option<Option<(u32, Prog)>> {
+    const TALL: f32 = 36.0;
+    let mut tapped = None;
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = TALL;
+        ui.spacing_mut().item_spacing = egui::Vec2::new(6.0, 6.0);
+        ui.horizontal_wrapped(|ui| {
+            if chip::choice(ui, ALL, on.is_none(), TALL).clicked() {
+                tapped = Some(None);
+            }
+            for &(m, p) in types {
+                let text = type_label(m, p);
+                let dot = chart::series_color(m, p);
+                if chip::choice_dot(ui, &text, on == Some((m, p)), TALL, dot).clicked() {
+                    tapped = Some(Some((m, p)));
+                }
+            }
+        });
+    });
+    ui.add_space(4.0);
+    tapped
+}
+
+/// The filter's chip for every test type.
+pub(crate) const ALL: &str = "All";
 
 /// A card's first row: when, and "★ Best" at the end of it. The date
 /// wraps in the room the chip leaves rather than running under it (a
@@ -221,6 +333,9 @@ fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i64) -> bool 
         }
         if let Some(log) = text.log {
             ui.label(RichText::new(log).small().weak());
+        }
+        if let Some(note) = &text.note {
+            ui.add(egui::Label::new(RichText::new(note).italics()).wrap());
         }
     });
     let id = ui.id().with(("result-card", &r.entry.f));
@@ -457,7 +572,82 @@ mod tests {
             },
             log,
             edited: None,
+            note: String::new(),
         }
+    }
+
+    /// A test type's chip: the course, then on other speeds what the
+    /// watch's Speeds menu calls them; the police test by name.
+    #[test]
+    fn a_test_type_is_named_short_enough_for_a_chip() {
+        assert_eq!(type_label(20, Prog::STANDARD), "20 m");
+        assert_eq!(type_label(15, Prog::STANDARD), "15 m");
+        assert_eq!(type_label(20, Prog::Preset(2)), "20 m · 8.5, 9.5");
+        assert_eq!(type_label(15, Prog::POLICE), "UK police");
+        let custom = Prog::custom(8.5, 0.25).unwrap();
+        assert_eq!(type_label(25, custom), "25 m · 8.5 +0.25");
+    }
+
+    /// The types are the chart's, in its order, each once.
+    #[test]
+    fn test_types_are_each_course_and_speeds_once() {
+        let on = |m: u32, p: Prog, t: i64| {
+            let mut r = result(LogState::Complete);
+            r.entry.m = m;
+            r.entry.p = p;
+            r.entry.t = t;
+            r
+        };
+        let results = [
+            on(15, Prog::POLICE, 1),
+            on(20, Prog::Preset(2), 2),
+            on(15, Prog::STANDARD, 3),
+            on(20, Prog::STANDARD, 4),
+            on(20, Prog::STANDARD, 5),
+        ];
+        assert_eq!(
+            test_types(&results),
+            [
+                (20, Prog::STANDARD),
+                (20, Prog::Preset(2)),
+                (15, Prog::STANDARD),
+                (15, Prog::POLICE),
+            ]
+        );
+        assert!(test_types(&[]).is_empty());
+    }
+
+    /// A card shows a note's first line, cut at a word when it's long.
+    #[test]
+    fn a_card_shows_the_start_of_a_note() {
+        assert_eq!(note_line(""), None);
+        assert_eq!(note_line(" \n "), None);
+        assert_eq!(note_line("Windy").as_deref(), Some("Windy"));
+        assert_eq!(
+            note_line("Windy\nwet grass").as_deref(),
+            Some("Windy…"),
+            "more lines"
+        );
+        assert_eq!(
+            note_line("Windy.\nWet grass").as_deref(),
+            Some("Windy…"),
+            "no full stop before the dots"
+        );
+        let long =
+            "Sports hall floor, a bit slippy near the far line, felt strong until level nine";
+        let line = note_line(long).unwrap();
+        assert_eq!(
+            line,
+            "Sports hall floor, a bit slippy near the far line, felt…"
+        );
+        assert!(line.chars().count() <= NOTE_LINE + 1);
+        let r = result(LogState::Complete);
+        assert_eq!(card_text(&r, 1_795_000_000).note, None);
+        let r = TestResult {
+            note: "Hall".into(),
+            ..r
+        };
+        assert_eq!(card_text(&r, 1_795_000_000).note.as_deref(), Some("Hall"));
     }
 
     /// An edited score (the store hands it out in the entry) says so,

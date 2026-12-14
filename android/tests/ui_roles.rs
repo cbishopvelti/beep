@@ -227,6 +227,9 @@ fn role_levels_on_the_rings_with_any_speeds() {
             h.run_steps(3);
             assert_eq!(phase(), Phase::Done);
             h.get_by_label("Done: 5.4");
+            // The score is in the box, not the rings' middle.
+            h.get_by_label("5.4");
+            h.get_by_label("level 5, shuttle 4");
             nothing_overlaps(&h, width, &case("done"));
             platform::dispatch(Input::Test(run::Input::New));
             h.run_steps(3);

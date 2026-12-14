@@ -10,6 +10,8 @@ use egui::{Color32, Pos2, Response, Sense, Stroke, StrokeKind, TextStyle, Vec2};
 pub const HEIGHT: f32 = 22.0;
 /// Space either side of the text.
 const PAD: f32 = 8.0;
+/// A dot's radius ([`choice_dot`]).
+const DOT: f32 = 4.0;
 
 /// What a chip is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,13 +23,13 @@ pub enum Kind {
 }
 
 pub fn show(ui: &mut egui::Ui, text: &str, kind: Kind) -> Response {
-    paint(ui, text, kind, None, HEIGHT, None)
+    paint(ui, text, kind, None, HEIGHT, None, None)
 }
 
 /// A chip in `color`: its edge, its text and a faint fill, so it stands
 /// out from the plain ones ("Best").
 pub fn tinted(ui: &mut egui::Ui, text: &str, kind: Kind, color: Color32) -> Response {
-    paint(ui, text, kind, Some(color), HEIGHT, None)
+    paint(ui, text, kind, Some(color), HEIGHT, None, None)
 }
 
 /// A chip a touch target high (`height`), for a choice made with it (the
@@ -35,12 +37,19 @@ pub fn tinted(ui: &mut egui::Ui, text: &str, kind: Kind, color: Color32) -> Resp
 /// TalkBack, and the tests) then.
 pub fn choice(ui: &mut egui::Ui, text: &str, on: bool, height: f32) -> Response {
     let tint = on.then_some(super::ACCENT);
-    paint(ui, text, Kind::Button, tint, height, Some(on))
+    paint(ui, text, Kind::Button, tint, height, Some(on), None)
+}
+
+/// A [`choice`] with a dot in `dot` before its text: a filter that is
+/// also a chart's key (Results' test types).
+pub fn choice_dot(ui: &mut egui::Ui, text: &str, on: bool, height: f32, dot: Color32) -> Response {
+    let tint = on.then_some(super::ACCENT);
+    paint(ui, text, Kind::Button, tint, height, Some(on), Some(dot))
 }
 
 /// A chip to tap, not a choice ("⟳ Sync watch"), a touch target high.
 pub fn button(ui: &mut egui::Ui, text: &str, height: f32) -> Response {
-    paint(ui, text, Kind::Button, None, height, None)
+    paint(ui, text, Kind::Button, None, height, None, None)
 }
 
 /// How wide a chip of `height` with `text` is, before it's drawn (to leave
@@ -68,6 +77,7 @@ fn paint(
     tint: Option<Color32>,
     height: f32,
     selected: Option<bool>,
+    dot: Option<Color32>,
 ) -> Response {
     let (font, pad) = font_and_pad(ui, height);
     let galley = ui.painter().layout_no_wrap(
@@ -75,7 +85,9 @@ fn paint(
         font,
         tint.unwrap_or(ui.visuals().text_color()),
     );
-    let size = Vec2::new(pad + galley.size().x + pad, height);
+    // A dot's room: the dot, and a gap before the text.
+    let lead = if dot.is_some() { DOT * 2.0 + DOT } else { 0.0 };
+    let size = Vec2::new(pad + lead + galley.size().x + pad, height);
     let sense = if kind == Kind::Label {
         Sense::hover()
     } else {
@@ -111,7 +123,13 @@ fn paint(
             Stroke::new(1.0_f32, tint.unwrap_or(stroke.color)),
             StrokeKind::Inside,
         );
-        let at = Pos2::new(rect.min.x + pad, rect.center().y - galley.size().y / 2.0);
+        if let Some(c) = dot {
+            painter.circle_filled(Pos2::new(rect.min.x + pad + DOT, rect.center().y), DOT, c);
+        }
+        let at = Pos2::new(
+            rect.min.x + pad + lead,
+            rect.center().y - galley.size().y / 2.0,
+        );
         painter.galley(at, galley, tint.unwrap_or(visuals.text_color()));
     }
     body

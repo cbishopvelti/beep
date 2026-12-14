@@ -71,9 +71,21 @@ first) the watch's compass watches you turn at each end, and stops the test for 
   can't, near steel or with the watch badly placed), no beep counts as late: it never stops a
   test it isn't sure about. Stop & save works as ever.
 
-It's the watch's alone: the phone can't see you turn. The Beep Test phone app sets it with the
-rest (Settings, Auto stop), shows a late beep on its Test page while it follows the watch, and
-says on a result that Auto stop ended it.
+The Beep Test phone app sets it with the rest (Settings, Auto stop), shows a late beep on its
+Test page while it follows the watch, and says on a result that Auto stop ended it.
+
+**On the phone alone.** A test the phone runs with no watch does the same with the phone's own
+sensors, when the phone is on you (a pocket, an armband, your hand; it has to stay unlocked
+for the beeps anyway):
+
+* Its gyro and accelerometer give its orientation, which turns half a circle with you at each
+  end. As on the watch, it learns "out" and "back" mid-shuttle and averages over a second.
+* A late beep is **two short, low beeps**, and the Test page says **Late for the beep: 1 of 2**.
+  The test stops at the same number in a row, scored the same way, and the result says so.
+* If the phone is still (on the floor, on a bench) for 4 s, it isn't on you: the page says
+  **Phone isn't on you: Auto stop is off**, and no beep counts as late until it moves with you
+  again. Standing at the line before the start doesn't count.
+* With the watch, it's the watch's detection, not the phone's.
 
 ### Buttons and swipes
 
@@ -388,7 +400,8 @@ corrected on the phone only; the watch shows them.
 * **Record GPS speed on the watch**, and **Beep on the phone**.
 * **Auto stop**: the watch stops a test after so many beeps in a row you're late to turn for
   (**Off**, or 1 to 5 late, with **-** and **+**; 2 at first): [Auto stop](#auto-stop-turn-detection).
-  It needs Beep Test 0.0.15 on the watch, and says so on an older one.
+  With a watch it needs Beep Test 0.0.15 there, and says so on an older one; a test on the
+  phone alone uses the phone's own sensors.
 * **Levels on the test ring**: how many levels the Test page's innermost ring shows, 1 to 21
   with **-** and **+** (10 at first). One below 1 is **My best**: the highest level you've
   reached so far on the distance and speeds you're running (on any test if you've none on

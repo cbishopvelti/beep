@@ -114,7 +114,7 @@ fn auto_stop_in_settings_on_the_test_page_and_on_a_result() {
         })
         .unwrap();
     let mut h = harness(Page::Settings);
-    h.get_by_label_contains("Needs Beep Test 0.0.15 on the watch");
+    h.get_by_label_contains("The watch needs Beep Test 0.0.15 for it");
     platform::take_sent();
     click(&mut h, "Stop sooner");
     assert!(sets().is_empty(), "nothing to a watch without it");

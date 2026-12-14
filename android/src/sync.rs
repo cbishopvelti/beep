@@ -156,7 +156,7 @@ pub const SET_TRIES: u32 = 3;
 const CONFIRMS: usize = 8;
 
 /// What happened, for the engine.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Input {
     /// The app opened or came back to the front: sync.
     Opened,
@@ -226,6 +226,10 @@ pub enum Input {
     /// sent to a watch that takes it (see the module's docs). A score its
     /// test can't have, or a result that isn't there, changes nothing.
     Edit { f: String, score: Option<Score> },
+    /// The user typed a note on result `f`'s page ([`Store::set_note`]; an
+    /// empty one takes it off). The phone's alone: nothing goes to the
+    /// watch.
+    Note { f: String, note: String },
 }
 
 /// What [`Engine::handle`] says to do.
@@ -448,9 +452,11 @@ impl Engine {
         let now_ms = now.wall_ms;
         let mut out = Output::default();
         match input {
-            Input::Test(run::Input::Frame) => {
+            // (Every frame: the settings as the last input that changed
+            // them left them.)
+            Input::Test(t @ (run::Input::Frame | run::Input::Motion(_))) => {
                 let (watch, settings) = self.cached(store);
-                self.test(store, run::Input::Frame, &watch, &settings, now, &mut out);
+                self.test(store, t, &watch, &settings, now, &mut out);
                 return out;
             }
             Input::Test(t) => self.test_fresh(store, t, now, &mut out),
@@ -497,6 +503,10 @@ impl Engine {
                     }
                 }
             }
+            Input::Note { f, note } => match store.set_note(&f, &note) {
+                Ok(changed) => out.changed = changed,
+                Err(e) => warn("note", &f, &e),
+            },
             Input::Tick => {
                 self.tick(store, now_ms, &mut out);
                 self.test_fresh(store, run::Input::Frame, now, &mut out);
@@ -560,6 +570,12 @@ impl Engine {
     /// A test is counting down or running.
     pub fn test_active(&self) -> bool {
         self.run.active()
+    }
+
+    /// The test wants the phone's sensors' readings
+    /// ([`run::Run::wants_motion`]).
+    pub fn wants_motion(&self) -> bool {
+        self.run.wants_motion()
     }
 
     fn cached(&mut self, store: &Store) -> (WatchState, TestSettings) {

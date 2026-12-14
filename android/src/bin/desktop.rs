@@ -47,7 +47,8 @@
 //!   past 5.4), `result-edit` (`result` with the score editor open, a
 //!   level down and two shuttles up from the recorded score, not yet
 //!   Done) or `result-edited` (`result` with that score saved, on a watch
-//!   that keeps edits, 0.0.11, not synced yet), or `settings-heart`
+//!   that keeps edits, 0.0.11, not synced yet), `result-note` (`result`
+//!   with a note saved on it, which Results then shows too), or `settings-heart`
 //!   (Settings with the maximum heart rate's box tapped: with
 //!   `BEEP_KEYBOARD=<px>`, a keyboard that tall is pretended).
 //! - `BEEP_HEART`: the runner's heart, saved as Settings would: an age
@@ -57,7 +58,13 @@
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
 //! - `BEEP_LATE`: the pretend watch's turn detection says this many beeps
 //!   missed in a row (`0`: turning in time; unset: it can't tell yet).
-//! - `BEEP_SHOT`: a PNG to write a second after it opens, then it quits.
+//! - `BEEP_SHOT`: a PNG to write a second after it opens (`BEEP_SHOT_AFTER`
+//!   s), then it quits.
+//! - `BEEP_PAGE=test-phone`: a test started on the phone alone, with no
+//!   watch. `BEEP_PHONE_RUNNER` pretends a runner has the phone
+//!   (`beep_android::turns::pretend`: `late`, `stop`, `still`, or one in
+//!   time), and `BEEP_FAST=<n>` runs the phone's clock n times as fast, so
+//!   a minute of it is in a screenshot.
 //!
 //! ```sh
 //! BEEP_DATA=/tmp/beep-demo BEEP_PAGE=watch BEEP_THEME=dark BEEP_SHOT=watch-dark.png \
@@ -115,7 +122,12 @@ fn main() -> eframe::Result {
             let page = std::env::var("BEEP_PAGE").unwrap_or_default();
             open(&mut app, &store, &page);
             // The watch's side of the live link, for the Test page.
-            let fake = if page == "test-countdown" {
+            let fake = if page == "test-phone" {
+                // The phone alone: no watch (`BEEP_PHONE_RUNNER` pretends
+                // one has it, `BEEP_FAST` hurries it on).
+                platform::dispatch(Input::Test(run::Input::Start));
+                None
+            } else if page == "test-countdown" {
                 platform::dispatch(Input::Test(run::Input::Start));
                 let s = store.test_settings();
                 // The watch heard the start 0.1 s after it was sent.
@@ -200,7 +212,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         results.iter().find(|r| want(r)).map(|r| r.entry.f.clone())
     };
     let result = match page {
-        "result" | "delete" | "result-edit" | "result-edited" => {
+        "result" | "delete" | "result-edit" | "result-edited" | "result-note" => {
             find(&|r| r.log == LogState::Complete)
         }
         "result-gps" => find(&|r| gps(&r.entry.f)),
@@ -260,6 +272,11 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             app.show_levels(20, p);
         }
         "results" => app.open(Page::Results),
+        // Results showing the 15 m standard test's alone.
+        "results-15" => {
+            app.open(Page::Results);
+            app.set_results_filter(Some((15, beep_android::tables::Prog::STANDARD)));
+        }
         "menu" => {
             app.open(Page::Results);
             app.open_menu();
@@ -292,7 +309,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                 app.edit_levels(20, p);
             }
         }
-        "test" | "test-countdown" => app.open(Page::Test),
+        "test" | "test-countdown" | "test-phone" => app.open(Page::Test),
         // The UK police test, its roles' standards on the rings.
         "test-police" => {
             platform::dispatch(Input::SetTest {
@@ -379,6 +396,16 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         platform::dispatch(Input::Edit {
             f: r.entry.f.clone(),
             score: Some(up),
+        });
+    }
+    if page == "result-note"
+        && let Some(f) = &result
+    {
+        platform::dispatch(Input::Note {
+            f: f.clone(),
+            note: "Sports hall, a bit slippy by the far line.\nFelt strong to level 8, \
+                   then my calves went."
+                .into(),
         });
     }
     if let Some(f) = result {
@@ -517,7 +544,7 @@ impl eframe::App for Desktop {
                 eprintln!("can't write {}: {e}", path.display());
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        } else if !self.asked && self.started.elapsed() >= Duration::from_secs(1) {
+        } else if !self.asked && self.started.elapsed() >= shot_after() {
             self.asked = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
@@ -533,6 +560,15 @@ impl eframe::App for Desktop {
             raw_input.focused = true;
         }
     }
+}
+
+/// How long after it opens the screenshot is taken: `BEEP_SHOT_AFTER` s,
+/// or a second.
+fn shot_after() -> Duration {
+    std::env::var("BEEP_SHOT_AFTER")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .map_or(Duration::from_secs(1), Duration::from_secs_f64)
 }
 
 /// Writes `image` as an RGBA PNG: zlib with stored blocks, which every

@@ -8,7 +8,7 @@ use beep_android::tables::Prog;
 use beep_android::ui::{App, Page};
 use beep_android::{health, platform, ui};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use std::sync::{Arc, OnceLock};
 
 /// The process's store, on the demo data: filled once, shared by the
@@ -260,30 +260,47 @@ fn back_from_a_result_is_where_the_list_was() {
     }
 }
 
+/// Whether the chip `label` is the one chosen.
+fn on(harness: &Harness<'_, App>, label: &str) -> bool {
+    harness.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+}
+
 #[test]
-fn the_progress_legend_keeps_clear_of_its_units_on_a_narrow_screen() {
+fn the_test_type_chips_are_the_key_and_filter_the_results() {
     let store = store();
-    // Each course and speed progression the chart has a line for.
-    let mut labels: Vec<String> = Vec::new();
+    // Each course and speed progression the chart has dots for.
+    let mut types: Vec<(u32, Prog)> = Vec::new();
     for r in store.results() {
-        let e = &r.entry;
-        let label = if e.p == Prog::STANDARD {
-            format!("{} m", e.m)
-        } else {
-            format!("{} m, {}", e.m, beep_android::tables::speeds_text(e.p))
-        };
-        if !labels.contains(&label) {
-            labels.push(label);
+        if !types.contains(&(r.entry.m, r.entry.p)) {
+            types.push((r.entry.m, r.entry.p));
         }
     }
-    assert!(labels.len() >= 3, "{labels:?}");
+    assert!(types.len() >= 3, "{types:?}");
+    let label = |(m, p): (u32, Prog)| {
+        if p == Prog::STANDARD {
+            format!("{m} m")
+        } else {
+            format!("{m} m · {}", p.short())
+        }
+    };
+    let cards = |harness: &Harness<'_, App>| {
+        harness
+            .query_all_by_label_contains("Result ")
+            .filter(|n| {
+                n.accesskit_node()
+                    .label()
+                    .is_some_and(|l| l.starts_with("Result "))
+            })
+            .count()
+    };
     for width in [411.0, 320.0] {
         let mut app = App::new(store.clone());
         app.open(Page::Results);
         let mut harness = Harness::builder()
-            .with_size([width, 1200.0])
+            .with_size([width, 2400.0])
             .build_state(|ctx, app: &mut App| app.show(ctx), app);
         harness.run_steps(3);
+        assert_eq!(cards(&harness), store.results().len());
         let units = harness.get_by_label("shuttles").rect();
         assert!(units.right() <= width, "{width}: {units:?}");
         // By the heading, which keeps its height.
@@ -292,26 +309,63 @@ fn the_progress_legend_keeps_clear_of_its_units_on_a_narrow_screen() {
             units.top() < heading.bottom() && heading.top() < units.bottom(),
             "{width}: {units:?} beside {heading:?}"
         );
-        let mut tops = Vec::new();
-        for label in &labels {
-            let item = harness.get_by_label(label).rect();
-            tops.push(item.top());
+        // The chips, inside the screen and above the chart; no key under
+        // it (the chips are the key).
+        let mut chips = vec!["All".to_string()];
+        chips.extend(types.iter().map(|&t| label(t)));
+        for text in &chips {
+            let chip = harness.get_by_label(text).rect();
             assert!(
-                item.left() >= 0.0 && item.right() <= width,
-                "{width}: {label} at {item:?}"
+                chip.left() >= 0.0 && chip.right() <= width,
+                "{width}: {text} at {chip:?}"
             );
-            // One line: an item's words aren't split from its colour.
-            assert!(item.height() < 24.0, "{width}: {label} at {item:?}");
             assert!(
-                !item.intersects(units),
-                "{width}: {label} at {item:?} runs into shuttles at {units:?}"
+                chip.bottom() <= heading.top(),
+                "{width}: {text} at {chip:?}"
             );
         }
-        // Lines of the legend a line apart, not a touch's height.
-        tops.sort_by(f32::total_cmp);
-        for pair in tops.windows(2) {
-            let gap = pair[1] - pair[0];
-            assert!(gap < 26.0, "{width}: lines {gap} apart");
+        assert!(on(&harness, "All"));
+        assert!(
+            harness
+                .query_by_label(&format!(
+                    "20 m, {}",
+                    beep_android::tables::speeds_text(Prog::Preset(2))
+                ))
+                .is_none(),
+            "{width}: the old key"
+        );
+        // A type: its results alone, each card of that type.
+        for &t in &types {
+            harness.get_by_label(&label(t)).click();
+            harness.run_steps(3);
+            assert_eq!(harness.state().results_filter(), Some(t));
+            assert!(on(&harness, &label(t)));
+            let of_type = store
+                .results()
+                .iter()
+                .filter(|r| (r.entry.m, r.entry.p) == t)
+                .count();
+            assert_eq!(cards(&harness), of_type, "{width}: {t:?}");
+            // The chart while the type has two or more.
+            assert_eq!(
+                harness.query_by_label("Progress").is_some(),
+                of_type >= 2,
+                "{width}: {t:?}"
+            );
         }
+        // All of them again; and kept going to a page and back.
+        let t = types[1];
+        harness.get_by_label(&label(t)).click();
+        harness.run_steps(3);
+        harness.state_mut().open(Page::Settings);
+        harness.run_steps(3);
+        harness.state_mut().open(Page::Results);
+        harness.run_steps(3);
+        assert_eq!(harness.state().results_filter(), Some(t));
+        harness.get_by_label("All").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().results_filter(), None);
+        // (Another test here deletes one meanwhile.)
+        assert_eq!(cards(&harness), store.results().len());
     }
 }
