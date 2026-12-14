@@ -36,7 +36,9 @@
 //!   the watch's GPS speed beside it when it records it and has a fix), the
 //!   test's lowest and highest heart rate, the distance and the time; Stop
 //!   & save, and Cancel, which asks first.
-//! - **Done**: the score, the distance and time, "See the result" (once the
+//! - **Done**: nothing in the middle (the roles' spokes have it all), and
+//!   in the box the score, large ("7.10", "level 7, shuttle 10" under it),
+//!   the distance and time, "See the result" (once the
 //!   result is on the phone: at once for a test the phone ran alone, after
 //!   the sync for the watch's) and "New test". A test that ended on the
 //!   watch while the phone wasn't hearing it has no score until the
@@ -750,6 +752,21 @@ fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.spacing_mut().interact_size.y = 22.0;
+        // The score, large, as the level is while it runs: the rings'
+        // middle is left to the police roles' names.
+        let (score, under) = done_score(&r);
+        reading(
+            ui,
+            Reading {
+                name: "Done",
+                value: &score,
+                ..Default::default()
+            },
+        );
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(under).small().weak());
+        });
+        ui.add_space(6.0);
         // (How far it got isn't known until the watch's result comes.)
         if !r.unheard {
             status::fact(ui, "Distance", &format!("{} m", r.dist));
@@ -1287,21 +1304,24 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
         // the shuttle and the seconds are in the box under them
         // (`readings`).
         Phase::Running => Vec::new(),
-        Phase::Done => {
-            let (score, under) = match &s.result {
-                Some(r) if r.unheard => ("--".to_string(), "on the watch".to_string()),
-                Some(r) => (
-                    r.score.text(),
-                    format!("level {}, shuttle {}", r.score.level, r.score.shuttle),
-                ),
-                None => ("Done".to_string(), String::new()),
-            };
-            vec![
-                line("Done".into(), -0.19, 0.07, false, true),
-                line(score, 0.0, 0.22, true, false),
-                line(under, 0.16, 0.055, false, true),
-            ]
-        }
+        // Nothing done either: the score is in the box under the rings
+        // (`done`), so the police roles' spokes have the whole middle, as
+        // while it ran (Chris, 14 Dec: the score cut their names short).
+        Phase::Done => Vec::new(),
+    }
+}
+
+/// The score Done shows at the top of its box, and the words under it:
+/// "7.10" and "level 7, shuttle 10", or "--" and "on the watch" for a test
+/// that ended there while the phone wasn't hearing it.
+pub(crate) fn done_score(r: &Finished) -> (String, String) {
+    if r.unheard {
+        ("--".into(), "on the watch".into())
+    } else {
+        (
+            r.score.text(),
+            format!("level {}, shuttle {}", r.score.level, r.score.shuttle),
+        )
     }
 }
 
@@ -1333,8 +1353,8 @@ pub(crate) struct Geometry {
 /// The rings for a ring `d` across: the level's and the shuttle's of one
 /// width (3 points at the least), the whole test's wide (never thinner
 /// than them), with a narrow gap between them (2 points at the least), and
-/// room enough inside that the text in the middle (Start, the countdown,
-/// the score) keeps its size.
+/// room enough inside that the text in the middle (Start, the countdown)
+/// keeps its size.
 pub(crate) fn geometry(d: f32) -> Geometry {
     let w = (d * RING_W).round().max(3.0);
     let w_test = (d * TEST_RING_W).round().max(w);
@@ -1999,7 +2019,21 @@ mod tests {
             ..snap(Phase::Done)
         };
         assert_eq!(ring_label(&s, 10), "Done: ended on the watch");
-        assert_eq!(centre(&s)[1].text, "--");
+        assert!(centre(&s).is_empty());
+        let unheard = s.result.unwrap();
+        assert_eq!(done_score(&unheard), ("--".into(), "on the watch".into()));
+        let r = Finished {
+            score: Score {
+                level: 7,
+                shuttle: 10,
+            },
+            unheard: false,
+            ..unheard
+        };
+        assert_eq!(
+            done_score(&r),
+            ("7.10".into(), "level 7, shuttle 10".into())
+        );
     }
 
     #[test]
