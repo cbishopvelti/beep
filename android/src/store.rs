@@ -2676,6 +2676,11 @@ mod tests {
             (json!(8 * 160), 6),
             (json!(2048 * 20 + 7), 6),
             (json!(2048 * 201 + 7), 6),
+            (
+                json!(link::TM_QUIET + 7 + 2048 * 80),
+                link::TM_QUIET + 7 + 2048 * 80,
+            ),
+            (json!(2 * link::TM_QUIET + 7), 6),
             (json!("1"), 6),
         ] {
             std::fs::write(store.test_path(), json!({ "tm": v }).to_string()).unwrap();

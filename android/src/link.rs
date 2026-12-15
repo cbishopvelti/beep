@@ -90,7 +90,17 @@ pub const KG: (u32, u32) = (30, 200);
 /// The body weight until one is set, kg.
 pub const DEFAULT_KG: u32 = 70;
 /// The highest treadmill setting.
-pub const MAX_TM: u32 = KG.1 * TM_KG + (MAX_FIXED + 1) * TM_FIXED + 7;
+pub const MAX_TM: u32 = TM_QUIET + KG.1 * TM_KG + (MAX_FIXED + 1) * TM_FIXED + 7;
+/// No beep or buzz for each shuttle on a treadmill, only each level's (and
+/// the targets' bells): the setting's top bit, above the weight (0.0.19 on:
+/// [`takes_quiet`]).
+pub const TM_QUIET: u32 = 1 << 19;
+
+/// Whether a watch app of `version` takes [`TM_QUIET`] in `tm` (0.0.19
+/// on): an older one refuses a `tm` with it, so it goes without.
+pub fn takes_quiet(version: &str) -> bool {
+    !crate::watch_app::newer("0.0.19", version)
+}
 /// The treadmill setting until one is chosen: off, with braking and air
 /// resistance for when it's turned on.
 pub const DEFAULT_TM: u32 = TM_BRAKE | TM_AIR;
@@ -103,7 +113,7 @@ pub fn tm_fixed(tm: u32) -> Option<u32> {
 
 /// The body weight in treadmill setting `tm`, kg.
 pub fn tm_kg(tm: u32) -> u32 {
-    match tm / TM_KG {
+    match tm % TM_QUIET / TM_KG {
         0 => DEFAULT_KG,
         kg => kg,
     }
@@ -111,14 +121,14 @@ pub fn tm_kg(tm: u32) -> u32 {
 
 /// `tm` with body weight `kg` (brought into [`KG`]).
 pub fn with_kg(tm: u32, kg: u32) -> u32 {
-    tm % TM_KG + kg.clamp(KG.0, KG.1) * TM_KG
+    (tm & TM_QUIET) | (tm % TM_KG + kg.clamp(KG.0, KG.1) * TM_KG)
 }
 
 /// Whether `tm` is a treadmill setting the watch takes: a whole number to
 /// [`MAX_TM`] with its fixed incline to [`MAX_FIXED`] and its weight 0 or
 /// in [`KG`].
 pub fn tm_ok(tm: u32) -> bool {
-    let kg = tm / TM_KG;
+    let kg = tm % TM_QUIET / TM_KG;
     tm <= MAX_TM
         && (tm % TM_KG / TM_FIXED) <= MAX_FIXED + 1
         && (kg == 0 || (KG.0..=KG.1).contains(&kg))
@@ -701,7 +711,7 @@ fn shown(s: &str) -> String {
 
 /// A treadmill setting ([`tm_ok`]), else `None`.
 fn tm_text(v: &str) -> Option<u32> {
-    (1..=6)
+    (1..=7)
         .contains(&v.len())
         .then(|| unsigned(v))
         .flatten()

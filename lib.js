@@ -106,6 +106,7 @@ function shuttleTime(m, l, p) { return p === POLICE ? POLICE_T.s[l - 1] : m * 3.
 var G = 9.80665, RHO = 1.225, CDA = 0.4; // m/s^2, kg/m^3, m^2
 var TM_ON = 1, TM_BRAKE = 2, TM_AIR = 4, TM = 6; // TM: the options until chosen
 var TM_FIXED = 8, MAX_FIXED = 150, TM_KG = 2048, KG = 70, MIN_KG = 30, MAX_KG = 200;
+var TM_QUIET = 524288; // (2^19) no buzz each shuttle, only each level's
 function incline(m, l, p, f) {
   p = prog(p) || 0;
   var v = speed(l, p) / 3.6, fx = tmFixed(f);
@@ -118,15 +119,16 @@ function air(v, kg) { return 100 * RHO * CDA * v * v / (2 * kg * G); }
 // The treadmill setting's fixed incline, tenths of a percent (undefined:
 // each level's own) and body weight, kg
 function tmFixed(f) { var n = Math.floor(f % TM_KG / TM_FIXED); return n ? n - 1 : undefined; }
-function tmKg(f) { return Math.floor(f / TM_KG) || KG; }
+function tmKg(f) { return Math.floor(f % TM_QUIET / TM_KG) || KG; }
 // The treadmill setting: TM_ON (on), TM_BRAKE and TM_AIR added up, plus
 // TM_FIXED x (1 + a fixed incline in tenths of a percent, to MAX_FIXED;
 // 0 for each level's own), plus TM_KG x the body weight (MIN_KG to MAX_KG;
-// 0 for KG); true is on with TM's options, anything else TM (off)
+// 0 for KG), plus TM_QUIET for no buzz each shuttle (0.0.19); true is on
+// with TM's options, anything else TM (off)
 function tmSet(v) {
   if (v === true) return TM | TM_ON;
-  if (typeof v != "number" || v < 0 || v != Math.floor(v)) return TM;
-  var kg = Math.floor(v / TM_KG);
+  if (typeof v != "number" || v < 0 || v >= 2 * TM_QUIET || v != Math.floor(v)) return TM;
+  var kg = Math.floor(v % TM_QUIET / TM_KG);
   return Math.floor(v % TM_KG / TM_FIXED) <= MAX_FIXED + 1 && (!kg || kg >= MIN_KG && kg <= MAX_KG) ? v : TM;
 }
 // A course and progression's table: n, shuttles per level (TESTS for the
@@ -482,7 +484,8 @@ function schedule(started) {
       writeSample(p.nextAt, q);
       emit("level", q);
     } else {
-      cueShuttle();
+      // (a treadmill can do without one each shuttle)
+      if (!(st.tm & TM_QUIET)) cueShuttle();
       emit("shuttle", q);
     }
     schedule();
@@ -734,6 +737,7 @@ exports.TM_BRAKE = TM_BRAKE;
 exports.TM_AIR = TM_AIR;
 exports.tmFixed = tmFixed;
 exports.tmKg = tmKg;
+exports.TM_QUIET = TM_QUIET;
 exports.shuttles = shuttles;
 exports.counts = counts;
 // The tables kept, for the tests: made's key and tab1's string.

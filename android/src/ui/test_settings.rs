@@ -289,6 +289,7 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent
     let (mut brake, mut air) = (bit(*tm, link::TM_BRAKE), bit(*tm, link::TM_AIR));
     let mut fixed = link::tm_fixed(*tm);
     let mut kg_set = None;
+    let mut beeps = !bit(*tm, link::TM_QUIET);
     if on {
         ui.indent("treadmill", |ui| {
             // The last fixed incline, for when it's turned back on.
@@ -376,12 +377,29 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent
                     egui::Label::new(RichText::new("Same at every level.").small().weak()).wrap(),
                 );
             }
+            changed |= toggle::show(ui, &mut beeps, SHUTTLE_BEEPS).changed();
+            ui.add(
+                egui::Label::new(
+                    RichText::new(if beeps {
+                        "A beep or buzz each shuttle."
+                    } else {
+                        "Only each level's beeps and the targets' bells."
+                    })
+                    .small()
+                    .weak(),
+                )
+                .wrap(),
+            );
         });
     }
     let flag = |v: bool, b: u32| if v { b } else { 0 };
-    let kept_kg = *tm - *tm % link::TM_KG;
+    let kept_kg = *tm % link::TM_QUIET - *tm % link::TM_KG;
     let mut next = link::with_fixed(
-        kept_kg | flag(on, link::TM_ON) | flag(brake, link::TM_BRAKE) | flag(air, link::TM_AIR),
+        kept_kg
+            | flag(on, link::TM_ON)
+            | flag(brake, link::TM_BRAKE)
+            | flag(air, link::TM_AIR)
+            | flag(!beeps, link::TM_QUIET),
         fixed,
     );
     if let Some(kg) = kg_set {
@@ -406,6 +424,8 @@ enum Sent {
     Held,
 }
 
+/// The treadmill's switch for a beep (and the watch's buzz) each shuttle.
+pub(crate) const SHUTTLE_BEEPS: &str = "Shuttle beeps";
 /// The switch between each level's own incline and a fixed one.
 pub(crate) const FIXED: &str = "Fixed incline";
 /// The fixed incline's box (tenths of a percent, a step of 0.1%).

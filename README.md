@@ -122,6 +122,8 @@ incline makes up for the turns you no longer do:
   the test screen shows the level's incline where the distance was (the distance moves beside the
   time), and on a level's last shuttle the line under the bars says the next level's speed and
   incline ("NEXT 9.0km/h 3.4%"), to set at the three buzzes.
+* The phone's **Shuttle beeps** switch under Treadmill turns the beep and buzz for each shuttle
+  off, keeping each level's (when the incline changes) and the targets' bells.
 * There are no turns to see, so Auto stop (turn detection) is off whatever it's set to: stop the
   test yourself when you can't keep up.
 * The start screen says **Treadmill**, and the result says "on a treadmill" (`tm` in Results).
@@ -452,7 +454,9 @@ corrected on the phone only; the watch shows them.
   **Fixed incline** (off: each level's own; on: an **Incline** box, 0.0% to 15.0%, typed or
   stepped by 0.1%), and with each level's own
   **Count braking too (stopping takes work as well)** and **Count air resistance** (both on at
-  first) with **Body weight** (typed or stepped, 30 to 200 kg). The Test page shows the
+  first) with **Body weight** (typed or stepped, 30 to 200 kg); and **Shuttle beeps** (on at
+  first): off, no beep on the phone or buzz on the watch for each shuttle, only each level's
+  and the targets' bells (the watch needs Beep Test 0.0.19 for its buzz). The Test page shows the
   level's incline under its speed, and on a level's last shuttle the next level's speed and
   incline; the countdown says level 1's. With "Its speed" said at each new level, the incline is
   said after it ("Incline 3.4 percent"). Auto stop is hidden while it's on (there are no turns),

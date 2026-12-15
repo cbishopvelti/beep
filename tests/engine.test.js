@@ -45,6 +45,11 @@ test("incline (treadmill mode): the slope whose climb over a shuttle takes the k
   // braking and air, anything else 6 (off, with them)
   assert.eq(h.eval(`[0,1,7,true,8,7+8*151,7+8*152,7+2048*30,7+2048*200,7+2048*29,7+2048*201,-1,1.5,"1",undefined].map(${BT}.tmSet)`),
     [0, 1, 7, 7, 8, 1215, 6, 61447, 409607, 6, 6, 6, 6, 6, 6]);
+  // with the shuttle buzz off (2^19), the weight below it still read
+  const Q = 524288;
+  assert.eq(h.eval(`[${Q + 7},${Q + 7 + 2048 * 80},${Q + 7 + 2048 * 29},${2 * Q + 7}].map(${BT}.tmSet)`), [Q + 7, Q + 7 + 2048 * 80, 6, 6]);
+  assert.eq(h.eval(`[${BT}.tmKg(${Q + 7 + 2048 * 80}), ${BT}.tmKg(${Q + 7})]`), [80, 70]);
+  assert.near(inc(20, 21, 0, Q + 7 + 2048 * 80), inc(20, 21, 0, 7 + 2048 * 80), 1e-12, "the bit leaves the incline as it is");
 });
 
 test("other speed progressions: 8.0, 8.5, 9.0... and 8.5, 9.5, 10.0..., levels over a minute", async h => {
@@ -102,6 +107,17 @@ test("cues: 1 buzz a shuttle, 3 at a new level, on the table's times", async h =
   assert.eq(level.length, 3, "three buzzes for level 2");
   assert.near(level[0][0], 63, 0.05, "level 2 at 63 s");
   assert.eq(h.eval(`${BT}.status().level`), 2);
+});
+
+test("cues on a treadmill with the shuttle buzz off (TM_QUIET): only each level's", async h => {
+  h.tx(`${BT}.start(20,{tm:${1 + 524288}})`);
+  spyBuzz(h);
+  const t0 = h.eval(`getTime()`);
+  await h.wait(64000);
+  const buzz = h.eval("BUZZ").map(([t, l]) => [Math.round((t - t0) * 100) / 100, l]);
+  assert.eq(buzz.filter(b => b[1] == 300).length, 0, JSON.stringify(buzz));
+  assert.eq(buzz.filter(b => b[1] == 250 && b[0] > 1).length, 3, "three buzzes for level 2");
+  h.tx(`${BT}.cancel()`);
 });
 
 test("stop: result is the last completed shuttle, saved with HR stats", async h => {
