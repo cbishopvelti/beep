@@ -12,9 +12,9 @@
 //! phone (`platform::test_active`), with the way to the Test page, the sync
 //! button (`Input::SyncNow`) with what the sync is doing
 //! (`Progress::words`), and a small progress chart of results over time
-//! with a line per course and progression that has results
-//! (`Entry::total_shuttles`, `ui/chart.rs`), a dot a result and no lines
-//! between them. With results of more than one test type (a course and
+//! with a colour per course and progression that has results, up a level
+//! axis (`Entry::level_position`: 7.5 of 10 halfway up level 7,
+//! `ui/chart.rs`), a dot a result and no lines between them. With results of more than one test type (a course and
 //! speed progression: [`test_types`]), a row of chips above the chart,
 //! "All" and one a type with its dots' colour (so the chart's key), that
 //! shows that type's results alone, chart and cards ([`State`]). With no
@@ -215,6 +215,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.view.results.iter().filter(|r| shows(r)).count() >= 2 {
         let mut series = chart::progress_series(&app.view.results);
         series.retain(|s| filter.is_none_or(|f| s.kind() == f));
+        let mut expand = false;
         card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             // The units by the heading, so a legend with long speed
@@ -226,11 +227,18 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Progress").font(medium(16.0)).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("shuttles").small().weak());
+                        ui.label(RichText::new("level").small().weak());
                     });
                 });
             });
-            chart::progress(ui, &series, 130.0);
+            // Tapped, it opens on a page of its own.
+            let chart = chart::progress(ui, &series, 130.0);
+            chart.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Open the progress chart")
+            });
+            if chart.clicked() {
+                expand = true;
+            }
             // With the filter above, its chips are the key.
             if types.len() < 2 {
                 let items: Vec<_> = series
@@ -240,6 +248,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 chart::legend(ui, &items);
             }
         });
+        if expand {
+            app.open(Page::Progress);
+            return;
+        }
         ui.add_space(4.0);
     }
     let mut open = None;
@@ -254,11 +266,14 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Results' own state: the test type it shows, `None` for all of them.
-/// Kept while the app runs, whichever page is open.
+/// Results' own state: the test type it shows, `None` for all of them,
+/// and on the progress chart's page the dates it covers and the result
+/// whose dot was tapped. Kept while the app runs, whichever page is open.
 #[derive(Debug, Default)]
 pub struct State {
     pub filter: Option<Kind>,
+    pub range: super::progress::Range,
+    pub picked: Option<String>,
 }
 
 /// The test types in `results`, a course, speed progression and
@@ -319,7 +334,11 @@ pub(crate) fn treadmill_short(tm: u32) -> Option<String> {
 /// The filter: "All", then a chip a test type with the colour of its
 /// dots on the chart, so it's the chart's key too. What was tapped:
 /// `Some(None)` for All, `Some(Some(type))` for a type.
-fn type_filter(ui: &mut egui::Ui, types: &[Kind], on: Option<Kind>) -> Option<Option<Kind>> {
+pub(super) fn type_filter(
+    ui: &mut egui::Ui,
+    types: &[Kind],
+    on: Option<Kind>,
+) -> Option<Option<Kind>> {
     const TALL: f32 = 36.0;
     let mut tapped = None;
     ui.scope(|ui| {
@@ -378,7 +397,7 @@ pub(super) fn when_row(
 }
 
 /// A result's card; true when it was tapped.
-fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i64) -> bool {
+pub(super) fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i64) -> bool {
     let text = card_text(r, now);
     let ((), response) = card(ui, |ui| {
         // Rows as high as their text, not a touch target each: the whole

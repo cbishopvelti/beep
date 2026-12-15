@@ -165,12 +165,19 @@ test("stop at a given time (when the button was pressed)", async h => {
   assert.eq([res.m, res.l, res.s, res.d], [15, 3, 2, (9 + 10 + 2) * 15]);
 });
 
-test("no shuttle completed: result 0.0; level done: previous level's last shuttle", async h => {
+test("no shuttle completed: result 0.0; level done: the next level reached, 2.0 not 1.7", async h => {
   h.tx(`${BT}.start(20)`);
   await h.wait(3000);
   assert.eq(h.eval(`(function(r){return [r.l,r.s]})(${BT}.stop(false))`), [0, 0]);
   startAgo(h, 20, timeAt(h, 20, 2, 0) + 1);
-  assert.eq(h.eval(`(function(r){return [r.l,r.s]})(${BT}.stop(false))`), [1, 7]);
+  assert.eq(h.eval(`(function(r){return [r.l,r.s]})(${BT}.stop(false))`), [2, 0]);
+});
+
+test("score: a level's last shuttle is the next level's 0, for older results and edits", async h => {
+  assert.eq(h.eval(`[${BT}.score(20, 0, 1, 7), ${BT}.score(20, 0, 1, 6), ${BT}.score(20, 0, 2, 0), ${BT}.score(20, 0, 21, 16), ${BT}.score(20, 0, 0, 0), ${BT}.score(undefined, undefined, 7, 10)]`),
+    ["2.0", "1.6", "2.0", "21.16", "0.0", "8.0"]);
+  assert.eq(h.eval(`[${BT}.score(18, 3, 2, 8), ${BT}.score(10, "t8.5x7;9x8", 1, 7), ${BT}.score(10, "t8.5x7;9x8", 2, 8)]`),
+    ["3.0", "2.0", "2.8"]);
 });
 
 test("finishing level 21 ends the test with 21.16", async h => {
@@ -254,7 +261,7 @@ test("a full storage doesn't stop the cues or leave the test stuck", async h => 
   assert.eq(h.eval(`${BT}.status().level`), 2);
   assert(h.eval("BUZZ.length") >= 8, "cues: " + h.eval("BUZZ.length"));
   const res = h.eval(`${BT}.stop(false)`);
-  assert.eq([res.l, res.s], [1, 7]);
+  assert.eq([res.l, res.s], [2, 0]);
   assert(!h.eval(`${BT}.active()`));
   assert.eq(h.eval('require("Storage").read("beeptest.state.json")===undefined'), true);
   h.errors.length = 0; // the logged "full" errors are expected
@@ -300,7 +307,7 @@ test("the phone setting the clock mid-test doesn't move the test", async h => {
   assert.eq(h.eval("BUZZ.filter(function(b){return b[1]==300}).length"), 6, "every shuttle cued once");
   const st = h.eval('require("Storage").readJSON("beeptest.state.json")');
   const res = h.eval(`${BT}.stop(false)`);
-  assert.eq([res.l, res.s], [1, 7]);
+  assert.eq([res.l, res.s], [2, 0]);
   assert.eq(h.eval("setTime.toString()"), fake, "setTime put back");
   const log = BeepLog.parse(readFile(h, res.f));
   assert.near(log.startMs, res.t, 1, "export uses the corrected start");
@@ -521,8 +528,8 @@ test("custom table: one level, and 21 (the most)", async h => {
   assert.eq(atT(h, 18, 1e9, T21).slice(3), [true, 21, 99]);
   // level 2 is one shuttle: 1.1 from its start to level 3's
   assert.eq(atT(h, 18, at[1] + 0.001, T21).slice(0, 2), [2, 0]);
-  assert.eq(atT(h, 18, at[2] - 0.001, T21), [2, 0, 7, false, 1, 7], "2.0 is the end of level 1");
-  assert.eq(atT(h, 18, at[2] + 0.001, T21), [3, 0, 8, false, 2, 1], "level 3 began: 2.1");
+  assert.eq(atT(h, 18, at[2] - 0.001, T21), [2, 0, 7, false, 2, 0], "the end of level 1 is 2.0");
+  assert.eq(atT(h, 18, at[2] + 0.001, T21), [3, 0, 8, false, 3, 0], "level 3 began: 3.0");
 });
 
 test("custom table: what's valid (only its own form), and the text form", async h => {
@@ -734,7 +741,7 @@ test("police test: 5.4 (35 shuttles, 525 m) at 215.1 s, and the end after level 
 
 test("police test: the result where it's stopped", async h => {
   // [seconds in, result, distance]
-  for (const [t, l, s, d] of [[5, 0, 0, 0], [7, 1, 1, 15], [48.4, 1, 7, 105], [100, 2, 8, 225], [215.2, 5, 4, 525],
+  for (const [t, l, s, d] of [[5, 0, 0, 0], [7, 1, 1, 15], [48.4, 2, 0, 105], [100, 3, 0, 225], [215.2, 5, 4, 525],
     [400, 9, 2, 1065], [600, 13, 6, 1785]]) {
     startAgo(h, 15, t, { p: 3 });
     const res = h.eval(`${BT}.stop(false)`);

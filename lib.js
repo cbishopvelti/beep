@@ -127,7 +127,7 @@ function tmKg(f) { return Math.floor(f % TM_QUIET / TM_KG) || KG; }
 // 0 for each level's own), plus TM_KG x the body weight (MIN_KG to MAX_KG;
 // 0 for KG), plus TM_QUIET for no buzz each shuttle, plus TM_BRAKES x the
 // 5% steps of the braking TM_BRAKE counts (1 to MAX_BRAKES; 0 for all of
-// it; kept with TM_BRAKE off) (both 0.0.19); true is on with TM's options, anything else TM (off)
+// it; kept with TM_BRAKE off) (both 0.0.20); true is on with TM's options, anything else TM (off)
 function tmSet(v) {
   if (v === true) return TM | TM_ON;
   if (typeof v != "number" || v < 0 || v != Math.floor(v)) return TM;
@@ -199,12 +199,13 @@ function position(m, t, pr) {
   return { level: L, shuttle: tab[L - 1], total: T.c[L], shuttleStart: T.at[L], nextAt: T.at[L], done: true };
 }
 
-// The result is the last fully completed shuttle
+// The result is the last fully completed shuttle, a level run to its end
+// counting as the next level reached (7.0, not 6.9; the last level's end
+// stays its last shuttle, there being no level after it)
 function result(m, p, pr) {
   var tab = shuttles(m, pr);
   if (p.done) return { l: tab.length, s: tab[tab.length - 1] };
-  if (p.shuttle > 0) return { l: p.level, s: p.shuttle };
-  if (p.level > 1) return { l: p.level - 1, s: tab[p.level - 2] };
+  if (p.shuttle > 0 || p.level > 1) return { l: p.level, s: p.shuttle };
   return { l: 0, s: 0 };
 }
 
@@ -691,6 +692,17 @@ function stop(completed, at, upTo) {
 }
 exports.stop = stop;
 exports.cancel = cancel;
+
+// A score, "7.0", as result() gives it: a level's last shuttle read as the
+// next level's 0 (6.9 is 7.0). For results from before 0.0.19, which
+// scored a level run to its end as its last shuttle, and scores edited on
+// the phone, which it sends that way (a watch from before takes no other).
+// The last level's last shuttle stays (no level comes after it).
+function score(m, p, l, s) {
+  var n = counts(m, p).n;
+  return l >= 1 && l < n.length && s >= n[l - 1] ? l + 1 + ".0" : l + "." + s;
+}
+exports.score = score;
 
 // The logs of results gone from the history (past the last 30) stay for
 // the App Loader (and a phone that hasn't fetched them), but only the

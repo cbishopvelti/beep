@@ -89,6 +89,7 @@ pub mod demo;
 mod dialog;
 mod heart;
 mod levels;
+pub mod progress;
 mod pull;
 mod result;
 mod result_edit;
@@ -113,6 +114,8 @@ pub enum Page {
     Results,
     /// A result, by its log's file name.
     Result(String),
+    /// Results' progress chart on a page of its own.
+    Progress,
     /// The phone's beep test.
     Test,
     Watch,
@@ -129,6 +132,7 @@ impl Page {
         match self {
             Page::Results => "Results",
             Page::Result(_) => "Result",
+            Page::Progress => "Progress",
             Page::Test => "Test",
             Page::Watch => "Watch",
             Page::Settings => "Settings",
@@ -138,7 +142,7 @@ impl Page {
     /// The menu's icon for it.
     fn icon(&self) -> &'static str {
         match self {
-            Page::Results | Page::Result(_) => "🏆",
+            Page::Results | Page::Result(_) | Page::Progress => "🏆",
             Page::Test => "⏱",
             Page::Watch => "⌚",
             Page::Settings => "⚙",
@@ -274,8 +278,12 @@ pub struct App {
     /// The result page's own state (the confidence option, what a share
     /// said).
     pub(crate) result: result::State,
-    /// Results' own state (the test type it shows).
+    /// Results' own state (the test type it shows, the progress chart's
+    /// range and the dot picked on it).
     pub(crate) results: results::State,
+    /// The open result was opened from the progress chart, so back goes
+    /// there.
+    from_progress: bool,
     /// The Test page's own state (when its state last changed).
     pub(crate) test: test::State,
     /// Settings' "Beep test" section's (stepper taps not sent yet).
@@ -324,6 +332,7 @@ impl App {
             dialog: None,
             result: result::State::default(),
             results: results::State::default(),
+            from_progress: false,
             test: test::State::default(),
             test_settings: test_settings::State::default(),
             heart: heart::State::default(),
@@ -364,9 +373,27 @@ impl App {
         self.results.filter
     }
 
+    /// The dates the progress chart's page covers, and the result whose
+    /// dot was tapped there.
+    pub fn progress_state(&self) -> (progress::Range, Option<&str>) {
+        (self.results.range, self.results.picked.as_deref())
+    }
+
     /// Shows test type `filter` on Results (the desktop's screenshots).
     pub fn set_results_filter(&mut self, filter: Option<crate::store::Kind>) {
         self.results.filter = filter;
+    }
+
+    /// Opens the progress chart's page over `range` with the newest result
+    /// picked, or none (the desktop's screenshots).
+    pub fn show_progress(&mut self, range: progress::Range, pick_newest: bool) {
+        self.open(Page::Progress);
+        self.results.range = range;
+        self.results.picked = if pick_newest {
+            self.store.results().first().map(|r| r.entry.f.clone())
+        } else {
+            None
+        };
     }
 
     /// Opens `page` (and what it shows read again).
@@ -381,6 +408,9 @@ impl App {
             if let Page::Result(f) = &self.page {
                 let saved = self.view.result(f).map(|r| r.note.as_str());
                 self.result.save_note(f, saved);
+            }
+            if matches!(page, Page::Result(_)) {
+                self.from_progress = self.page == Page::Progress;
             }
             self.to_top = page != Page::Results;
             self.page = page;
@@ -520,7 +550,7 @@ impl App {
         } else {
             match self.page {
                 Page::Test => None,
-                Page::Result(_) => Some(Back::ToResults),
+                Page::Result(_) | Page::Progress => Some(Back::ToResults),
                 _ => Some(Back::ToTest),
             }
         }
@@ -532,11 +562,21 @@ impl App {
         match self.back_step() {
             Some(Back::Menu) => self.menu_open = false,
             Some(Back::Dialog) => self.close_dialog(),
-            Some(Back::ToResults) => self.open(Page::Results),
+            Some(Back::ToResults) => self.open(self.up()),
             Some(Back::ToTest) => self.open(Page::Test),
             None => return false,
         }
         true
+    }
+
+    /// Where back goes from a result or the progress chart: the chart, for
+    /// a result opened from it, else Results.
+    fn up(&self) -> Page {
+        if matches!(self.page, Page::Result(_)) && self.from_progress {
+            Page::Progress
+        } else {
+            Page::Results
+        }
     }
 
     pub(crate) fn close_dialog(&mut self) {
@@ -707,7 +747,7 @@ impl App {
             .show_separator_line(false)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if matches!(self.page, Page::Result(_)) {
+                    if matches!(self.page, Page::Result(_) | Page::Progress) {
                         go_back = back_arrow(ui).on_hover_text("Back").clicked();
                     } else {
                         let r = hamburger(ui).on_hover_text("Menu");
@@ -727,7 +767,7 @@ impl App {
                 });
             });
         if go_back {
-            self.open(Page::Results);
+            self.open(self.up());
             self.reload();
         }
         if covered > 0.0 {
@@ -783,6 +823,7 @@ impl App {
                     match self.page.clone() {
                         Page::Results => results::show(self, ui),
                         Page::Result(f) => result::show(self, ui, &f),
+                        Page::Progress => progress::show(self, ui),
                         Page::Test => test::show(self, ui),
                         Page::Watch => watch::show(self, ui),
                         Page::Settings => settings::show(self, ui),
@@ -944,7 +985,8 @@ impl App {
                         ui.add_space(16.0);
                         for page in Page::MENU {
                             let on = self.page == page
-                                || (page == Page::Results && matches!(self.page, Page::Result(_)));
+                                || (page == Page::Results
+                                    && matches!(self.page, Page::Result(_) | Page::Progress));
                             let text = RichText::new(format!("{}   {}", page.icon(), page.title()))
                                 .size(18.0 * text_scale());
                             let text = if on {

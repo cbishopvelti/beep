@@ -928,7 +928,7 @@ impl Engine {
             ),
             None => None,
         };
-        // Treadmill mode the same way. A watch app before 0.0.19 hasn't
+        // Treadmill mode the same way. A watch app before 0.0.20 hasn't
         // the shuttle beeps' bit or the braking's share: the phone's stand
         // for them.
         let mine = set.tm - set.tm % link::TM_QUIET;
@@ -1424,7 +1424,7 @@ impl Engine {
 
 /// Treadmill setting `tm` as it goes to a watch app of `version`: without
 /// [`link::TM_QUIET`] and the braking's share ([`link::TM_BRAKES`]) to one
-/// before 0.0.19, which would refuse it (it counts all of the braking).
+/// before 0.0.20, which would refuse it (it counts all of the braking).
 fn for_watch(tm: u32, version: Option<&str>) -> u32 {
     if version.is_some_and(link::takes_quiet) {
         tm
@@ -2559,7 +2559,7 @@ mod tests {
         );
     }
 
-    /// The shuttle beeps' bit goes to a watch app that takes it (0.0.19
+    /// The shuttle beeps' bit goes to a watch app that takes it (0.0.20
     /// on); to an older one, the setting without it, and its `state`
     /// without it doesn't undo the phone's.
     #[test]
@@ -2575,18 +2575,18 @@ mod tests {
                 ..s
             }))
         };
-        // 0.0.19: all of it.
+        // 0.0.20: all of it.
         let mut t = T::new();
-        t.go(says_from("0.0.19", on));
+        t.go(says_from("0.0.20", on));
         assert_eq!(t.go(Input::SetTreadmill(q)), [link::tm_line(q)]);
-        t.go(says_from("0.0.19", q));
+        t.go(says_from("0.0.20", q));
         assert!(!t.store.test_settings_pending().1.any());
         assert_eq!(t.store.test_settings().tm, q);
-        // 0.0.18: without the bit; its state settles it, the phone's kept.
+        // 0.0.19: without the bit; its state settles it, the phone's kept.
         let mut t = T::new();
-        t.go(says_from("0.0.18", on));
+        t.go(says_from("0.0.19", on));
         assert_eq!(t.go(Input::SetTreadmill(q)), [link::tm_line(on)]);
-        let lines = t.go(says_from("0.0.18", on));
+        let lines = t.go(says_from("0.0.19", on));
         assert!(
             lines.iter().all(|l| !l.contains("beeptest-set")),
             "{lines:?}"
@@ -2594,17 +2594,17 @@ mod tests {
         assert!(!t.store.test_settings_pending().1.any());
         assert_eq!(t.store.test_settings().tm, q);
         // Changed on that watch since (off): the watch's, with the bit.
-        t.go(says_from("0.0.18", on & !link::TM_ON));
+        t.go(says_from("0.0.19", on & !link::TM_ON));
         assert_eq!(t.store.test_settings().tm, q & !link::TM_ON);
         // A share of the braking: to that watch, all of it (it has no
         // share); the phone's kept.
         let half = link::with_brake_pct(on, 50);
         assert_eq!(t.go(Input::SetTreadmill(half)), [link::tm_line(on)]);
-        t.go(says_from("0.0.18", on));
+        t.go(says_from("0.0.19", on));
         assert!(!t.store.test_settings_pending().1.any());
         assert_eq!(t.store.test_settings().tm, half);
-        // To 0.0.19, all of it.
-        t.go(says_from("0.0.19", half));
+        // To 0.0.20, all of it.
+        t.go(says_from("0.0.20", half));
         let fifth = link::with_brake_pct(on, 20);
         assert_eq!(t.go(Input::SetTreadmill(fifth)), [link::tm_line(fifth)]);
     }

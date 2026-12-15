@@ -39,7 +39,9 @@ show under **Connect** (disconnect it in Gadgetbridge, or turn off the
 4. When you can no longer reach the line in time, **press the button** and choose
    **Stop & save**. The moment you pressed the button is what counts, so take your time
    in the menu. Your result is shown as `level.shuttle` (the last shuttle you completed),
-   with total distance and average / max heart rate.
+   with total distance and average / max heart rate. A level run to its end counts as the
+   next level reached: stopping after level 6's last shuttle scores 7.0, not 6.9 (from watch
+   app 0.0.19; older results show that way too).
 5. To abandon a test instead (a false start, say), choose **Cancel test**: nothing is
    saved and its heart rate log is deleted.
 6. Past results are under **Results** in the menu, where you can also delete them.
@@ -413,7 +415,8 @@ next beep on. Pressing Back leaves the test running: Results says so, with the w
 **Correcting a score.** If the watch's score isn't the level you really reached (you stopped
 it late, say, or a shuttle was missed), tap **Edit** by the score on the result's page: **Level**
 and **Shuttle** with big **-** and **+**, only as far as that test goes (21.16 on the standard
-test, 13.12 on the police test, a table's last level's last shuttle), with what the score gives
+test, 13.12 on the police test, a table's last level's last shuttle; a level's last shuttle is
+the next level's 0, so Shuttle goes from 6.9 up to 7.0), with what the score gives
 ("7.3: 1080 m") and the recorded score under it. **Done** keeps it; **Cancel**, Back or a tap
 outside drop it. The recorded score is kept for good: the page says "Edited. Recorded: 8.1",
 with **Back to the recorded score**. The edited score is the one everywhere a score, level or
@@ -455,9 +458,9 @@ corrected on the phone only; the watch shows them.
   stepped by 0.1%), and with each level's own
   **Count braking too (stopping takes work as well)** with, while it's on, a **Braking effort**
   slider for how much of it counts (5 to 100% by 5%; 100% at first; the watch needs Beep Test
-  0.0.19 for a share) and **Count air resistance** (both on at first) with **Body weight** (typed or stepped, 30 to 200 kg); and **Shuttle beeps** (on at
+  0.0.20 for a share) and **Count air resistance** (both on at first) with **Body weight** (typed or stepped, 30 to 200 kg); and **Shuttle beeps** (on at
   first): off, no beep on the phone or buzz on the watch for each shuttle, only each level's
-  and the targets' bells (the watch needs Beep Test 0.0.19 for its buzz). The Test page shows the
+  and the targets' bells (the watch needs Beep Test 0.0.20 for its buzz). The Test page shows the
   level's incline under its speed, and on a level's last shuttle the next level's speed and
   incline; the countdown says level 1's. With "Its speed" said at each new level, the incline is
   said after it ("Incline 3.4 percent"). Auto stop is hidden while it's on (there are no turns),

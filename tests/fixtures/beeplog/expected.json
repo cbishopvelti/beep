@@ -30,7 +30,7 @@
   "csv": "clock.csv"
  },
  "after-end": {
-  "resultText": "20m beep test result 1.7, 140 m",
+  "resultText": "20m beep test result 2.0, 140 m",
   "fileBase": "beeptest-20m-2026-06-10-11-00",
   "tcx": "after-end.tcx",
   "tcx50": "after-end.min50.tcx",
