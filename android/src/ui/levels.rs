@@ -12,9 +12,10 @@
 //!
 //! **Targets** (`crate::targets`): a level with targets on it (the police
 //! roles' standards, with Settings' "Police role levels on the rings" on,
-//! and the runner's own) has a target mark before its number. A tap on a
-//! row opens it under the row, an accordion (one open at a time; a tap
-//! on it again shuts it): its targets, a line each ("5.4 Officer"), the
+//! and the runner's own) has its row tinted in the accent. Each row has a
+//! chevron at its right (down shut, up open), and a tap on a row opens it
+//! under the row, an accordion (one open at a time; a tap on it again
+//! shuts it): its targets, a line each ("5.4 Officer"), the
 //! runner's own a tap away from the target editor ([`TargetEdit`]: its
 //! level and shuttle with big − and +, its name typed, where that is in
 //! the test, Done, Cancel and Delete), and **Add a target**. They go with
@@ -84,9 +85,8 @@ const WIDEST: f32 = 440.0;
 const EDITOR_WIDEST: f32 = 380.0;
 /// A row's height, as a part of its text's size.
 const ROW: f32 = 1.6;
-/// The room a row's target mark takes before its level, as a part of the
-/// text's size.
-const MARK: f32 = 1.4;
+/// The room the rows' chevron takes at their right, past the last column.
+const CHEVRON: f32 = 22.0;
 /// The level editor's speed stepper: from, to and the step, km/h.
 pub const SPEED: (f64, f64, f64) = (tables::TABLE_SPEEDS.0, tables::TABLE_SPEEDS.1, 0.5);
 /// What Add a level and Remove the last level say (the shorter words when
@@ -446,22 +446,12 @@ impl Table {
     ) -> (Table, bool) {
         let cells: Vec<[String; COLS]> = rows.iter().map(Row::cells).collect();
         let tiny = FontId::new(small.size * TINY, small.family.clone());
-        // The level's column has room for the target mark too, on a row
-        // with targets.
         let need = |heads: [&str; COLS], head_font: &FontId, font: &FontId| -> Vec<f32> {
             (0..COLS)
                 .map(|c| {
                     cells
                         .iter()
-                        .zip(rows)
-                        .map(|(r, row)| {
-                            let mark = if c == 0 && row.targets > 0 {
-                                font.size * MARK
-                            } else {
-                                0.0
-                            };
-                            measure(&r[c], font) + mark
-                        })
+                        .map(|r| measure(&r[c], font))
                         .fold(measure(heads[c], head_font), f32::max)
                 })
                 .collect()
@@ -520,9 +510,9 @@ impl Table {
 
 /// A line of the table: `cells` each at the right of its column, in
 /// `font` and `color`, as labels (TalkBack reads them, the tests find
-/// them), on `fill` when there's one, with a target mark before the first
-/// with `mark`. With `tap`, the line is a button of that name (a level's
-/// row): true when it's tapped.
+/// them), on `fill` when there's one. With `tap`, the line is a button of that name (a level's
+/// row), with a chevron at its right that points down while it's shut and
+/// up while it's `open`: true when it's tapped.
 #[allow(clippy::too_many_arguments)]
 fn line(
     ui: &mut egui::Ui,
@@ -532,7 +522,7 @@ fn line(
     color: Color32,
     fill: Option<Color32>,
     tap: Option<&str>,
-    mark: bool,
+    open: bool,
 ) -> bool {
     let height = (font.size * ROW).max(if tap.is_some() { 40.0 } else { 24.0 });
     let sense = if tap.is_some() {
@@ -540,7 +530,8 @@ fn line(
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(table.width(), height), sense);
+    let wide = table.width() + if tap.is_some() { CHEVRON } else { 0.0 };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(wide, height), sense);
     if let Some(name) = tap {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
     }
@@ -552,27 +543,36 @@ fn line(
         ui.painter()
             .rect_filled(back, 6.0, super::ACCENT.gamma_multiply(0.15));
     }
+    if tap.is_some() {
+        // The chevron: a "v" shut, a "^" open, in the middle of its room.
+        let c = egui::pos2(rect.right() - CHEVRON / 2.0 + 2.0, rect.center().y);
+        let (w, h) = (font.size * 0.32, font.size * 0.18);
+        let dy = if open { -h } else { h };
+        let stroke = egui::Stroke::new(1.6_f32, color.gamma_multiply(0.8));
+        ui.painter().line(
+            vec![
+                egui::pos2(c.x - w, c.y - dy),
+                egui::pos2(c.x, c.y + dy),
+                egui::pos2(c.x + w, c.y - dy),
+            ],
+            stroke,
+        );
+    }
     let mut x = rect.left();
-    for (i, (text, w)) in cells.iter().zip(&table.widths).enumerate() {
+    for (text, w) in cells.iter().zip(&table.widths) {
         let cell = Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(*w, height));
-        let label = ui
-            .scope_builder(
-                UiBuilder::new()
-                    .max_rect(cell)
-                    .layout(Layout::right_to_left(Align::Center)),
-                |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(text).font(font.clone()).color(color))
-                            .extend()
-                            .selectable(false),
-                    )
-                },
-            )
-            .inner;
-        if i == 0 && mark {
-            let c = egui::pos2(label.rect.left() - font.size * 0.75, rect.center().y);
-            target_mark(ui.painter(), c, font.size * 0.32, super::ACCENT);
-        }
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(cell)
+                .layout(Layout::right_to_left(Align::Center)),
+            |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(text).font(font.clone()).color(color))
+                        .extend()
+                        .selectable(false),
+                );
+            },
+        );
         x += w + table.gap;
     }
     tap.is_some() && response.clicked()
@@ -597,12 +597,6 @@ pub fn row_name(level: u32, open: bool) -> String {
 /// that opens the target editor on it: "Change target 5.4 My best".
 pub fn target_name(score: &str, name: &str) -> String {
     format!("Change target {score} {name}")
-}
-
-/// A target mark: a ring with a dot in it, `r` across, at `c`.
-fn target_mark(painter: &egui::Painter, c: egui::Pos2, r: f32, color: Color32) {
-    painter.circle_stroke(c, r, egui::Stroke::new((r * 0.28).max(1.0), color));
-    painter.circle_filled(c, r * 0.38, color);
 }
 
 /// A target being added or changed in the target editor: which of the
@@ -762,11 +756,13 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
                 .size()
                 .x
         };
-        let (table, _) = Table::lay_out(measure, &rows, inner, &body, &small);
+        let (table, _) = Table::lay_out(measure, &rows, inner - CHEVRON, &body, &small);
         let weak = ui.visuals().weak_text_color();
         let ink = ui.visuals().text_color();
         let stripe = ink.gamma_multiply(0.05);
-        let shown = super::ACCENT.gamma_multiply(0.22);
+        let shown = super::ACCENT.gamma_multiply(0.3);
+        // A level with targets: its row in the accent, paler.
+        let marked = super::ACCENT.gamma_multiply(0.14);
         ui.add_space(2.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         let heads: Vec<String> = table.heads.iter().map(|h| h.to_string()).collect();
@@ -813,6 +809,8 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
                     let is_open = open == Some(row.level);
                     let fill = if is_open {
                         Some(shown)
+                    } else if row.targets > 0 {
+                        Some(marked)
                     } else {
                         (i % 2 == 0).then_some(stripe)
                     };
@@ -826,12 +824,21 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
                         color,
                         fill,
                         Some(&row_name(row.level, is_open)),
-                        row.targets > 0,
+                        is_open,
                     ) {
                         act = Act::Open((!is_open).then_some(row.level));
                     }
                     if is_open {
-                        let a = open_level(ui, m, p, row.level, can, roles, &own, table.width());
+                        let a = open_level(
+                            ui,
+                            m,
+                            p,
+                            row.level,
+                            can,
+                            roles,
+                            &own,
+                            table.width() + CHEVRON,
+                        );
                         if !matches!(a, Act::None) {
                             act = a;
                         }
@@ -981,7 +988,7 @@ fn open_level(
                 .x;
             for (shuttle, names, own_i) in lines {
                 let score = format!("{level}.{shuttle}");
-                let x = ui.min_rect().left() + body.size;
+                let x = ui.min_rect().left();
                 let right = ui.min_rect().left() + ui.available_width();
                 let room =
                     right - (x + score_w + 8.0) - if own_i.is_some() { edit_w + 8.0 } else { 0.0 };
@@ -1035,16 +1042,6 @@ fn open_level(
                         )
                     });
                 }
-                let first_line = rect.top() + 4.0 + body.size * 0.6;
-                let c = egui::pos2(
-                    rect.left() + body.size * 0.4,
-                    if height > 40.0 {
-                        first_line
-                    } else {
-                        rect.center().y
-                    },
-                );
-                target_mark(ui.painter(), c, body.size * 0.28, super::ACCENT);
                 let y = if height > 40.0 {
                     rect.top() + 4.0
                 } else {
