@@ -474,6 +474,10 @@ pub struct WatchState {
     /// Its treadmill setting (`tm`, 0.0.16 on: [`link::TM_ON`] and its
     /// options added up); `None` while its app hasn't got it.
     pub tm: Option<u32>,
+    /// How its Auto stop counts (`mt`, `mw`, 0.0.17 on); `None` while its
+    /// app hasn't got them.
+    pub mt: Option<bool>,
+    pub mw: Option<bool>,
     /// The running test's log file name, while one runs.
     pub run: Option<String>,
     /// When the phone got that `state`, Unix seconds. (`crate::health`'s
@@ -545,6 +549,12 @@ pub struct TestSettings {
     /// page shows each level's incline ([`crate::tables::incline`]) with
     /// its options. Goes to the watch.
     pub tm: u32,
+    /// Auto stop counts late beeps in the whole test, not in a row
+    /// (Settings' "Count late"). Goes to the watch.
+    pub mt: bool,
+    /// Auto stop only warns (Settings' "Warn only"): a late beep is cued,
+    /// the test goes on. Goes to the watch.
+    pub mw: bool,
 }
 
 /// A treadmill setting in `test.json` or `watch.json`: 0 to
@@ -593,6 +603,8 @@ impl Default for TestSettings {
             say: Say::default(),
             miss: link::DEFAULT_MISS,
             tm: link::DEFAULT_TM,
+            mt: false,
+            mw: false,
         }
     }
 }
@@ -719,11 +731,13 @@ pub struct Pending {
     pub gps: bool,
     pub miss: bool,
     pub tm: bool,
+    /// `mt` and `mw` (they go together: [`link::late_line`]).
+    pub late: bool,
 }
 
 impl Pending {
     pub fn any(self) -> bool {
-        self.m || self.p || self.gps || self.miss || self.tm
+        self.m || self.p || self.gps || self.miss || self.tm || self.late
     }
 }
 
@@ -1503,6 +1517,8 @@ impl Store {
                 .filter(|&n| n <= link::MAX_MISS as u64)
                 .map(|n| n as u8),
             tm: v.get("tm").and_then(tm_json),
+            mt: v.get("mt").and_then(Value::as_bool),
+            mw: v.get("mw").and_then(Value::as_bool),
             run: v
                 .get("run")
                 .and_then(Value::as_str)
@@ -1542,6 +1558,8 @@ impl Store {
             put("shift", state.shift.then_some(Value::from(true)));
             put("miss", state.miss.map(Value::from));
             put("tm", state.tm.map(Value::from));
+            put("mt", state.mt.map(Value::from));
+            put("mw", state.mw.map(Value::from));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
         })
@@ -1602,6 +1620,8 @@ impl Store {
                 .filter(|&n| n <= link::MAX_MISS as u64)
                 .map_or(d.miss, |n| n as u8),
             tm: v.get("tm").and_then(tm_json).unwrap_or(d.tm),
+            mt: v.get("mt").and_then(Value::as_bool).unwrap_or(d.mt),
+            mw: v.get("mw").and_then(Value::as_bool).unwrap_or(d.mw),
         };
         // The police test is on 15 m, whatever the file says.
         settings.m = tables::course_for(settings.m, settings.p);
@@ -1613,6 +1633,7 @@ impl Store {
             gps: flag("gps"),
             miss: flag("miss"),
             tm: flag("tm"),
+            late: flag("late"),
         };
         (settings, pending)
     }
@@ -1639,9 +1660,11 @@ impl Store {
             o.insert("say".into(), s.say.json());
             o.insert("miss".into(), s.miss.into());
             o.insert("tm".into(), s.tm.into());
+            o.insert("mt".into(), s.mt.into());
+            o.insert("mw".into(), s.mw.into());
             o.insert(
                 "pending".into(),
-                json!({"m": pending.m, "p": pending.p, "gps": pending.gps, "miss": pending.miss, "tm": pending.tm}),
+                json!({"m": pending.m, "p": pending.p, "gps": pending.gps, "miss": pending.miss, "tm": pending.tm, "late": pending.late}),
             );
         })
     }
@@ -2051,6 +2074,8 @@ mod tests {
         })
         .unwrap();
         let s = WatchState {
+            mt: None,
+            mw: None,
             version: Some("0.0.6".into()),
             m: Some(15),
             gps: Some(true),
@@ -2649,6 +2674,8 @@ mod tests {
         );
         assert!(TestSettings::default().beep);
         let s = TestSettings {
+            mt: false,
+            mw: false,
             m: 18,
             p: Prog::custom(8.5, 0.25).unwrap(),
             gps: true,
@@ -2666,6 +2693,7 @@ mod tests {
             tm: 0,
         };
         let pending = Pending {
+            late: false,
             m: true,
             p: false,
             gps: true,

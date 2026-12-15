@@ -16,9 +16,11 @@ var COUNTDOWN = 3;
    bt.POLICE, the UK police test, always on 15m, custom [start, inc] or a
    custom table, "t8.5x7;9x8", kept as its string), gps, miss (the beeps
    missed in a row that stop a test, from turn detection: 0 off, 1 to 5,
-   default 2), tm (treadmill mode, lib.js tmSet: bt.TM_ON on, with no
-   turns, so no turn detection, and each level's incline shown, and the
-   incline's options, bt.TM_BRAKE and bt.TM_AIR, chosen on the phone); cm and cp the
+   default 2), mt (true: those in the whole test, not in a row), mw (true:
+   warnings only, the test isn't stopped), tm (treadmill mode, lib.js
+   tmSet: bt.TM_ON on, with no turns, so no turn detection, and each
+   level's incline shown, and the incline's options, bt.TM_BRAKE and
+   bt.TM_AIR, chosen on the phone); cm and cp the
    last custom course and speeds the phone set, which
    Course and Speeds offer after the standard ones. Speeds lists the presets
    by their speeds, not their index (a new one has the next index): 8, 9 /
@@ -30,6 +32,8 @@ function readSettings() {
   s.p = bt.prog(s.p) || 0;
   s.m = bt.courseFor(s.m, s.p);
   if (s.tm !== undefined) s.tm = bt.tmSet(s.tm);
+  if (s.mt !== true) delete s.mt;
+  if (s.mw !== true) delete s.mw;
   if (s.m != 20 && s.m != 15) s.cm = s.m;
   if (typeof s.p != "number") s.cp = s.p;
   if (!bt.course(s.cm) || s.cm == 20 || s.cm == 15) delete s.cm;
@@ -166,7 +170,7 @@ function showReady() {
 // and its "start" event brings up the countdown screen (below), as for a
 // test the phone starts. It carries on at the clock, like the test.
 function startCountdown() {
-  bt.start(settings.m, { gps: settings.gps, p: settings.p, ms: bt.misses(settings.miss), tm: bt.tmSet(settings.tm), start: (getTime() + COUNTDOWN) * 1000 });
+  bt.start(settings.m, { gps: settings.gps, p: settings.p, ms: bt.misses(settings.miss), mt: settings.mt, mw: settings.mw, tm: bt.tmSet(settings.tm), start: (getTime() + COUNTDOWN) * 1000 });
 }
 
 // The countdown screen, from the engine's status (t < 0). It redraws on
@@ -245,7 +249,7 @@ function drawRun() {
   if (late) g.setColor(dark ? "#f44" : "#c00");
   if (next) g.setColor(cL);
   g.drawString(next ? "NEXT " + levelKmh(s.level + 1, s.p) + "km/h " + fmtIncline(s.m, s.level + 1, s.p, s.tm) + " " + Math.max(0, s.left).toFixed(0) + "s" :
-    (late ? "LATE " + tn.x + "/" + tn.of : s.m + "m") + "  " + Math.max(0, s.left).toFixed(1) + "s", cx, by + 22);
+    (late ? "LATE " + tn.x + (tn.mw ? "" : "/" + tn.of) : s.m + "m") + "  " + Math.max(0, s.left).toFixed(1) + "s", cx, by + 22);
   g.setColor(g.theme.fg);
   // heart rate and target speed side by side, the same size
   var ry = by + 32;
@@ -331,18 +335,35 @@ function showMenu(stopAt) {
         value: !!onTm(),
         onchange: function (v) { settings.tm = bt.tmSet(settings.tm) & ~bt.TM_ON | (v ? bt.TM_ON : 0); storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
       },
-      // turn detection: stop after so many beeps missed in a row
+      // turn detection: off, warnings only (1), or stop after so many
+      // beeps missed (2 to 6: 1 to 5), in a row or in the whole test
       "Auto stop": {
-        value: bt.misses(settings.miss),
-        min: 0, max: 5,
-        format: function (v) { return v ? v + " late" : "Off"; },
-        onchange: function (v) { settings.miss = v; storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
+        value: autoStop(),
+        min: 0, max: 6,
+        format: function (v) { return v == 0 ? "Off" : v == 1 ? "Warn only" : v - 1 + " late"; },
+        onchange: function (v) {
+          if (v == 0) { settings.miss = 0; delete settings.mw; }
+          else if (v == 1) { settings.miss = bt.misses(settings.miss) || bt.MISS; settings.mw = true; }
+          else { settings.miss = v - 1; delete settings.mw; }
+          storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state();
+        }
+      },
+      "Count late": {
+        value: !!settings.mt,
+        format: function (v) { return v ? "In test" : "In a row"; },
+        onchange: function (v) { if (v) settings.mt = true; else delete settings.mt; storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
       },
       "Results": showHistory,
       "Exit": function () { load(); }
     };
   }
   E.showMenu(m);
+}
+
+// The Auto stop menu's value: 0 off, 1 warnings only, 2 to 6 stop after 1 to 5
+function autoStop() {
+  var n = bt.misses(settings.miss);
+  return n == 0 ? 0 : settings.mw ? 1 : n + 1;
 }
 
 // ---------- results ----------

@@ -128,6 +128,39 @@ test("turns: one late beep, then back on time: a warning, and it counts from 0 a
   assert.eq(missBuzzes(h), 2);
 });
 
+test("turns: Warn only: a runner who drops out gets a warning at every beep, counted in a row, and the test goes on", async h => {
+  spyBuzz(h);
+  h.tx(RUNNER);
+  h.tx(`${BT}.start(20,{ms:2,mw:true,start:Date.now()-${Math.round(timeAt(h, 20, 2, 0) * 1000)}})`);
+  await h.wait(45000);
+  h.tx(`RUN.stop=${h.eval(`${BT}.info().t`)}`);
+  await h.wait(40000);
+  assert(h.eval(`${BT}.active()`), "still running");
+  const m = h.eval("MISSES");
+  assert(m.length >= 3, "warned at each beep: " + JSON.stringify(m));
+  assert.eq(m.map(x => x[1]), m.map((_, i) => i + 1));
+  assert.eq(h.eval(`${BT}.status().turn`), { of: 2, x: m.length, ok: true, mw: true });
+  assert.eq(missBuzzes(h), 2 * m.length);
+  h.tx(`${BT}.cancel()`);
+});
+
+test("turns: Count late in the test: two late beeps apart, with beeps made between, stop it at the second", async h => {
+  spyBuzz(h);
+  h.tx(RUNNER);
+  h.tx(`${BT}.start(20,{ms:2,mt:true,start:Date.now()-${Math.round(timeAt(h, 20, 2, 0) * 1000)}})`);
+  await h.wait(44000);
+  // 2 s behind for one beep, caught up, then the same again 40 s on
+  const x = h.eval(`${BT}.info().t`);
+  h.tx(`RUN.lag=function(t){var d=(t-${x})%40;return 0.3+(t<${x}?0:d<4?d/2:d<8?2:d<12?2-(d-8)/2:0)}`);
+  await h.wait(30000);
+  assert(h.eval(`${BT}.active()`), "one late: still running");
+  assert.eq(h.eval(`${BT}.status().turn`), { of: 2, x: 1, ok: true, mt: true });
+  for (let i = 0; i < 40 && h.eval(`${BT}.active()`); i++) await h.wait(1000);
+  assert(!h.eval(`${BT}.active()`), "the second late stopped it");
+  assert.eq(h.eval("MISSES").length, 1);
+  assert.eq(hist(h)[0].late, 2);
+});
+
 test("turns: Auto stop off: no compass, no detection, and a runner who stops doesn't end it", async h => {
   h.tx(RUNNER);
   startAt(h, 2, 0, 0);

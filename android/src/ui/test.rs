@@ -695,15 +695,25 @@ fn readings(
 }
 
 /// Turn detection on the Test page (the watch's, or the phone's on a test
-/// it runs alone): late for beeps in a row
-/// (and so marked), or turning in time, with the number that stops the
-/// test; nothing while it can't tell the runner's turns, or with it off.
-pub(crate) fn late_words(late: Option<(u8, u8)>) -> Option<(String, bool)> {
-    let (x, of) = late?;
-    Some(if x > 0 {
-        (format!("Late for the beep: {x} of {of}"), true)
-    } else {
-        (format!("Turning in time · stops after {of} late"), false)
+/// it runs alone): late for beeps (and so marked: in a row, or in the
+/// whole test), or turning in time, with the number that stops the test
+/// or "warnings only"; nothing while it can't tell the runner's turns, or
+/// with it off.
+pub(crate) fn late_words(late: Option<run::Late>) -> Option<(String, bool)> {
+    let run::Late { x, of, mt, mw } = late?;
+    Some(match (x > 0, mw, mt) {
+        (true, true, _) => (
+            format!("Late for the beep: {x} in a row · warning only"),
+            true,
+        ),
+        (false, true, _) => ("Turning in time · warnings only".to_string(), false),
+        (true, false, true) => (format!("Late turns: {x} of {of} in the test"), true),
+        (false, false, true) => (
+            format!("Turning in time · stops after {of} late in the test"),
+            false,
+        ),
+        (true, false, false) => (format!("Late for the beep: {x} of {of}"), true),
+        (false, false, false) => (format!("Turning in time · stops after {of} late"), false),
     })
 }
 

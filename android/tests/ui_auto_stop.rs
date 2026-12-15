@@ -193,5 +193,5 @@ fn auto_stop_in_settings_on_the_test_page_and_on_a_result() {
         "kept through results.json"
     );
     let h = harness(Page::Result(a.f.clone()));
-    h.get_by_label("by Auto stop, 2 beeps late in a row");
+    h.get_by_label("by Auto stop, 2 beeps late");
 }

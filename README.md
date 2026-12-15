@@ -54,8 +54,8 @@ uses a lot of battery. The target speed for the level is always shown.
 ### Auto stop (turn detection)
 
 The beep test's rule is that you're out after two beeps in a row that you don't reach the line
-for. With **Auto stop** on (the menu: **Off**, or **1** to **5 late** in a row; **2 late** at
-first) the watch's compass watches you turn at each end, and stops the test for you:
+for. With **Auto stop** on (the menu: **Off**, **Warn only**, or **1** to **5 late**; **2 late**
+at first) the watch's compass watches you turn at each end, and stops the test for you:
 
 * The compass sees which way you're facing. In the middle of each shuttle (where you must be
   running that way) the watch learns what "out" and "back" look like, so it works whichever way
@@ -67,6 +67,10 @@ first) the watch's compass watches you turn at each end, and stops the test for 
 * Turn in time for the next beep and the count starts again. That many late in a row stops
   the test: the score is the last shuttle you reached in time (the time and heart rate log run
   to when it stopped), and the result says "stopped: 2 late".
+* **Count late** (the menu, **In a row** at first) can count late beeps **In test** instead:
+  that many in the whole test stop it, even with beeps made in between.
+* **Warn only** gives the same two buzzes for each late beep (the screen says **LATE 3**, how
+  many in a row) but never stops the test.
 * Until the watch can tell out from back clearly (the first shuttle or two, or if the compass
   can't, near steel or with the watch badly placed), no beep counts as late: it never stops a
   test it isn't sure about. Stop & save works as ever.
@@ -439,6 +443,8 @@ corrected on the phone only; the watch shows them.
 * **Record GPS speed on the watch**, and **Beep on the phone**.
 * **Auto stop**: the watch stops a test after so many beeps in a row you're late to turn for
   (**Off**, or 1 to 5 late, with **-** and **+**; 2 at first): [Auto stop](#auto-stop-turn-detection).
+  **Warn only** warns for each late beep without stopping the test, and **Count late beeps in the
+  whole test** counts them whether in a row or not (both need Beep Test 0.0.17 on a watch).
   With a watch it needs Beep Test 0.0.15 there, and says so on an older one; a test on the
   phone alone uses the phone's own sensors.
 * **Treadmill**: run the test on a treadmill ([Treadmill](#treadmill)). Under it while it's on:

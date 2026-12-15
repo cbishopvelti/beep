@@ -301,7 +301,9 @@ function onSetTime(t) {
 // With misses set (st.ms, 1 to 5; 0 is off), the compass tells when the
 // runner turns, and ms beeps in a row reached late (or not at all) stop the
 // test, as the test's rules have it (two in a row), its score the last
-// shuttle reached in time. A turn is the body facing the other way: the
+// shuttle reached in time. st.mt: ms late in the whole test stop it, in a
+// row or not; st.mw: warnings only, a late beep is cued and the test goes
+// on. A turn is the body facing the other way: the
 // compass's reading (in the watch's own axes, averaged over a second, so
 // over a stride's arm swing) goes from where it is on the shuttles out to
 // where it is on those back. Those two are learnt as the test goes, from
@@ -315,7 +317,8 @@ function onSetTime(t) {
 //   sd: the side the runner is on (1 out, -1 back, 0 can't tell), fl: when
 //   they last turned, pc: when the last beep was checked (s from the
 //   start); k: the next beep to check (the shuttles done when it goes);
-//   x: beeps missed in a row; g: the last made in time (shuttles done)
+//   x: beeps missed in a row; n: missed in all; g: the last made in time
+//   (shuttles done)
 var MISS = 2;            // misses in a row that stop a test, unless set
 var BLK = 0.25, WIN = 4; // s in a block of readings, blocks averaged
 var LATE = 1.5;          // s after a beep the runner must have turned by (the middle of the average: about 2 s really)
@@ -381,8 +384,11 @@ function turns(v, t) {
   while (T.k <= p.total) {
     if (!T.sd) { T.x = 0; T.g = T.k; } // can't tell: as made
     else if (T.sd == (T.k % 2 ? -1 : 1) && T.fl > T.pc) { T.x = 0; T.g = T.k; }
-    else if (++T.x >= st.ms) return stop(false, undefined, T.g);
-    else { cue(2, MISS_BUZZ); emit("miss", { x: T.x, k: T.k }); }
+    else {
+      T.x++; T.n = (T.n || 0) + 1;
+      if (!st.mw && (st.mt ? T.n : T.x) >= st.ms) return stop(false, undefined, T.g);
+      cue(2, MISS_BUZZ); emit("miss", { x: lateCount(), k: T.k });
+    }
     T.pc = t;
     T.k++;
   }
@@ -395,12 +401,20 @@ function beepAt(g) {
   return T.at[l - 1] + (g - T.c[l - 1]) * shuttleTime(st.m, l, st.p);
 }
 
+// The late beeps that count: in the whole test with st.mt, else in a row
+function lateCount() { return st.mt ? st.tn.n || 0 : st.tn.x; }
+
 // The detector, as the app and the phone show it: the test's misses
-// setting (of), the beeps missed in a row (x), and whether it can tell
-// turns yet (ok); none with it off
+// setting (of), the late beeps that count (x: in a row, or with mt in the
+// whole test), whether it can tell turns yet (ok), and how they count (mt:
+// in the whole test, mw: warnings only, never stopping); none with it off
 function turnInfo() {
   var T = st.tn;
-  if (T) return { of: st.ms, x: T.x, ok: !!T.sd };
+  if (!T) return;
+  var r = { of: st.ms, x: lateCount(), ok: !!T.sd };
+  if (st.mt) r.mt = true;
+  if (st.mw) r.mw = true;
+  return r;
 }
 
 function emit(type, data) { Bangle.emit("beeptest", { type: type, data: data }); }
@@ -519,9 +533,11 @@ function halt() {
 // POLICE, which is always on 15m, a custom [start, inc] or a custom
 // table, "t8.5x7;9x8", default 0).
 // opts.ms: misses in a row that stop it (turn detection, 1 to 5; 0 or
-// none: off). opts.tm: the treadmill setting (tmSet); on (TM_ON), no
-// turns: turn detection is off whatever ms says, and the screens show
-// each level's incline with its options.
+// none: off); opts.mt: misses in the whole test, not in a row; opts.mw:
+// warnings only (a late beep is cued, the test never stopped). opts.tm:
+// the treadmill setting (tmSet); on (TM_ON), no turns: turn detection is
+// off whatever ms says, and the screens show each level's incline with
+// its options.
 // opts.start: start time (ms, as Date.now()). In the future, it counts
 // down to it (a buzz each second, the sensors already on); in the past, it begins partway through a test, e.g.
 // start(20, {start: Date.now() - 400000}) when testing on the watch.
@@ -537,6 +553,8 @@ exports.start = function (m, opts) {
   var tm = tmSet(opts.tm) & TM_ON ? tmSet(opts.tm) : 0;
   st = { start: start, m: m, file: "beeptest." + s + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: p, ms: opts.ms > 0 && !tm ? misses(opts.ms) : 0 };
   if (tm) st.tm = tm;
+  if (st.ms && opts.mt) st.mt = 1;
+  if (st.ms && opts.mw) st.mw = 1;
   gps.speed = gps.lat = gps.lon = NaN;
   hr.bpm = hr.conf = 0; // (the last test's reading isn't this one's)
   S.writeJSON(STATE, st);
@@ -648,7 +666,7 @@ function stop(completed, at, upTo) {
     d: q.total * st.m, dur: Math.round(t),
     max: st.hrMax, avg: st.hrN ? Math.round(st.hrSum / st.hrN) : 0, f: st.file
   };
-  if (upTo !== undefined) res.late = st.tn.x; // (stopped for so many beeps missed)
+  if (upTo !== undefined) res.late = lateCount(); // (stopped for so many beeps missed)
   if (st.tm) res.tm = st.tm; // (on a treadmill, and its options)
   write("end," + t.toFixed(1) + "," + res.l + "," + res.s + "," + res.d + "," + res.max + "," + res.avg + "\n");
   log = undefined;

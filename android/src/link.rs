@@ -59,11 +59,12 @@ pub const MAX_DEL: usize = 30;
 /// `table` say what the watch app can run, `edit` that it keeps an
 /// edited score, and `shift` that it takes [`shift_line`] (whose answer is
 /// `live`'s `sh`); `state`'s and `live`'s `miss` and `live`'s `late` are
-/// turn detection's (Auto stop), and their `tm` treadmill mode.
-pub const EXTRAS: [&str; 33] = [
+/// turn detection's (Auto stop; `mt` and `mw` how it counts), and their
+/// `tm` treadmill mode.
+pub const EXTRAS: [&str; 35] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
-    "table", "edit", "shift", "sh", "miss", "late", "tm",
+    "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw",
 ];
 /// The treadmill setting (`tm`, 0 to [`MAX_TM`]): these added up. On.
 pub const TM_ON: u32 = 1;
@@ -388,6 +389,16 @@ pub fn miss_line(miss: u8) -> String {
     ))
 }
 
+/// `\x10GB({"t":"beeptest-set","mt":true,"mw":false})\n`: how the
+/// watch's Auto stop counts: late beeps in the whole test (`mt`), not in a
+/// row, and warnings only (`mw`), never stopping the test. Only to a watch
+/// whose `state` has them (0.0.17 on).
+pub fn late_line(mt: bool, mw: bool) -> String {
+    gb(&format!(
+        "{{\"t\":\"beeptest-set\",\"mt\":{mt},\"mw\":{mw}}}"
+    ))
+}
+
 /// `\x10GB({"t":"beeptest-set","tm":7})\n`: the watch's treadmill mode
 /// ([`TM_ON`] on: no turns, so no turn detection, and each level's
 /// incline shown, with [`TM_BRAKE`] and [`TM_AIR`] its options), at most
@@ -514,6 +525,11 @@ pub struct State {
     /// `TM_*` added up): `None` from a watch app without it (or a `tm`
     /// that isn't one).
     pub tm: Option<u32>,
+    /// How its Auto stop counts (`mt`: late beeps in the whole test, and
+    /// `mw`: warnings only; from 0.0.17, `"1"` or `"0"`): `None` from a
+    /// watch app without them.
+    pub mt: Option<bool>,
+    pub mw: Option<bool>,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -617,13 +633,28 @@ pub struct LiveRun {
     /// Its Auto stop (`miss`): beeps missed in a row that stop it; `None`
     /// with it off, or from a watch app without turn detection.
     pub miss: Option<u8>,
-    /// Beeps missed in a row now (`late`); `None` while the watch can't
-    /// tell the runner's turns yet, or with Auto stop off.
+    /// The late beeps that count now (`late`: in a row, or with `mt` in
+    /// the whole test); `None` while the watch can't tell the runner's
+    /// turns yet, or with Auto stop off.
     pub late: Option<u8>,
+    /// Auto stop counts late beeps in the whole test (`mt` `"1"`, 0.0.17).
+    pub mt: bool,
+    /// Auto stop only warns (`mw` `"1"`, 0.0.17): the test isn't stopped.
+    pub mw: bool,
     /// It runs on a treadmill (`tm`, from 0.0.16: the treadmill setting,
     /// with [`TM_ON`]; 0 off one): no turn detection, each level's incline
     /// shown.
     pub tm: u32,
+}
+
+/// A `state` switch: `"1"` on, `"0"` off, `None` missing (a watch app
+/// without it) or anything else.
+fn flag(extras: &BTreeMap<String, String>, name: &str) -> Option<bool> {
+    match extras.get(name).map(String::as_str) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    }
 }
 
 // `t` and `gs` are checked finite.
@@ -807,6 +838,8 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 shift: extras.get("shift").is_some_and(|l| l == "1"),
                 miss: extras.get("miss").and_then(|v| small(v, MAX_MISS)),
                 tm: extras.get("tm").and_then(|v| tm_text(v)),
+                mt: flag(extras, "mt"),
+                mw: flag(extras, "mw"),
             }))
         }
         "live" => match get("st")? {
@@ -862,6 +895,8 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                         .and_then(|v| tm_text(v))
                         .filter(|&n| n & TM_ON != 0)
                         .unwrap_or(0),
+                    mt: extras.get("mt").is_some_and(|v| v == "1"),
+                    mw: extras.get("mw").is_some_and(|v| v == "1"),
                 })))
             }
             "idle" => {
@@ -1347,6 +1382,8 @@ mod tests {
         assert_eq!(
             parse_event(&state()),
             Ok(WatchEvent::State(State {
+                mt: None,
+                mw: None,
                 version: "0.0.6".into(),
                 m: 20,
                 gps: false,
@@ -1839,6 +1876,8 @@ mod tests {
         assert_eq!(
             parse_event(&live(&[])),
             Ok(WatchEvent::Live(Live::Run(LiveRun {
+                mt: false,
+                mw: false,
                 f: "beeptest.1781344800.csv".into(),
                 m: 20,
                 p: Prog::STANDARD,
@@ -2006,6 +2045,40 @@ mod tests {
             Ok(WatchEvent::Live(Live::Run(r))) => assert_eq!(r.sh, None),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// 0.0.17's counting: `state`'s `mt` and `mw`, `live`'s, and the line
+    /// that sets them.
+    #[test]
+    fn how_auto_stop_counts_in_state_live_and_its_line() {
+        let mut s = state();
+        let get = |e: &BTreeMap<String, String>| match parse_event(e) {
+            Ok(WatchEvent::State(st)) => (st.mt, st.mw),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(get(&s), (None, None), "a watch app without them");
+        for (v, want) in [
+            ("1", Some(true)),
+            ("0", Some(false)),
+            ("", None),
+            ("true", None),
+        ] {
+            s.insert("mt".into(), v.into());
+            s.insert("mw".into(), v.into());
+            assert_eq!(get(&s), (want, want), "{v:?}");
+        }
+        assert!(EXTRAS.contains(&"mt") && EXTRAS.contains(&"mw"));
+        let run = |pairs: &[(&str, &str)]| match parse_event(&live(pairs)) {
+            Ok(WatchEvent::Live(Live::Run(r))) => (r.mt, r.mw),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(run(&[]), (false, false), "from before them");
+        assert_eq!(run(&[("mt", "1"), ("mw", "")]), (true, false));
+        assert_eq!(run(&[("mt", ""), ("mw", "1")]), (false, true));
+        assert_eq!(
+            late_line(true, false),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"mt\":true,\"mw\":false})\n"
+        );
     }
 
     /// 0.0.15's turn detection: `state`'s `miss` (Auto stop, 0 to 5),

@@ -220,6 +220,9 @@ pub enum Input {
     /// settings and sent to the watch (pending as Auto stop, and kept
     /// pending for a watch app without it).
     SetTreadmill(u32),
+    /// The user changed how Auto stop counts: late beeps in the whole test
+    /// (`mt`), warnings only (`mw`). Saved and sent as Auto stop is.
+    SetLate { mt: bool, mw: bool },
     /// For the phone's test (`crate::run`): Start, Stop, the Test page
     /// showing, a frame.
     Test(run::Input),
@@ -477,6 +480,7 @@ impl Engine {
             Input::SetSay(say) => self.set_say(store, say, &mut out),
             Input::SetMiss(miss) => self.set_miss(store, miss, &mut out),
             Input::SetTreadmill(tm) => self.set_tm(store, tm, &mut out),
+            Input::SetLate { mt, mw } => self.set_late(store, mt, mw, &mut out),
             Input::Opened | Input::SyncNow => self.ask(store, now_ms, &mut out),
             Input::LinkConnected => {
                 self.ask(store, now_ms, &mut out);
@@ -760,6 +764,27 @@ impl Engine {
         }
     }
 
+    /// How Auto stop counts ([`Input::SetLate`]): saved and pending, and
+    /// sent to a watch that has it.
+    fn set_late(&mut self, store: &Store, mt: bool, mw: bool, out: &mut Output) {
+        let (mut set, mut pending) = store.test_settings_pending();
+        if (set.mt, set.mw) == (mt, mw) && !pending.late {
+            return;
+        }
+        (set.mt, set.mw) = (mt, mw);
+        pending.late = true;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+        let w = store.watch_state();
+        if w.mt.is_some() && w.mw.is_some() {
+            out.lines.push(link::late_line(mt, mw));
+            self.set_tries = 1;
+        }
+    }
+
     /// Treadmill mode ([`Input::SetTreadmill`]): saved and pending, and
     /// sent to a watch that has it.
     fn set_tm(&mut self, store: &Store, tm: u32, out: &mut Output) {
@@ -879,7 +904,18 @@ impl Engine {
             Some(wt) => field(&mut pending.tm, &mut set.tm, wt, before.tm, given_up, true),
             None => None,
         };
-        if (m, gps, p, miss, tm) != (None, None, None, None, None) && !given_up {
+        // How Auto stop counts the same way, both together.
+        let late = match s.mt.zip(s.mw) {
+            Some(w) => {
+                let mut mine = (set.mt, set.mw);
+                let before = before.mt.zip(before.mw);
+                let r = field(&mut pending.late, &mut mine, w, before, given_up, true);
+                (set.mt, set.mw) = mine;
+                r
+            }
+            None => None,
+        };
+        if (m, gps, p, miss, tm, late) != (None, None, None, None, None, None) && !given_up {
             if (m, gps, p) != (None, None, None) {
                 out.lines.push(link::set_line(m, gps, p));
             }
@@ -889,11 +925,15 @@ impl Engine {
             if let Some(tm) = tm {
                 out.lines.push(link::tm_line(tm));
             }
+            if let Some((mt, mw)) = late {
+                out.lines.push(link::late_line(mt, mw));
+            }
             self.set_tries += 1;
         }
         if !(crate::store::Pending {
             miss: pending.miss && s.miss.is_some(),
             tm: pending.tm && s.tm.is_some(),
+            late: pending.late && s.mt.is_some() && s.mw.is_some(),
             ..pending
         })
         .any()
@@ -1014,6 +1054,8 @@ impl Engine {
             run: s.run.clone(),
             heard: Some(now_ms.div_euclid(1000)),
             tm: s.tm,
+            mt: s.mt,
+            mw: s.mw,
         };
         if let Err(e) = store.save_watch_state(&saved) {
             warn("save", "watch.json", &e);
@@ -1379,6 +1421,8 @@ mod tests {
     /// A `state` with `n` as given (`None`: a watch app from before `n`).
     fn echoing(hist: Hist, run: Option<&str>, del: &[&str], n: Option<&str>) -> Input {
         Input::Watch(WatchEvent::State(State {
+            mt: None,
+            mw: None,
             version: "0.0.6".into(),
             m: 20,
             gps: false,
@@ -2246,6 +2290,8 @@ mod tests {
             t.go(Input::Test(run::Input::Page(true)));
             t.go(Input::Watch(WatchEvent::Live(link::Live::Run(
                 link::LiveRun {
+                    mt: false,
+                    mw: false,
                     f: f.into(),
                     m: 20,
                     p: Prog::STANDARD,
@@ -2379,6 +2425,77 @@ mod tests {
         assert!(!t.store.test_settings_pending().1.any());
         // The watch's state keeps it.
         assert_eq!(t.store.watch_state().miss, Some(1));
+    }
+
+    /// A `state` with Auto stop counting `mt`, `mw` (`None`: a watch app
+    /// without them).
+    fn says_late(late: Option<(bool, bool)>) -> Input {
+        let Input::Watch(WatchEvent::State(s)) = says(20, false, Some(Prog::STANDARD), true) else {
+            unreachable!()
+        };
+        Input::Watch(WatchEvent::State(State {
+            mt: late.map(|l| l.0),
+            mw: late.map(|l| l.1),
+            ..s
+        }))
+    }
+
+    #[test]
+    fn auto_stops_counting_goes_to_the_watch_and_comes_from_it_and_waits_for_an_older_one() {
+        let mut t = T::new();
+        let get = |t: &T| {
+            let s = t.store.test_settings();
+            (s.mt, s.mw)
+        };
+        assert_eq!(get(&t), (false, false), "in a row, stopping, at first");
+        t.go(says_late(Some((true, false))));
+        assert_eq!(get(&t), (true, false));
+        assert!(!t.store.test_settings_pending().1.any());
+        // Changed on the phone: sent at once, pending until the watch says it.
+        assert_eq!(
+            t.go(Input::SetLate {
+                mt: false,
+                mw: true
+            }),
+            [link::late_line(false, true)]
+        );
+        assert!(t.store.test_settings_pending().1.late);
+        let lines = t.go(says_late(Some((true, false))));
+        assert!(
+            lines.contains(&link::late_line(false, true)),
+            "sent again: {lines:?}"
+        );
+        let lines = t.go(says_late(Some((false, true))));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert!(!t.store.test_settings_pending().1.any());
+        // A watch app without them: nothing sent, kept pending, and the
+        // other settings aren't held up.
+        t.go(says_late(None));
+        assert!(
+            t.go(Input::SetLate {
+                mt: true,
+                mw: false
+            })
+            .is_empty()
+        );
+        let lines = t.go(says_late(None));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert!(t.store.test_settings_pending().1.late);
+        // Updated (it says its own first settings): the phone's go.
+        let lines = t.go(says_late(Some((false, false))));
+        assert!(lines.contains(&link::late_line(true, false)), "{lines:?}");
+        t.go(says_late(Some((true, false))));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(
+            (t.store.watch_state().mt, t.store.watch_state().mw),
+            (Some(true), Some(false))
+        );
     }
 
     /// A `state` with the treadmill setting `tm` (`None`: a watch app
@@ -3003,6 +3120,8 @@ mod tests {
         // The watch's live, then frames.
         t.go(Input::Watch(WatchEvent::Live(link::Live::Run(
             link::LiveRun {
+                mt: false,
+                mw: false,
                 f: A.into(),
                 m: 20,
                 p: Prog::STANDARD,

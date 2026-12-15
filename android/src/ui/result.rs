@@ -325,12 +325,12 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool, watch_edit: bool) -> O
     act
 }
 
-/// Why a test turn detection stopped ended: "by Auto stop, 2 beeps late
-/// in a row".
+/// Why a test turn detection stopped ended: "by Auto stop, 2 beeps late"
+/// (in a row, or in the whole test).
 pub(crate) fn late_words(late: u32) -> String {
     match late {
         1 => "by Auto stop, a beep late".to_string(),
-        n => format!("by Auto stop, {n} beeps late in a row"),
+        n => format!("by Auto stop, {n} beeps late"),
     }
 }
 

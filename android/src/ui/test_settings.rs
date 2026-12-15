@@ -133,6 +133,7 @@ pub(crate) fn pending_words(p: Pending) -> Option<String> {
         (p.gps, "GPS setting"),
         (p.miss, "Auto stop"),
         (p.tm, "Treadmill setting"),
+        (p.late, "Auto stop's counting"),
     ]
     .into_iter()
     .filter_map(|(on, name)| on.then_some(name))
@@ -210,7 +211,8 @@ pub(super) fn start_again_dialog(app: &mut App, ctx: &egui::Context) {
 /// alone) stops a test after `miss` beeps
 /// missed in a row (a stepper: Off, 1 to [`link::MAX_MISS`] late). The
 /// choice made, if one was.
-fn auto_stop(ui: &mut egui::Ui, miss: u8, watch: &WatchState) -> Option<u8> {
+fn auto_stop(ui: &mut egui::Ui, set: &TestSettings, watch: &WatchState) -> Option<u8> {
+    let miss = set.miss;
     let value = if miss == 0 {
         "Off".to_string()
     } else {
@@ -226,22 +228,31 @@ fn auto_stop(ui: &mut egui::Ui, miss: u8, watch: &WatchState) -> Option<u8> {
     let chosen = (dir != 0)
         .then(|| (i32::from(miss) + dir).clamp(0, i32::from(link::MAX_MISS)) as u8)
         .filter(|&n| n != miss);
+    let n = match miss {
+        1 => "One late".to_string(),
+        n => format!("{n} late"),
+    };
+    let stops = if set.mw {
+        "The test isn't stopped: warnings only.".to_string()
+    } else if set.mt {
+        format!("{n} in the whole test stops it, scored to the last shuttle in time.")
+    } else {
+        format!("{n} in a row stops the test, scored to the last shuttle in time.")
+    };
+    let old = if watch.version.is_some() && watch.miss.is_none() {
+        " The watch needs Beep Test 0.0.15 for it: update it there."
+    } else if watch.version.is_some() && watch.mt.is_none() && (set.mt || set.mw) {
+        " The watch needs Beep Test 0.0.17 for warnings only and counting in the whole test: \
+         update it there."
+    } else {
+        ""
+    };
     let words = if miss == 0 {
         "Off: a test runs until you stop it.".to_string()
     } else {
         format!(
             "The watch sees you turn at each end (with no watch, the phone does, in a pocket or \
-             armband). Late to turn for a beep: two short buzzes. {} in a row stops the test, \
-             scored to the last shuttle in time.{}",
-            match miss {
-                1 => "One late".to_string(),
-                n => format!("{n} late"),
-            },
-            if watch.version.is_some() && watch.miss.is_none() {
-                " The watch needs Beep Test 0.0.15 for it: update it there."
-            } else {
-                ""
-            }
+             armband). Late to turn for a beep: two short buzzes. {stops}{old}"
         )
     };
     ui.add(egui::Label::new(RichText::new(words).small().weak()).wrap());
@@ -427,6 +438,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut tm = stored.tm;
     let mut tm_changed = false;
     let mut set_miss = None;
+    let (mut mt, mut mw) = (stored.mt, stored.mw);
+    let mut late_changed = false;
     let watch = app.view.watch.clone();
     let mut show_levels = false;
     // My best's levels, as the ring shows them (no more than the test has).
@@ -565,7 +578,15 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         tm_changed = treadmill(ui, &mut tm, &watch);
         // No turns on a treadmill: nothing for Auto stop to see.
         if !stored.treadmill() {
-            set_miss = auto_stop(ui, stored.miss, &watch);
+            set_miss = auto_stop(ui, &stored, &watch);
+            if stored.miss > 0 {
+                late_changed |=
+                    toggle::show(ui, &mut mw, "Warn only: never stop the test").changed();
+                if !mw {
+                    late_changed |=
+                        toggle::show(ui, &mut mt, "Count late beeps in the whole test").changed();
+                }
+            }
         }
         beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
         super::say::rows(ui, &mut app.view.settings.say);
@@ -639,6 +660,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         platform::dispatch(Input::SetTreadmill(tm));
         // Shown now, as Auto stop is.
         app.view.settings.tm = tm;
+    }
+    if late_changed {
+        platform::dispatch(Input::SetLate { mt, mw });
+        // Shown now, as Auto stop is.
+        (app.view.settings.mt, app.view.settings.mw) = (mt, mw);
     }
     if let Some(miss) = set_miss {
         platform::dispatch(Input::SetMiss(miss));
@@ -855,6 +881,7 @@ mod tests {
         let m = Pending { m: true, ..none };
         assert_eq!(pending_words(m).unwrap(), "The distance");
         let all = Pending {
+            late: false,
             m: true,
             p: true,
             gps: true,
