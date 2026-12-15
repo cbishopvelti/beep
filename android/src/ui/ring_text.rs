@@ -60,6 +60,11 @@
 //!   whole, or nothing but its tick when not even the first does (a few
 //!   letters of a role, "AF" beside "DI AFO", would read as another).
 //!
+//! **The personal best** ([`pb_mark`]) is a mark on the innermost ring like
+//! a standard's, roles on or off: its tick thicker ([`PB_TICK`]), its line
+//! to the text in the text's colour, "PB 9.4" written whole or not at all
+//! ("PB 9" would be another score), green once reached.
+//!
 //! **The numbers** ([`numbers`]), with any test: each segment of the outer
 //! ring has its shuttle's number in its middle, and each of the innermost
 //! its level's, written along the ring as the labels are, in the same
@@ -221,6 +226,9 @@ pub struct Mark {
     pub text: String,
     pub standard: Score,
     pub done: bool,
+    /// The runner's personal best on this test type, not a role's
+    /// standard ([`pb_mark`]).
+    pub pb: bool,
 }
 
 /// Whether `standard` ("5.4") is achieved in the test `s` shows:
@@ -270,6 +278,7 @@ pub fn inner_marks_of(shuttles: &[u32], seg: Segments) -> Vec<Mark> {
                 },
                 text: l.text,
                 done: false,
+                pb: false,
             })
         })
         .collect();
@@ -309,10 +318,40 @@ pub fn outer_marks(level: u32, seg: Segments) -> Vec<Mark> {
                 },
                 text: l.text,
                 done: false,
+                pb: false,
             })
             .collect(),
     )
 }
+
+/// The runner's personal best (`pb`, the best result's score on the test
+/// type being run) on the whole test's ring of `seg.n` levels, for a test
+/// whose levels have `shuttles` each: where the fill is when the test
+/// reaches it, as a standard's mark is ([`inner_marks_of`]), written
+/// "PB 9.4". `None` when the ring doesn't show its level (it grows to it as
+/// the test does) or it's no score at all.
+pub fn pb_mark(shuttles: &[u32], seg: Segments, pb: Score) -> Option<Mark> {
+    if pb.level == 0 || pb.level > seg.n {
+        return None;
+    }
+    let of = *shuttles.get(pb.level as usize - 1)?;
+    let (a0, a1) = seg.bounds(pb.level - 1);
+    let into = (pb.shuttle as f32 / of.max(1) as f32).clamp(0.0, 1.0);
+    Some(Mark {
+        at: a0 + (a1 - a0) * into,
+        on_gap: false,
+        text: format!("{PB} {}", pb.text()),
+        standard: pb,
+        done: false,
+        pb: true,
+    })
+}
+
+/// What the personal best's spoke starts with.
+pub const PB: &str = "PB";
+/// The personal best's tick, thicker than a standard's ([`TICK`]) to tell
+/// it from them, points.
+pub const PB_TICK: f32 = 3.0;
 
 /// The font the labels are measured and drawn in: its size, its line's
 /// height, and the left edge of each character of a text as laid out, then
@@ -479,6 +518,8 @@ pub struct Spoke {
     pub flipped: bool,
     /// Its standard is achieved: green.
     pub done: bool,
+    /// The personal best's ([`pb_mark`]).
+    pub pb: bool,
 }
 
 impl Spoke {
@@ -595,7 +636,11 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
             .iter()
             .zip(&rooms)
             .map(|(m, &room)| {
-                if room < len {
+                // (The personal best whole or not at all: "PB 9" would be
+                // another score.)
+                if m.pb {
+                    whole_roles(&m.text, room.min(len), font.edges)
+                } else if room < len {
                     whole_roles(&m.text, room, font.edges)
                 } else {
                     fit_roles(&m.text, len, font.edges)
@@ -649,6 +694,7 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
                 flipped: m.at.rem_euclid(1.0) > 0.5,
                 text,
                 done: m.done,
+                pb: m.pb,
             }
         })
         .collect()
@@ -781,8 +827,8 @@ pub fn closed_gaps(seg: Segments, placed: &[Placed]) -> Vec<u32> {
 
 /// The labels on the Test page's rings: along the outer one (the level
 /// being run, `level`), and inside the innermost (the whole test, as many
-/// levels as its segments) as spokes. None unless `on` (the setting) and
-/// the test is the police test.
+/// levels as its segments) as spokes: the police roles' standards when
+/// the setting is on, and the runner's personal best ([`pb_mark`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Labels {
     pub outer: Vec<Placed>,
@@ -798,20 +844,20 @@ pub struct Middle<'a> {
     pub avoid: &'a [Rect],
 }
 
-/// Lays out [`Labels`], when `on`, for the test `s` shows (its course and
-/// speeds, any, the level being run, the standards it has achieved), on
-/// the rings `outer` and `inner`, and in `middle`.
+/// Lays out [`Labels`] for the test `s` shows (its course and speeds, any,
+/// the level being run, the standards it has achieved), on the rings
+/// `outer` and `inner`, and in `middle`: the roles' standards when `on`
+/// (the setting), and the personal best `pb` when there is one (green
+/// once the test reaches it, as a standard is).
 pub fn place(
     on: bool,
     s: &Snapshot,
+    pb: Option<Score>,
     outer: Ring,
     inner: Ring,
     font: &Measure<'_>,
     middle: &Middle<'_>,
 ) -> Labels {
-    if !on {
-        return Labels::default();
-    }
     let shuttles = tables::shuttles(tables::course_for(s.m, s.p), s.p);
     let done = |marks: Vec<Mark>| -> Vec<Mark> {
         marks
@@ -822,14 +868,21 @@ pub fn place(
             })
             .collect()
     };
+    let (outer_marks, mut inner_marks) = if on {
+        (
+            outer_marks(s.level, outer.seg),
+            inner_marks_of(&shuttles, inner.seg),
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    inner_marks.extend(pb.and_then(|pb| pb_mark(&shuttles, inner.seg, pb)));
+    if outer_marks.is_empty() && inner_marks.is_empty() {
+        return Labels::default();
+    }
     Labels {
-        outer: layout(outer, &done(outer_marks(s.level, outer.seg)), font),
-        inner: spokes(
-            middle.room,
-            &done(inner_marks_of(&shuttles, inner.seg)),
-            middle.font,
-            middle.avoid,
-        ),
+        outer: layout(outer, &done(outer_marks), font),
+        inner: spokes(middle.room, &done(inner_marks), middle.font, middle.avoid),
     }
 }
 
@@ -984,7 +1037,9 @@ pub fn paint_glyphs<'a>(
 /// (radius `r`, `w` thick, in the ink that reads on `under`'s colour
 /// there: [`PLAIN_INK`]), a `line` from the tick to its text, and the text
 /// along its radius in `ink`, at `size`; an achieved standard's tick, line
-/// and text in `green` instead.
+/// and text in `green` instead. The personal best's tick is thicker
+/// ([`PB_TICK`]) and its line is in `ink`, not `line`, to tell it from the
+/// standards'.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_spokes(
     painter: &egui::Painter,
@@ -1001,7 +1056,7 @@ pub fn paint_spokes(
         painter.line_segment(
             [c + (r - w / 2.0) * d, c + (r + w / 2.0) * d],
             egui::Stroke::new(
-                TICK,
+                if s.pb { PB_TICK } else { TICK },
                 if s.done {
                     green
                 } else {
@@ -1015,7 +1070,13 @@ pub fn paint_spokes(
     };
     let font = FontId::proportional(size);
     for s in spokes.iter().filter(|s| !s.text.is_empty()) {
-        let (ink, line) = if s.done { (green, green) } else { (ink, line) };
+        let (ink, line) = if s.done {
+            (green, green)
+        } else if s.pb {
+            (ink, ink)
+        } else {
+            (ink, line)
+        };
         painter.line_segment(
             [
                 c + (r - w / 2.0) * dir(s.at),
@@ -1106,6 +1167,7 @@ mod tests {
             text: String::new(),
             standard: Score::default(),
             done: false,
+            pb: false,
         }
     }
 
@@ -1341,16 +1403,110 @@ mod tests {
     }
 
     #[test]
+    fn the_personal_best_goes_where_it_is_reached() {
+        // 9.4 of the standard test on 20 m (level 9 has 11 shuttles), on a
+        // ring of 10 levels: in level 9's segment, 4/11 of the way.
+        let shuttles = tables::shuttles(20, Prog::STANDARD);
+        let seg = Segments::new(10, 120.0, 2.0);
+        let pb = Score {
+            level: 9,
+            shuttle: 4,
+        };
+        let m = pb_mark(&shuttles, seg, pb).unwrap();
+        let (a0, a1) = seg.bounds(8);
+        assert!(close(m.at, a0 + (a1 - a0) * 4.0 / 11.0), "{}", m.at);
+        assert_eq!((m.text.as_str(), m.standard, m.pb), ("PB 9.4", pb, true));
+        // Past the levels the ring shows: none, until it grows to them.
+        assert_eq!(pb_mark(&shuttles, Segments::new(8, 120.0, 2.0), pb), None);
+        assert!(pb_mark(&shuttles, Segments::new(9, 120.0, 2.0), pb).is_some());
+        // No score at all: none.
+        assert_eq!(pb_mark(&shuttles, seg, Score::default()), None);
+        // An edited score past its level's shuttles: at the level's end.
+        let past = Score {
+            level: 2,
+            shuttle: 20,
+        };
+        assert!(close(
+            pb_mark(&shuttles, seg, past).unwrap().at,
+            seg.bounds(1).1
+        ));
+    }
+
+    #[test]
+    fn the_personal_best_shows_with_the_roles_off_and_goes_green_once_reached() {
+        with_font(font_size(15.0), |font| {
+            with_middle(340.0, &[], |middle| {
+                let (outer, inner) = rings(340.0, 9, 10);
+                let pb = Some(Score {
+                    level: 6,
+                    shuttle: 3,
+                });
+                let at = |level, shuttle| shown(Prog::STANDARD, Phase::Running, level, shuttle);
+                // The roles off: the personal best alone, inside the ring.
+                let l = place(false, &at(5, 6), pb, outer, inner, font, middle);
+                assert!(l.outer.is_empty());
+                assert_eq!(l.inner.len(), 1);
+                let spoke = &l.inner[0];
+                assert_eq!(
+                    (spoke.text.as_str(), spoke.pb, spoke.done),
+                    ("PB 6.3", true, false)
+                );
+                // Reached: green, as a standard is.
+                let l = place(false, &at(6, 3), pb, outer, inner, font, middle);
+                assert!(l.inner[0].done);
+                // Ready: not yet.
+                let ready = shown(Prog::STANDARD, Phase::Ready, 1, 0);
+                assert!(!place(false, &ready, pb, outer, inner, font, middle).inner[0].done);
+                // With the roles on: beside their standards, and still whole.
+                let l = place(true, &at(5, 6), pb, outer, inner, font, middle);
+                assert_eq!(l.inner.len(), 11);
+                let pbs: Vec<&Spoke> = l.inner.iter().filter(|s| s.pb).collect();
+                assert_eq!(pbs.len(), 1);
+                assert!(["PB 6.3", ""].contains(&pbs[0].text.as_str()));
+                assert!(
+                    l.inner
+                        .iter()
+                        .filter(|s| !s.pb)
+                        .all(|s| !s.text.starts_with(PB))
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn the_personal_best_is_never_cut_short() {
+        // Too little room for "PB 9.4" whole: nothing but its tick, never
+        // "PB 9", which would be another score.
+        with_font(font_size(15.0), |font| {
+            let pb = Mark {
+                at: 0.25,
+                text: "PB 9.4".into(),
+                pb: true,
+                ..mark()
+            };
+            for room in [20.0, 30.0, 40.0, 60.0, 100.0] {
+                let s = &spokes(room, std::slice::from_ref(&pb), font, &[])[0];
+                assert!(
+                    ["PB 9.4", ""].contains(&s.text.as_str()),
+                    "{room}: {}",
+                    s.text
+                );
+            }
+            assert_eq!(spokes(100.0, &[pb], font, &[])[0].text, "PB 9.4");
+        });
+    }
+
+    #[test]
     fn nothing_with_the_setting_off_and_the_same_levels_with_another_test() {
         with_font(font_size(15.0), |font| {
             with_middle(340.0, &[], |middle| {
                 let (outer, inner) = rings(340.0, 9, 10);
                 let at5 = |p| shown(p, Phase::Running, 5, 6);
                 assert_eq!(
-                    place(false, &at5(Prog::POLICE), outer, inner, font, middle),
+                    place(false, &at5(Prog::POLICE), None, outer, inner, font, middle),
                     Labels::default()
                 );
-                let on = place(true, &at5(Prog::POLICE), outer, inner, font, middle);
+                let on = place(true, &at5(Prog::POLICE), None, outer, inner, font, middle);
                 assert_eq!((on.outer.len(), on.inner.len()), (3, 10));
                 // Another test: the same standards, at the same levels and
                 // shuttles of its own table.
@@ -1361,10 +1517,10 @@ mod tests {
                 ] {
                     let s = at5(p);
                     assert_eq!(
-                        place(false, &s, outer, inner, font, middle),
+                        place(false, &s, None, outer, inner, font, middle),
                         Labels::default()
                     );
-                    let got = place(true, &s, outer, inner, font, middle);
+                    let got = place(true, &s, None, outer, inner, font, middle);
                     assert_eq!((got.outer.len(), got.inner.len()), (3, 10), "{p:?}");
                     let shuttles = tables::shuttles(s.m, p);
                     let want: Vec<f32> = police::labels()
@@ -1385,7 +1541,7 @@ mod tests {
                 let (outer, _) = rings(340.0, 7, 10);
                 let ready = shown(Prog::POLICE, Phase::Ready, 1, 0);
                 assert!(
-                    place(true, &ready, outer, inner, font, middle)
+                    place(true, &ready, None, outer, inner, font, middle)
                         .outer
                         .is_empty()
                 );
@@ -1432,7 +1588,7 @@ mod tests {
                 let (outer, inner) = rings(340.0, 9, 10);
                 for p in [Prog::STANDARD, Prog::POLICE] {
                     let s = shown(p, Phase::Running, 5, 6);
-                    let none = place(false, &s, outer, inner, font, middle);
+                    let none = place(false, &s, None, outer, inner, font, middle);
                     assert!(closed_gaps(outer.seg, &none.outer).is_empty());
                     assert!(none.inner.is_empty());
                 }
@@ -1853,7 +2009,7 @@ mod tests {
             with_middle(340.0, &[], |middle| {
                 let (outer, inner) = rings(340.0, 9, 10);
                 let done = |s: &Snapshot| {
-                    let l = place(true, s, outer, inner, font, middle);
+                    let l = place(true, s, None, outer, inner, font, middle);
                     let outer: Vec<bool> = l.outer.iter().map(|p| p.done).collect();
                     let inner: Vec<bool> = l.inner.iter().map(|p| p.done).collect();
                     (outer, inner)
@@ -1863,7 +2019,7 @@ mod tests {
                 // 5.8; the officers' four roles together.
                 let s = shown(Prog::POLICE, Phase::Running, 5, 7);
                 assert_eq!(done(&s), (vec![true, true, false], tens(2)));
-                let l = place(true, &s, outer, inner, font, middle);
+                let l = place(true, &s, None, outer, inner, font, middle);
                 assert_eq!(l.inner[0].text, "Officer");
                 assert_eq!(
                     l.outer[0].text,
@@ -1906,6 +2062,7 @@ mod tests {
             height: 14.0,
             flipped: false,
             done,
+            pb: false,
         };
         let spokes = [spoke(0.1, true), spoke(0.3, false)];
         let ctx = egui::Context::default();
