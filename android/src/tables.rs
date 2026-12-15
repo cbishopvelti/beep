@@ -781,6 +781,69 @@ pub fn shuttle_time(m: u32, level: u32, p: Prog) -> f64 {
     f64::from(m) * 3.6 / speed(level, p)
 }
 
+/// Standard gravity, m/s².
+const G: f64 = 9.80665;
+
+/// Air's density, kg/m³ (sea level, 15 °C).
+const RHO: f64 = 1.225;
+/// A runner's drag area, Cd × frontal area, m² (Pugh's runners: about
+/// 0.5 m² of front, Cd about 0.8).
+const CDA: f64 = 0.4;
+
+/// What treadmill mode's incline adds for the air a runner on one doesn't
+/// push through (with [`crate::link::TM_AIR`]), percent, at `v` m/s for a
+/// runner of `kg`: the slope whose pull down it, `M g sin a`, is the drag
+/// `½ ρ Cd A v²`. 0.2% at 8 km/h, 0.9% at 18.5 for 70 kg.
+pub fn air(v: f64, kg: u32) -> f64 {
+    100.0 * RHO * CDA * v * v / (2.0 * f64::from(kg.max(1)) * G)
+}
+
+/// Treadmill mode: the incline, percent, of `level` of a test on an `m`
+/// metre course in progression `p` that takes the work of the turns, with
+/// the treadmill setting's options `tm`, as `lib.js` `incline(m, l, p, f)`.
+/// At each turn the runner speeds up again from a stop: the kinetic energy
+/// `½ M v²` a shuttle. Climbing a shuttle's length `L` up a slope takes
+/// `M g L sin a`, so the slope that takes as much has
+/// `sin a = v² / (2 g L)` (the mass drops out); a treadmill's incline is
+/// the grade, `100 tan a`. With [`crate::link::TM_BRAKE`] the stop counts
+/// too (the muscles take the energy then), twice the work; with
+/// [`crate::link::TM_AIR`], the drag's slope ([`air`]) more. With a fixed incline in `tm`
+/// ([`crate::link::tm_fixed`]), that at every level. Infinite past vertical; NaN for
+/// a level the test hasn't got.
+pub fn incline(m: u32, level: u32, p: Prog, tm: u32) -> f64 {
+    if let Some(fixed) = crate::link::tm_fixed(tm) {
+        // The same at every level the test has.
+        return if speed(level, p).is_nan() {
+            f64::NAN
+        } else {
+            f64::from(fixed) / 10.0
+        };
+    }
+    let v = speed(level, p) / 3.6;
+    let brake = if tm & crate::link::TM_BRAKE != 0 {
+        2.0
+    } else {
+        1.0
+    };
+    let x = brake * v * v / (2.0 * G * f64::from(course_for(m, p)));
+    let air = if tm & crate::link::TM_AIR != 0 {
+        air(v, crate::link::tm_kg(tm))
+    } else {
+        0.0
+    };
+    if x.is_nan() || x < 1.0 {
+        100.0 * x / (1.0 - x * x).sqrt() + air
+    } else {
+        f64::INFINITY
+    }
+}
+
+/// An incline as the phone and the watch show it: one decimal and a
+/// percent sign, "1.3%".
+pub fn incline_text(v: f64) -> String {
+    format!("{v:.1}%")
+}
+
 /// When `level` starts, seconds after the start of the test on an `m` metre
 /// course in progression `p`: 0 for level 1, the end of the last level for
 /// one past the table.
@@ -989,6 +1052,55 @@ pub fn clamp_score(m: u32, score: Score, p: Prog) -> Score {
 
 #[cfg(test)]
 mod tests {
+    /// Treadmill mode's incline: `sin a = v² / (2 g L)`, as a grade, twice
+    /// as steep counting braking and 1% more for the air, with the values
+    /// the watch's tests have (`engine.test.js`).
+    #[test]
+    fn incline_takes_the_turns_kinetic_energy() {
+        let grade = |kmh: f64, l: f64| {
+            let v = kmh / 3.6;
+            let x = v * v / (2.0 * 9.80665 * l);
+            100.0 * x / (1.0 - x * x).sqrt()
+        };
+        let incline = |m, l, p| incline(m, l, p, crate::link::TM_ON);
+        for (m, l, p, kmh) in [
+            (20, 1, Prog::STANDARD, 8.0),
+            (20, 21, Prog::STANDARD, 18.5),
+            (15, 1, Prog::STANDARD, 8.0),
+            (18, 3, Prog::Preset(4), 9.5),
+        ] {
+            assert!((incline(m, l, p) - grade(kmh, f64::from(m))).abs() < 1e-9);
+        }
+        // The police test: on 15 m whatever the course.
+        assert!((incline(20, 5, Prog::POLICE) - grade(15.0 * 3.6 / 5.5, 15.0)).abs() < 1e-9);
+        let t = |v| incline_text(v);
+        assert_eq!(
+            [
+                t(incline(20, 1, Prog::STANDARD)),
+                t(incline(20, 21, Prog::STANDARD)),
+                t(incline(15, 21, Prog::STANDARD))
+            ],
+            ["1.3%", "6.7%", "9.0%"]
+        );
+        assert!(incline(20, 22, Prog::POLICE).is_nan());
+        // The options: braking twice as steep; air its drag's slope, more
+        // the faster and less the heavier.
+        let with = |l, tm| incline_text(super::incline(20, l, Prog::STANDARD, tm));
+        assert_eq!(
+            [with(1, 1), with(1, 3), with(1, 5), with(1, 7)],
+            ["1.3%", "2.5%", "1.4%", "2.7%"]
+        );
+        assert_eq!([with(21, 5), with(21, 7)], ["7.7%", "14.5%"]);
+        let kg = |kg| crate::link::with_kg(7, kg);
+        assert_eq!([with(21, kg(55)), with(21, kg(90))], ["14.8%", "14.3%"]);
+        assert!((air(18.5 / 3.6, 70) - 0.94).abs() < 0.01);
+        assert!((air(8.0 / 3.6, 70) - 0.18).abs() < 0.01);
+        // A fixed incline: that at every level, whatever the options.
+        let fixed = crate::link::with_fixed(7, Some(25));
+        assert_eq!([with(1, fixed), with(21, fixed)], ["2.5%", "2.5%"]);
+        assert_eq!(with(9, crate::link::with_fixed(1, Some(0))), "0.0%");
+    }
+
     use super::*;
 
     fn pos(level: u32, shuttle: u32, total: u32, start: f64, next: f64, done: bool) -> Position {

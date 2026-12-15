@@ -70,13 +70,15 @@ function history() {
 
 /* The settings as the app reads them: m a course (default 20; 15 for the
    police test), p a progression (default 0, the standard speeds; a custom
-   table as its string), gps; and cm and cp, the last custom course and
+   table as its string), gps, miss, tm (treadmill mode: lib.js tmSet);
+   and cm and cp, the last custom course and
    speeds set, which the app's menu offers again. */
 function settings() {
   var s = S.readJSON(SETTINGS, 1) || {}, b = require("beeptest");
   s.p = b.prog(s.p) || 0;
   s.m = b.courseFor(s.m, s.p);
   s.miss = b.misses(s.miss);
+  s.tm = b.tmSet(s.tm);
   return s;
 }
 
@@ -110,7 +112,9 @@ function tombstones() {
    score edited on the phone (beeptest-edit, from 0.0.11), and shift "1":
    it takes beeptest-shift (from 0.0.14), and miss: the auto stop
    setting (turn detection: beeps missed in a row that stop a test, "0"
-   off, "1" to "5"; from 0.0.15). A preset p is left out until
+   off, "1" to "5"; from 0.0.15), and tm: treadmill mode (lib.js tmSet:
+   1 on, 2 the incline counts braking, 4 it adds air resistance, a fixed incline and the body weight, added
+   up, as lib.js tmSet; from 0.0.16, and its presence says the app has it). A preset p is left out until
    a phone has said it knows it (beeptest-sync's presets, or police for p
    3), and a table until one has said table 1: a phone app from before it
    refuses a whole state with a p it doesn't know, and one without p reads
@@ -136,7 +140,8 @@ function state(n) {
     table: "1",
     edit: "1",
     shift: "1",
-    miss: String(s.miss)
+    miss: String(s.miss),
+    tm: String(s.tm)
   });
 }
 
@@ -293,7 +298,8 @@ function edit(e) {
   Bangle.emit("beeptest", { type: "edit", data: { f: f } });
 }
 
-/* The course (5 to 100 m), GPS speed, auto stop (miss, 0 to 5) and speed progression (an index
+/* The course (5 to 100 m), GPS speed, auto stop (miss, 0 to 5),
+   treadmill mode (tm, as lib.js tmSet) and speed progression (an index
    into the engine's PROGS: speeds, the police test, a custom [start, inc]
    or a custom table, "t8.5x7;9x8")
    chosen on the phone, saved and shown by the app if it's open (a
@@ -310,6 +316,7 @@ function save(e) {
   }
   if (typeof e.gps == "boolean") s.gps = e.gps;
   if (e.miss !== undefined && b.misses(e.miss) === e.miss) s.miss = e.miss;
+  if (e.tm !== undefined && e.tm !== true && b.tmSet(e.tm) === e.tm) s.tm = e.tm;
   if (p !== undefined) {
     s.p = p;
     if (typeof p != "number") s.cp = p;
@@ -352,7 +359,8 @@ function fresh() {
    the answer to a beeptest-shift, on that one event ("<n>:<moved>").
    Running, with turn detection on: miss, the test's auto stop setting
    ("2"), and late, the beeps missed in a row ("0"; "" while it can't tell
-   the runner's turns yet). Without it, both "". */
+   the runner's turns yet). Without it, both "". tm: on a treadmill (no
+   turn detection then), its setting ("1", "7": tmSet's), else "". */
 function liveEvent(end, f, sh) {
   // (t to the nearest hundredth, and never "-0.00": toFixed alone cuts)
   var i = require("beeptest").info();
@@ -362,7 +370,8 @@ function liveEvent(end, f, sh) {
     event: "live", st: "run", f: i.f, m: String(i.m), p: require("beeptest").progText(i.p),
     gps: i.gps ? "true" : "false", t: (Math.round(i.t * 100) / 100 || 0).toFixed(2), bpm: String(Math.round(i.bpm) || 0),
     gs: i.gps && !isNaN(i.gs) ? i.gs.toFixed(1) : "", sh: sh,
-    miss: i.turn ? String(i.turn.of) : "", late: i.turn && i.turn.ok ? String(i.turn.x) : ""
+    miss: i.turn ? String(i.turn.of) : "", late: i.turn && i.turn.ok ? String(i.turn.x) : "",
+    tm: i.tm ? String(i.tm) : ""
   });
 }
 
@@ -430,7 +439,7 @@ function start(e) {
   }
   if (!(typeof cd == "number" && cd == Math.floor(cd) && cd >= 0 && cd <= 10)) cd = 3;
   var s = settings();
-  b.start(s.m, { gps: !!s.gps, p: s.p, ms: s.miss, start: (getTime() + cd) * 1000 });
+  b.start(s.m, { gps: !!s.gps, p: s.p, ms: s.miss, tm: s.tm, start: (getTime() + cd) * 1000 });
   if (global.__FILE__ != "beeptest.app.js") setTimeout(function () { load("beeptest.app.js"); }, 300);
 }
 

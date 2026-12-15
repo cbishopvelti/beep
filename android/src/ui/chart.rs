@@ -10,7 +10,7 @@
 //! pixels.
 
 use crate::beeplog::{self, LevelRow};
-use crate::store::TestResult;
+use crate::store::{Kind, TestResult};
 use crate::tables::Prog;
 use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, TextStyle, Vec2, pos2};
 
@@ -65,6 +65,41 @@ pub fn series_color(m: u32, p: Prog) -> Color32 {
             };
             OTHER[((u64::from(m) + k) % OTHER.len() as u64) as usize]
         }
+    }
+}
+
+/// The lines of tests on a treadmill, picked by the treadmill setting
+/// (the first four by the options, the last two fixed inclines) and the
+/// course: a slate, a sea green, a rust, a plum, an olive and a brown.
+const TREADMILL: [Color32; 6] = [
+    Color32::from_rgb(0x5e, 0x72, 0x88),
+    Color32::from_rgb(0x2f, 0x8f, 0x6f),
+    Color32::from_rgb(0xb0, 0x56, 0x3a),
+    Color32::from_rgb(0x9c, 0x4f, 0x7a),
+    Color32::from_rgb(0x6b, 0x8e, 0x23),
+    Color32::from_rgb(0x8a, 0x70, 0x48),
+];
+
+/// The colour of a test type's line: [`series_color`] between two lines;
+/// on a treadmill one of [`TREADMILL`].
+pub fn kind_color((m, p, tm): Kind) -> Color32 {
+    if tm == 0 {
+        return series_color(m, p);
+    }
+    let own = match crate::link::tm_fixed(tm) {
+        None => (tm % 8 / 2) as usize,
+        Some(f) => 4 + (f / 5 % 2) as usize,
+    };
+    let other = usize::from(m != 20) + usize::from(p != Prog::STANDARD);
+    TREADMILL[(own + other) % TREADMILL.len()]
+}
+
+/// What the key calls a test type's line: [`series_label`], and on a
+/// treadmill "20 m, Treadmill (braking, air)".
+pub fn kind_label((m, p, tm): Kind) -> String {
+    match super::results::treadmill_label(tm) {
+        Some(t) => format!("{}, {t}", series_label(m, p)),
+        None => series_label(m, p),
     }
 }
 
@@ -124,7 +159,17 @@ pub fn nice_range(lo: f64, hi: f64, step: f64) -> (f64, f64) {
 pub struct Series {
     pub m: u32,
     pub p: Prog,
+    /// Its treadmill setting, as a test type has it (`link::tm_kind`; 0
+    /// between two lines).
+    pub tm: u32,
     pub points: Vec<(i64, u32)>,
+}
+
+impl Series {
+    /// Its test type.
+    pub fn kind(&self) -> Kind {
+        (self.m, self.p, self.tm)
+    }
 }
 
 /// The progress chart's lines: one for each course and speed progression
@@ -139,18 +184,18 @@ pub fn progress_series(results: &[TestResult]) -> Vec<Series> {
         15 => 1,
         _ => 2,
     };
-    let mut keys: Vec<(u32, Prog)> = results.iter().map(|r| (r.entry.m, r.entry.p)).collect();
-    keys.sort_by_key(|&(m, p)| (rank(m), m, p));
+    let mut keys: Vec<Kind> = results.iter().map(|r| r.entry.kind()).collect();
+    keys.sort_by_key(|&(m, p, tm)| (rank(m), m, p, tm));
     keys.dedup();
     keys.into_iter()
-        .filter_map(|(m, p)| {
+        .filter_map(|(m, p, tm)| {
             let mut points: Vec<(i64, u32)> = results
                 .iter()
-                .filter(|r| r.entry.m == m && r.entry.p == p)
+                .filter(|r| r.entry.kind() == (m, p, tm))
                 .map(|r| (r.entry.t.div_euclid(1000), r.entry.total_shuttles()))
                 .collect();
             points.sort();
-            (!points.is_empty()).then_some(Series { m, p, points })
+            (!points.is_empty()).then_some(Series { m, p, tm, points })
         })
         .collect()
 }
@@ -384,7 +429,7 @@ pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) {
         }
     }
     for s in series {
-        let color = series_color(s.m, s.p);
+        let color = kind_color(s.kind());
         let points: Vec<Pos2> = s
             .points
             .iter()
@@ -569,6 +614,7 @@ mod tests {
                 max: 0,
                 avg: 0,
                 late: None,
+                tm: 0,
             },
             log: LogState::Complete,
             edited: None,

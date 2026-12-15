@@ -206,14 +206,19 @@ pub struct NewLevel {
     /// nearest bpm; `None` when none was (the phone alone, the watch lost,
     /// no reading).
     pub bpm: Option<u32>,
+    /// On a treadmill, its incline as the Test page shows it, without the
+    /// percent sign ("4.2"; [`tables::incline`], with the setting's
+    /// options); `None` off one.
+    pub incline: Option<String>,
 }
 
 impl NewLevel {
     /// What the phone says, with Settings' "Say at each new level" `say`:
     /// the parts switched on, in order, as short sentences ("Level 6. 11.5
     /// kilometres an hour. Heart rate 152."), a whole-number speed without
-    /// ".0", the heart rate left out when there's none. `None` when nothing
-    /// is left to say.
+    /// ".0", the heart rate left out when there's none. On a treadmill the
+    /// incline goes with the speed ("11.5 kilometres an hour. Incline 4.1
+    /// percent."). `None` when nothing is left to say.
     pub fn words(&self, say: Say) -> Option<String> {
         let mut parts = Vec::new();
         if say.level {
@@ -222,6 +227,10 @@ impl NewLevel {
         if say.speed {
             let speed = self.speed.strip_suffix(".0").unwrap_or(&self.speed);
             parts.push(format!("{speed} kilometres an hour."));
+            if let Some(incline) = &self.incline {
+                let incline = incline.strip_suffix(".0").unwrap_or(incline);
+                parts.push(format!("Incline {incline} percent."));
+            }
         }
         if say.bpm
             && let Some(bpm) = self.bpm
@@ -475,6 +484,11 @@ pub struct Snapshot {
     /// A test the phone runs alone with Auto stop on, and the phone has
     /// been still a while: it isn't on the runner, and can't see turns.
     pub off_you: bool,
+    /// On a treadmill (ready: the phone's setting), the treadmill
+    /// setting ([`link::TM_ON`] and its options; 0 off one): the page
+    /// shows the level's incline ([`tables::incline`]), and the next
+    /// level's on a level's last shuttle.
+    pub tm: u32,
     /// When done.
     pub result: Option<Finished>,
     /// Ready, because the test followed was cancelled on the watch (or
@@ -483,6 +497,11 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// On a treadmill.
+    pub fn treadmill(&self) -> bool {
+        self.tm & link::TM_ON != 0
+    }
+
     /// Counting down or running: the screen stays on, every frame is drawn
     /// and the cues play.
     pub fn active(&self) -> bool {
@@ -532,8 +551,11 @@ struct Test {
     /// a row now, and how many stop the test (`None`: off, or it can't
     /// tell the runner's turns yet).
     late: Option<(u8, u8)>,
-    /// Auto stop's setting when it started (0 off).
+    /// Auto stop's setting when it started (0 off, and on a treadmill).
     ms: u8,
+    /// On a treadmill, the treadmill setting (0 off one): no turns (so
+    /// no turn detection), the incline shown with its options.
+    tm: u32,
     /// The phone's own turn detection: running alone with Auto stop on.
     turns: Option<Turns>,
     /// It stopped it: scored to this `t` (just past the last beep reached
@@ -612,6 +634,7 @@ impl Test {
             gs: None,
             late: None,
             ms: 0,
+            tm: 0,
             turns: None,
             scored_to: None,
             cue_t: now.mono - origin,
@@ -766,6 +789,8 @@ impl Test {
             level,
             speed: tables::speed_text_for(tables::speed(level, self.p), self.p),
             bpm,
+            incline: (self.tm != 0)
+                .then(|| format!("{:.1}", tables::incline(self.m, level, self.p, self.tm))),
         }
     }
 
@@ -1072,7 +1097,13 @@ impl Run {
         };
         let mut test = Test::new(m, p, gps, now.mono + COUNTDOWN_S, with, now);
         test.from_phone = true;
-        test.ms = settings.miss.min(link::MAX_MISS);
+        // On a treadmill there are no turns to see.
+        test.tm = if settings.treadmill() { settings.tm } else { 0 };
+        test.ms = if settings.treadmill() {
+            0
+        } else {
+            settings.miss.min(link::MAX_MISS)
+        };
         test.detect();
         // The phone's clock is the test's when the watch can move its
         // start to it: the watch starts no sooner than the phone.
@@ -1405,6 +1436,10 @@ impl Run {
         test.bpm = Some((r.bpm, now.mono));
         test.gs = r.gs.map(|g| (g, now.mono));
         test.late = r.miss.zip(r.late).map(|(miss, late)| (late, miss));
+        // The watch's treadmill mode, from one that has it.
+        if watch.tm.is_some() {
+            test.tm = r.tm;
+        }
     }
 
     /// What the Test page draws at `now` (mono s). `watch` and `settings`
@@ -1446,6 +1481,7 @@ impl Run {
             gps_speed: None,
             late: None,
             off_you: false,
+            tm: if settings.treadmill() { settings.tm } else { 0 },
             result: None,
             cancelled_on_watch: false,
         };
@@ -1491,6 +1527,7 @@ impl Run {
                     With::Alone => idle_line(WatchLine::Alone),
                 };
                 (s.m, s.p, s.gps) = (test.m, test.p, test.gps);
+                s.tm = test.tm;
                 s.anchored = test.anchored;
                 s.from_phone = test.from_phone;
                 s.t = t;
@@ -1638,6 +1675,7 @@ pub fn phone_log(
         max: 0,
         avg: 0,
         late: done.late,
+        tm: 0,
     };
     (s, entry)
 }
@@ -1646,7 +1684,8 @@ pub fn phone_log(
 /// couldn't be written (logged).
 fn save_alone(store: &Store, test: &Test, done: &Finished) -> Option<String> {
     let tz = -crate::watch_ble::utc_offset(test.wall_origin_ms.div_euclid(1000)) / 60;
-    let (log, entry) = phone_log(test.m, test.p, test.wall_origin_ms, tz, done);
+    let (log, mut entry) = phone_log(test.m, test.p, test.wall_origin_ms, tz, done);
+    entry.tm = test.tm;
     match store.add_phone_result(&entry, &log) {
         Ok(()) => Some(entry.f),
         Err(e) => {
@@ -1737,6 +1776,7 @@ mod tests {
             sh: None,
             miss: None,
             late: None,
+            tm: 0,
         }))
     }
 
@@ -1849,6 +1889,7 @@ mod tests {
             sh: Some((n, moved)),
             miss: None,
             late: None,
+            tm: 0,
         }))
     }
 
@@ -2378,6 +2419,58 @@ mod tests {
         assert!(!t.run.wants_motion());
     }
 
+    /// Treadmill mode: no turns, so no turn detection (the phone's
+    /// sensors stay off whatever Auto stop says); the page shows it, each
+    /// new level says its incline with its speed, and the result is kept
+    /// as run on a treadmill. A watch's test is one when its `live` says so.
+    #[test]
+    fn treadmill_mode_turns_auto_stop_off_and_says_the_incline() {
+        let mut t = T::new(false);
+        t.settings.tm = link::TM_ON | link::DEFAULT_TM;
+        assert!(t.snap().treadmill(), "ready: the setting");
+        t.go(Input::Start);
+        assert!(!t.run.wants_motion(), "Auto stop is 2, but no turns");
+        assert!(t.snap().treadmill());
+        // Level 2 begins at 7 shuttles of 9 s, 63 s in (3 s of countdown).
+        let mut said = Vec::new();
+        while t.now < 1000.0 + 3.0 + 63.5 {
+            t.now += 0.1;
+            said.extend(t.go(Input::Frame).say);
+        }
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0].incline.as_deref(), Some("3.4"));
+        assert_eq!(
+            said[0].words(Say::default()).as_deref(),
+            Some("Level 2. 9 kilometres an hour. Incline 3.4 percent.")
+        );
+        t.now += 10.0;
+        t.go(Input::Stop { cancel: false });
+        let kept = t.store.results();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            kept[0].entry.tm,
+            link::TM_ON | link::DEFAULT_TM,
+            "kept with its options"
+        );
+        // Off one: no incline said, and the sensors on as ever.
+        let mut t = T::new(false);
+        t.go(Input::Start);
+        assert!(t.run.wants_motion());
+        assert!(!t.snap().treadmill());
+        // The watch's test, from a watch app with treadmill mode: its live
+        // says.
+        let mut t = T::new(true);
+        t.watch.tm = Some(link::DEFAULT_TM);
+        t.go(Input::Live(Live::Run(LiveRun {
+            tm: 7,
+            ..match live_of(F, 5.0, 120) {
+                Input::Live(Live::Run(r)) => r,
+                _ => unreachable!(),
+            }
+        })));
+        assert!(t.snap().treadmill());
+    }
+
     /// The UK police test on the phone alone (a 0.0.7 watch hasn't got it:
     /// it isn't asked, and the page says it needs updating): its table's
     /// levels, shuttles and speeds, every cue on the table's times, the end
@@ -2481,6 +2574,7 @@ mod tests {
             sh: None,
             miss: None,
             late: None,
+            tm: 0,
         }))
     }
 
@@ -2625,6 +2719,7 @@ mod tests {
             level: 7,
             speed: "12.0".into(),
             bpm: None,
+            incline: None,
         };
         let on = TestSettings {
             roles: true,
@@ -3346,6 +3441,7 @@ mod tests {
             max: 171,
             avg: 150,
             late: None,
+            tm: 0,
         };
         t.store
             .merge_history(std::slice::from_ref(&e), link::Hist::default())
@@ -3428,6 +3524,7 @@ mod tests {
             level,
             speed: speed.into(),
             bpm: None,
+            incline: None,
         };
         assert_eq!(levels, [&want(2, "9.0"), &want(3, "9.5")]);
         for ((at, _), want) in said.iter().zip([63.0, 127.0]) {
@@ -3603,6 +3700,7 @@ mod tests {
             level: 6,
             speed: speed.into(),
             bpm,
+            incline: None,
         };
         let all = Say::default();
         let words = |l: &NewLevel, say| l.words(say);

@@ -54,6 +54,7 @@
 //! - `BEEP_HEART`: the runner's heart, saved as Settings would: an age
 //!   (`35`: both rates from it), or `min,max` (`60,150`: with the demo's
 //!   results past 150, the question whether to update it opens).
+//! - `BEEP_TREADMILL`: Settings' Treadmill turned on, as Settings would.
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
 //! - `BEEP_LATE`: the pretend watch's turn detection says this many beeps
@@ -187,6 +188,11 @@ fn main() -> eframe::Result {
 
 /// Opens the page `BEEP_PAGE` names.
 fn open(app: &mut App, store: &Arc<Store>, page: &str) {
+    if std::env::var_os("BEEP_TREADMILL").is_some() {
+        platform::dispatch(Input::SetTreadmill(
+            beep_android::link::DEFAULT_TM | beep_android::link::TM_ON,
+        ));
+    }
     if let Ok(h) = std::env::var("BEEP_HEART") {
         use beep_android::heart::{self, Heart};
         let n = |s: &str| s.trim().parse::<u32>().ok();
@@ -275,7 +281,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         // Results showing the 15 m standard test's alone.
         "results-15" => {
             app.open(Page::Results);
-            app.set_results_filter(Some((15, beep_android::tables::Prog::STANDARD)));
+            app.set_results_filter(Some((15, beep_android::tables::Prog::STANDARD, 0)));
         }
         "menu" => {
             app.open(Page::Results);
@@ -337,6 +343,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                     sh: None,
                     miss: None,
                     late: None,
+                    tm: e.tm,
                 }));
                 live(Live::Idle {
                     f: Some(e.f.clone()),
@@ -470,8 +477,14 @@ impl FakeWatch {
                 // Its turn detection: Auto stop as the phone's Settings
                 // have it, and `BEEP_LATE` beeps missed in a row (none:
                 // it can't tell the runner's turns yet).
-                miss: Some(store.test_settings().miss).filter(|&n| n > 0),
+                // (None on a treadmill.)
+                miss: Some(store.test_settings().miss)
+                    .filter(|&n| n > 0 && !store.test_settings().treadmill()),
                 late: std::env::var("BEEP_LATE").ok().and_then(|v| v.parse().ok()),
+                // Treadmill mode as the phone's Settings have it.
+                tm: Some(store.test_settings())
+                    .filter(|s| s.treadmill())
+                    .map_or(0, |s| s.tm),
             }),
             origin: platform::mono_s() - t,
             next: 0.0,

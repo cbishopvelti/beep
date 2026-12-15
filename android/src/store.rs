@@ -131,9 +131,30 @@ pub struct Entry {
     /// beeps missed in a row (`late`, 0.0.15 on). The score is the last
     /// shuttle made in time.
     pub late: Option<u32>,
+    /// Its treadmill setting (`tm`, 0.0.16 on), as the watch's `tm`: 0 when
+    /// it ran between two lines, else `link::TM_ON` with `link::TM_BRAKE`
+    /// and `link::TM_AIR` for the incline's options (no turns, each
+    /// level's incline). A result saved by an earlier build as `tm` 1 reads
+    /// as on with neither option.
+    pub tm: u32,
 }
 
+/// A test type: a course, a speed progression and the treadmill setting
+/// (0 off), as the Results page's filter, the chart's dots and Best keep
+/// them apart: a result compares only with its own type's.
+pub type Kind = (u32, Prog, u32);
+
 impl Entry {
+    /// Its test type.
+    pub fn kind(&self) -> Kind {
+        (self.m, self.p, link::tm_kind(self.tm))
+    }
+
+    /// Whether it ran on a treadmill.
+    pub fn treadmill(&self) -> bool {
+        self.tm & link::TM_ON != 0
+    }
+
     /// The result as `level.shuttle`: "9.4".
     pub fn score_text(&self) -> String {
         format!("{}.{}", self.l, self.s)
@@ -169,6 +190,9 @@ impl Entry {
         if let Some(late) = self.late {
             v["late"] = late.into();
         }
+        if self.treadmill() {
+            v["tm"] = self.tm.into();
+        }
         v
     }
 
@@ -195,8 +219,15 @@ impl Entry {
             max: small("max")?,
             avg: small("avg")?,
             late: small("late").filter(|&n| n > 0),
+            tm: tm_entry(small("tm")),
         })
     }
+}
+
+/// A result's `tm` as it's kept: the setting, on, 0 for anything else.
+pub(crate) fn tm_entry(n: Option<u32>) -> u32 {
+    n.filter(|&n| link::tm_ok(n) && n & link::TM_ON != 0)
+        .unwrap_or(0)
 }
 
 /// How much of a result's log the phone has.
@@ -440,6 +471,9 @@ pub struct WatchState {
     /// that stop a test, 0 off); `None` while its app has no turn
     /// detection.
     pub miss: Option<u8>,
+    /// Its treadmill setting (`tm`, 0.0.16 on: [`link::TM_ON`] and its
+    /// options added up); `None` while its app hasn't got it.
+    pub tm: Option<u32>,
     /// The running test's log file name, while one runs.
     pub run: Option<String>,
     /// When the phone got that `state`, Unix seconds. (`crate::health`'s
@@ -504,9 +538,34 @@ pub struct TestSettings {
     /// test on the watch stops after this many beeps missed in a row, 0
     /// off. [`link::DEFAULT_MISS`] at first. Goes to the watch.
     pub miss: u8,
+    /// Treadmill mode (Settings' switch, off at first, and the two under
+    /// it: [`link::TM_ON`], [`link::TM_BRAKE`] and [`link::TM_AIR`] added
+    /// up, [`link::DEFAULT_TM`] at first): on, no turns, so no turn
+    /// detection (Auto stop is off, whatever `miss` says), and the Test
+    /// page shows each level's incline ([`crate::tables::incline`]) with
+    /// its options. Goes to the watch.
+    pub tm: u32,
+}
+
+/// A treadmill setting in `test.json` or `watch.json`: 0 to
+/// [`link::MAX_TM`]; true or false (a build's before the options) is on
+/// or off with [`link::DEFAULT_TM`]'s.
+fn tm_json(v: &Value) -> Option<u32> {
+    match v {
+        Value::Bool(on) => Some(link::DEFAULT_TM | if *on { link::TM_ON } else { 0 }),
+        v => v
+            .as_u64()
+            .filter(|&n| n <= u64::from(link::MAX_TM) && link::tm_ok(n as u32))
+            .map(|n| n as u32),
+    }
 }
 
 impl TestSettings {
+    /// Treadmill mode is on.
+    pub fn treadmill(&self) -> bool {
+        self.tm & link::TM_ON != 0
+    }
+
     /// The phone says something during a test: at each new level, or as
     /// each role's standard is reached (with the roles on the rings). It
     /// gets its voice ready for one then.
@@ -533,6 +592,7 @@ impl Default for TestSettings {
             bell: true,
             say: Say::default(),
             miss: link::DEFAULT_MISS,
+            tm: link::DEFAULT_TM,
         }
     }
 }
@@ -658,11 +718,12 @@ pub struct Pending {
     pub p: bool,
     pub gps: bool,
     pub miss: bool,
+    pub tm: bool,
 }
 
 impl Pending {
     pub fn any(self) -> bool {
-        self.m || self.p || self.gps || self.miss
+        self.m || self.p || self.gps || self.miss || self.tm
     }
 }
 
@@ -976,11 +1037,11 @@ impl Store {
     /// score's), the earlier one on a tie. A result on one progression
     /// isn't compared with another's: a 9.1 on 8.5, 9.5... km/h isn't one
     /// on the standard speeds.
-    pub fn bests(&self) -> BTreeMap<(u32, Prog), String> {
-        let mut best: BTreeMap<(u32, Prog), Entry> = BTreeMap::new();
+    pub fn bests(&self) -> BTreeMap<Kind, String> {
+        let mut best: BTreeMap<Kind, Entry> = BTreeMap::new();
         for r in self.data().results {
             let e = r.shown(LogState::Missing).entry;
-            let key = (e.m, e.p);
+            let key = e.kind();
             let better = best.get(&key).is_none_or(|b| {
                 (e.d, std::cmp::Reverse((e.t, &e.f))) > (b.d, std::cmp::Reverse((b.t, &b.f)))
             });
@@ -1441,6 +1502,7 @@ impl Store {
                 .and_then(Value::as_u64)
                 .filter(|&n| n <= link::MAX_MISS as u64)
                 .map(|n| n as u8),
+            tm: v.get("tm").and_then(tm_json),
             run: v
                 .get("run")
                 .and_then(Value::as_str)
@@ -1479,6 +1541,7 @@ impl Store {
             put("edit", state.edit.then_some(Value::from(true)));
             put("shift", state.shift.then_some(Value::from(true)));
             put("miss", state.miss.map(Value::from));
+            put("tm", state.tm.map(Value::from));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
         })
@@ -1538,6 +1601,7 @@ impl Store {
                 .and_then(Value::as_u64)
                 .filter(|&n| n <= link::MAX_MISS as u64)
                 .map_or(d.miss, |n| n as u8),
+            tm: v.get("tm").and_then(tm_json).unwrap_or(d.tm),
         };
         // The police test is on 15 m, whatever the file says.
         settings.m = tables::course_for(settings.m, settings.p);
@@ -1548,6 +1612,7 @@ impl Store {
             p: flag("p"),
             gps: flag("gps"),
             miss: flag("miss"),
+            tm: flag("tm"),
         };
         (settings, pending)
     }
@@ -1573,9 +1638,10 @@ impl Store {
             o.insert("bell".into(), s.bell.into());
             o.insert("say".into(), s.say.json());
             o.insert("miss".into(), s.miss.into());
+            o.insert("tm".into(), s.tm.into());
             o.insert(
                 "pending".into(),
-                json!({"m": pending.m, "p": pending.p, "gps": pending.gps, "miss": pending.miss}),
+                json!({"m": pending.m, "p": pending.p, "gps": pending.gps, "miss": pending.miss, "tm": pending.tm}),
             );
         })
     }
@@ -1674,6 +1740,7 @@ mod tests {
             max: 170,
             avg: 150,
             late: None,
+            tm: 0,
         }
     }
 
@@ -1740,8 +1807,8 @@ mod tests {
         assert_eq!(
             store.bests(),
             BTreeMap::from([
-                ((15, Prog::STANDARD), B.to_string()),
-                ((20, Prog::STANDARD), C.to_string())
+                ((15, Prog::STANDARD, 0), B.to_string()),
+                ((20, Prog::STANDARD, 0), C.to_string())
             ])
         );
         // On other speeds, a best of their own, even when it's shorter: a
@@ -1763,10 +1830,10 @@ mod tests {
         assert_eq!(
             store.bests(),
             BTreeMap::from([
-                ((15, Prog::STANDARD), B.to_string()),
-                ((20, Prog::STANDARD), C.to_string()),
-                ((20, Prog::Preset(1)), "beeptest.8.csv".to_string()),
-                ((20, Prog::Preset(2)), "beeptest.7.csv".to_string()),
+                ((15, Prog::STANDARD, 0), B.to_string()),
+                ((20, Prog::STANDARD, 0), C.to_string()),
+                ((20, Prog::Preset(1), 0), "beeptest.8.csv".to_string()),
+                ((20, Prog::Preset(2), 0), "beeptest.7.csv".to_string()),
             ])
         );
         assert_eq!(
@@ -1788,8 +1855,8 @@ mod tests {
             )
             .unwrap();
         let bests = store.bests();
-        assert_eq!(bests[&(18, custom)], "beeptest.9.csv");
-        assert_eq!(bests[&(18, Prog::STANDARD)], "beeptest.10.csv");
+        assert_eq!(bests[&(18, custom, 0)], "beeptest.9.csv");
+        assert_eq!(bests[&(18, Prog::STANDARD, 0)], "beeptest.10.csv");
         assert_eq!(store.result("beeptest.9.csv").unwrap().entry.p, custom);
         // A new store on the same directory reads the same.
         let again = Store::open(dir.path()).unwrap();
@@ -1996,6 +2063,7 @@ mod tests {
             miss: Some(4),
             run: Some(A.into()),
             heard: Some(1_781_344_800),
+            tm: None,
         };
         store.save_watch_state(&s).unwrap();
         assert_eq!(store.watch_state(), s);
@@ -2218,7 +2286,7 @@ mod tests {
             .merge_history(&[eight_one(A, 2_000), eight_one(B, 1_000)], hist)
             .unwrap();
         assert_eq!(
-            store.bests()[&(20, Prog::STANDARD)],
+            store.bests()[&(20, Prog::STANDARD, 0)],
             B,
             "the earlier, on a tie"
         );
@@ -2263,9 +2331,9 @@ mod tests {
             )
         );
         // Best goes by the edited distance: B's 8.1 now.
-        assert_eq!(store.bests()[&(20, Prog::STANDARD)], B);
+        assert_eq!(store.bests()[&(20, Prog::STANDARD, 0)], B);
         assert!(store.edit(A, Some(at(9, 2))).unwrap());
-        assert_eq!(store.bests()[&(20, Prog::STANDARD)], A);
+        assert_eq!(store.bests()[&(20, Prog::STANDARD, 0)], A);
         // The same again changes nothing; a score the test can't have is
         // refused; so is a result that isn't there.
         assert!(!store.edit(A, Some(at(9, 2))).unwrap());
@@ -2546,6 +2614,31 @@ mod tests {
         assert!(!csv.contains("Sports hall"));
     }
 
+    /// The treadmill setting: one the watch takes kept (`link::tm_ok`:
+    /// options, a fixed incline, a weight); true or false (a build's
+    /// before its options) is on or off with braking and air; anything
+    /// else the default.
+    #[test]
+    fn the_treadmill_setting_reads_numbers_and_the_old_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        for (v, want) in [
+            (json!(5), 5),
+            (json!(0), 0),
+            (json!(true), 7),
+            (json!(false), 6),
+            (json!(8), 8),
+            (json!(7 + 8 * 21 + 2048 * 80), 7 + 8 * 21 + 2048 * 80),
+            (json!(8 * 160), 6),
+            (json!(2048 * 20 + 7), 6),
+            (json!(2048 * 201 + 7), 6),
+            (json!("1"), 6),
+        ] {
+            std::fs::write(store.test_path(), json!({ "tm": v }).to_string()).unwrap();
+            assert_eq!(store.test_settings().tm, want, "{v}");
+        }
+    }
+
     #[test]
     fn test_settings_read_back() {
         let dir = tempfile::tempdir().unwrap();
@@ -2570,12 +2663,14 @@ mod tests {
                 bpm: false,
                 role: false,
             },
+            tm: 0,
         };
         let pending = Pending {
             m: true,
             p: false,
             gps: true,
             miss: false,
+            tm: false,
         };
         store.save_test_settings(&s, pending).unwrap();
         assert_eq!(store.test_settings_pending(), (s, pending));

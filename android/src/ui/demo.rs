@@ -142,6 +142,7 @@ pub fn test_log(
         max: hr_max,
         avg,
         late: None,
+        tm: 0,
     };
     (text, entry)
 }
@@ -228,6 +229,8 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         miss: crate::watch_app::newer(version, "0.0.14").then_some(crate::link::DEFAULT_MISS),
         run: running.then(|| format!("beeptest.{}.csv", now_s - 95)),
         heard: Some(now_s - 240),
+        // Treadmill mode, with 0.0.16.
+        tm: crate::watch_app::newer(version, "0.0.15").then_some(crate::link::DEFAULT_TM),
     })?;
     health::seen(dir, Link::Watch, now_s - 240);
     health::seen(dir, Link::Synced, now_s - 26 * 3600);

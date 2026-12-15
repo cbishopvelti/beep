@@ -132,6 +132,7 @@ pub(crate) fn pending_words(p: Pending) -> Option<String> {
         (p.p, "speeds"),
         (p.gps, "GPS setting"),
         (p.miss, "Auto stop"),
+        (p.tm, "Treadmill setting"),
     ]
     .into_iter()
     .filter_map(|(on, name)| on.then_some(name))
@@ -247,6 +248,146 @@ fn auto_stop(ui: &mut egui::Ui, miss: u8, watch: &WatchState) -> Option<u8> {
     chosen
 }
 
+/// Settings' Treadmill switch and what it does, and while it's on, under
+/// it: the Incline stepper (each level's own, or a fixed one), and with
+/// each level's own its two options, braking (twice the work) and air
+/// resistance, with the body weight it goes by. `tm` is the setting
+/// (`link::TM_*`, the fixed incline and the weight); whether it changed.
+fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> bool {
+    let bit = |tm: u32, b: u32| tm & b != 0;
+    let mut on = bit(*tm, link::TM_ON);
+    let mut changed = toggle::show(ui, &mut on, "Treadmill").changed();
+    ui.add(egui::Label::new(RichText::new(treadmill_words(on, watch)).small().weak()).wrap());
+    let (mut brake, mut air) = (bit(*tm, link::TM_BRAKE), bit(*tm, link::TM_AIR));
+    let mut fixed = link::tm_fixed(*tm);
+    let mut kg_set = None;
+    if on {
+        ui.indent("treadmill", |ui| {
+            let value = fixed.map_or(PER_LEVEL.to_string(), |f| {
+                format!("{:.1}%", f64::from(f) / 10.0)
+            });
+            let dir = stepper(
+                ui,
+                "Incline",
+                &value,
+                ("Less incline", fixed.is_some()),
+                ("More incline", fixed.is_none_or(|f| f < link::MAX_FIXED)),
+            );
+            if dir != 0 {
+                fixed = fixed_step(fixed, dir);
+                changed = true;
+            }
+            if fixed.is_none() {
+                changed |= toggle::show(ui, &mut brake, BRAKE).changed();
+                changed |= toggle::show(ui, &mut air, AIR).changed();
+                if air {
+                    let now = link::tm_kg(*tm);
+                    let weight = super::heart::Number {
+                        name: WEIGHT,
+                        focus: false,
+                        value: Some(now),
+                        unit: "kg",
+                        range: link::KG,
+                    };
+                    let to = match super::heart::stepper(
+                        ui,
+                        "Body weight",
+                        weight,
+                        ("Lighter", now > link::KG.0),
+                        ("Heavier", now < link::KG.1),
+                    ) {
+                        Some(super::heart::Change::By(d)) => Some(now.saturating_add_signed(d)),
+                        Some(super::heart::Change::To(kg)) => Some(kg),
+                        None => None,
+                    };
+                    if let Some(kg) = to.map(|kg| kg.clamp(link::KG.0, link::KG.1))
+                        && kg != now
+                    {
+                        kg_set = Some(kg);
+                        changed = true;
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(
+                                "The air's drag, ½ρ·Cd·A·v², as a slope for your weight: more the faster you go.",
+                            )
+                            .small()
+                            .weak(),
+                        )
+                        .wrap(),
+                    );
+                }
+            } else {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("The same at every level. Below 0.0%, each level's own.")
+                            .small()
+                            .weak(),
+                    )
+                    .wrap(),
+                );
+            }
+        });
+    }
+    let flag = |v: bool, b: u32| if v { b } else { 0 };
+    let kept_kg = *tm - *tm % link::TM_KG;
+    let mut next = link::with_fixed(
+        kept_kg | flag(on, link::TM_ON) | flag(brake, link::TM_BRAKE) | flag(air, link::TM_AIR),
+        fixed,
+    );
+    if let Some(kg) = kg_set {
+        next = link::with_kg(next, kg);
+    }
+    *tm = next;
+    changed
+}
+
+/// What the Incline stepper says before a fixed one: each level's own.
+pub(crate) const PER_LEVEL: &str = "Each level";
+
+/// The fixed incline a step `dir` (-1 or 1) from `fixed`, by
+/// [`FIXED_STEP`] tenths of a percent: from each level's own (`None`) up
+/// to 0.0%, and from 0.0% down back to it.
+pub(crate) fn fixed_step(fixed: Option<u32>, dir: i32) -> Option<u32> {
+    match (fixed, dir) {
+        (None, d) if d > 0 => Some(0),
+        (None, _) => None,
+        (Some(0), d) if d < 0 => None,
+        (Some(f), d) => {
+            Some((f as i32 + d * FIXED_STEP as i32).clamp(0, link::MAX_FIXED as i32) as u32)
+        }
+    }
+}
+
+/// The fixed incline's stepper's step, tenths of a percent.
+const FIXED_STEP: u32 = 5;
+
+/// The Treadmill options' switches.
+pub(crate) const BRAKE: &str = "Count braking too (stopping takes work as well)";
+pub(crate) const AIR: &str = "Count air resistance";
+/// The body weight's box.
+pub(crate) const WEIGHT: &str = "Body weight, kg";
+
+/// What the Treadmill switch does, under it: with it on, what the test
+/// shows and that Auto stop is off; and whether the watch has it.
+fn treadmill_words(on: bool, watch: &WatchState) -> String {
+    let old = if watch.version.is_some() && watch.tm.is_none() {
+        " The watch needs Beep Test 0.0.16 for it: update it there."
+    } else {
+        ""
+    };
+    if on {
+        format!(
+            "Run at each level's speed with the treadmill at its incline: the slope that takes \
+             the work of the turns (speeding up again from each stop, ½mv², climbed over a \
+             shuttle). The Test page and the watch show it, and the next level's on a level's \
+             last shuttle. No turns, so Auto stop is off.{old}"
+        )
+    } else {
+        format!("On a treadmill instead of between two lines: an incline for each level.{old}")
+    }
+}
+
 /// Whether the watch's app is too old for `set` (a course other than 20 or
 /// 15 m, or custom speeds, before the live link; the police test before
 /// 0.0.8; a table before 0.0.10), so they stay on the phone.
@@ -283,6 +424,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut gps = stored.gps;
     let mut beep = stored.beep;
     let (mut gps_changed, mut beep_changed) = (false, false);
+    let mut tm = stored.tm;
+    let mut tm_changed = false;
     let mut set_miss = None;
     let watch = app.view.watch.clone();
     let mut show_levels = false;
@@ -419,7 +562,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         ui.add_space(2.0);
         gps_changed = toggle::show(ui, &mut gps, "Record GPS speed on the watch").changed();
-        set_miss = auto_stop(ui, stored.miss, &watch);
+        tm_changed = treadmill(ui, &mut tm, &watch);
+        // No turns on a treadmill: nothing for Auto stop to see.
+        if !stored.treadmill() {
+            set_miss = auto_stop(ui, stored.miss, &watch);
+        }
         beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
         super::say::rows(ui, &mut app.view.settings.say);
         ring = ring_row(ui, stored.ring, best);
@@ -487,6 +634,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             gps,
             beep,
         });
+    }
+    if tm_changed {
+        platform::dispatch(Input::SetTreadmill(tm));
+        // Shown now, as Auto stop is.
+        app.view.settings.tm = tm;
     }
     if let Some(miss) = set_miss {
         platform::dispatch(Input::SetMiss(miss));
@@ -707,11 +859,14 @@ mod tests {
             p: true,
             gps: true,
             miss: true,
+            tm: false,
         };
         assert_eq!(
             pending_words(all).unwrap(),
             "The distance, speeds, GPS setting and Auto stop"
         );
+        let tm = Pending { tm: true, ..none };
+        assert_eq!(pending_words(tm).unwrap(), "The Treadmill setting");
         let miss = Pending { miss: true, ..none };
         assert_eq!(pending_words(miss).unwrap(), "The Auto stop");
     }

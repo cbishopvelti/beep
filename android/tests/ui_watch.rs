@@ -74,8 +74,9 @@ fn the_menu_the_watch_settings_and_the_theme() {
     let store = platform::open(dir.path()).unwrap();
     // A tap is three frames (over it, down, up): at 30 a second, two taps
     // come within the steppers' hold, as a finger's would.
+    // (Tall enough for Settings down to its theme, Treadmill included.)
     let mut harness = Harness::builder()
-        .with_size([411.0, 1600.0])
+        .with_size([411.0, 1800.0])
         .with_step_dt(1.0 / 30.0)
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     harness.run_steps(3);

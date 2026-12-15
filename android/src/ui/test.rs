@@ -31,9 +31,10 @@
 //!   past them, up to the test's own count. Nothing is written in the
 //!   middle: the box under the rings has the level and the shuttle as one
 //!   ("2.8", the level's shuttles small after it, "/10", and the seconds to
-//!   the beep under it) with the test's average heart rate beside it, the
-//!   heart rate (from the watch, "--" without one), the level's speed (and
-//!   the watch's GPS speed beside it when it records it and has a fix), the
+//!   the beep under it) with the level's speed beside it (and the watch's
+//!   GPS speed under it when it records it and has a fix; on a treadmill
+//!   the incline), the heart rate (from the watch, "--" without one) with
+//!   the test's average heart rate beside it, the
 //!   test's lowest and highest heart rate, the distance and the time; Stop
 //!   & save, and Cancel, which asks first.
 //! - **Done**: nothing in the middle (the roles' spokes have it all), and
@@ -133,10 +134,30 @@ pub(crate) fn ring_size(width: f32) -> f32 {
     width.clamp(120.0, RING_MAX)
 }
 
-/// The test's course and speeds: "20 m · 8.0, 9.0, 9.5... km/h".
-pub(crate) fn test_words(m: u32, p: Prog, gps: bool) -> String {
+/// The test's course and speeds: "20 m · 8.0, 9.0, 9.5... km/h", and
+/// " · Treadmill" on one.
+pub(crate) fn test_words(m: u32, p: Prog, gps: bool, tm: bool) -> String {
     let gps = if gps { " · GPS speed" } else { "" };
-    format!("{m} m · {}{gps}", tables::speeds_text(p))
+    let tm = if tm { " · Treadmill" } else { "" };
+    format!("{m} m · {}{gps}{tm}", tables::speeds_text(p))
+}
+
+/// Treadmill mode: level `level`'s speed and incline, what to set the
+/// treadmill to: "8.0 kmh · 1.3%".
+pub(crate) fn treadmill_words(s: &Snapshot, level: u32) -> String {
+    format!(
+        "{} kmh · {}",
+        tables::speed_text_for(tables::speed(level, s.p), s.p),
+        tables::incline_text(tables::incline(s.m, level, s.p, s.tm))
+    )
+}
+
+/// On a treadmill, on a level's last shuttle (not the test's): the next
+/// level, whose speed and incline to set at its beeps.
+pub(crate) fn next_level(s: &Snapshot) -> Option<u32> {
+    let levels = tables::shuttles(s.m, s.p).len() as u32;
+    (s.treadmill() && s.phase == Phase::Running && s.shuttle + 1 >= s.shuttles && s.level < levels)
+        .then_some(s.level + 1)
 }
 
 /// What the line about the watch says, and its dot.
@@ -454,7 +475,10 @@ fn ready(app: &mut App, ui: &mut egui::Ui, s: &Snapshot) {
         if change {
             app.open(Page::Settings);
         }
-        if super::levels::line_with_button(ui, RichText::new(test_words(s.m, s.p, s.gps))) {
+        if super::levels::line_with_button(
+            ui,
+            RichText::new(test_words(s.m, s.p, s.gps, s.treadmill())),
+        ) {
             app.show_levels(s.m, s.p);
         }
         status::line(ui);
@@ -467,7 +491,7 @@ fn ready(app: &mut App, ui: &mut egui::Ui, s: &Snapshot) {
 
 /// The test's course and speeds.
 fn test_line(ui: &mut egui::Ui, s: &Snapshot) {
-    ui.add(egui::Label::new(test_words(s.m, s.p, s.gps)).wrap());
+    ui.add(egui::Label::new(test_words(s.m, s.p, s.gps, s.treadmill())).wrap());
 }
 
 /// The line about the watch: a dot and a few words.
@@ -501,9 +525,11 @@ pub(crate) fn zone_words(zone: u8) -> String {
 
 /// The level and the shuttle as one ("2.8", with the level's shuttles
 /// small and grey after it, "/10", and the seconds to the beep under it),
-/// which the rings draw but don't say, and beside it the test's average
-/// heart rate so far; then the heart rate (with its percentage and zone,
-/// once Settings has a maximum) and the speed, all large; then the test's
+/// which the rings draw but don't say, and beside it the speed (on a
+/// treadmill with the incline under it); then the heart rate (with its
+/// percentage and zone, once Settings has a maximum) and the test's
+/// average heart rate so far, all large (Chris, 15 Dec: speed top right,
+/// average middle right); then the test's
 /// lowest and highest heart rate (`stats`; each rate in its zone's colour),
 /// then the distance and the time.
 fn readings(
@@ -539,16 +565,49 @@ fn readings(
             cols[0].vertical_centered(|ui| {
                 ui.label(RichText::new(beep_words(s.left)).small().weak());
             });
-            let (value, color) = rate(&cols[1], stats.map(|s| s.avg));
+            let speed = tables::speed_text_for(s.speed, s.p);
             reading(
                 &mut cols[1],
                 Reading {
-                    name: "Avg bpm",
-                    value: &value,
-                    color,
+                    name: "Speed",
+                    value: &speed,
+                    unit: " kmh",
                     ..Default::default()
                 },
             );
+            // On a treadmill: the level's incline, as large as the
+            // heart rate's percentage, and on its last shuttle the next
+            // level's speed and incline.
+            if s.treadmill() {
+                cols[1].vertical_centered(|ui| {
+                    let mut job = egui::text::LayoutJob::default();
+                    let color = ui.visuals().strong_text_color();
+                    job.append(
+                        &tables::incline_text(tables::incline(s.m, s.level, s.p, s.tm)),
+                        0.0,
+                        egui::TextFormat::simple(medium(22.0), color),
+                    );
+                    job.append(
+                        "  incline",
+                        0.0,
+                        egui::TextFormat::simple(FontId::proportional(13.0 * text_scale()), color),
+                    );
+                    job.halign = egui::Align::Center;
+                    ui.add(egui::Label::new(job).wrap());
+                    if let Some(next) = next_level(s) {
+                        ui.label(
+                            RichText::new(format!("Next: {}", treadmill_words(s, next)))
+                                .small()
+                                .strong(),
+                        );
+                    }
+                });
+            }
+            if let Some(g) = s.gps_speed {
+                cols[1].vertical_centered(|ui| {
+                    ui.label(RichText::new(format!("GPS {g:.1} kmh")).small().weak());
+                });
+            }
         });
         ui.add_space(6.0);
         ui.columns(2, |cols| {
@@ -586,21 +645,16 @@ fn readings(
                     ui.add(egui::Label::new(job).wrap());
                 });
             }
-            let speed = tables::speed_text_for(s.speed, s.p);
+            let (value, color) = rate(&cols[1], stats.map(|s| s.avg));
             reading(
                 &mut cols[1],
                 Reading {
-                    name: "Speed",
-                    value: &speed,
-                    unit: " kmh",
+                    name: "Avg bpm",
+                    value: &value,
+                    color,
                     ..Default::default()
                 },
             );
-            if let Some(g) = s.gps_speed {
-                cols[1].vertical_centered(|ui| {
-                    ui.label(RichText::new(format!("GPS {g:.1} kmh")).small().weak());
-                });
-            }
         });
         ui.add_space(6.0);
         ui.columns(2, |cols| {
@@ -1319,7 +1373,11 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
         Phase::Ready => vec![
             line("Start".into(), -0.02, 0.17, true, false),
             line(
-                format!("level 1 · {} kmh", tables::speed_text_for(s.speed, s.p)),
+                if s.treadmill() {
+                    format!("level 1 · {}", treadmill_words(s, 1))
+                } else {
+                    format!("level 1 · {} kmh", tables::speed_text_for(s.speed, s.p))
+                },
                 0.13,
                 0.055,
                 false,
@@ -1340,7 +1398,14 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
                     false,
                 )
             },
-        ],
+        ]
+        .into_iter()
+        // On a treadmill, what to set it to for level 1.
+        .chain(
+            s.treadmill()
+                .then(|| line(treadmill_words(s, 1), 0.24, 0.055, false, true)),
+        )
+        .collect(),
         // Nothing while it runs: the rings are the picture, and the level,
         // the shuttle and the seconds are in the box under them
         // (`readings`).
@@ -1519,6 +1584,7 @@ mod tests {
             late: None,
             result: None,
             cancelled_on_watch: false,
+            tm: 0,
         }
     }
 
@@ -1836,6 +1902,7 @@ mod tests {
             max: 0,
             avg: 0,
             late: None,
+            tm: 0,
         }
     }
 
@@ -2086,7 +2153,7 @@ mod tests {
     #[test]
     fn the_words_for_the_test_and_the_watch() {
         assert_eq!(
-            test_words(18, Prog::custom(8.5, 0.25).unwrap(), true),
+            test_words(18, Prog::custom(8.5, 0.25).unwrap(), true, false),
             "18 m · 8.5, 8.75, 9.0... kmh · GPS speed"
         );
         assert_eq!(watch_words(WatchLine::InStep, true).0, Dot::Green);
