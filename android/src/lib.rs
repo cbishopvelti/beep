@@ -35,6 +35,7 @@ pub mod run;
 pub mod store;
 pub mod sync;
 pub mod tables;
+pub mod targets;
 pub mod turns;
 pub mod ui;
 pub mod watch_app;

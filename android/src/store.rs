@@ -94,6 +94,7 @@
 use crate::beeplog;
 use crate::link::{self, Hist};
 use crate::tables::{self, Prog, Score};
+use crate::targets::Target;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
@@ -509,8 +510,8 @@ impl WatchState {
 /// watch's GPS speed setting, whether the phone beeps, how many levels
 /// the Test page's whole-test ring shows, whether its rings name the
 /// police roles' standards, whether a bell rings at each, and what the
-/// phone says at each new level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// phone says at each new level, and the runner's own targets.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestSettings {
     /// The course, metres ([`crate::tables::is_course`]).
     pub m: u32,
@@ -530,10 +531,10 @@ pub struct TestSettings {
     /// a file from before has `"roles"`, the switch as it was when only the
     /// police test showed it: it's read as on with that test alone.
     pub roles: bool,
-    /// Bell at each role's level (Settings' switch, under Police role levels
+    /// Bell at each target (Settings' switch, under Police role levels
     /// on the rings, on by default; the phone's alone): a bell as the test
-    /// completes each standard (`crate::run::Cue::Role`), while
-    /// `roles` is on. In `test.json` as `"bell"`.
+    /// completes each target (`crate::run::Cue::Role`), while there are
+    /// any ([`TestSettings::has_targets`]). In `test.json` as `"bell"`.
     pub bell: bool,
     /// Say at each new level (Settings' three switches, all on by default;
     /// the phone's alone). In `test.json` as `"say"`.
@@ -555,6 +556,9 @@ pub struct TestSettings {
     /// Auto stop only warns (Settings' "Warn only"): a late beep is cued,
     /// the test goes on. Goes to the watch.
     pub mw: bool,
+    /// The runner's own targets (the Levels pop-up's; `crate::targets`),
+    /// in order. The phone's alone. In `test.json` as `"targets"`.
+    pub targets: Vec<Target>,
 }
 
 /// A treadmill setting in `test.json` or `watch.json`: 0 to
@@ -586,7 +590,19 @@ impl TestSettings {
     /// The roles whose standard the test just completed are said
     /// (`crate::run::Reached`).
     pub fn says_roles(&self) -> bool {
-        self.roles && self.say.role
+        self.has_targets() && self.say.role
+    }
+
+    /// There are targets on the rings: the police roles' (with the switch
+    /// on) or the runner's own.
+    pub fn has_targets(&self) -> bool {
+        self.roles || !self.targets.is_empty()
+    }
+
+    /// The targets on the rings, a label a point of the test
+    /// ([`crate::targets::labels`]).
+    pub fn labels(&self) -> Vec<crate::targets::Label> {
+        crate::targets::labels(self.roles, &self.targets)
     }
 }
 
@@ -605,6 +621,7 @@ impl Default for TestSettings {
             tm: link::DEFAULT_TM,
             mt: false,
             mw: false,
+            targets: Vec::new(),
         }
     }
 }
@@ -1622,6 +1639,7 @@ impl Store {
             tm: v.get("tm").and_then(tm_json).unwrap_or(d.tm),
             mt: v.get("mt").and_then(Value::as_bool).unwrap_or(d.mt),
             mw: v.get("mw").and_then(Value::as_bool).unwrap_or(d.mw),
+            targets: crate::targets::from_json(v.get("targets")),
         };
         // The police test is on 15 m, whatever the file says.
         settings.m = tables::course_for(settings.m, settings.p);
@@ -1662,6 +1680,7 @@ impl Store {
             o.insert("tm".into(), s.tm.into());
             o.insert("mt".into(), s.mt.into());
             o.insert("mw".into(), s.mw.into());
+            o.insert("targets".into(), crate::targets::json(&s.targets));
             o.insert(
                 "pending".into(),
                 json!({"m": pending.m, "p": pending.p, "gps": pending.gps, "miss": pending.miss, "tm": pending.tm, "late": pending.late}),
@@ -2683,6 +2702,7 @@ mod tests {
             ring: RingLevels::Best,
             roles: false,
             bell: false,
+            targets: vec![crate::targets::Target::new(9, 5, "PB").unwrap()],
             miss: 3,
             say: Say {
                 level: false,
@@ -2701,14 +2721,14 @@ mod tests {
             tm: false,
         };
         store.save_test_settings(&s, pending).unwrap();
-        assert_eq!(store.test_settings_pending(), (s, pending));
+        assert_eq!(store.test_settings_pending(), (s.clone(), pending));
         assert_eq!(store.test_settings(), s);
         assert!(pending.any() && !Pending::default().any());
         // The police test is saved on 15 m, whatever course it's given.
         let police = TestSettings {
             m: 20,
             p: Prog::POLICE,
-            ..s
+            ..s.clone()
         };
         store.save_test_settings(&police, pending).unwrap();
         let raw: Value =
@@ -2744,9 +2764,9 @@ mod tests {
             RingLevels::Best,
         ] {
             store
-                .save_test_settings(&TestSettings { ring, ..s }, Pending::default())
+                .save_test_settings(&TestSettings { ring, ..s.clone() }, Pending::default())
                 .unwrap();
-            assert_eq!(store.test_settings(), TestSettings { ring, ..s });
+            assert_eq!(store.test_settings(), TestSettings { ring, ..s.clone() });
         }
         let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(raw["ring"], "best");
@@ -2802,7 +2822,11 @@ mod tests {
         std::fs::write(&path, r#"{"m":15,"p":3,"roles":true}"#).unwrap();
         for p in [Prog::POLICE, Prog::STANDARD] {
             for roles in [false, true, false, true] {
-                let set = TestSettings { p, roles, ..s };
+                let set = TestSettings {
+                    p,
+                    roles,
+                    ..s.clone()
+                };
                 store.save_test_settings(&set, Pending::default()).unwrap();
                 assert_eq!(store.test_settings(), set);
                 let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -2840,9 +2864,9 @@ mod tests {
         // Off, saved and read back beside the rest, and on again.
         for bell in [false, true, false] {
             store
-                .save_test_settings(&TestSettings { bell, ..s }, Pending::default())
+                .save_test_settings(&TestSettings { bell, ..s.clone() }, Pending::default())
                 .unwrap();
-            assert_eq!(store.test_settings(), TestSettings { bell, ..s });
+            assert_eq!(store.test_settings(), TestSettings { bell, ..s.clone() });
         }
         let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
@@ -2896,12 +2920,18 @@ mod tests {
             all,
         ] {
             store
-                .save_test_settings(&TestSettings { say, ..s }, Pending::default())
+                .save_test_settings(&TestSettings { say, ..s.clone() }, Pending::default())
                 .unwrap();
-            assert_eq!(store.test_settings(), TestSettings { say, ..s });
+            assert_eq!(store.test_settings(), TestSettings { say, ..s.clone() });
         }
         store
-            .save_test_settings(&TestSettings { say: off, ..s }, Pending::default())
+            .save_test_settings(
+                &TestSettings {
+                    say: off,
+                    ..s.clone()
+                },
+                Pending::default(),
+            )
             .unwrap();
         let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(

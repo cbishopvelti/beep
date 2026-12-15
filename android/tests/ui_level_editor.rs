@@ -66,7 +66,7 @@ fn leaves(harness: &Harness<'_, App>, title: &str, button: &str) -> Vec<(String,
         .children_recursive()
         .filter(|n| n.children().next().is_none())
         .filter_map(|n| Some((words(&n)?, n.rect())))
-        .filter(|(w, _)| !w.starts_with("Change level "))
+        .filter(|(w, _)| !(w.starts_with("Show level ") || w.starts_with("Hide level ")))
         .collect()
 }
 
@@ -122,6 +122,14 @@ fn click(harness: &mut Harness<'_, App>, label: &str) {
     harness.run_steps(3);
 }
 
+/// Opens level `l`'s row (an accordion: shut, a tap opens it), where its
+/// Change level button is, when it can be changed.
+fn open_row(harness: &mut Harness<'_, App>, l: u32) {
+    if harness.query_by_label(&format!("Show level {l}")).is_some() {
+        click(harness, &format!("Show level {l}"));
+    }
+}
+
 const CUSTOM: &str = "20 m, 8.5, 9, 9.5...";
 const TABLE: &str = "20 m, custom table";
 
@@ -161,7 +169,7 @@ fn the_levels_of_custom_speeds_are_edited_a_level_at_a_time() {
             "{}",
             case("level 2")
         );
-        harness.get_by_label_contains("Tap a level to change it.");
+        harness.get_by_label_contains("Tap a level for its targets, or to change it.");
         fits(
             &harness,
             CUSTOM,
@@ -170,10 +178,11 @@ fn the_levels_of_custom_speeds_are_edited_a_level_at_a_time() {
             &case("the levels to edit"),
         );
         for l in 1..=21 {
-            harness.get_by_label(&format!("Change level {l}"));
+            harness.get_by_label(&format!("Show level {l}"));
         }
 
         // Level 2 in the editor: 4 more shuttles, its time as it goes.
+        open_row(&mut harness, 2);
         click(&mut harness, "Change level 2");
         assert_eq!(harness.state().back_step(), Some(Back::Dialog));
         harness.get_by_label("Level 2");
@@ -196,6 +205,7 @@ fn the_levels_of_custom_speeds_are_edited_a_level_at_a_time() {
         click(&mut harness, "Cancel");
         assert!(harness.query_by_label("Level 2").is_none());
         assert_eq!(table(&harness, CUSTOM), was, "{}", case("cancelled"));
+        open_row(&mut harness, 2);
         click(&mut harness, "Change level 2");
         click(&mut harness, "More shuttles");
         harness.key_press(egui::Key::BrowserBack);
@@ -203,6 +213,7 @@ fn the_levels_of_custom_speeds_are_edited_a_level_at_a_time() {
         assert!(harness.query_by_label("Level 2").is_none());
         assert_eq!(table(&harness, CUSTOM), was, "{}", case("the back key"));
         assert_eq!(store.test_settings().p, custom);
+        open_row(&mut harness, 2);
         click(&mut harness, "Change level 2");
         click(&mut harness, "More shuttles");
         let editor = harness.get_by_label("Level 2").rect();
@@ -216,6 +227,7 @@ fn the_levels_of_custom_speeds_are_edited_a_level_at_a_time() {
         // Done: level 2's shuttles and Lasts change, every later level
         // ends 32 s later and 80 m further, the one before as it was.
         platform::take_sent();
+        open_row(&mut harness, 2);
         click(&mut harness, "Change level 2");
         for _ in 0..4 {
             click(&mut harness, "More shuttles");
@@ -253,6 +265,7 @@ fn the_levels_of_custom_speeds_are_edited_a_level_at_a_time() {
         }
 
         // The speed: 0.5 km/h a step.
+        open_row(&mut harness, 3);
         click(&mut harness, "Change level 3");
         click(&mut harness, "Faster");
         harness.get_by_label("10.0 kmh");
@@ -303,6 +316,9 @@ fn the_levels_of_custom_speeds_are_edited_a_level_at_a_time() {
         harness.run_steps(15);
         click(&mut harness, "Levels");
         harness.get_by_label(TABLE);
+        open_row(&mut harness, 2);
+        harness.get_by_label("Hide level 2");
+        harness.get_by_label("Add a target");
         assert!(harness.query_by_label("Change level 2").is_none());
         harness.get_by_label_contains("To change a level: Settings, then Levels.");
         harness.key_press(egui::Key::BrowserBack);

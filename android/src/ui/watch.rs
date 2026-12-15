@@ -386,7 +386,7 @@ pub(crate) fn settings_words(set: &TestSettings) -> String {
 /// The watch's settings in a line, what isn't on it yet, and the link to
 /// Settings, where they're changed.
 fn settings_summary(app: &mut App, ui: &mut egui::Ui, watch: &WatchState) {
-    let set = app.view.settings;
+    let set = app.view.settings.clone();
     let pending = app.view.pending;
     let mut change = false;
     card(ui, |ui| {

@@ -181,12 +181,12 @@ pub enum Cue {
 
 impl Cue {
     /// Whether the phone plays it with `settings`: a beep with Beep on the
-    /// phone, the bell with Police role levels on the rings and Bell at each
-    /// role's level (whether the phone beeps or not: the watch may be
-    /// doing the buzzing).
+    /// phone, the bell with targets on the rings (the police roles' or the
+    /// runner's own) and Bell at each target (whether the phone beeps or
+    /// not: the watch may be doing the buzzing).
     pub fn plays(self, settings: &TestSettings) -> bool {
         match self {
-            Cue::Role | Cue::Bell => settings.roles && settings.bell,
+            Cue::Role | Cue::Bell => settings.has_targets() && settings.bell,
             _ => settings.beep,
         }
     }
@@ -241,14 +241,14 @@ impl NewLevel {
     }
 }
 
-/// A police role's standard completed during a test, with its bell
-/// ([`Cue::Role`]): the roles that need it, their short names
-/// (`crate::police::Role::short`), as the phone says it
-/// (`crate::platform::say`), before what's said of a level begun at the
+/// A target completed during a test, with its bell ([`Cue::Role`]): the
+/// names of the targets there (the police roles' short names,
+/// `crate::police::Role::short`, and the runner's own), as the phone says
+/// it (`crate::platform::say`), before what's said of a level begun at the
 /// same instant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reached {
-    pub roles: Vec<&'static str>,
+    pub roles: Vec<String>,
 }
 
 impl Reached {
@@ -580,9 +580,6 @@ struct Test {
     /// The wall clock at `t` 0, Unix ms (a test run alone is dated by it).
     wall_origin_ms: i64,
     boundaries: Vec<Boundary>,
-    /// Which of them end a shuttle that is a role's standard, with the
-    /// roles that need it ([`role_boundaries`]).
-    roles: Vec<(usize, Vec<&'static str>)>,
     /// The heart rates heard from the watch, by level (the first at 0):
     /// their sum and how many, for [`NewLevel::bpm`].
     rates: Vec<(u64, u32)>,
@@ -656,7 +653,6 @@ impl Test {
             cue_t: now.mono - origin,
             wall_origin_ms: now.wall_ms + ((origin - now.mono) * 1000.0).round() as i64,
             boundaries: tables::boundaries(m, p),
-            roles: role_boundaries(m, p),
             rates: Vec::new(),
         }
     }
@@ -748,16 +744,16 @@ impl Test {
     fn set_course(&mut self, m: u32, p: Prog, gps: bool) {
         if (m, p) != (self.m, self.p) {
             self.boundaries = tables::boundaries(m, p);
-            self.roles = role_boundaries(m, p);
             self.rates.clear();
         }
         (self.m, self.p, self.gps) = (m, p, gps);
     }
 
     /// The cues from the last frame's `t` to `t` now, each once, and with
-    /// each level's from level 2 on what to say of it; those more than
-    /// [`LATE_S`] late are passed over.
-    fn cues(&mut self, now: f64, out: &mut Out) {
+    /// each level's from level 2 on what to say of it, and each target of
+    /// `settings` completed; those more than [`LATE_S`] late are passed
+    /// over.
+    fn cues(&mut self, now: f64, settings: &TestSettings, out: &mut Out) {
         let t = self.t(now);
         let from = self.cue_t;
         if t <= from {
@@ -782,11 +778,15 @@ impl Test {
                 _ => Cue::Shuttle,
             };
             out.cues.push(cue);
-            if let Some((_, roles)) = self.roles.iter().find(|(at, _)| *at == i) {
+            // (Worked out only at a beep: the targets can change while the
+            // test runs.)
+            if settings.has_targets()
+                && let Some((_, roles)) = role_boundaries(self.m, self.p, &settings.labels())
+                    .into_iter()
+                    .find(|(at, _)| *at == i)
+            {
                 out.cues.push(Cue::Role);
-                out.reached.push(Reached {
-                    roles: roles.clone(),
-                });
+                out.reached.push(Reached { roles });
             }
             if cue == Cue::Level && b.level >= 2 {
                 out.say.push(self.new_level(b.level));
@@ -973,7 +973,7 @@ impl Run {
                 }
             }
         }
-        self.frame(store, watch, now, ui, &mut out);
+        self.frame(store, watch, settings, now, ui, &mut out);
         if ui {
             // What came meanwhile from outside the UI, unless too late.
             let held: Vec<Cue> = std::mem::take(&mut self.held)
@@ -1045,7 +1045,15 @@ impl Run {
     /// Every input ends here: the waits, and with the UI's (`ui`) the cues
     /// and the end of the test; the repeat of `beeptest-live`, and its off
     /// once nothing needs it.
-    fn frame(&mut self, store: &Store, watch: &WatchState, now: Clock, ui: bool, out: &mut Out) {
+    fn frame(
+        &mut self,
+        store: &Store,
+        watch: &WatchState,
+        settings: &TestSettings,
+        now: Clock,
+        ui: bool,
+        out: &mut Out,
+    ) {
         if let State::Test(test) = &mut self.state {
             let mut alone = None;
             if let With::Joining { since } = test.with
@@ -1063,7 +1071,7 @@ impl Run {
                 test.follow_watch("no answer to a move");
             }
             let ended = ui.then(|| {
-                test.cues(now.mono, out);
+                test.cues(now.mono, settings, out);
                 test.t(now.mono)
             });
             let length = tables::test_length(test.m, test.p);
@@ -1595,25 +1603,24 @@ impl Run {
 }
 
 /// Which of [`tables::boundaries`] of a test on `m` m with speeds `p` end
-/// a shuttle that is a police role's standard (`crate::police::labels`,
-/// one a standard), with any speeds: on another test than the police
-/// test, the same level and shuttle of its table (the level's end for one
-/// past its shuttles), as the Test page's labels. Each with the roles
-/// that need it (`crate::police::ROLES`' short names, in order): those of
-/// standards that fall on the same boundary together.
-fn role_boundaries(m: u32, p: Prog) -> Vec<(usize, Vec<&'static str>)> {
+/// a shuttle that is a target (`labels`, a point of the test each:
+/// `crate::targets::labels`), with any speeds: the same level and shuttle
+/// of its table (the level's end for one past its shuttles), as the Test
+/// page's labels. Each with the names of the targets there, in order:
+/// those of points that fall on the same boundary together.
+fn role_boundaries(m: u32, p: Prog, labels: &[crate::targets::Label]) -> Vec<(usize, Vec<String>)> {
     let tab = tables::shuttles(tables::course_for(m, p), p);
-    let mut out: Vec<(usize, Vec<&'static str>)> = Vec::new();
-    for r in crate::police::ROLES
+    let mut out: Vec<(usize, Vec<String>)> = Vec::new();
+    for l in labels
         .iter()
-        .filter(|r| r.level >= 1 && r.level as usize <= tab.len())
+        .filter(|l| l.level >= 1 && l.level as usize <= tab.len())
     {
-        let i = r.level as usize - 1;
+        let i = l.level as usize - 1;
         let before: u32 = tab[..i].iter().sum();
-        let at = (before + r.shuttle.min(tab[i])) as usize;
+        let at = (before + l.shuttle.min(tab[i])) as usize;
         match out.last_mut() {
-            Some((last, roles)) if *last == at => roles.push(r.short),
-            _ => out.push((at, vec![r.short])),
+            Some((last, names)) if *last == at => names.extend(l.names.iter().cloned()),
+            _ => out.push((at, l.names.clone())),
         }
     }
     out
@@ -1753,7 +1760,11 @@ mod tests {
                     live,
                     ..WatchState::default()
                 },
-                settings: TestSettings::default(),
+                // The police roles on the rings: their bell's cues.
+                settings: TestSettings {
+                    roles: true,
+                    ..TestSettings::default()
+                },
                 now: 1000.0,
             }
         }
@@ -2577,7 +2588,7 @@ mod tests {
         // A watch with it would have been asked.
         let mut w = T::new(true);
         w.watch.presets = 4;
-        w.settings = t.settings;
+        w.settings = t.settings.clone();
         assert_eq!(
             w.snap().watch,
             WatchLine::NotConnected,
@@ -2792,9 +2803,11 @@ mod tests {
     /// it, in one line.
     #[test]
     fn the_roles_reached_are_said_before_the_new_level() {
-        let psu = Reached { roles: vec!["PSU"] };
+        let psu = Reached {
+            roles: vec!["PSU".into()],
+        };
         let two = Reached {
-            roles: vec!["Dog handler", "Mounted"],
+            roles: vec!["Dog handler".into(), "Mounted".into()],
         };
         assert_eq!(psu.words(), "PSU level achieved.");
         assert_eq!(two.words(), "Dog handler and Mounted level achieved.");
@@ -2828,7 +2841,7 @@ mod tests {
                 role: false,
                 ..Say::default()
             },
-            ..on
+            ..on.clone()
         };
         for s in [quiet, TestSettings::default()] {
             assert_eq!(
@@ -2865,6 +2878,64 @@ mod tests {
                 }
                 .speaks()
         );
+    }
+
+    /// The runner's own targets ring the bell and are said as the police
+    /// roles' are, with any test, beside the roles at a point they share;
+    /// with no targets, no bell.
+    #[test]
+    fn the_runners_own_targets_ring_and_are_said() {
+        let own = |l, s, n| crate::targets::Target::new(l, s, n).unwrap();
+        let mut t = T::new(false);
+        t.settings.roles = false;
+        t.settings.targets = vec![own(2, 3, "Warm up"), own(5, 4, "Mine")];
+        t.go(Input::Start);
+        let mut reached = Vec::new();
+        while t.now < 1003.0 + tables::level_start(20, 6, Prog::STANDARD) {
+            t.now += 0.05;
+            let out = t.go(Input::Frame);
+            if out.cues.contains(&Cue::Role) {
+                reached.extend(out.reached.iter().map(Reached::words));
+            }
+        }
+        assert_eq!(reached, ["Warm up level achieved.", "Mine level achieved."]);
+        // At 2.3, on the beat: its shuttle's.
+        let at = tables::level_start(20, 2, Prog::STANDARD)
+            + 3.0 * tables::shuttle_time(20, 2, Prog::STANDARD);
+        let mut t = T::new(false);
+        t.settings.targets = vec![own(2, 3, "Warm up")];
+        t.settings.roles = false;
+        t.go(Input::Start);
+        t.frames(1003.0 + at - 0.5, 0.05);
+        t.now = 1003.0 + at + 0.01;
+        assert_eq!(t.go(Input::Frame).cues, [Cue::Shuttle, Cue::Role]);
+        // With the police roles: one bell at 5.4, both said.
+        let mut t = T::new(false);
+        (t.settings.m, t.settings.p) = (15, Prog::POLICE);
+        t.settings.targets = vec![own(5, 4, "Mine")];
+        t.go(Input::Start);
+        let mut words = Vec::new();
+        while t.now < 1003.0 + 216.0 {
+            t.now += 0.05;
+            words.extend(t.go(Input::Frame).reached.iter().map(Reached::words));
+        }
+        assert_eq!(
+            words,
+            ["Officer, Marine unit, CBRN, Method of entry and Mine level achieved."]
+        );
+        // No targets: no bell, nothing said.
+        let mut t = T::new(false);
+        (t.settings.m, t.settings.p, t.settings.roles) = (15, Prog::POLICE, false);
+        t.go(Input::Start);
+        let cues = t.frames(1003.0 + 300.0, 0.05);
+        assert!(!cues.iter().any(|c| c.1 == Cue::Role));
+        let s = &t.settings;
+        assert!(!Cue::Role.plays(s) && !s.says_roles());
+        let with = TestSettings {
+            targets: vec![own(1, 1, "x")],
+            ..s.clone()
+        };
+        assert!(Cue::Role.plays(&with) && with.says_roles());
     }
 
     #[test]

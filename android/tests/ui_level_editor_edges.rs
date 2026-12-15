@@ -60,7 +60,7 @@ fn fits(harness: &Harness<'_, App>, title: &str, width: f32, case: &str) {
         .children_recursive()
         .filter(|n| n.children().next().is_none())
         .filter_map(|n| Some((words(&n)?, n.rect())))
-        .filter(|(w, _)| !w.starts_with("Change level "))
+        .filter(|(w, _)| !(w.starts_with("Show level ") || w.starts_with("Hide level ")))
         .collect();
     assert!(leaves.len() > 5, "{case}: {leaves:?}");
     for (i, (w, r)) in leaves.iter().enumerate() {
@@ -80,6 +80,14 @@ fn fits(harness: &Harness<'_, App>, title: &str, width: f32, case: &str) {
 fn click(harness: &mut Harness<'_, App>, label: &str) {
     harness.get_by_label(label).click();
     harness.run_steps(3);
+}
+
+/// Opens level `l`'s row (an accordion: shut, a tap opens it), where its
+/// Change level button is, when it can be changed.
+fn open_row(harness: &mut Harness<'_, App>, l: u32) {
+    if harness.query_by_label(&format!("Show level {l}")).is_some() {
+        click(harness, &format!("Show level {l}"));
+    }
 }
 
 #[test]
@@ -117,8 +125,11 @@ fn the_levels_pop_up_at_its_edges() {
     click(&mut harness, "Levels");
     let title = "20 m, 14, 16, 18...";
     harness.get_by_label(title);
+    open_row(&mut harness, 6);
     harness.get_by_label("Change level 6");
     for l in 7..=21 {
+        open_row(&mut harness, l);
+        harness.get_by_label(&format!("Hide level {l}"));
         assert!(
             harness
                 .query_by_label(&format!("Change level {l}"))
@@ -126,6 +137,7 @@ fn the_levels_pop_up_at_its_edges() {
             "level {l}"
         );
     }
+    open_row(&mut harness, 1);
     harness.get_by_label_contains(
         "Levels 7 to 21 are over 25 kmh, faster than a table can go: a change here keeps levels \
          1 to 6.",
@@ -140,6 +152,7 @@ fn the_levels_pop_up_at_its_edges() {
     assert_eq!(store.test_settings().p, fast);
     assert!(tables::levels(store.test_settings().p) >= 6);
     // The editor on level 6, as it is.
+    open_row(&mut harness, 6);
     click(&mut harness, "Change level 6");
     harness.get_by_label("Level 6");
     harness.get_by_label("24.0 kmh");
@@ -151,7 +164,9 @@ fn the_levels_pop_up_at_its_edges() {
     harness.run_steps(3);
     click(&mut harness, "Levels");
     harness.get_by_label("20 m, 8.5, 9.5, 10.5...");
+    open_row(&mut harness, 17);
     harness.get_by_label("Change level 17");
+    open_row(&mut harness, 18);
     assert!(harness.query_by_label("Change level 18").is_none());
     harness.get_by_label_contains("Levels 18 to 21 are over 25 kmh");
     click(&mut harness, "Close");
