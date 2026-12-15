@@ -161,10 +161,15 @@ impl Entry {
         format!("{}.{}", self.l, self.s)
     }
 
-    /// Shuttles completed in all (`crate::tables::total_shuttles`): what
-    /// the progress chart plots.
+    /// Shuttles completed in all (`crate::tables::total_shuttles`).
     pub fn total_shuttles(&self) -> u32 {
         crate::tables::total_shuttles(self.m, self.l, self.s, self.p)
+    }
+
+    /// Where its score is in levels (`crate::tables::level_position`):
+    /// what the progress chart plots.
+    pub fn level_position(&self) -> f64 {
+        crate::tables::level_position(self.m, self.l, self.s, self.p)
     }
 
     /// The speeds it ran, "8.0, 8.5, 9.0... km/h", or "UK police test",
