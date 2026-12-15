@@ -47,9 +47,17 @@ test("incline (treadmill mode): the slope whose climb over a shuttle takes the k
     [0, 1, 7, 7, 8, 1215, 6, 61447, 409607, 6, 6, 6, 6, 6, 6]);
   // with the shuttle buzz off (2^19), the weight below it still read
   const Q = 524288;
-  assert.eq(h.eval(`[${Q + 7},${Q + 7 + 2048 * 80},${Q + 7 + 2048 * 29},${2 * Q + 7}].map(${BT}.tmSet)`), [Q + 7, Q + 7 + 2048 * 80, 6, 6]);
+  assert.eq(h.eval(`[${Q + 7},${Q + 7 + 2048 * 80},${Q + 7 + 2048 * 29},${21 * 2 * Q + 5}].map(${BT}.tmSet)`), [Q + 7, Q + 7 + 2048 * 80, 6, 6]);
   assert.eq(h.eval(`[${BT}.tmKg(${Q + 7 + 2048 * 80}), ${BT}.tmKg(${Q + 7})]`), [80, 70]);
   assert.near(inc(20, 21, 0, Q + 7 + 2048 * 80), inc(20, 21, 0, 7 + 2048 * 80), 1e-12, "the bit leaves the incline as it is");
+  // a share of the braking (2^20 x 5% steps, with TM_BRAKE): 1 + share times the restart's
+  const B = 1048576;
+  const share = (kmh, L, s) => { const v = kmh / 3.6, x = v * v / (2 * 9.80665 * L) * (1 + s); return 100 * x / Math.sqrt(1 - x * x); };
+  assert.near(inc(20, 10, 0, 3 + 10 * B), share(13, 20, 0.5), 1e-9, "half");
+  assert.near(inc(20, 10, 0, 3 + 19 * B), share(13, 20, 0.95), 1e-9, "95%");
+  assert.near(inc(20, 10, 0, 3), share(13, 20, 1), 1e-9, "all, as ever");
+  assert.eq(h.eval(`[3 + 10 * ${B}, 3, 1, 1 + 10 * ${B}].map(${BT}.tmBrake)`), [50, 100, 0, 0]);
+  assert.eq(h.eval(`[${3 + 10 * B}, ${3 + 19 * B + Q}, ${3 + 20 * B}, ${1 + 10 * B}].map(${BT}.tmSet)`), [3 + 10 * B, 3 + 19 * B + Q, 6, 1 + 10 * B]);
 });
 
 test("other speed progressions: 8.0, 8.5, 9.0... and 8.5, 9.5, 10.0..., levels over a minute", async h => {

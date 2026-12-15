@@ -287,6 +287,7 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent
     let mut stepped = false;
     ui.add(egui::Label::new(RichText::new(treadmill_words(on, watch)).small().weak()).wrap());
     let (mut brake, mut air) = (bit(*tm, link::TM_BRAKE), bit(*tm, link::TM_AIR));
+    let mut brake_pct = link::tm_brake_share(*tm);
     let mut fixed = link::tm_fixed(*tm);
     let mut kg_set = None;
     let mut beeps = !bit(*tm, link::TM_QUIET);
@@ -334,6 +335,19 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent
             }
             if fixed.is_none() {
                 changed |= toggle::show(ui, &mut brake, BRAKE).changed();
+                if brake {
+                    ui.horizontal(|ui| {
+                        ui.label(BRAKE_SHARE);
+                        ui.spacing_mut().slider_width =
+                            (ui.available_width() - 70.0).clamp(80.0, 220.0);
+                        let slider = egui::Slider::new(&mut brake_pct, 5..=100)
+                            .step_by(5.0)
+                            .suffix("%");
+                        if ui.add(slider).changed() {
+                            stepped = true;
+                        }
+                    });
+                }
                 changed |= toggle::show(ui, &mut air, AIR).changed();
                 if air {
                     let now = link::tm_kg(*tm);
@@ -405,7 +419,7 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent
     if let Some(kg) = kg_set {
         next = link::with_kg(next, kg);
     }
-    *tm = next;
+    *tm = link::with_brake_pct(next, brake_pct);
     if changed {
         Some(Sent::Now)
     } else if stepped {
@@ -435,6 +449,8 @@ const FIRST_FIXED: u32 = 10;
 
 /// The Treadmill options' switches.
 pub(crate) const BRAKE: &str = "Count braking too (stopping takes work as well)";
+/// The braking's share, under it while it's on.
+pub(crate) const BRAKE_SHARE: &str = "Braking effort";
 pub(crate) const AIR: &str = "Count air resistance";
 /// The body weight's box.
 pub(crate) const WEIGHT: &str = "Body weight, kg";

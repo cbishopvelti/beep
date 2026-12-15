@@ -806,6 +806,7 @@ pub fn air(v: f64, kg: u32) -> f64 {
 /// `M g L sin a`, so the slope that takes as much has
 /// `sin a = v² / (2 g L)` (the mass drops out); a treadmill's incline is
 /// the grade, `100 tan a`. With [`crate::link::TM_BRAKE`] the stop counts
+/// (its share, [`crate::link::tm_brake_pct`]),
 /// too (the muscles take the energy then), twice the work; with
 /// [`crate::link::TM_AIR`], the drag's slope ([`air`]) more. With a fixed incline in `tm`
 /// ([`crate::link::tm_fixed`]), that at every level. Infinite past vertical; NaN for
@@ -820,11 +821,7 @@ pub fn incline(m: u32, level: u32, p: Prog, tm: u32) -> f64 {
         };
     }
     let v = speed(level, p) / 3.6;
-    let brake = if tm & crate::link::TM_BRAKE != 0 {
-        2.0
-    } else {
-        1.0
-    };
+    let brake = 1.0 + f64::from(crate::link::tm_brake_pct(tm)) / 100.0;
     let x = brake * v * v / (2.0 * G * f64::from(course_for(m, p)));
     let air = if tm & crate::link::TM_AIR != 0 {
         air(v, crate::link::tm_kg(tm))
@@ -1088,6 +1085,16 @@ mod tests {
             ["1.3%", "6.7%", "9.0%"]
         );
         assert!(incline(20, 22, Prog::POLICE).is_nan());
+        // Half the braking: 1.5 times the restart's work.
+        let half = crate::link::with_brake_pct(crate::link::TM_ON | crate::link::TM_BRAKE, 50);
+        let x = |kmh: f64, l: f64| {
+            let v = kmh / 3.6;
+            v * v / (2.0 * 9.80665 * l)
+        };
+        let want = |x: f64| 100.0 * x / (1.0 - x * x).sqrt();
+        assert!(
+            (super::incline(20, 10, Prog::STANDARD, half) - want(1.5 * x(13.0, 20.0))).abs() < 1e-9
+        );
         // The options: braking twice as steep; air its drag's slope, more
         // the faster and less the heavier.
         let with = |l, tm| incline_text(super::incline(20, l, Prog::STANDARD, tm));

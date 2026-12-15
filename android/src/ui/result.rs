@@ -720,11 +720,12 @@ pub(crate) fn treadmill_fact(tm: u32) -> String {
         return format!("a treadmill at {:.1}% throughout", f64::from(f) / 10.0);
     }
     let air = format!("air resistance for {} kg", link::tm_kg(tm));
-    let counted = match (tm & link::TM_BRAKE != 0, tm & link::TM_AIR != 0) {
-        (true, true) => format!("speeding up, braking and {air}"),
-        (true, false) => "speeding up and braking".into(),
-        (false, true) => format!("speeding up and {air}"),
-        (false, false) => "speeding up".into(),
+    let braking = super::results::braking(tm);
+    let counted = match (braking, tm & link::TM_AIR != 0) {
+        (Some(b), true) => format!("speeding up, {b} and {air}"),
+        (Some(b), false) => format!("speeding up and {b}"),
+        (None, true) => format!("speeding up and {air}"),
+        (None, false) => "speeding up".into(),
     };
     format!("a treadmill, each level's incline counting {counted}")
 }
