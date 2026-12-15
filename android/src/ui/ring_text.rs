@@ -61,8 +61,9 @@
 //!   letters of a role, "AF" beside "DI AFO", would read as another).
 //!
 //! **The personal best** ([`pb_mark`]) is a mark on the innermost ring like
-//! a standard's, roles on or off: its tick thicker ([`PB_TICK`]), its line
-//! to the text in the text's colour, "PB 9.4" written whole, or "PB" alone
+//! a standard's, roles on or off, in purple: its tick thicker
+//! ([`PB_TICK`]), deep or pale ([`PURPLE_INK`]) as reads on what's under
+//! it, its line and text purple ([`PURPLE_TEXT`]), "PB 9.4" written whole, or "PB" alone
 //! where that doesn't fit, never cut ("PB 9" would be another score), green
 //! once reached.
 //!
@@ -944,6 +945,19 @@ pub const GREEN_INK: Ink = Ink {
     light: Color32::from_rgb(0xb0, 0xff, 0xc0),
 };
 
+/// The personal best's: a deep purple and a pale one, whichever reads on
+/// what's under it, so it reads on the whole test's ring's own violet too.
+pub const PURPLE_INK: Ink = Ink {
+    dark: Color32::from_rgb(0x3b, 0x0f, 0x7a),
+    light: Color32::from_rgb(0xe2, 0xcc, 0xff),
+};
+/// The personal best's text on the page: a purple that reads on the light
+/// theme's ground and one that reads on the dark's.
+pub const PURPLE_TEXT: Ink = Ink {
+    dark: Color32::from_rgb(0x6b, 0x2f, 0xc4),
+    light: Color32::from_rgb(0xc3, 0x9b, 0xff),
+};
+
 impl Ink {
     /// Its dark or light, for a glyph over all of `under` (one straddling
     /// the end of a fill, say): whichever reads better on the one it reads
@@ -1056,9 +1070,9 @@ pub fn paint_glyphs<'a>(
 /// (radius `r`, `w` thick, in the ink that reads on `under`'s colour
 /// there: [`PLAIN_INK`]), a `line` from the tick to its text, and the text
 /// along its radius in `ink`, at `size`; an achieved standard's tick, line
-/// and text in `green` instead. The personal best's tick is thicker
-/// ([`PB_TICK`]) and its line is in `ink`, not `line`, to tell it from the
-/// standards'.
+/// and text in `green` instead. The personal best's is purple, its tick
+/// thicker ([`PB_TICK`], [`PURPLE_INK`] on `under`), its text and line
+/// `purple`; green, too, once reached.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_spokes(
     painter: &egui::Painter,
@@ -1068,7 +1082,7 @@ pub fn paint_spokes(
     size: Option<f32>,
     under: &dyn Fn(f32) -> Color32,
     (ink, line): (Color32, Color32),
-    green: Color32,
+    (green, purple): (Color32, Color32),
 ) {
     for s in spokes {
         let d = dir(s.at);
@@ -1078,6 +1092,8 @@ pub fn paint_spokes(
                 if s.pb { PB_TICK } else { TICK },
                 if s.done {
                     green
+                } else if s.pb {
+                    PURPLE_INK.on(&[under(s.at)])
                 } else {
                     PLAIN_INK.on(&[under(s.at)])
                 },
@@ -1092,7 +1108,7 @@ pub fn paint_spokes(
         let (ink, line) = if s.done {
             (green, green)
         } else if s.pb {
-            (ink, ink)
+            (purple, purple)
         } else {
             (ink, line)
         };
@@ -2120,7 +2136,7 @@ mod tests {
                 Some(14.0),
                 &|_| violet,
                 (DARK, Color32::GRAY),
-                green,
+                (green, Color32::BLUE),
             );
         });
         let lines: Vec<Color32> = out
@@ -2137,6 +2153,94 @@ mod tests {
             [green, PLAIN_INK.on(&[violet]), green, Color32::GRAY]
         );
         assert_eq!(PLAIN_INK.on(&[violet]), DARK);
+    }
+
+    /// The personal best's tick is purple on whatever it's over, thicker,
+    /// with its line and text the purple given; green once reached.
+    #[test]
+    fn the_personal_bests_spoke_is_purple() {
+        let violet = crate::ui::test::plain_colors(Phase::Running)[2];
+        let (green, purple) = (Color32::GREEN, Color32::from_rgb(0x6b, 0x2f, 0xc4));
+        let spoke = |done: bool| Spoke {
+            at: 0.2,
+            turn: 0.2,
+            text: "PB 9.4".into(),
+            inner: 40.0,
+            outer: 100.0,
+            height: 14.0,
+            flipped: false,
+            done,
+            pb: true,
+        };
+        let ctx = egui::Context::default();
+        crate::ui::apply_theme(&ctx);
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            paint_spokes(
+                &painter,
+                Pos2::new(200.0, 200.0),
+                (120.0, 12.0),
+                &[spoke(false), spoke(true)],
+                Some(14.0),
+                &|_| violet,
+                (DARK, Color32::GRAY),
+                (green, purple),
+            );
+        });
+        let lines: Vec<(f32, Color32)> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { stroke, .. } => Some((stroke.width, stroke.color)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (PB_TICK, PURPLE_INK.on(&[violet])),
+                (PB_TICK, green),
+                (1.0, purple),
+                (1.0, green),
+            ]
+        );
+    }
+
+    /// The purple ink reads at 3:1 or more on everything the whole test's
+    /// ring can be under the personal best's tick: the track in both
+    /// themes, each zone's colour, the rings' plain colours (its own
+    /// violet among them); and its text on the page in both themes at
+    /// 4.5:1, looking purple.
+    #[test]
+    fn the_purple_reads_on_every_ground() {
+        let mut grounds = Vec::new();
+        for v in [egui::Visuals::light(), egui::Visuals::dark()] {
+            grounds.push(v.panel_fill.lerp_to_gamma(v.text_color(), 0.12));
+        }
+        for p in 0..=100 {
+            grounds.push(crate::ui::heart::zone_ring_color(p as f32));
+        }
+        for phase in [Phase::Ready, Phase::Countdown, Phase::Running, Phase::Done] {
+            grounds.extend(crate::ui::test::plain_colors(phase));
+        }
+        for &g in &grounds {
+            let ink = PURPLE_INK.on(&[g]);
+            let c = contrast(ink, g);
+            assert!(c >= 3.0, "{ink:?} on {g:?}: {c:.2}");
+        }
+        for v in [egui::Visuals::light(), egui::Visuals::dark()] {
+            let ink = PURPLE_TEXT.on(&[v.panel_fill]);
+            let c = contrast(ink, v.panel_fill);
+            assert!(c >= 4.5, "{ink:?} on {:?}: {c:.2}", v.panel_fill);
+        }
+        for c in [
+            PURPLE_INK.dark,
+            PURPLE_INK.light,
+            PURPLE_TEXT.dark,
+            PURPLE_TEXT.light,
+        ] {
+            assert!(c.b() > c.g() && c.r() > c.g(), "{c:?}");
+        }
     }
 
     /// The green ink reads at 3:1 or more on everything a label on the

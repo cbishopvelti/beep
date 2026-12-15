@@ -52,8 +52,8 @@
 //! In every state, the runner's personal best on the test type set (its
 //! course, speeds and treadmill setting: [`personal_best`], Results' Best)
 //! is marked on the whole test's ring where the fill is when the test
-//! reaches it: a thick tick across the ring, and "PB 9.4" inside it as a
-//! spoke, as a role's standard is, among theirs when they're on
+//! reaches it, in purple: a thick tick across the ring, and "PB 9.4"
+//! inside it as a spoke, as a role's standard is, among theirs when they're on
 //! (`ring_text::pb_mark`). It turns green once the test reaches it (done,
 //! by the score). A best past the levels the ring shows appears when the
 //! ring grows to its level.
@@ -1332,7 +1332,10 @@ fn rings(
         spoke_size,
         &|t| under(inner, true, test_color, test_fill, &test_span, &[], 1.0, t),
         (text, weak),
-        status::green_text(ui),
+        (
+            status::green_text(ui),
+            ring_text::PURPLE_TEXT.on(&[visuals.panel_fill]),
+        ),
     );
     // In the middle.
     for (at, galley) in middle {
