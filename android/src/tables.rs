@@ -1100,7 +1100,11 @@ pub fn shuttle_range(m: u32, level: u32, p: Prog) -> (u32, u32) {
         return (0, 0);
     };
     let lo = u32::from(level == 1);
-    let hi = if (level as usize) < tab.len() { n - 1 } else { n };
+    let hi = if (level as usize) < tab.len() {
+        n - 1
+    } else {
+        n
+    };
     (lo, hi.max(lo))
 }
 
