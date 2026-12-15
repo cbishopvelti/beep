@@ -7,15 +7,28 @@
 //! between its row's Time and the one before, which are each rounded to
 //! the second), and the distance run by its end. The
 //! rows scroll inside the pop-up, under headings that stay; for the police
-//! test the standard for officers (5.4) is marked in its level's row and
-//! said under the table, with where the levels past it come from. The back
+//! test the standard for officers (5.4) is said under the table, with where
+//! the levels past it come from.
+//!
+//! **Targets** (`crate::targets`): a level with targets on it (the police
+//! roles' standards, with Settings' "Police role levels on the rings" on,
+//! and the runner's own) has its row tinted in the accent. Each row has a
+//! chevron at its right (down shut, up open), and a tap on a row opens it
+//! under the row, an accordion (one open at a time; a tap on it again
+//! shuts it): its targets, a line each ("5.4 Officer"), the
+//! runner's own a tap away from the target editor ([`TargetEdit`]: its
+//! level and shuttle with big − and +, its name typed, where that is in
+//! the test, Done, Cancel and Delete), and **Add a target**. They go with
+//! any test, at the same level and shuttle of its table, and are the
+//! phone's alone (`Input::SetTargets`). The back
 //! key, a tap outside and Close shut it (`App::close_dialog`), and while
 //! it's open nothing behind it moves (pull to sync and the menu wait for
 //! `App::dialog` to be `None`).
 //!
 //! With Speeds on Custom, Settings' button opens it to edit
 //! ([`App::edit_levels`]; the Test page's stays read-only and says where
-//! to): a tap on a row opens a small editor for that level on top
+//! to): an open row has **Change level** too, which opens a small editor
+//! for that level on top
 //! ([`Editing`]: big − and + for its speed, 0.5 km/h a step, and its
 //! shuttles, with the time they give), and **Done** puts it in the table
 //! and saves it as a setting like any other (`Input::SetTest`: the watch
@@ -43,6 +56,7 @@ use crate::beeplog::js_number;
 use crate::platform;
 use crate::sync::Input;
 use crate::tables::{self, Prog};
+use crate::targets::{self, Source, Target};
 use egui::{Align, Color32, FontId, Layout, Rect, RichText, Sense, TextStyle, UiBuilder, Vec2};
 
 /// The button's words.
@@ -71,8 +85,8 @@ const WIDEST: f32 = 440.0;
 const EDITOR_WIDEST: f32 = 380.0;
 /// A row's height, as a part of its text's size.
 const ROW: f32 = 1.6;
-/// The marker of the police test's standard.
-const STAR: &str = "★";
+/// The room the rows' chevron takes at their right, past the last column.
+const CHEVRON: f32 = 22.0;
 /// The level editor's speed stepper: from, to and the step, km/h.
 pub const SPEED: (f64, f64, f64) = (tables::TABLE_SPEEDS.0, tables::TABLE_SPEEDS.1, 0.5);
 /// What Add a level and Remove the last level say (the shorter words when
@@ -81,11 +95,22 @@ pub const ADD: &str = "Add a level";
 pub const REMOVE: &str = "Remove the last level";
 pub const REMOVE_SHORT: &str = "Remove last level";
 /// What's said under a table that can be edited.
-pub const EDIT_NOTE: &str = "Tap a level to change it. Time and metres are by the end of each \
-                             level.";
+pub const EDIT_NOTE: &str = "Tap a level for its targets, or to change it. Time and metres are \
+                             by the end of each level.";
 /// What's said under custom speeds or a table opened from the Test page.
-pub const WHERE_NOTE: &str = "Time and metres are by the end of each level. To change a \
-                              level: Settings, then Levels.";
+pub const WHERE_NOTE: &str = "Tap a level for its targets. Time and metres are by the end of \
+                              each level. To change a level: Settings, then Levels.";
+/// What's said first under every other table.
+pub const TAP_NOTE: &str = "Tap a level for its targets.";
+/// An open level's button to add a target.
+pub const ADD_TARGET: &str = "Add a target";
+/// What a target of the runner's own says, at the right of its line.
+pub const EDIT: &str = "Edit";
+/// What an open level with no targets says.
+pub const NO_TARGETS: &str = "No targets on this level.";
+/// The target editor's name box's hint, and its name.
+pub const NAME_HINT: &str = "Name, as the rings show it";
+pub const NAME: &str = "Target name";
 
 /// A level's row.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,20 +128,16 @@ pub struct Row {
     pub lasts: String,
     /// The metres run by the end of the level.
     pub metres: u32,
-    /// The level of the police test's standard for officers.
-    pub standard: bool,
+    /// How many targets are on it (`crate::targets::count`; [`rows`]
+    /// leaves it 0).
+    pub targets: usize,
 }
 
 impl Row {
     /// Its cells, in the columns' order.
     pub fn cells(&self) -> [String; COLS] {
-        let level = if self.standard {
-            format!("{STAR} {}", self.level)
-        } else {
-            self.level.to_string()
-        };
         [
-            level,
+            self.level.to_string(),
             self.speed.clone(),
             self.shuttles.to_string(),
             self.each.clone(),
@@ -155,7 +176,7 @@ pub fn rows(m: u32, p: Prog) -> Vec<Row> {
                 time: super::duration(tables::level_start(m, l + 1, p)),
                 lasts: super::duration(lasts(m, l, p)),
                 metres: tables::total_shuttles(m, l, n, p) * m,
-                standard: police && l == tables::POLICE_STANDARD.0,
+                targets: 0,
             }
         })
         .collect()
@@ -351,14 +372,15 @@ pub fn police_standard() -> String {
 /// What's said under the police test's table.
 pub fn police_note() -> String {
     format!(
-        "{STAR} {} Levels 6 and up are the table as it's commonly published, not the College of \
-         Policing's own figures.",
+        "{TAP_NOTE} {} Levels 6 and up are the table as it's commonly published, not the College \
+         of Policing's own figures.",
         police_standard()
     )
 }
 
 /// What's said under every other table.
-pub const NOTE: &str = "Time and metres are by the end of each level.";
+pub const NOTE: &str = "Tap a level for its targets. Time and metres are by the end of each \
+                        level.";
 
 /// The Levels button: true when tapped.
 pub(super) fn button(ui: &mut egui::Ui) -> bool {
@@ -488,8 +510,10 @@ impl Table {
 
 /// A line of the table: `cells` each at the right of its column, in
 /// `font` and `color`, as labels (TalkBack reads them, the tests find
-/// them), on `fill` when there's one. With `tap`, the line is a button of
-/// that name (the level editor's rows): true when it's tapped.
+/// them), on `fill` when there's one. With `tap`, the line is a button of that name (a level's
+/// row), with a chevron at its right that points down while it's shut and
+/// up while it's `open`: true when it's tapped.
+#[allow(clippy::too_many_arguments)]
 fn line(
     ui: &mut egui::Ui,
     table: &Table,
@@ -498,6 +522,7 @@ fn line(
     color: Color32,
     fill: Option<Color32>,
     tap: Option<&str>,
+    open: bool,
 ) -> bool {
     let height = (font.size * ROW).max(if tap.is_some() { 40.0 } else { 24.0 });
     let sense = if tap.is_some() {
@@ -505,7 +530,8 @@ fn line(
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(table.width(), height), sense);
+    let wide = table.width() + if tap.is_some() { CHEVRON } else { 0.0 };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(wide, height), sense);
     if let Some(name) = tap {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
     }
@@ -516,6 +542,21 @@ fn line(
     if tap.is_some() && (response.hovered() || response.is_pointer_button_down_on()) {
         ui.painter()
             .rect_filled(back, 6.0, super::ACCENT.gamma_multiply(0.15));
+    }
+    if tap.is_some() {
+        // The chevron: a "v" shut, a "^" open, in the middle of its room.
+        let c = egui::pos2(rect.right() - CHEVRON / 2.0 + 2.0, rect.center().y);
+        let (w, h) = (font.size * 0.32, font.size * 0.18);
+        let dy = if open { -h } else { h };
+        let stroke = egui::Stroke::new(1.6_f32, color.gamma_multiply(0.8));
+        ui.painter().line(
+            vec![
+                egui::pos2(c.x - w, c.y - dy),
+                egui::pos2(c.x, c.y + dy),
+                egui::pos2(c.x + w, c.y - dy),
+            ],
+            stroke,
+        );
     }
     let mut x = rect.left();
     for (text, w) in cells.iter().zip(&table.widths) {
@@ -537,9 +578,126 @@ fn line(
     tap.is_some() && response.clicked()
 }
 
-/// The name of a level's row when it can be tapped: "Change level 2".
+/// The name of an open level's button to change it: "Change level 2".
 pub fn change_name(level: u32) -> String {
     format!("Change level {level}")
+}
+
+/// The name of a level's row, a button that opens or shuts it: "Show
+/// level 2", "Hide level 2".
+pub fn row_name(level: u32, open: bool) -> String {
+    if open {
+        format!("Hide level {level}")
+    } else {
+        format!("Show level {level}")
+    }
+}
+
+/// The name of one of the runner's own targets in an open level, a button
+/// that opens the target editor on it: "Change target 5.4 My best".
+pub fn target_name(score: &str, name: &str) -> String {
+    format!("Change target {score} {name}")
+}
+
+/// A target being added or changed in the target editor: which of the
+/// runner's own it is (`None` for a new one), and what it's set to there,
+/// not yet saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetEdit {
+    pub index: Option<usize>,
+    pub level: u32,
+    pub shuttle: u32,
+    pub name: String,
+}
+
+impl TargetEdit {
+    /// A new target on `level` of `p` on an `m` metre course: at its last
+    /// shuttle, with no name yet.
+    pub fn add(m: u32, p: Prog, level: u32) -> TargetEdit {
+        TargetEdit {
+            index: None,
+            level,
+            shuttle: shuttles_of(m, p, level),
+            name: String::new(),
+        }
+    }
+
+    /// The editor on the runner's own target `index` of `own`.
+    pub fn change(own: &[Target], index: usize) -> Option<TargetEdit> {
+        let t = own.get(index)?;
+        Some(TargetEdit {
+            index: Some(index),
+            level: t.level,
+            shuttle: t.shuttle,
+            name: t.name.clone(),
+        })
+    }
+
+    /// "5.4"
+    pub fn score(&self) -> String {
+        format!("{}.{}", self.level, self.shuttle)
+    }
+
+    /// A level down (`dir` -1) or up (1), within the test's levels, the
+    /// shuttle brought into the new level's.
+    pub fn step_level(&mut self, m: u32, p: Prog, dir: i32) {
+        self.level = self
+            .level
+            .saturating_add_signed(dir)
+            .clamp(1, tables::levels(p).max(1));
+        self.shuttle = self.shuttle.clamp(1, shuttles_of(m, p, self.level));
+    }
+
+    /// A shuttle earlier (`dir` -1) or later (1), within the level's.
+    pub fn step_shuttle(&mut self, m: u32, p: Prog, dir: i32) {
+        self.shuttle = self
+            .shuttle
+            .saturating_add_signed(dir)
+            .clamp(1, shuttles_of(m, p, self.level));
+    }
+
+    /// Where it is in the test, in a line: "35 shuttles, 525 m, 3:35 in."
+    pub fn where_text(&self, m: u32, p: Prog) -> String {
+        let m = tables::course_for(m, p);
+        let (l, s) = (self.level, self.shuttle);
+        let n = tables::total_shuttles(m, l, s, p);
+        let at = tables::level_start(m, l, p) + f64::from(s) * tables::shuttle_time(m, l, p);
+        let word = if n == 1 { "shuttle" } else { "shuttles" };
+        format!("{n} {word}, {} m, {} in.", n * m, super::duration(at))
+    }
+
+    /// The runner's own targets with this one in them (added, or in place
+    /// of the one it was), in order; `None` without a name.
+    pub fn done(&self, own: &[Target]) -> Option<Vec<Target>> {
+        let t = Target::new(self.level, self.shuttle, &self.name)?;
+        let mut list = own.to_vec();
+        match self.index.filter(|&i| i < list.len()) {
+            Some(i) => list[i] = t,
+            None => list.push(t),
+        }
+        Some(targets::sorted(list))
+    }
+
+    /// The runner's own targets without this one.
+    pub fn deleted(&self, own: &[Target]) -> Vec<Target> {
+        let mut list = own.to_vec();
+        if let Some(i) = self.index.filter(|&i| i < list.len()) {
+            list.remove(i);
+        }
+        list
+    }
+}
+
+/// How many shuttles `level` of `p` has on an `m` metre course (1 for a
+/// level past the test's).
+fn shuttles_of(m: u32, p: Prog, level: u32) -> u32 {
+    let tab = tables::shuttles(tables::course_for(m, p), p);
+    level
+        .checked_sub(1)
+        .and_then(|i| tab.get(i as usize))
+        .copied()
+        .unwrap_or(1)
+        .max(1)
 }
 
 /// What the pop-up asks for this frame.
@@ -548,21 +706,29 @@ enum Act {
     Close,
     Edit(Editing),
     Remove,
+    Open(Option<u32>),
+    Target(TargetEdit),
 }
 
-/// The pop-up, while it's open: the table, and the level editor on top of
-/// it while a level is being changed.
+/// The pop-up, while it's open: the table, and the level editor or the
+/// target editor on top of it while a level or a target is being changed.
 pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
     let Some(Dialog::Levels {
         m,
         p,
         editable,
+        open,
         editing,
-    }) = app.dialog
+        target,
+    }) = app.dialog.clone()
     else {
         return;
     };
-    let rows = rows(m, p);
+    let (roles, own) = (app.view.settings.roles, app.view.settings.targets.clone());
+    let mut rows = rows(m, p);
+    for r in &mut rows {
+        r.targets = targets::count(r.level, roles, &own);
+    }
     // The levels a table keeps of them (fewer for custom speeds past 25
     // km/h): only those can be changed.
     let n = tables::levels(p);
@@ -590,15 +756,26 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
                 .size()
                 .x
         };
-        let (table, _) = Table::lay_out(measure, &rows, inner, &body, &small);
+        let (table, _) = Table::lay_out(measure, &rows, inner - CHEVRON, &body, &small);
         let weak = ui.visuals().weak_text_color();
         let ink = ui.visuals().text_color();
         let stripe = ink.gamma_multiply(0.05);
-        let mark = super::ACCENT.gamma_multiply(0.22);
+        let shown = super::ACCENT.gamma_multiply(0.3);
+        // A level with targets: its row in the accent, paler.
+        let marked = super::ACCENT.gamma_multiply(0.14);
         ui.add_space(2.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         let heads: Vec<String> = table.heads.iter().map(|h| h.to_string()).collect();
-        line(ui, &table, &heads, &table.head_font, weak, None, None);
+        line(
+            ui,
+            &table,
+            &heads,
+            &table.head_font,
+            weak,
+            None,
+            None,
+            false,
+        );
         // What the rows may take: the screen above the navigation bar (or
         // the keyboard), less the room around the pop-up, what's above
         // the rows, and the note and Close under them.
@@ -629,13 +806,15 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (i, row) in rows.iter().enumerate() {
-                    let fill = if row.standard {
-                        Some(mark)
+                    let is_open = open == Some(row.level);
+                    let fill = if is_open {
+                        Some(shown)
+                    } else if row.targets > 0 {
+                        Some(marked)
                     } else {
                         (i % 2 == 0).then_some(stripe)
                     };
                     let can = editable && row.level <= kept;
-                    let name = can.then(|| change_name(row.level));
                     let color = if editable && !can { weak } else { ink };
                     if line(
                         ui,
@@ -644,10 +823,25 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
                         &table.font,
                         color,
                         fill,
-                        name.as_deref(),
-                    ) && let Some(e) = Editing::level(m, p, row.level)
-                    {
-                        act = Act::Edit(e);
+                        Some(&row_name(row.level, is_open)),
+                        is_open,
+                    ) {
+                        act = Act::Open((!is_open).then_some(row.level));
+                    }
+                    if is_open {
+                        let a = open_level(
+                            ui,
+                            m,
+                            p,
+                            row.level,
+                            can,
+                            roles,
+                            &own,
+                            table.width() + CHEVRON,
+                        );
+                        if !matches!(a, Act::None) {
+                            act = a;
+                        }
                     }
                 }
                 if editable {
@@ -699,11 +893,15 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
             }
         });
     });
-    if editing.is_none() && modal.should_close() {
+    if editing.is_none() && target.is_none() && modal.should_close() {
         act = Act::Close;
     }
     if let Some(e) = editing {
         editor(app, ctx, m, p, e);
+        return;
+    }
+    if let Some(t) = target {
+        target_editor(app, ctx, m, p, t, &own);
         return;
     }
     match act {
@@ -715,6 +913,308 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
                 save(app, p);
             }
         }
+        Act::Open(level) => {
+            if let Some(Dialog::Levels { open, .. }) = &mut app.dialog {
+                *open = level;
+            }
+        }
+        Act::Target(t) => set_target(app, Some(t)),
+    }
+}
+
+/// An open level, under its row, `width` wide: its targets, a line each
+/// (the police roles' with `roles` on, and the runner's own `own`, each a
+/// button that opens the target editor on it), then Add a target, and
+/// Change level when it `can` be changed.
+#[allow(clippy::too_many_arguments)]
+fn open_level(
+    ui: &mut egui::Ui,
+    m: u32,
+    p: Prog,
+    level: u32,
+    can: bool,
+    roles: bool,
+    own: &[Target],
+    width: f32,
+) -> Act {
+    let mut act = Act::None;
+    let items = targets::on_level(level, roles, own);
+    let back = super::ACCENT.gamma_multiply(0.08);
+    let weak = ui.visuals().weak_text_color();
+    let strong = ui.visuals().strong_text_color();
+    let small = TextStyle::Small.resolve(ui.style());
+    let body = TextStyle::Body.resolve(ui.style());
+    let response = egui::Frame::new()
+        .fill(back)
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .outer_margin(egui::Margin {
+            left: -6,
+            right: -6,
+            top: 2,
+            bottom: 4,
+        })
+        .show(ui, |ui| {
+            ui.set_width(width - 4.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if items.is_empty() {
+                ui.add(
+                    egui::Label::new(RichText::new(NO_TARGETS).font(small.clone()).color(weak))
+                        .selectable(false),
+                );
+            }
+            // The police roles' that share a point in one line, as the
+            // rings have them; the runner's own a line each.
+            let mut lines: Vec<(u32, String, Option<usize>)> = Vec::new();
+            for item in &items {
+                match (item.source, lines.last_mut()) {
+                    (Source::Police, Some((s, names, None))) if *s == item.shuttle => {
+                        names.push_str(", ");
+                        names.push_str(&item.name);
+                    }
+                    (Source::Police, _) => lines.push((item.shuttle, item.name.clone(), None)),
+                    (Source::Own(i), _) => lines.push((item.shuttle, item.name.clone(), Some(i))),
+                }
+            }
+            let score_w = ui
+                .painter()
+                .layout_no_wrap("10.10".into(), body.clone(), Color32::PLACEHOLDER)
+                .size()
+                .x;
+            let edit_w = ui
+                .painter()
+                .layout_no_wrap(EDIT.into(), small.clone(), Color32::PLACEHOLDER)
+                .size()
+                .x;
+            for (shuttle, names, own_i) in lines {
+                let score = format!("{level}.{shuttle}");
+                let x = ui.min_rect().left();
+                let right = ui.min_rect().left() + ui.available_width();
+                let room =
+                    right - (x + score_w + 8.0) - if own_i.is_some() { edit_w + 8.0 } else { 0.0 };
+                let color = if own_i.is_some() {
+                    strong
+                } else {
+                    ui.visuals().text_color()
+                };
+                let galley =
+                    ui.painter()
+                        .layout(names.clone(), body.clone(), color, room.max(40.0));
+                let height = (galley.size().y + 8.0).max(if own_i.is_some() { 40.0 } else { 28.0 });
+                let sense = if own_i.is_some() {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                };
+                let (rect, r) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), height), sense);
+                if let Some(i) = own_i {
+                    let name = target_name(&score, &names);
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name)
+                    });
+                    if r.hovered() || r.is_pointer_button_down_on() {
+                        ui.painter().rect_filled(
+                            rect.expand2(Vec2::new(4.0, 0.0)),
+                            6.0,
+                            super::ACCENT.gamma_multiply(0.15),
+                        );
+                    }
+                    ui.painter().text(
+                        egui::pos2(rect.right() - 2.0, rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        EDIT,
+                        small.clone(),
+                        super::ACCENT,
+                    );
+                    if r.clicked()
+                        && let Some(t) = TargetEdit::change(own, i)
+                    {
+                        act = Act::Target(t);
+                    }
+                } else {
+                    // TalkBack, and the tests, read it as one.
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Label,
+                            true,
+                            format!("{score} {names}"),
+                        )
+                    });
+                }
+                let y = if height > 40.0 {
+                    rect.top() + 4.0
+                } else {
+                    rect.center().y - galley.size().y / 2.0
+                };
+                ui.painter().text(
+                    egui::pos2(x, y),
+                    egui::Align2::LEFT_TOP,
+                    &score,
+                    body.clone(),
+                    strong,
+                );
+                ui.painter()
+                    .galley(egui::pos2(x + score_w + 8.0, y), galley, color);
+            }
+            ui.add_space(4.0);
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+            ui.horizontal_wrapped(|ui| {
+                if chip::button(ui, ADD_TARGET, TALL).clicked() {
+                    act = Act::Target(TargetEdit::add(m, p, level));
+                }
+                if can
+                    && chip::button(ui, &change_name(level), TALL).clicked()
+                    && let Some(e) = Editing::level(m, p, level)
+                {
+                    act = Act::Edit(e);
+                }
+            });
+        })
+        .response;
+    // Brought into sight as it opens.
+    let id = egui::Id::new("levels_open_shown");
+    let was = ui.ctx().data(|d| d.get_temp::<u32>(id));
+    if was != Some(level) {
+        ui.scroll_to_rect(response.rect, None);
+        ui.ctx().data_mut(|d| d.insert_temp(id, level));
+    }
+    act
+}
+
+/// Opens (or with `None` shuts) the target editor.
+fn set_target(app: &mut App, t: Option<TargetEdit>) {
+    if let Some(Dialog::Levels { target, .. }) = &mut app.dialog {
+        *target = t;
+    }
+}
+
+/// Saves the runner's own targets `list`, and shows the level of `at` open
+/// (or none with `None`).
+fn save_targets(app: &mut App, list: Vec<Target>, at: Option<u32>) {
+    platform::dispatch(Input::SetTargets(list));
+    if let Some(Dialog::Levels { open, target, .. }) = &mut app.dialog {
+        (*open, *target) = (at, None);
+    }
+}
+
+/// The target editor, on top of the levels: its level and shuttle, each
+/// with a big − and +, its name typed, where that is in the test, and
+/// Done, Cancel and (for one of the runner's own) Delete.
+fn target_editor(
+    app: &mut App,
+    ctx: &egui::Context,
+    m: u32,
+    p: Prog,
+    mut t: TargetEdit,
+    own: &[Target],
+) {
+    let screen = ctx.content_rect();
+    let inner = (screen.width() - 40.0).min(EDITOR_WIDEST) - 2.0 * f32::from(PAD) - 8.0;
+    let frame = dialog::frame(ctx).inner_margin(egui::Margin {
+        left: PAD + 4,
+        right: PAD + 4,
+        top: 20,
+        bottom: 12,
+    });
+    let (mut done, mut cancel, mut delete) = (false, false, false);
+    let before = t.clone();
+    let modal = dialog::modal(ctx, "target_edit")
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(inner);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let title = if t.index.is_some() {
+                "Change target"
+            } else {
+                "New target"
+            };
+            dialog::title(ui, title);
+            ui.add_space(4.0);
+            ui.label(RichText::new("Name").weak());
+            let id = egui::Id::new("target_name");
+            let mut name = t.name.clone();
+            let out = egui::TextEdit::singleline(&mut name)
+                .id(id)
+                .desired_width(f32::INFINITY)
+                .char_limit(targets::NAME_MAX)
+                .hint_text(NAME_HINT)
+                .margin(egui::Margin::symmetric(8, 10))
+                .font(TextStyle::Body)
+                .show(ui);
+            let response = out.response;
+            let stroke = if response.has_focus() {
+                egui::Stroke::new(1.5_f32, super::ACCENT)
+            } else {
+                egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color().gamma_multiply(0.6))
+            };
+            ui.painter().rect_stroke(
+                response.rect,
+                ui.visuals().widgets.inactive.corner_radius,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            response.widget_info(|| egui::WidgetInfo {
+                label: Some(NAME.to_owned()),
+                ..egui::WidgetInfo::text_edit(ui.is_enabled(), &name, &name, NAME_HINT)
+            });
+            if name != t.name {
+                t.name = name;
+            }
+            ui.add_space(4.0);
+            let dir = big_stepper(
+                ui,
+                "Level",
+                &t.level.to_string(),
+                ("Lower level", t.level > 1),
+                ("Higher level", t.level < tables::levels(p)),
+            );
+            if dir != 0 {
+                t.step_level(m, p, dir);
+            }
+            let of = shuttles_of(m, p, t.level);
+            let dir = big_stepper(
+                ui,
+                "Shuttle",
+                &format!("{} of {of}", t.shuttle),
+                ("Earlier shuttle", t.shuttle > 1),
+                ("Later shuttle", t.shuttle < of),
+            );
+            if dir != 0 {
+                t.step_shuttle(m, p, dir);
+            }
+            ui.add_space(6.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(t.score())
+                        .font(dialog::medium(18.0))
+                        .color(ui.visuals().strong_text_color()),
+                )
+                .wrap()
+                .selectable(false),
+            );
+            dialog::text(ui, &t.where_text(m, p));
+            let named = !targets::clean_name(&t.name).is_empty();
+            dialog::actions(ui, |ui| {
+                done = ui
+                    .add_enabled_ui(named, |ui| dialog::button(ui, "Done", Some(super::ACCENT)))
+                    .inner;
+                cancel = dialog::button(ui, "Cancel", None);
+                if t.index.is_some() {
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        delete = dialog::button(ui, "Delete", Some(super::RED));
+                    });
+                }
+            });
+        });
+    if done && let Some(list) = t.done(own) {
+        save_targets(app, list, Some(t.level));
+    } else if delete {
+        save_targets(app, t.deleted(own), Some(t.level));
+    } else if cancel || modal.should_close() {
+        set_target(app, None);
+    } else if t != before {
+        set_target(app, Some(t));
     }
 }
 
@@ -897,15 +1397,15 @@ mod tests {
             ["1", "8.5", "8", "8.47", "1:08", "1:08", "160"].map(String::from)
         );
         assert_eq!(r[20].cells()[..3], ["21", "18.5", "16"].map(String::from));
-        // The police test, on 15 m whatever was asked, its standard marked.
+        // The police test, on 15 m whatever was asked.
         let r = rows(20, Prog::POLICE);
         assert_eq!(r.len(), 13);
         assert_eq!(
             r[0].cells(),
             ["1", "7.8", "7", "6.9", "0:48", "0:48", "105"].map(String::from)
         );
-        assert_eq!(r[4].cells()[0], "★ 5");
-        assert_eq!(r.iter().filter(|r| r.standard).count(), 1);
+        assert_eq!(r[4].cells()[0], "5");
+        assert!(r.iter().all(|r| r.targets == 0));
         assert_eq!(r[12].cells()[..2], ["13", "14.0"].map(String::from));
         // Every level's Lasts is its own time, and they add up to the test.
         for p in [Prog::STANDARD, Prog::POLICE, Prog::Preset(4)] {

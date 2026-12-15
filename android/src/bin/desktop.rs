@@ -51,6 +51,11 @@
 //!   with a note saved on it, which Results then shows too), or `settings-heart`
 //!   (Settings with the maximum heart rate's box tapped: with
 //!   `BEEP_KEYBOARD=<px>`, a keyboard that tall is pretended).
+//! - `BEEP_TARGETS`: the runner's own targets, saved as the Levels pop-up
+//!   would: `9.5 My best;5.2 Warm up`. With a levels page, `BEEP_OPEN_LEVEL`
+//!   opens a level's row to its targets, and `BEEP_TARGET_EDIT` the target
+//!   editor: on a new target (`5 PB`: on level 5, named PB) or on one of
+//!   the runner's own (`#0`: the first).
 //! - `BEEP_HEART`: the runner's heart, saved as Settings would: an age
 //!   (`35`: both rates from it), or `min,max` (`60,150`: with the demo's
 //!   results past 150, the question whether to update it opens).
@@ -174,6 +179,24 @@ fn main() -> eframe::Result {
             // of another: two shown in the same frame have no order).
             let later: Option<Later> = match page.as_str() {
                 "level-edit" => Some(Box::new(|app: &mut App| app.edit_level(2, 4))),
+                _ if std::env::var_os("BEEP_TARGET_EDIT").is_some() => {
+                    Some(Box::new(|app: &mut App| {
+                        let v = std::env::var("BEEP_TARGET_EDIT").unwrap_or_default();
+                        match v.strip_prefix('#').map(str::parse::<usize>) {
+                            Some(Ok(i)) => app.edit_target(0, Some(i), ""),
+                            _ => {
+                                let (level, name) = v.split_once(' ').unwrap_or((&v, ""));
+                                app.edit_target(level.parse().unwrap_or(1), None, name);
+                            }
+                        }
+                    }))
+                }
+                _ if std::env::var_os("BEEP_OPEN_LEVEL").is_some() => {
+                    Some(Box::new(|app: &mut App| {
+                        let level = std::env::var("BEEP_OPEN_LEVEL").unwrap_or_default();
+                        app.open_level(level.parse().unwrap_or(1));
+                    }))
+                }
                 "result-edit" => Some(Box::new(|app: &mut App| app.edit_score(-1, 2))),
                 _ => None,
             };
@@ -191,6 +214,18 @@ fn main() -> eframe::Result {
 
 /// Opens the page `BEEP_PAGE` names.
 fn open(app: &mut App, store: &Arc<Store>, page: &str) {
+    // The runner's own targets: "9.5 My best;5.2 Warm up".
+    if let Ok(list) = std::env::var("BEEP_TARGETS") {
+        let targets = list
+            .split(';')
+            .filter_map(|t| {
+                let (at, name) = t.trim().split_once(' ')?;
+                let (l, s) = at.split_once('.')?;
+                beep_android::targets::Target::new(l.parse().ok()?, s.parse().ok()?, name)
+            })
+            .collect();
+        platform::dispatch(Input::SetTargets(targets));
+    }
     if std::env::var_os("BEEP_TREADMILL").is_some() {
         platform::dispatch(Input::SetTreadmill(
             beep_android::link::DEFAULT_TM | beep_android::link::TM_ON,

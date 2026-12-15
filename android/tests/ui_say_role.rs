@@ -16,8 +16,8 @@ use beep_android::{health, platform, ui};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
-const SAY: &str = "Say each role reached";
-const BELL: &str = "Bell at each role's level";
+const SAY: &str = "Say each target reached";
+const BELL: &str = "Bell at each target";
 const ROLES: &str = "Police role levels on the rings";
 const POLICE: &str = "UK police (15 m)";
 

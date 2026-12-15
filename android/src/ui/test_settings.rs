@@ -30,7 +30,8 @@
 //!   phone: saved at once with `Input::SetRing`, never sent to the watch.
 //! - **Police role levels on the rings** (`ui/roles.rs`), with any speeds
 //!   (choosing the UK police test turns it on), and under it, while it's
-//!   on, **Bell at each role's level** and **Say each role reached**.
+//!   on, **Bell at each target** and **Say each target reached** (also with
+//!   targets of the runner's own).
 //!
 //! A stepper's taps are gathered for [`HOLD_S`] after the last before
 //! they're dispatched (or when the page is left), so ten taps send the
@@ -453,7 +454,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
-    let stored = app.view.settings;
+    let stored = app.view.settings.clone();
     let pending = app.view.pending;
     let st = &mut app.test_settings;
     let m = st.draft_m.unwrap_or(stored.m);
@@ -475,7 +476,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let shown = TestSettings {
         miss: st.draft_miss.unwrap_or(stored.miss),
         tm,
-        ..stored
+        ..stored.clone()
     };
     let mut set_miss = None;
     let (mut mt, mut mw) = (stored.mt, stored.mw);
@@ -628,7 +629,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         super::say::rows(ui, &mut app.view.settings.say);
         ring = ring_row(ui, stored.ring, best);
         let view = &mut app.view.settings;
-        super::roles::row(ui, p, &mut view.roles, &mut view.bell, &mut view.say);
+        let own = !view.targets.is_empty();
+        super::roles::row(ui, p, &mut view.roles, &mut view.bell, &mut view.say, own);
         // How it stands with the watch.
         let set = TestSettings { m, p, ..stored };
         if too_old(&watch, &set) {

@@ -205,6 +205,11 @@ pub enum Input {
     /// saved with the test settings, the phone's alone (nothing goes to
     /// the watch).
     SetBell(bool),
+    /// The user added, changed or deleted one of their own targets in the
+    /// Levels pop-up: all of them, as they are now (`crate::targets`),
+    /// saved with the test settings, the phone's alone (nothing goes to
+    /// the watch).
+    SetTargets(Vec<crate::targets::Target>),
     /// The user turned one of Settings' "Say at each new level" switches
     /// on or off (all three, as they are now): saved with the test
     /// settings, the phone's alone (nothing goes to the watch).
@@ -477,6 +482,7 @@ impl Engine {
             Input::SetRing(ring) => self.set_ring(store, ring, &mut out),
             Input::SetRoles(on) => self.set_roles(store, on, &mut out),
             Input::SetBell(on) => self.set_bell(store, on, &mut out),
+            Input::SetTargets(t) => self.set_targets(store, t, &mut out),
             Input::SetSay(say) => self.set_say(store, say, &mut out),
             Input::SetMiss(miss) => self.set_miss(store, miss, &mut out),
             Input::SetTreadmill(tm) => self.set_tm(store, tm, &mut out),
@@ -728,6 +734,27 @@ impl Engine {
         out.changed = true;
     }
 
+    /// The runner's own targets ([`Input::SetTargets`]): saved, in order,
+    /// with what's pending for the watch as it was.
+    fn set_targets(
+        &mut self,
+        store: &Store,
+        targets: Vec<crate::targets::Target>,
+        out: &mut Output,
+    ) {
+        let (mut set, pending) = store.test_settings_pending();
+        let targets = crate::targets::sorted(targets);
+        if set.targets == targets {
+            return;
+        }
+        set.targets = targets;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+    }
+
     /// What's said at each new level ([`Input::SetSay`]): saved, with
     /// what's pending for the watch as it was.
     fn set_say(&mut self, store: &Store, say: Say, out: &mut Output) {
@@ -812,7 +839,7 @@ impl Engine {
     /// pending becomes the watch's.
     fn settle_settings(&mut self, store: &Store, s: &State, before: &WatchState, out: &mut Output) {
         let (was, was_pending) = store.test_settings_pending();
-        let (mut set, mut pending) = (was, was_pending);
+        let (mut set, mut pending) = (was.clone(), was_pending);
         let given_up = self.set_tries >= SET_TRIES;
         // (pending, the phone's, the watch's now, the watch's before).
         fn field<V: PartialEq + Copy>(
@@ -941,7 +968,7 @@ impl Engine {
             self.set_tries = 0;
         }
         police_turns_roles_on(was.p, &mut set);
-        if (set, pending) != (was, was_pending) {
+        if (&set, pending) != (&was, was_pending) {
             if let Err(e) = store.save_test_settings(&set, pending) {
                 warn("save", "test.json", &e);
             }

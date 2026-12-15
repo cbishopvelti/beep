@@ -397,7 +397,7 @@ pub(crate) fn settings_words(set: &TestSettings) -> String {
 /// The watch's settings in a line, what isn't on it yet, and the link to
 /// Settings, where they're changed.
 fn settings_summary(app: &mut App, ui: &mut egui::Ui, watch: &WatchState) {
-    let set = app.view.settings;
+    let set = app.view.settings.clone();
     let pending = app.view.pending;
     let mut change = false;
     card(ui, |ui| {
@@ -460,7 +460,10 @@ mod tests {
             settings_words(&stop),
             "18 m · 8.5, 8.75, 9.0... kmh · GPS speed on · Auto stop 2 late"
         );
-        let warn = TestSettings { mw: true, ..stop };
+        let warn = TestSettings {
+            mw: true,
+            ..stop.clone()
+        };
         assert!(settings_words(&warn).ends_with(" · Auto stop, warnings only"));
         let tm = TestSettings {
             tm: crate::link::TM_ON | crate::link::TM_BRAKE | crate::link::TM_AIR,

@@ -405,7 +405,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         // The rings' colours: the heart rate through the test, as a
         // percentage of the runner's own (`ui/heart.rs`).
         let (trail, heart) = (&app.heart.trail, &app.view.heart);
-        let roles = app.view.settings.roles;
+        let labels = app.view.settings.labels();
         let pulse = Pulse {
             percent: &|t| trail.percent_at(heart, t),
             zones: heart.max.is_some(),
@@ -417,7 +417,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             &s,
             n,
             s.phase == Phase::Ready && settled,
-            (roles, pb),
+            (&labels, pb),
             &pulse,
         )
     };
@@ -1026,10 +1026,11 @@ pub(crate) struct Pulse<'a> {
 }
 
 /// The rings, as wide as the page allows, centred, the whole test's showing
-/// `n` levels or more ([`level_segments`]), with the police roles'
-/// standards on them when `roles` (Settings' "Police role levels on the
-/// rings"), with any test, the runner's personal best `pb` on the whole
-/// test's ring ([`personal_best`]), and the runner's heart (`pulse`) in their
+/// `n` levels or more ([`level_segments`]), with the targets `labels` on
+/// them (the police roles' standards with Settings' "Police role levels on
+/// the rings", and the runner's own: `crate::targets`), with any test, the
+/// runner's personal best `pb` on the whole test's ring
+/// ([`personal_best`]), and the runner's heart (`pulse`) in their
 /// colours and the whole test's height while it runs: true when the ring
 /// was tapped while `tappable` (ready: the ring is Start).
 fn rings(
@@ -1037,7 +1038,7 @@ fn rings(
     s: &Snapshot,
     n: u32,
     tappable: bool,
-    (roles, pb): (bool, Option<Score>),
+    (labels, pb): (&[crate::targets::Label], Option<Score>),
     pulse: &Pulse<'_>,
 ) -> bool {
     let d = ring_size(ui.available_width());
@@ -1179,7 +1180,7 @@ fn rings(
             font: &spoke,
             avoid: &avoid,
         };
-        ring_text::place(roles, s, pb, outer, inner, &measure, &middle)
+        ring_text::place(labels, s, pb, outer, inner, &measure, &middle)
     };
     // Each segment's number, where no label or label's tick is: the
     // shuttles' on the outer ring, the levels' on the innermost.

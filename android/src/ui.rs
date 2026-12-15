@@ -178,13 +178,17 @@ pub(crate) enum Dialog {
     Picker { since: Instant, scanning: bool },
     /// Every level of the test `p` on `m` m (`ui/levels.rs`), from
     /// Settings' or the Test page's Levels button: `editable` from
-    /// Settings' with Speeds on Custom, and the level `editing` in the
-    /// level editor on top, while one is.
+    /// Settings' with Speeds on Custom, the level whose row is `open` to
+    /// show its targets, the level `editing` in the level editor on top,
+    /// while one is, and the target being added or changed in the target
+    /// editor (`target`), while one is.
     Levels {
         m: u32,
         p: crate::tables::Prog,
         editable: bool,
+        open: Option<u32>,
         editing: Option<levels::Editing>,
+        target: Option<levels::TargetEdit>,
     },
     /// "Start again from a starting speed?", for Settings' table of the
     /// user's own (`ui/test_settings.rs`).
@@ -430,7 +434,9 @@ impl App {
             m,
             p,
             editable: false,
+            open: None,
             editing: None,
+            target: None,
         });
     }
 
@@ -441,7 +447,9 @@ impl App {
             m,
             p,
             editable: true,
+            open: None,
             editing: None,
+            target: None,
         });
     }
 
@@ -453,9 +461,12 @@ impl App {
             m,
             p,
             editable: true,
+            open,
             editing,
+            ..
         }) = &mut self.dialog
         {
+            *open = Some(level);
             let Some(mut e) = levels::Editing::level(*m, *p, level) else {
                 return;
             };
@@ -463,6 +474,38 @@ impl App {
                 e.step_shuttles(more.signum());
             }
             *editing = Some(e);
+        }
+    }
+
+    /// Opens `level`'s row of the levels showing, to its targets (the
+    /// desktop's screenshots use it; a tap on the row does the same).
+    pub fn open_level(&mut self, level: u32) {
+        if let Some(Dialog::Levels { open, .. }) = &mut self.dialog {
+            *open = Some(level);
+        }
+    }
+
+    /// Opens the target editor on the levels showing (the desktop's
+    /// screenshots use it; Add a target and a tap on a target do the
+    /// same): on the runner's own target `index`, or with `None` a new one
+    /// on `level` named `name`.
+    pub fn edit_target(&mut self, level: u32, index: Option<usize>, name: &str) {
+        let own = self.view.settings.targets.clone();
+        if let Some(Dialog::Levels {
+            m, p, open, target, ..
+        }) = &mut self.dialog
+        {
+            let t = match index {
+                Some(i) => levels::TargetEdit::change(&own, i),
+                None => Some(levels::TargetEdit {
+                    name: name.to_string(),
+                    ..levels::TargetEdit::add(*m, *p, level)
+                }),
+            };
+            if let Some(t) = t {
+                *open = Some(t.level);
+                *target = Some(t);
+            }
         }
     }
 
@@ -500,11 +543,14 @@ impl App {
         if let Some(Dialog::Picker { scanning: true, .. }) = self.dialog {
             platform::scan_watches(false);
         }
-        // The level editor goes back to the levels, its change dropped.
-        if let Some(Dialog::Levels { editing, .. }) = &mut self.dialog
-            && editing.is_some()
+        // The level editor and the target editor go back to the levels,
+        // their change dropped.
+        if let Some(Dialog::Levels {
+            editing, target, ..
+        }) = &mut self.dialog
+            && (editing.is_some() || target.is_some())
         {
-            *editing = None;
+            (*editing, *target) = (None, None);
             return;
         }
         self.dialog = None;
@@ -551,6 +597,7 @@ impl App {
                 p,
                 editable: true,
                 editing,
+                ..
             }) = &mut self.dialog
                 && (*m, *p) != (s.m, s.p)
             {
