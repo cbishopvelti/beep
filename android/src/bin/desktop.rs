@@ -55,10 +55,13 @@
 //!   (`35`: both rates from it), or `min,max` (`60,150`: with the demo's
 //!   results past 150, the question whether to update it opens).
 //! - `BEEP_TREADMILL`: Settings' Treadmill turned on, as Settings would.
+//! - `BEEP_AUTO_STOP`: how Settings' Auto stop counts, as Settings would:
+//!   `test` (late beeps in the whole test) or `warn` (warnings only).
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
 //! - `BEEP_LATE`: the pretend watch's turn detection says this many beeps
-//!   missed in a row (`0`: turning in time; unset: it can't tell yet).
+//!   late (in a row, or with `BEEP_AUTO_STOP` as it says; `0`: turning in
+//!   time; unset: it can't tell yet).
 //! - `BEEP_SHOT`: a PNG to write a second after it opens (`BEEP_SHOT_AFTER`
 //!   s), then it quits.
 //! - `BEEP_PAGE=test-phone`: a test started on the phone alone, with no
@@ -192,6 +195,17 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         platform::dispatch(Input::SetTreadmill(
             beep_android::link::DEFAULT_TM | beep_android::link::TM_ON,
         ));
+    }
+    match std::env::var("BEEP_AUTO_STOP").as_deref() {
+        Ok("test") => platform::dispatch(Input::SetLate {
+            mt: true,
+            mw: false,
+        }),
+        Ok("warn") => platform::dispatch(Input::SetLate {
+            mt: false,
+            mw: true,
+        }),
+        _ => {}
     }
     if let Ok(h) = std::env::var("BEEP_HEART") {
         use beep_android::heart::{self, Heart};
@@ -472,8 +486,9 @@ impl FakeWatch {
             .unwrap_or_else(|| format!("beeptest.{}.csv", beep_android::health::now_s()));
         FakeWatch {
             run: Some(LiveRun {
-                mt: false,
-                mw: false,
+                // How its Auto stop counts, as the phone's Settings have it.
+                mt: store.test_settings().mt,
+                mw: store.test_settings().mw,
                 f,
                 m,
                 p,
