@@ -49,6 +49,15 @@
 //! Ready and counting down, the whole test's ring is its levels, empty;
 //! done, it is the levels reached.
 //!
+//! In every state, the runner's personal best on the test type set (its
+//! course, speeds and treadmill setting: [`personal_best`], Results' Best)
+//! is marked on the whole test's ring where the fill is when the test
+//! reaches it, in purple: a thick tick across the ring, and "PB 9.4"
+//! inside it as a spoke, as a role's standard is, among theirs when they're on
+//! (`ring_text::pb_mark`). It turns green once the test reaches it (done,
+//! by the score). A best past the levels the ring shows appears when the
+//! ring grows to its level.
+//!
 //! With Settings' "Police role levels on the rings" on (with any test; it
 //! goes on by itself when the UK police test is chosen), the police roles'
 //! standards are marked on the rings in every state
@@ -83,7 +92,7 @@ use crate::platform;
 use crate::run::{self, Finished, Phase, Snapshot, WatchLine};
 use crate::store::{Entry, RingLevels};
 use crate::sync::Input;
-use crate::tables::{self, Prog};
+use crate::tables::{self, Prog, Score};
 use egui::{Color32, FontFamily, FontId, Pos2, RichText, Sense, Shape, Stroke, Vec2};
 use std::f32::consts::TAU;
 
@@ -363,6 +372,14 @@ pub(crate) fn level_segments(s: &Snapshot, n: u32) -> (u32, u32, f32) {
     }
 }
 
+/// The runner's personal best on the test `s` shows: the score of the best
+/// result (`View::bests`, an edited score's) of its type, its course,
+/// speeds and treadmill setting (`Entry::kind`), as Results' Best is.
+pub(crate) fn personal_best(view: &super::View, s: &Snapshot) -> Option<Score> {
+    let f = view.bests.get(&(s.m, s.p, crate::link::tm_kind(s.tm)))?;
+    Some(view.result(f)?.score())
+}
+
 /// Draws the page.
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let s = platform::test_snapshot(&app.view.watch, &app.view.settings);
@@ -394,12 +411,13 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             zones: heart.max.is_some(),
             heard: trail.heard() && heart.max.is_some(),
         };
+        let pb = personal_best(&app.view, &s);
         rings(
             ui,
             &s,
             n,
             s.phase == Phase::Ready && settled,
-            &labels,
+            (&labels, pb),
             &pulse,
         )
     };
@@ -1010,7 +1028,9 @@ pub(crate) struct Pulse<'a> {
 /// The rings, as wide as the page allows, centred, the whole test's showing
 /// `n` levels or more ([`level_segments`]), with the targets `labels` on
 /// them (the police roles' standards with Settings' "Police role levels on
-/// the rings", and the runner's own: `crate::targets`), with any test, and the runner's heart (`pulse`) in their
+/// the rings", and the runner's own: `crate::targets`), with any test, the
+/// runner's personal best `pb` on the whole test's ring
+/// ([`personal_best`]), and the runner's heart (`pulse`) in their
 /// colours and the whole test's height while it runs: true when the ring
 /// was tapped while `tappable` (ready: the ring is Start).
 fn rings(
@@ -1018,7 +1038,7 @@ fn rings(
     s: &Snapshot,
     n: u32,
     tappable: bool,
-    labels: &[crate::targets::Label],
+    (labels, pb): (&[crate::targets::Label], Option<Score>),
     pulse: &Pulse<'_>,
 ) -> bool {
     let d = ring_size(ui.available_width());
@@ -1160,7 +1180,7 @@ fn rings(
             font: &spoke,
             avoid: &avoid,
         };
-        ring_text::place(labels, s, outer, inner, &measure, &middle)
+        ring_text::place(labels, s, pb, outer, inner, &measure, &middle)
     };
     // Each segment's number, where no label or label's tick is: the
     // shuttles' on the outer ring, the levels' on the innermost.
@@ -1335,7 +1355,10 @@ fn rings(
         spoke_size,
         &|t| under(inner, true, test_color, test_fill, &test_span, &[], 1.0, t),
         (text, weak),
-        status::green_text(ui),
+        (
+            status::green_text(ui),
+            ring_text::PURPLE_TEXT.on(&[visuals.panel_fill]),
+        ),
     );
     // In the middle.
     for (at, galley) in middle {
@@ -1996,6 +2019,54 @@ mod tests {
             late: None,
             tm: 0,
         }
+    }
+
+    #[test]
+    fn the_personal_best_is_the_best_of_the_test_type_being_run() {
+        use crate::store::{LogState, TestResult};
+        let result = |m, p, l, tm| TestResult {
+            entry: Entry {
+                f: format!("beeptest.{m}.{l}.{tm}.csv"),
+                tm,
+                ..entry(m, p, l)
+            },
+            log: LogState::Complete,
+            edited: None,
+            note: String::new(),
+        };
+        let results = vec![
+            result(20, Prog::STANDARD, 9, 0),
+            result(20, Prog::STANDARD, 12, crate::link::TM_ON),
+            result(15, Prog::POLICE, 6, 0),
+        ];
+        let bests = results
+            .iter()
+            .map(|r| (r.entry.kind(), r.entry.f.clone()))
+            .collect();
+        let view = super::super::View {
+            results,
+            bests,
+            ..Default::default()
+        };
+        let pb = |m, p, tm| {
+            personal_best(
+                &view,
+                &Snapshot {
+                    m,
+                    p,
+                    tm,
+                    ..snap(Phase::Ready)
+                },
+            )
+        };
+        let score = |level| Some(Score { level, shuttle: 3 });
+        assert_eq!(pb(20, Prog::STANDARD, 0), score(9));
+        // On a treadmill: its own, not the one between two lines.
+        assert_eq!(pb(20, Prog::STANDARD, crate::link::TM_ON), score(12));
+        assert_eq!(pb(15, Prog::POLICE, 0), score(6));
+        // A type never run: none (not another type's).
+        assert_eq!(pb(15, Prog::STANDARD, 0), None);
+        assert_eq!(pb(20, Prog::Preset(1), 0), None);
     }
 
     #[test]
