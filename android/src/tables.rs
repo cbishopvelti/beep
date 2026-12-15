@@ -980,8 +980,9 @@ impl Score {
 
 /// The result scored at position `pos` on an `m` metre course in
 /// progression `p`, as `lib.js` `result(m, pos, p)`: the last fully
-/// completed shuttle (the end of the last level once `done`; the end of the
-/// level before when none of this one is done yet).
+/// completed shuttle, a level run to its end counting as the next level
+/// reached (`7.0`, not `6.9`; the end of the last level once `done`, there
+/// being no level after it).
 pub fn result(m: u32, pos: &Position, p: Prog) -> Score {
     let tab = shuttles(m, p);
     if pos.done {
@@ -989,18 +990,45 @@ pub fn result(m: u32, pos: &Position, p: Prog) -> Score {
             level: tab.len() as u32,
             shuttle: tab[tab.len() - 1],
         }
-    } else if pos.shuttle > 0 {
+    } else if pos.shuttle > 0 || pos.level > 1 {
         Score {
             level: pos.level,
             shuttle: pos.shuttle,
         }
-    } else if pos.level > 1 {
-        Score {
-            level: pos.level - 1,
-            shuttle: tab.get(pos.level as usize - 2).copied().unwrap_or(0),
-        }
     } else {
         Score::default()
+    }
+}
+
+/// `score` as [`result`] gives it: a level's last shuttle read as the next
+/// level's 0 (`6.9` is `7.0`), but for the last level's, there being no
+/// level after it. For results from a watch app before 0.0.19, which
+/// scored a level run to its end as its last shuttle, and edits the watch
+/// keeps ([`sent`]): `lib.js` `score`.
+pub fn canonical(m: u32, score: Score, p: Prog) -> Score {
+    let tab = shuttles(m, p);
+    let l = score.level as usize;
+    match tab.get(l.wrapping_sub(1)) {
+        Some(&n) if l >= 1 && l < tab.len() && score.shuttle >= n => Score {
+            level: score.level + 1,
+            shuttle: 0,
+        },
+        _ => score,
+    }
+}
+
+/// `score` as a watch takes it in an edit (`sync.js` `edit`): a level's
+/// 0 as the level before's last shuttle (`7.0` as `6.9`), as every watch
+/// app with edits takes it (0.0.11 on), and as it gives them back in its
+/// history ([`canonical`] reads them).
+pub fn sent(m: u32, score: Score, p: Prog) -> Score {
+    let tab = shuttles(m, p);
+    match tab.get((score.level as usize).wrapping_sub(2)) {
+        Some(&n) if score.level >= 2 && score.shuttle == 0 => Score {
+            level: score.level - 1,
+            shuttle: n,
+        },
+        _ => score,
     }
 }
 
@@ -1015,19 +1043,21 @@ pub fn total_shuttles(m: u32, level: u32, shuttle: u32, p: Prog) -> u32 {
 }
 
 /// Whether a test on an `m` metre course with progression `p` can score
-/// `score` ([`result`] gives it at some time): `0.0`, or a level from 1 to
-/// its last with 1 to that level's shuttles. A level run to its end scores
-/// that level's last shuttle (`8.11` on the standard 20 m test), never the
-/// next one's 0, so `9.0` is no score; the highest is the last level's last
-/// shuttle. What an edited score must be: the watch's `sync.js` `edit`
-/// takes the same, against the result's own test.
+/// `score` ([`result`] gives it at some time, or gave it before 0.0.19):
+/// `0.0`, or a level from 1 to its last with 1 to that level's shuttles,
+/// or 0 from level 2 on. A level run to its end is the next level's 0
+/// (`7.0`), and its last shuttle (`6.9`, as a watch from before 0.0.19
+/// scored it, and as edits go to the watch, [`sent`]) the same score; the
+/// highest is the last level's last shuttle. What an edited score must
+/// be: the watch's `sync.js` `edit` takes the same but the 0s, against the
+/// result's own test.
 pub fn is_score(m: u32, score: Score, p: Prog) -> bool {
     let tab = shuttles(m, p);
     match score.level {
         0 => score.shuttle == 0,
         l => tab
             .get(l as usize - 1)
-            .is_some_and(|&n| (1..=n).contains(&score.shuttle)),
+            .is_some_and(|&n| (u32::from(l == 1)..=n).contains(&score.shuttle)),
     }
 }
 
@@ -1042,17 +1072,34 @@ pub fn top_score(m: u32, p: Prog) -> Score {
     }
 }
 
-/// `score` as one that test can have ([`is_score`]): its level at most the
-/// last, and its shuttle brought into that level's (1 to its shuttles;
-/// 0 at level 0). What a change of level does to the shuttle.
-pub fn clamp_score(m: u32, score: Score, p: Prog) -> Score {
+/// The shuttles level `level` of a test on an `m` metre course with
+/// progression `p` scores, as [`result`] gives them: 1 (0 from level 2 on)
+/// to one short of its shuttles, its last being the next level's 0, or to
+/// all of them on the last level. `(0, 0)` at level 0.
+pub fn shuttle_range(m: u32, level: u32, p: Prog) -> (u32, u32) {
     let tab = shuttles(m, p);
-    let level = score.level.min(tab.len() as u32);
-    let shuttle = match level {
-        0 => 0,
-        l => score.shuttle.clamp(1, tab[l as usize - 1]),
+    let Some(&n) = tab.get((level as usize).wrapping_sub(1)) else {
+        return (0, 0);
     };
-    Score { level, shuttle }
+    let lo = u32::from(level == 1);
+    let hi = if (level as usize) < tab.len() { n - 1 } else { n };
+    (lo, hi.max(lo))
+}
+
+/// `score` as one that test can have, as [`result`] gives it: its level at
+/// most the last, and its shuttle brought into that level's
+/// ([`shuttle_range`]). What a change of level does to the shuttle.
+pub fn clamp_score(m: u32, score: Score, p: Prog) -> Score {
+    let level = score.level.min(levels_of(m, p));
+    let (lo, hi) = shuttle_range(m, level, p);
+    Score {
+        level,
+        shuttle: score.shuttle.clamp(lo, hi),
+    }
+}
+
+fn levels_of(m: u32, p: Prog) -> u32 {
+    shuttles(m, p).len() as u32
 }
 
 #[cfg(test)]
@@ -1150,15 +1197,15 @@ mod tests {
             (20, 0, 8.9, pos(1, 0, 0, 0.0, 9.0, false), (0, 0)),
             (20, 0, 9.0, pos(1, 1, 1, 9.0, 18.0, false), (1, 1)),
             (20, 0, 62.9, pos(1, 6, 6, 54.0, 63.0, false), (1, 6)),
-            (20, 0, 63.0, pos(2, 0, 7, 63.0, 71.0, false), (1, 7)),
+            (20, 0, 63.0, pos(2, 0, 7, 63.0, 71.0, false), (2, 0)),
             (20, 0, 200.5, pos(4, 1, 24, 194.8315789473683, 202.0315789473683, false), (4, 1)),
             (20, 0, 1e9, pos(21, 16, 247, 1321.1501661580282, 1321.1501661580282, true), (21, 16)),
             (15, 0, 6.75, pos(1, 1, 1, 6.75, 13.5, false), (1, 1)),
-            (15, 0, 1234.5, pos(21, 0, 302, 1234.373306924307, 1237.2922258432259, false), (20, 20)),
+            (15, 0, 1234.5, pos(21, 0, 302, 1234.373306924307, 1237.2922258432259, false), (21, 0)),
             (15, 0, 1e9, pos(21, 21, 323, 1295.6706042216051, 1295.6706042216051, true), (21, 21)),
             // 8.0, 8.5, 9.0...
-            (20, 1, 63.0, pos(2, 0, 7, 63.0, 71.47058823529412, false), (1, 7)),
-            (20, 1, 200.5, pos(4, 0, 23, 194.76470588235293, 202.34365325077397, false), (3, 8)),
+            (20, 1, 63.0, pos(2, 0, 7, 63.0, 71.47058823529412, false), (2, 0)),
+            (20, 1, 200.5, pos(4, 0, 23, 194.76470588235293, 202.34365325077397, false), (4, 0)),
             (20, 1, 600.0, pos(10, 4, 84, 599.013811650726, 604.773811650726, false), (10, 4)),
             (20, 1, 1e9, pos(21, 16, 239, 1326.6446017701107, 1326.6446017701107, true), (21, 16)),
             (15, 1, 200.5, pos(4, 1, 31, 195.96362229102172, 201.6478328173375, false), (4, 1)),
@@ -1814,15 +1861,15 @@ mod tests {
                     shuttle: 7
                 }
             );
-            // Level 2's start: 1.7 done, none of 2 yet.
+            // Level 2's start: 1.7 done, none of 2 yet, so level 2 reached.
             let two = level_start(m, 2, p);
             let at2 = position(m, two, p);
             assert_eq!((at2.level, at2.shuttle, at2.total), (2, 0, 7));
             assert_eq!(
                 result(m, &at2, p),
                 Score {
-                    level: 1,
-                    shuttle: 7
+                    level: 2,
+                    shuttle: 0
                 }
             );
             let before = position(m, two - 1e-6, p);
@@ -2028,10 +2075,26 @@ mod tests {
             }
             let at = |level, shuttle| Score { level, shuttle };
             let last = tab.len() as u32;
+            // A level run to its end, as a watch before 0.0.19 scored it
+            // and as edits go to the watch: the next level's 0.
+            for l in 1..last {
+                let end = at(l, tab[l as usize - 1]);
+                assert!(is_score(m, end, p), "{m} m {p}: {}", end.text());
+                assert_eq!(canonical(m, end, p), at(l + 1, 0), "{m} m {p}");
+                assert_eq!(sent(m, at(l + 1, 0), p), end, "{m} m {p}");
+                assert_eq!(
+                    total_shuttles(m, l, tab[l as usize - 1], p),
+                    total_shuttles(m, l + 1, 0, p)
+                );
+            }
+            for s in &scored {
+                assert_eq!(canonical(m, *s, p), *s, "{m} m {p}: {}", s.text());
+                assert_eq!(canonical(m, sent(m, *s, p), p), *s, "{m} m {p}");
+                assert_eq!(clamp_score(m, *s, p), *s, "{m} m {p}: {}", s.text());
+            }
             for s in [
                 at(0, 1),
                 at(1, 0),
-                at(2, 0),
                 at(last, tab[tab.len() - 1] + 1),
                 at(last + 1, 1),
                 at(1, tab[0] + 1),
@@ -2041,7 +2104,11 @@ mod tests {
             // The shuttle brought into the level a change of level gives.
             assert_eq!(clamp_score(m, at(0, 5), p), at(0, 0));
             assert_eq!(clamp_score(m, at(1, 0), p), at(1, 1));
-            assert_eq!(clamp_score(m, at(1, 99), p), at(1, tab[0]));
+            let one_top = if last > 1 { tab[0] - 1 } else { tab[0] };
+            assert_eq!(clamp_score(m, at(1, 99), p), at(1, one_top));
+            if last > 1 {
+                assert_eq!(clamp_score(m, at(2, 0), p), at(2, 0));
+            }
             assert_eq!(clamp_score(m, at(last + 3, 1), p), at(last, 1));
         }
         // The police test's top is 13.12 on any course it's asked for on.
