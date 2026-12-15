@@ -371,7 +371,7 @@ impl Turns {
 /// after its beep.
 pub fn pretend(how: &str, m: u32, p: Prog, t: f64, mono: f64) -> [Motion; 2] {
     let lag = |k: usize| match (how, k) {
-        ("late", 6) => Some(2.5),
+        ("late", 6) | ("twice", 6 | 10) => Some(2.5),
         ("stop", 6..) => None,
         _ => Some(0.6),
     };

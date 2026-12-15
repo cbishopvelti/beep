@@ -510,8 +510,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         let bottom = h.min.map_or(MAX.0, |m| (m + GAP).max(MAX.0));
         let maximum = Number {
-            name: "Maximum heart rate, bpm",
-            focus: focus == Some("Maximum heart rate, bpm"),
+            name: "Max heart rate, bpm",
+            focus: focus == Some("Max heart rate, bpm"),
             value: h.max,
             unit: "bpm",
             range: MAX,
@@ -520,7 +520,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         };
         match stepper(
             ui,
-            "Maximum heart rate",
+            "Max heart rate",
             maximum,
             ("Lower maximum", h.max.is_none_or(|m| m > bottom)),
             ("Higher maximum", h.max.is_none_or(|m| m < MAX.1)),
@@ -796,6 +796,11 @@ fn number_box(ui: &mut egui::Ui, number: Number, width: f32, label: egui::Id) ->
         label: Some(number.name.to_owned()),
         ..egui::WidgetInfo::text_edit(ui.is_enabled(), &text, &text, "")
     });
+    if number.tenths && text.contains(',') {
+        // A keyboard set to a comma for the decimal point (the number pad
+        // in much of Europe) types one: it's the point, not nothing.
+        text = text.replace(',', ".");
+    }
     text.retain(|c| c.is_ascii_digit() || number.tenths && c == '.');
     let typed = number.parse(&text);
     let (low, high) = number.range;
@@ -1233,7 +1238,7 @@ mod tests {
             .build_ui_state(
                 |ui, row: &mut Row| {
                     let number = Number {
-                        name: "Maximum heart rate, bpm",
+                        name: "Max heart rate, bpm",
                         focus: false,
                         value: row.value,
                         unit: "bpm",
@@ -1243,7 +1248,7 @@ mod tests {
                     };
                     let asked = stepper(
                         ui,
-                        "Maximum heart rate",
+                        "Max heart rate",
                         number,
                         ("Lower maximum", true),
                         ("Higher maximum", true),
@@ -1265,10 +1270,10 @@ mod tests {
 
     fn type_in(h: &mut egui_kittest::Harness<'static, Row>, text: &str) {
         use egui_kittest::kittest::Queryable as _;
-        h.get_by_label("Maximum heart rate, bpm").click();
+        h.get_by_label("Max heart rate, bpm").click();
         h.run();
         for c in text.chars() {
-            h.get_by_label("Maximum heart rate, bpm")
+            h.get_by_label("Max heart rate, bpm")
                 .type_text(&c.to_string());
             h.run();
         }
@@ -1280,7 +1285,7 @@ mod tests {
         let mut h = row(Some(185));
         h.run();
         assert_eq!(
-            h.get_by_label("Maximum heart rate, bpm").value().as_deref(),
+            h.get_by_label("Max heart rate, bpm").value().as_deref(),
             Some("185")
         );
         // Tapped, it's all chosen: the first digit replaces it. "1" and
@@ -1295,7 +1300,7 @@ mod tests {
         // Letters aren't kept.
         type_in(&mut h, "2x0");
         assert_eq!(
-            h.get_by_label("Maximum heart rate, bpm").value().as_deref(),
+            h.get_by_label("Max heart rate, bpm").value().as_deref(),
             Some("20")
         );
     }

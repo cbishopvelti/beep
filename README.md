@@ -359,7 +359,7 @@ down where you can see it, and run. There are three rings: two thin ones and, in
 shuttles. The middle one is the shuttle you're running: it fills over one shuttle and drains over
 the next, turn about, reaching full or empty at each beep; the first shuttle of every level fills it. The innermost one is the whole test, a segment for
 each level: the levels you've run are filled, and the one you're running fills as you run its shuttles. It
-shows 10 levels (or as many as **Levels on the test ring** in Settings says), and when you get past them it
+shows 10 levels (or as many as **Test ring levels** in Settings says), and when you get past them it
 adds a segment for each new level and shares the circle out again, up to all the test's levels (21, the police
 test's 13). Each segment has its number in it: the shuttle's on the outer ring, the level's on the
 innermost. While you run, with a watch that hears your heart and your maximum heart rate set in Settings,
@@ -457,7 +457,7 @@ corrected on the phone only; the watch shows them.
   incline; the countdown says level 1's. With "Its speed" said at each new level, the incline is
   said after it ("Incline 3.4 percent"). Auto stop is hidden while it's on (there are no turns),
   and results run on one say so. With a watch it needs Beep Test 0.0.16 there.
-* **Levels on the test ring**: how many levels the Test page's innermost ring shows, 1 to 21,
+* **Test ring levels**: how many levels the Test page's innermost ring shows, 1 to 21,
   typed or with **-** and **+** (10 at first). Or **Test ring to my best**, a switch above it:
   the highest level you've reached so far on the distance and speeds you're running (on any
   test if you've none on those, and 10 if you've no results yet), shown beside it ("(level
