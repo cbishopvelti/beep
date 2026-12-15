@@ -187,6 +187,10 @@ impl Cue {
     pub fn plays(self, settings: &TestSettings) -> bool {
         match self {
             Cue::Role | Cue::Bell => settings.has_targets() && settings.bell,
+            // On a treadmill with its shuttle beeps off, each level's only.
+            Cue::Shuttle => {
+                settings.beep && !(settings.treadmill() && settings.tm & link::TM_QUIET != 0)
+            }
             _ => settings.beep,
         }
     }
@@ -3147,6 +3151,22 @@ mod tests {
         let on = set(true, true, true);
         assert_eq!(sounds(&[Tick, Level], &on), [Tick, Level]);
         assert_eq!(sounds(&[End], &on), [End]);
+        // A treadmill with its shuttle beeps off: no shuttle's beep, the
+        // level's beeps and the bells as ever; off a treadmill the bit does
+        // nothing.
+        let quiet = TestSettings {
+            tm: link::TM_ON | link::TM_QUIET,
+            ..on.clone()
+        };
+        assert_eq!(sounds(&[Shuttle], &quiet), []);
+        assert_eq!(sounds(&[Shuttle, Role], &quiet), [Bell]);
+        assert_eq!(sounds(&[Level, Role], &quiet), [Level, Role]);
+        assert_eq!(sounds(&[Tick, Level], &quiet), [Tick, Level]);
+        let off = TestSettings {
+            tm: link::TM_QUIET,
+            ..on
+        };
+        assert_eq!(sounds(&[Shuttle], &off), [Shuttle]);
     }
 
     #[test]

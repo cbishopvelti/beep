@@ -127,16 +127,28 @@ pub(crate) fn treadmill_label(tm: u32) -> Option<String> {
     if let Some(f) = link::tm_fixed(tm) {
         return Some(format!("Treadmill {:.1}%", f64::from(f) / 10.0));
     }
-    let options: Vec<&str> = [(link::TM_BRAKE, "braking"), (link::TM_AIR, "air")]
-        .into_iter()
-        .filter(|&(b, _)| tm & b != 0)
-        .map(|(_, w)| w)
-        .collect();
+    let mut options = Vec::new();
+    if let Some(b) = braking(tm) {
+        options.push(b);
+    }
+    if tm & link::TM_AIR != 0 {
+        options.push("air".to_string());
+    }
     Some(if options.is_empty() {
         "Treadmill".into()
     } else {
         format!("Treadmill ({})", options.join(", "))
     })
+}
+
+/// What the treadmill setting `tm` counts of the braking: "braking" all of
+/// it, "braking 50%" a share; `None` none.
+pub(crate) fn braking(tm: u32) -> Option<String> {
+    match link::tm_brake_pct(tm) {
+        0 => None,
+        100 => Some("braking".into()),
+        p => Some(format!("braking {p}%")),
+    }
 }
 
 /// What a card says of a test the phone ran alone (`Entry::on_phone`), in
@@ -303,6 +315,9 @@ pub(crate) fn treadmill_short(tm: u32) -> Option<String> {
         return None;
     }
     if link::tm_fixed(tm).is_some() {
+        return treadmill_label(tm);
+    }
+    if !matches!(link::tm_brake_pct(tm), 0 | 100) {
         return treadmill_label(tm);
     }
     Some(
