@@ -312,7 +312,7 @@ fn the_test_type_chips_are_the_key_and_filter_the_results() {
             .build_state(|ctx, app: &mut App| app.show(ctx), app);
         harness.run_steps(3);
         assert_eq!(cards(&harness), store.results().len());
-        let units = harness.get_by_label("shuttles").rect();
+        let units = harness.get_by_label("level").rect();
         assert!(units.right() <= width, "{width}: {units:?}");
         // By the heading, which keeps its height.
         let heading = harness.get_by_label("Progress").rect();

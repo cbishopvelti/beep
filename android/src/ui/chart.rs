@@ -1,7 +1,8 @@
 //! The two charts, drawn with egui's painter (no plotting crate): the
-//! progress chart on Results (each course's results over time, as shuttles
-//! completed in all, a dot a result in a colour a course and speed
-//! progression, since their shuttles aren't the same, with no lines
+//! progress chart on Results (each course's results over time, up a level
+//! axis: a score of `level.shuttle` at level plus the share of that
+//! level's shuttles run, so 7.5 of 10 sits halfway up level 7; a dot a
+//! result in a colour a course and speed progression, with no lines
 //! between them) and the heart rate over a test on a result's
 //! page, with its levels marked as bands.
 //!
@@ -155,7 +156,7 @@ pub fn nice_range(lo: f64, hi: f64, step: f64) -> (f64, f64) {
 }
 
 /// A course's results on one speed progression over time, oldest first:
-/// (when, Unix s; shuttles completed in all).
+/// (when, Unix s; where its score is in levels, `Entry::level_position`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Series {
     pub m: u32,
@@ -163,7 +164,7 @@ pub struct Series {
     /// Its treadmill setting, as a test type has it (`link::tm_kind`; 0
     /// between two lines).
     pub tm: u32,
-    pub points: Vec<(i64, u32)>,
+    pub points: Vec<(i64, f64)>,
 }
 
 impl Series {
@@ -190,20 +191,21 @@ pub fn progress_series(results: &[TestResult]) -> Vec<Series> {
     keys.dedup();
     keys.into_iter()
         .filter_map(|(m, p, tm)| {
-            let mut points: Vec<(i64, u32)> = results
+            let mut points: Vec<(i64, f64)> = results
                 .iter()
                 .filter(|r| r.entry.kind() == (m, p, tm))
-                .map(|r| (r.entry.t.div_euclid(1000), r.entry.total_shuttles()))
+                .map(|r| (r.entry.t.div_euclid(1000), r.entry.level_position()))
                 .collect();
-            points.sort();
+            points.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
             (!points.is_empty()).then_some(Series { m, p, tm, points })
         })
         .collect()
 }
 
 /// The progress chart's scale: from the first result to the last (a day
-/// either side when they're on one day), and the shuttles widened to tens
-/// with a little room above and below.
+/// either side when they're on one day), and the levels widened to whole
+/// ones with at least half a level of room above and below (never under
+/// 0).
 pub fn progress_scale(series: &[Series]) -> Scale {
     let all = || series.iter().flat_map(|s| s.points.iter());
     let t0 = all().map(|p| p.0).min().unwrap_or(0) as f64;
@@ -213,9 +215,11 @@ pub fn progress_scale(series: &[Series]) -> Scale {
     } else {
         (t0, t1)
     };
-    let lo = all().map(|p| p.1).min().unwrap_or(0) as f64;
-    let hi = all().map(|p| p.1).max().unwrap_or(0) as f64;
-    let (y0, y1) = nice_range((lo - 3.0).max(0.0), hi + 3.0, 10.0);
+    let ys = || all().map(|p| p.1).filter(|y| y.is_finite());
+    let lo = ys().fold(f64::INFINITY, f64::min);
+    let hi = ys().fold(f64::NEG_INFINITY, f64::max);
+    let (lo, hi) = if lo <= hi { (lo, hi) } else { (0.0, 0.0) };
+    let (y0, y1) = nice_range((lo - 0.5).max(0.0), hi + 0.5, 1.0);
     Scale {
         x0: t0,
         x1: t1,
@@ -391,7 +395,8 @@ pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) {
         rect.max - Vec2::new(8.0, margins().1),
     );
     let scale = progress_scale(series);
-    y_grid(ui, plot, &scale, y_step(&scale, 10.0));
+    // A line at each level (every 2, 4... when there are many).
+    y_grid(ui, plot, &scale, y_step(&scale, 1.0));
     let painter = ui.painter();
     let font = TextStyle::Small.resolve(ui.style());
     let weak = ui.visuals().weak_text_color();
@@ -434,10 +439,10 @@ pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) {
         let points: Vec<Pos2> = s
             .points
             .iter()
-            .map(|&(t, n)| scale.at(plot, t as f64, f64::from(n)))
+            .map(|&(t, y)| scale.at(plot, t as f64, y))
             .collect();
-        // Dots alone: a line between them would say the shuttles went
-        // up or down in between, which no test says.
+        // Dots alone: a line between them would say the score went up
+        // or down in between, which no test says.
         for p in points {
             painter.circle_filled(p, 3.5, color);
         }
@@ -659,18 +664,10 @@ mod tests {
         let series = progress_series(&results);
         assert_eq!(series.len(), 2);
         assert_eq!(series[0].m, 20);
+        // Up the level axis: 8.1 and 9.4, each level 11 shuttles on 20 m.
         assert_eq!(
             series[0].points,
-            vec![
-                (
-                    1_000_000,
-                    crate::tables::total_shuttles(20, 8, 1, Prog::STANDARD)
-                ),
-                (
-                    3_000_000,
-                    crate::tables::total_shuttles(20, 9, 4, Prog::STANDARD)
-                ),
-            ]
+            vec![(1_000_000, 8.0 + 1.0 / 11.0), (3_000_000, 9.0 + 4.0 / 11.0)]
         );
         assert_eq!(series[1].m, 15);
         assert_eq!(series[1].points.len(), 1);
@@ -680,12 +677,12 @@ mod tests {
         assert_eq!((scale.x0, scale.x1), (1_000_000.0, 3_000_000.0));
         // Every point is on the chart, on round lines.
         for s in &series {
-            for &(_, n) in &s.points {
-                assert!(scale.y0 < f64::from(n) && f64::from(n) < scale.y1);
+            for &(_, y) in &s.points {
+                assert!(scale.y0 < y && y < scale.y1);
             }
         }
-        assert_eq!(scale.y0 % 10.0, 0.0);
-        assert_eq!(scale.y1 % 10.0, 0.0);
+        // Whole levels, from 15 m's 6.2 to 20 m's 9.4.
+        assert_eq!((scale.y0, scale.y1), (5.0, 10.0));
     }
 
     #[test]
@@ -710,14 +707,12 @@ mod tests {
                 (15, pr(1), 1)
             ]
         );
-        // Each counted on its own tables: 9.4 is 76 shuttles on the
-        // standard speeds and 80 on 8.5, 9.5, 10.0... (node, lib.js).
-        assert_eq!(series[0].points, vec![(4_000_000, 76)]);
-        assert_eq!(series[1].points[1], (6_000_000, 80));
-        assert_eq!(
-            series[3].points,
-            vec![(5_000_000, 9 + 10 + 11 + 11 + 12 + 12 + 1)]
-        );
+        // Each on its own tables: 9.4 is 4 of level 9's 11 shuttles on the
+        // standard speeds and on 8.5, 9.5, 10.0... (node, lib.js); 7.1 on
+        // 15 m's 8.0, 8.5, 9.0... one of 13.
+        assert_eq!(series[0].points, vec![(4_000_000, 9.0 + 4.0 / 11.0)]);
+        assert_eq!(series[1].points[1], (6_000_000, 9.0 + 4.0 / 11.0));
+        assert_eq!(series[3].points, vec![(5_000_000, 7.0 + 1.0 / 13.0)]);
         // Each line its own colour, and its own words in the key.
         let colors: Vec<Color32> = series.iter().map(|s| series_color(s.m, s.p)).collect();
         for (i, c) in colors.iter().enumerate() {
@@ -767,11 +762,16 @@ mod tests {
         let police = series.iter().position(|s| s.p.is_police()).unwrap();
         assert_eq!((series[police].m, series[police].points.len()), (15, 1));
         assert_eq!(series[police - 1].p, pr(1), "after 15 m on the presets");
-        assert_eq!(series[police].points, vec![(10_000_000, 7 + 8 + 8 + 8 + 4)]);
+        // 5.4: four of the police test's level 5's shuttles.
+        let n5 = crate::tables::POLICE_TABLE[4].0;
+        assert_eq!(
+            series[police].points,
+            vec![(10_000_000, 5.0 + 4.0 / f64::from(n5))]
+        );
         assert_eq!(series_label(15, Prog::POLICE), "15 m, UK police test");
         // 8.5, 9.0, 9.5... (4): its own line and colour, shown before 8.5,
         // 9.5, 10.0... (2), as Settings has them, and counted on its own
-        // tables (9.4 is 8 + 8 + 8 + 9 + 9 + 10 + 10 + 11 + 4 on 20 m).
+        // tables (9.4 is 4 of level 9's 11 shuttles on 20 m).
         let mut r = on(11_000_000, 20, 0, 9, 4);
         r.entry.p = pr(4);
         more.push(r);
@@ -781,10 +781,7 @@ mod tests {
             &keys[..4],
             [(20, pr(0)), (20, pr(4)), (20, pr(2)), (20, custom)]
         );
-        assert_eq!(
-            series[1].points,
-            vec![(11_000_000, 8 + 8 + 8 + 9 + 9 + 10 + 10 + 11 + 4)]
-        );
+        assert_eq!(series[1].points, vec![(11_000_000, 9.0 + 4.0 / 11.0)]);
         assert_eq!(series_label(20, pr(4)), "20 m, 8.5, 9.0, 9.5... kmh");
         for (m, p) in keys {
             assert_ne!(series_color(m, p), HEART);

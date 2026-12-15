@@ -12,9 +12,9 @@
 //! phone (`platform::test_active`), with the way to the Test page, the sync
 //! button (`Input::SyncNow`) with what the sync is doing
 //! (`Progress::words`), and a small progress chart of results over time
-//! with a line per course and progression that has results
-//! (`Entry::total_shuttles`, `ui/chart.rs`), a dot a result and no lines
-//! between them. With results of more than one test type (a course and
+//! with a colour per course and progression that has results, up a level
+//! axis (`Entry::level_position`: 7.5 of 10 halfway up level 7,
+//! `ui/chart.rs`), a dot a result and no lines between them. With results of more than one test type (a course and
 //! speed progression: [`test_types`]), a row of chips above the chart,
 //! "All" and one a type with its dots' colour (so the chart's key), that
 //! shows that type's results alone, chart and cards ([`State`]). With no
@@ -214,7 +214,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Progress").font(medium(16.0)).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("shuttles").small().weak());
+                        ui.label(RichText::new("level").small().weak());
                     });
                 });
             });
