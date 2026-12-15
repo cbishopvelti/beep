@@ -1042,6 +1042,24 @@ pub fn total_shuttles(m: u32, level: u32, shuttle: u32, p: Prog) -> u32 {
     tab[..before].iter().sum::<u32>().saturating_add(shuttle)
 }
 
+/// Where a result of `level.shuttle` on an `m` metre course in progression
+/// `p` is, in levels: `level` plus the share of that level's shuttles run,
+/// so 7.5 of 10 is 7.5 and 8.11 of 11 (a level run to its end) is 9. What
+/// the progress chart plots, so results on any course and speeds share
+/// its level axis. A level the table hasn't got counts whole.
+pub fn level_position(m: u32, level: u32, shuttle: u32, p: Prog) -> f64 {
+    let n = shuttles(m, p)
+        .get((level as usize).wrapping_sub(1))
+        .copied()
+        .unwrap_or(0);
+    let share = if n > 0 {
+        f64::from(shuttle.min(n)) / f64::from(n)
+    } else {
+        0.0
+    };
+    f64::from(level) + share
+}
+
 /// Whether a test on an `m` metre course with progression `p` can score
 /// `score` ([`result`] gives it at some time, or gave it before 0.0.19):
 /// `0.0`, or a level from 1 to its last with 1 to that level's shuttles,
@@ -2032,6 +2050,37 @@ mod tests {
         assert_eq!(total_shuttles(20, 99, 0, pr(2)), 256);
         // Results on the same course rank by it.
         assert!(total_shuttles(20, 9, 1, pr(0)) > total_shuttles(20, 8, 11, pr(0)));
+    }
+
+    #[test]
+    fn a_score_is_its_level_and_the_share_of_its_shuttles() {
+        let pr = Prog::Preset;
+        // 7.5 of level 7's 10 on 20 m is halfway up 7; its end, 7.10, is 8.
+        assert_eq!(shuttles(20, pr(0))[6], 10);
+        assert_eq!(level_position(20, 7, 5, pr(0)), 7.5);
+        assert_eq!(level_position(20, 7, 10, pr(0)), 8.0);
+        assert_eq!(level_position(20, 8, 0, pr(0)), 8.0);
+        assert_eq!(level_position(20, 0, 0, pr(0)), 0.0);
+        // Each test on its own table: 15 m's level 7 has more shuttles.
+        let n = shuttles(15, pr(0))[6];
+        assert_eq!(level_position(15, 7, 5, pr(0)), 7.0 + 5.0 / f64::from(n));
+        // Never past the level's end, nor off the table's.
+        assert_eq!(level_position(20, 7, 99, pr(0)), 8.0);
+        assert_eq!(level_position(20, 99, 3, pr(0)), 99.0);
+        // In step with the shuttles run, on every course and progression.
+        for m in [15, 20, 25] {
+            for p in [pr(0), pr(1), pr(2), pr(4), Prog::POLICE] {
+                let tab = shuttles(m, p);
+                let mut last = -1.0;
+                for (i, &n) in tab.iter().enumerate() {
+                    for s in 1..=n {
+                        let y = level_position(m, i as u32 + 1, s, p);
+                        assert!(y > last, "{m} m {p:?} {}.{s}", i + 1);
+                        last = y;
+                    }
+                }
+            }
+        }
     }
 
     /// The scores an edit may give are exactly those a test scores at some

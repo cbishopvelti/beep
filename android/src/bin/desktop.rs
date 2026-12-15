@@ -24,7 +24,9 @@
 //! **Screenshots**, for checking the pages without looking (under
 //! `xvfb-run` on a machine with no display):
 //!
-//! - `BEEP_PAGE`: the page to open: `results`, `result` (the newest with
+//! - `BEEP_PAGE`: the page to open: `results`, `progress` (Results' chart
+//!   on its own page), `progress-3m` (that over the last 3 months, the
+//!   newest result's dot tapped), `result` (the newest with
 //!   its log), `result-gps`, `result-arriving`, `result-nolog`, `delete`
 //!   (a result with Delete's confirm), `menu`, `watch`, `watch-app` (a
 //!   watch that has never said which Beep Test it has, with the button
@@ -332,6 +334,10 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             app.open(Page::Results);
             app.set_results_filter(Some((15, beep_android::tables::Prog::STANDARD, 0)));
         }
+        // The progress chart on its own page, over all the results, or
+        // the last 3 months with the newest one's dot tapped.
+        "progress" => app.show_progress(beep_android::ui::progress::Range::All, false),
+        "progress-3m" => app.show_progress(beep_android::ui::progress::Range::Months3, true),
         "menu" => {
             app.open(Page::Results);
             app.open_menu();
