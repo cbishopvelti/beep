@@ -145,7 +145,7 @@ fn technical_row(ui: &mut egui::Ui) -> bool {
 /// The row to Technical settings, at the page's foot, and what it says is
 /// there.
 pub(crate) const TECHNICAL: &str = "Technical settings";
-const TECHNICAL_WORDS: &str = "GPS, the treadmill's incline options and the watch connection.";
+const TECHNICAL_WORDS: &str = "GPS recording and the watch connection.";
 
 /// How the phone reaches the watch: through Gadgetbridge (the default), or
 /// connected directly, with the watch it connects to and how that's going.
