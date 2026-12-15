@@ -126,6 +126,9 @@ fn phone_lines() -> String {
         // Treadmill on and off again (the tests below run off it).
         link::tm_line(true),
         link::tm_line(false),
+        // Auto stop warning only, in the whole test, then as at first.
+        link::late_line(true, true),
+        link::late_line(false, false),
         // A's score edited (it recorded 7.3: 5.2), and the edit taken off.
         link::edit_line(A, Some(five_two())),
         link::edit_line(A, None),
@@ -438,7 +441,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run, w.miss, w.tm),
         (
-            Some("0.0.16"),
+            Some("0.0.17"),
             Some(15),
             Some(true),
             None,
@@ -446,6 +449,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
             Some(false)
         )
     );
+    assert_eq!((w.mt, w.mw), (Some(false), Some(false)));
     // The speeds: the exchange sets p 1, which a watch without the Speeds
     // setting ignores (its states have no p), and one with it says.
     let ps: Vec<Option<Prog>> = events
@@ -551,6 +555,8 @@ fn watch_lines_txt_live_events_are_read_as_the_watch_meant_them() {
     );
     let moved = |f: &str, gps: bool, t: f64, bpm: u32, gs: Option<f64>, d: f64| {
         Live::Run(LiveRun {
+            mt: false,
+            mw: false,
             f: f.into(),
             m: 18,
             p: custom(),
@@ -983,6 +989,8 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
     assert_eq!(
         lives,
         [&Live::Run(LiveRun {
+            mt: false,
+            mw: false,
             f: L3.into(),
             m: 15,
             p: Prog::POLICE,

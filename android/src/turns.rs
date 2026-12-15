@@ -2,8 +2,9 @@
 //! watch's (`lib.js`, "turn detection") done with the phone's own
 //! sensors, when the phone is on the runner (a pocket, an armband, a
 //! hand). Auto stop's setting is the same (`TestSettings::miss`): that many
-//! beeps in a row reached late stop the test, scored to the last shuttle
-//! reached in time.
+//! beeps in a row reached late (or in the whole test, [`Turns::mt`]) stop
+//! the test, scored to the last shuttle reached in time; or, warning only
+//! ([`Turns::mw`]), a late beep is cued and the test goes on.
 //!
 //! **The heading.** Android fuses the gyro, the accelerometer (and, for
 //! `ROTATION_VECTOR`, the compass) into the phone's orientation, a
@@ -98,7 +99,8 @@ pub enum OnYou {
 /// What a reading led to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Turned {
-    /// Beep `k` (the shuttles done when it went) was missed: `x` in a row.
+    /// Beep `k` (the shuttles done when it went) was missed: `x` that
+    /// count ([`Turns::count`]).
     Miss { x: u8, k: u32 },
     /// That made `ms` in a row: stop, scored to `g` shuttles (the last beep
     /// reached in time).
@@ -112,6 +114,10 @@ pub struct Turns {
     p: Prog,
     /// Misses in a row that stop the test (1 to 5).
     pub ms: u8,
+    /// Misses in the whole test stop it, in a row or not.
+    pub mt: bool,
+    /// Warnings only: a miss never stops the test.
+    pub mw: bool,
     boundaries: Vec<Boundary>,
     /// The block being filled: sums, count, and when it started and ends
     /// (test s).
@@ -137,6 +143,8 @@ pub struct Turns {
     k: u32,
     /// Beeps missed in a row.
     pub x: u8,
+    /// Beeps missed in the whole test.
+    pub n: u8,
     /// The last beep reached in time (shuttles done).
     pub g: u32,
     /// The accelerometer's sizes over the last [`ACC_S`]: (t, |a|).
@@ -154,6 +162,8 @@ impl Turns {
             m,
             p,
             ms,
+            mt: false,
+            mw: false,
             boundaries: tables::boundaries(m, p),
             cur: ([0.0; 6], 0, 0.0, 0.0),
             win: Vec::with_capacity(WIN + 1),
@@ -168,11 +178,18 @@ impl Turns {
             pc: 0.0,
             k: 1,
             x: 0,
+            n: 0,
             g: 0,
             acc: Vec::new(),
             still_since: None,
             on_you: OnYou::Unknown,
         }
+    }
+
+    /// The misses that count: in the whole test with [`Turns::mt`], else
+    /// in a row.
+    pub fn count(&self) -> u8 {
+        if self.mt { self.n } else { self.x }
     }
 
     pub fn on_you(&self) -> OnYou {
@@ -332,11 +349,12 @@ impl Turns {
                 self.x = 0;
                 self.g = k;
             } else {
-                self.x += 1;
-                if self.x >= self.ms {
+                self.x = self.x.saturating_add(1);
+                self.n = self.n.saturating_add(1);
+                if !self.mw && self.count() >= self.ms {
                     return Some(Turned::Stop { g: self.g });
                 }
-                out = Some(Turned::Miss { x: self.x, k });
+                out = Some(Turned::Miss { x: self.count(), k });
             }
             self.pc = t;
             self.k += 1;
@@ -444,8 +462,13 @@ mod tests {
     }
 
     fn run(r: Run) -> Vec<(f64, Turned)> {
+        run_with(r, false, false)
+    }
+
+    fn run_with(r: Run, mt: bool, mw: bool) -> Vec<(f64, Turned)> {
         let (m, p) = (20, Prog::STANDARD);
         let mut turns = Turns::new(m, p, 2);
+        (turns.mt, turns.mw) = (mt, mw);
         let bs = tables::boundaries(m, p);
         let mut seed = 12345u64;
         let mut noise = move || {
@@ -542,6 +565,51 @@ mod tests {
             got.iter().map(|g| g.1).collect::<Vec<_>>(),
             [Turned::Miss { x: 1, k: 20 }]
         );
+    }
+
+    #[test]
+    fn counting_in_the_whole_test_two_late_apart_stop_it() {
+        let lag: fn(u32) -> Option<f64> = |k| Some(if k == 20 || k == 28 { 2.5 } else { 0.6 });
+        // In a row: two warnings, never stopped.
+        let got = run(Run {
+            lag,
+            ..Run::default()
+        });
+        assert_eq!(
+            got.iter().map(|g| g.1).collect::<Vec<_>>(),
+            [Turned::Miss { x: 1, k: 20 }, Turned::Miss { x: 1, k: 28 }]
+        );
+        // In the whole test: the second stops it, at the beep before.
+        let got = run_with(
+            Run {
+                lag,
+                ..Run::default()
+            },
+            true,
+            false,
+        );
+        assert_eq!(
+            got.iter().map(|g| g.1).collect::<Vec<_>>(),
+            [Turned::Miss { x: 1, k: 20 }, Turned::Stop { g: 27 }]
+        );
+    }
+
+    #[test]
+    fn warnings_only_never_stop_the_test() {
+        let got = run_with(
+            Run {
+                lag: |k| (k < 25).then_some(0.6),
+                ..Run::default()
+            },
+            false,
+            true,
+        );
+        assert!(got.len() >= 5, "{got:?}");
+        assert!(
+            got.iter().all(|g| matches!(g.1, Turned::Miss { .. })),
+            "{got:?}"
+        );
+        assert_eq!(got[2].1, Turned::Miss { x: 3, k: 27 });
     }
 
     #[test]

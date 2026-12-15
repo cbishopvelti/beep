@@ -21,6 +21,8 @@
 GB({"t":"beeptest-set","miss":3})
 GB({"t":"beeptest-set","tm":true})
 GB({"t":"beeptest-set","tm":false})
+GB({"t":"beeptest-set","mt":true,"mw":true})
+GB({"t":"beeptest-set","mt":false,"mw":false})
 GB({"t":"beeptest-edit","f":"beeptest.1781344800.csv","l":5,"s":2})
 GB({"t":"beeptest-edit","f":"beeptest.1781344800.csv"})
 GB({"t":"beeptest-live","on":true})

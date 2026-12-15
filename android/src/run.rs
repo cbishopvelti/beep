@@ -434,6 +434,19 @@ pub struct Finished {
     pub late: Option<u32>,
 }
 
+/// Turn detection's count, as the Test page shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Late {
+    /// The late beeps that count: in a row, or with `mt` in the whole test.
+    pub x: u8,
+    /// How many stop the test.
+    pub of: u8,
+    /// Counted in the whole test, not in a row.
+    pub mt: bool,
+    /// Warnings only: the test isn't stopped.
+    pub mw: bool,
+}
+
 /// Everything the Test page draws, at one moment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
@@ -477,9 +490,8 @@ pub struct Snapshot {
     /// was a fix in the last [`READING_S`].
     pub gps_speed: Option<f64>,
     /// The watch's turn detection (Auto stop), while it can tell the
-    /// runner's turns: beeps missed in a row, and how many stop the test.
-    /// On a test the phone runs alone, the phone's own.
-    pub late: Option<(u8, u8)>,
+    /// runner's turns. On a test the phone runs alone, the phone's own.
+    pub late: Option<Late>,
     /// A test the phone runs alone with Auto stop on, and the phone has
     /// been still a while: it isn't on the runner, and can't see turns.
     pub off_you: bool,
@@ -540,12 +552,14 @@ struct Test {
     /// The heart rate and when it was heard.
     bpm: Option<(u32, f64)>,
     gs: Option<(f64, f64)>,
-    /// The watch's turn detection, as its last `live` said: beeps missed in
-    /// a row now, and how many stop the test (`None`: off, or it can't
-    /// tell the runner's turns yet).
-    late: Option<(u8, u8)>,
-    /// Auto stop's setting when it started (0 off, and on a treadmill).
+    /// The watch's turn detection, as its last `live` said (`None`: off,
+    /// or it can't tell the runner's turns yet).
+    late: Option<Late>,
+    /// Auto stop's setting when it started (0 off, and on a treadmill),
+    /// and how it counts (in the whole test, warnings only).
     ms: u8,
+    mt: bool,
+    mw: bool,
     /// On a treadmill: no turns (so no turn detection), the incline shown.
     tm: bool,
     /// The phone's own turn detection: running alone with Auto stop on.
@@ -626,6 +640,8 @@ impl Test {
             gs: None,
             late: None,
             ms: 0,
+            mt: false,
+            mw: false,
             tm: false,
             turns: None,
             scored_to: None,
@@ -831,7 +847,9 @@ impl Test {
     /// The phone runs it alone: its own turn detection, with Auto stop on.
     fn detect(&mut self) {
         if self.ms > 0 && self.turns.is_none() && matches!(self.with, With::Alone) {
-            self.turns = Some(Turns::new(self.m, self.p, self.ms));
+            let mut turns = Turns::new(self.m, self.p, self.ms);
+            (turns.mt, turns.mw) = (self.mt, self.mw);
+            self.turns = Some(turns);
         }
     }
 }
@@ -995,7 +1013,7 @@ impl Run {
             }
         }
         if let Some(to) = stop {
-            log::info!("test: Auto stop, {} late in a row", to.1);
+            log::info!("test: Auto stop, {} late", to.1);
             test.scored_to = Some(to);
             test.turns = None;
             let t = test.t(now.mono);
@@ -1097,6 +1115,7 @@ impl Run {
         } else {
             settings.miss.min(link::MAX_MISS)
         };
+        (test.mt, test.mw) = (settings.mt, settings.mw);
         test.detect();
         // The phone's clock is the test's when the watch can move its
         // start to it: the watch starts no sooner than the phone.
@@ -1428,7 +1447,12 @@ impl Run {
         test.heard_rate(r.bpm, r.t);
         test.bpm = Some((r.bpm, now.mono));
         test.gs = r.gs.map(|g| (g, now.mono));
-        test.late = r.miss.zip(r.late).map(|(miss, late)| (late, miss));
+        test.late = r.miss.zip(r.late).map(|(of, x)| Late {
+            x,
+            of,
+            mt: r.mt,
+            mw: r.mw,
+        });
         // The watch's treadmill mode, from one that has it.
         if watch.tm.is_some() {
             test.tm = r.tm;
@@ -1549,7 +1573,12 @@ impl Run {
                     .map(|(g, _)| g);
                 s.late = test.late.filter(|_| live);
                 if let Some(turns) = test.turns.as_ref().filter(|_| !live && t >= 0.0) {
-                    s.late = turns.sure().then_some((turns.x, turns.ms));
+                    s.late = turns.sure().then_some(Late {
+                        x: turns.count(),
+                        of: turns.ms,
+                        mt: turns.mt,
+                        mw: turns.mw,
+                    });
                     s.off_you = turns.on_you() == OnYou::No;
                 }
                 s
@@ -1759,6 +1788,8 @@ mod tests {
     /// A `live` for the watch's test `f`, `t` s in.
     fn live_of(f: &str, t: f64, bpm: u32) -> Input {
         Input::Live(Live::Run(LiveRun {
+            mt: false,
+            mw: false,
             f: f.into(),
             m: 20,
             p: Prog::STANDARD,
@@ -1872,6 +1903,8 @@ mod tests {
     /// it moved its start by `moved`.
     fn shifted_event(t: f64, n: u32, moved: f64) -> Input {
         Input::Live(Live::Run(LiveRun {
+            mt: false,
+            mw: false,
             f: F.into(),
             m: 20,
             p: Prog::STANDARD,
@@ -2387,7 +2420,16 @@ mod tests {
         let s = t.snap();
         assert_eq!(
             (s.phase, s.late, s.off_you),
-            (Phase::Running, Some((0, 2)), false)
+            (
+                Phase::Running,
+                Some(Late {
+                    x: 0,
+                    of: 2,
+                    mt: false,
+                    mw: false
+                }),
+                false
+            )
         );
 
         // Still: never stopped, and it says the phone isn't on the runner.
@@ -2410,6 +2452,45 @@ mod tests {
         let mut t = T::new(true);
         t.go(Input::Start);
         assert!(!t.run.wants_motion());
+    }
+
+    /// Auto stop's counting on the phone alone: warnings only never stop
+    /// it (a late cue each beep), and the page says so; and a watch's
+    /// `live` with `mt` shows counted in the whole test.
+    #[test]
+    fn the_phone_alone_warns_only_and_shows_the_watchs_counting() {
+        let mut t = T::new(false);
+        t.settings.mw = true;
+        t.go(Input::Start);
+        let cues = frames_carried(&mut t, "stop", 1003.0 + 120.0);
+        let late = cues.iter().filter(|c| c.1 == Cue::Late).count();
+        assert!(late >= 5, "a warning each beep: {cues:?}");
+        assert!(cues.iter().all(|c| c.1 != Cue::End), "never stopped");
+        let s = t.snap();
+        assert_eq!(s.phase, Phase::Running);
+        let l = s.late.unwrap();
+        assert!(l.mw && !l.mt && l.x as usize == late, "{l:?}");
+
+        // A test on the watch, counting in the whole test.
+        let mut t = T::new(true);
+        let Input::Live(Live::Run(r)) = live_of(F, 30.0, 120) else {
+            unreachable!()
+        };
+        t.go(Input::Live(Live::Run(LiveRun {
+            miss: Some(2),
+            late: Some(1),
+            mt: true,
+            ..r
+        })));
+        assert_eq!(
+            t.snap().late,
+            Some(Late {
+                x: 1,
+                of: 2,
+                mt: true,
+                mw: false
+            })
+        );
     }
 
     /// Treadmill mode: no turns, so no turn detection (the phone's
@@ -2553,6 +2634,8 @@ mod tests {
     /// A police test's live for the watch's test `f`, `t` s in.
     fn police_live(f: &str, t: f64) -> Input {
         Input::Live(Live::Run(LiveRun {
+            mt: false,
+            mw: false,
             f: f.into(),
             m: 15,
             p: Prog::POLICE,

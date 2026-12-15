@@ -231,6 +231,9 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         heard: Some(now_s - 240),
         // Treadmill mode, with 0.0.16.
         tm: crate::watch_app::newer(version, "0.0.15").then_some(false),
+        // How Auto stop counts, with 0.0.17.
+        mt: crate::watch_app::newer(version, "0.0.16").then_some(false),
+        mw: crate::watch_app::newer(version, "0.0.16").then_some(false),
     })?;
     health::seen(dir, Link::Watch, now_s - 240);
     health::seen(dir, Link::Synced, now_s - 26 * 3600);

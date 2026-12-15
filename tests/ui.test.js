@@ -39,7 +39,7 @@ test("button on the start screen opens the menu and never starts a test", async 
   await open(h);
   press(h, 150);
   assert.eq(h.eval("view"), "menu");
-  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "GPS speed", "Treadmill", "Auto stop", "Results", "Exit"]);
+  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "GPS speed", "Treadmill", "Auto stop", "Count late", "Results", "Exit"]);
   assert(!h.eval(`${BT}.active()`));
   assert.eq(h.eval("MENU.Course.format(MENU.Course.value)"), "20m");
   assert.eq(h.eval("MENU.Course.max"), 1, "only 20m and 15m");
@@ -139,17 +139,17 @@ test("course, speeds and GPS choices are remembered and used", async h => {
   assert.eq(h.eval("GPS_USERS"), { beeptest: 1 });
 });
 
-test("Auto stop: 2 late by default, Off to 5 in the menu, remembered and used; the running screen says LATE; the result says it stopped", async h => {
+test("Auto stop: 2 late by default, Off, Warn only or 1 to 5 in the menu, remembered and used; the running screen says LATE; the result says it stopped", async h => {
   await open(h);
   press(h, 150);
-  assert.eq(h.eval('[MENU["Auto stop"].value,MENU["Auto stop"].min,MENU["Auto stop"].max]'), [2, 0, 5]);
-  assert.eq(h.eval('[0,1,2,5].map(MENU["Auto stop"].format)'), ["Off", "1 late", "2 late", "5 late"]);
-  h.tx('MENU["Auto stop"].onchange(3)');
+  assert.eq(h.eval('[MENU["Auto stop"].value,MENU["Auto stop"].min,MENU["Auto stop"].max]'), [3, 0, 6]);
+  assert.eq(h.eval('[0,1,2,3,6].map(MENU["Auto stop"].format)'), ["Off", "Warn only", "1 late", "2 late", "5 late"]);
+  h.tx('MENU["Auto stop"].onchange(4)');
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").miss'), 3);
   await h.load("beeptest.app.js");
   spyMenu(h);
   h.tx("showMenu()");
-  assert.eq(h.eval('MENU["Auto stop"].value'), 3);
+  assert.eq(h.eval('MENU["Auto stop"].value'), 4);
   h.tx('MENU["Start test"]()');
   await h.wait(3100);
   assert.eq(h.eval('require("Storage").readJSON("beeptest.state.json",1).ms'), 3);
@@ -169,6 +169,33 @@ test("Auto stop: 2 late by default, Off to 5 in the menu, remembered and used; t
   await h.wait(3100);
   assert.eq(h.eval('require("Storage").readJSON("beeptest.state.json",1).ms'), 0);
   assert.eq(h.eval("MAG_USERS"), {});
+});
+
+test("Auto stop: Warn only and Count late in the test, remembered and passed to the test; LATE without a limit when warning only", async h => {
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval('[MENU["Count late"].value,MENU["Count late"].format(false),MENU["Count late"].format(true)]'), [false, "In a row", "In test"]);
+  h.tx('MENU["Count late"].onchange(true)');
+  h.tx('MENU["Auto stop"].onchange(1)');
+  assert.eq(h.eval('(function(s){return [s.miss,s.mw,s.mt]})(require("Storage").readJSON("beeptest.settings.json"))'), [2, true, true]);
+  await h.load("beeptest.app.js");
+  spyMenu(h);
+  h.tx("showMenu()");
+  assert.eq(h.eval('[MENU["Auto stop"].value,MENU["Count late"].value]'), [1, true]);
+  h.tx('MENU["Start test"]()');
+  await h.wait(3100);
+  assert.eq(h.eval('(function(s){return [s.ms,s.mw,s.mt]})(require("Storage").readJSON("beeptest.state.json",1))'), [2, 1, 1]);
+  h.tx(`${BT}.status=(function(o){return function(){var s=o();s.turn={of:2,x:3,ok:true,mw:true};return s}})(${BT}.status)`);
+  spyDraw(h);
+  h.tx("drawRun()");
+  assert(h.eval("DRAWN").some(d => /^LATE 3  \d+\.\ds$/.test(d)), "LATE 3: " + h.eval("DRAWN"));
+  h.tx(`${BT}.cancel()`);
+  // back to a number: no longer warnings only
+  h.tx("showMenu()");
+  h.tx('MENU["Auto stop"].onchange(3)');
+  assert.eq(h.eval('(function(s){return [s.miss,s.mw]})(require("Storage").readJSON("beeptest.settings.json"))'), [2, undefined]);
+  h.tx('MENU["Auto stop"].onchange(0)');
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").miss'), 0);
 });
 
 test("Treadmill: off by default, remembered; the start screen says it, the countdown says level 1's speed and incline, the running screen the incline and the next level's on its last shuttle; no compass; the result says so", async h => {

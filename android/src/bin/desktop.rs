@@ -331,6 +331,8 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                 let e = &r.entry;
                 let live = |live| platform::dispatch(Input::Watch(WatchEvent::Live(live)));
                 live(Live::Run(LiveRun {
+                    mt: false,
+                    mw: false,
                     f: e.f.clone(),
                     m: e.m,
                     p: e.p,
@@ -464,6 +466,8 @@ impl FakeWatch {
             .unwrap_or_else(|| format!("beeptest.{}.csv", beep_android::health::now_s()));
         FakeWatch {
             run: Some(LiveRun {
+                mt: false,
+                mw: false,
                 f,
                 m,
                 p,
