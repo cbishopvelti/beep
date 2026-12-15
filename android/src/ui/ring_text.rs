@@ -62,8 +62,9 @@
 //!
 //! **The personal best** ([`pb_mark`]) is a mark on the innermost ring like
 //! a standard's, roles on or off: its tick thicker ([`PB_TICK`]), its line
-//! to the text in the text's colour, "PB 9.4" written whole or not at all
-//! ("PB 9" would be another score), green once reached.
+//! to the text in the text's colour, "PB 9.4" written whole, or "PB" alone
+//! where that doesn't fit, never cut ("PB 9" would be another score), green
+//! once reached.
 //!
 //! **The numbers** ([`numbers`]), with any test: each segment of the outer
 //! ring has its shuttle's number in its middle, and each of the innermost
@@ -636,10 +637,8 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
             .iter()
             .zip(&rooms)
             .map(|(m, &room)| {
-                // (The personal best whole or not at all: "PB 9" would be
-                // another score.)
                 if m.pb {
-                    whole_roles(&m.text, room.min(len), font.edges)
+                    fit_pb(&m.text, room.min(len), font.edges)
                 } else if room < len {
                     whole_roles(&m.text, room, font.edges)
                 } else {
@@ -648,14 +647,19 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
             })
             .collect();
         let inner: Vec<f32> = texts.iter().map(|t| outer - width(t)).collect();
-        let need = |i: usize, j: usize| {
-            if texts[i].is_empty() || texts[j].is_empty() {
-                0.0
-            } else {
-                spoke_apart(inner[i].max(inner[j]), font.height)
-            }
+        // Those with text written turned apart from each other, the next
+        // written one their neighbour (one with nothing written between
+        // two keeps neither from the other); the rest stay at their marks.
+        let written: Vec<usize> = (0..texts.len()).filter(|&i| !texts[i].is_empty()).collect();
+        let need = |a: usize, b: usize| {
+            let (i, j) = (written[a], written[b]);
+            spoke_apart(inner[i].max(inner[j]), font.height)
         };
-        let turn = spread(&at, &need);
+        let apart = spread(&written.iter().map(|&i| at[i]).collect::<Vec<f32>>(), &need);
+        let mut turn = at.clone();
+        for (&i, t) in written.iter().zip(apart) {
+            turn[i] = t;
+        }
         let shift = turn
             .iter()
             .zip(&at)
@@ -672,7 +676,11 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
         if !text.is_empty() {
             let room = spoke_room(turn, outer, keep, font.height, avoid);
             if width(text) > room {
-                *text = whole_roles(text, room, font.edges);
+                *text = if text.starts_with(PB) {
+                    fit_pb(text, room, font.edges)
+                } else {
+                    whole_roles(text, room, font.edges)
+                };
             }
         }
     }
@@ -782,6 +790,17 @@ pub fn numbers(ring: Ring, font: &Measure<'_>, taken: &[(f32, f32)]) -> Vec<Numb
             })
         })
         .collect()
+}
+
+/// The personal best's `text` ("PB 9.4") as it fits in `room` points along
+/// a spoke: whole, or "PB" alone (its tick says where), or nothing; never
+/// cut to "PB 9", which would be another score.
+fn fit_pb(text: &str, room: f32, edges: &dyn Fn(&str) -> Vec<f32>) -> String {
+    let width = |t: &str| edges(t).last().copied().unwrap_or(0.0);
+    [text, PB]
+        .into_iter()
+        .find(|t| width(t) <= room)
+        .map_or_else(String::new, str::to_string)
 }
 
 /// `text` (roles with ", " between them) as it fits in `room` points
@@ -1462,7 +1481,7 @@ mod tests {
                 assert_eq!(l.inner.len(), 11);
                 let pbs: Vec<&Spoke> = l.inner.iter().filter(|s| s.pb).collect();
                 assert_eq!(pbs.len(), 1);
-                assert!(["PB 6.3", ""].contains(&pbs[0].text.as_str()));
+                assert!(["PB 6.3", "PB", ""].contains(&pbs[0].text.as_str()));
                 assert!(
                     l.inner
                         .iter()
@@ -1474,9 +1493,29 @@ mod tests {
     }
 
     #[test]
+    fn spokes_either_side_of_one_with_nothing_written_still_keep_apart() {
+        // A role too long for the room left between two others (or the
+        // personal best at a role's place): the two either side are each
+        // other's neighbours, and turned apart.
+        with_font(font_size(15.0), |font| {
+            let mark = |at: f32, text: &str| Mark {
+                at,
+                text: text.into(),
+                ..mark()
+            };
+            let marks = [mark(0.3, "Cyclist"), mark(0.301, ""), mark(0.302, "Diver")];
+            let s = spokes(100.0, &marks, font, &[]);
+            assert_eq!(s[1].text, "");
+            assert_eq!(s[1].turn, 0.301, "nothing written: at its mark");
+            let need = spoke_apart(s[0].inner.max(s[2].inner), font.height);
+            assert!(s[2].turn - s[0].turn >= need - 1e-5, "{s:?}");
+        });
+    }
+
+    #[test]
     fn the_personal_best_is_never_cut_short() {
-        // Too little room for "PB 9.4" whole: nothing but its tick, never
-        // "PB 9", which would be another score.
+        // Too little room for "PB 9.4" whole: "PB" alone, or nothing but
+        // its tick, never "PB 9", which would be another score.
         with_font(font_size(15.0), |font| {
             let pb = Mark {
                 at: 0.25,
@@ -1484,14 +1523,18 @@ mod tests {
                 pb: true,
                 ..mark()
             };
-            for room in [20.0, 30.0, 40.0, 60.0, 100.0] {
-                let s = &spokes(room, std::slice::from_ref(&pb), font, &[])[0];
-                assert!(
-                    ["PB 9.4", ""].contains(&s.text.as_str()),
-                    "{room}: {}",
-                    s.text
-                );
-            }
+            let text = |room: u8| {
+                spokes(f32::from(room), std::slice::from_ref(&pb), font, &[])[0]
+                    .text
+                    .clone()
+            };
+            let all: Vec<String> = (10..=100).map(text).collect();
+            assert!(
+                all.iter()
+                    .all(|t| ["PB 9.4", "PB", ""].contains(&t.as_str())),
+                "{all:?}"
+            );
+            assert!(all.iter().any(|t| t == "PB"), "{all:?}");
             assert_eq!(spokes(100.0, &[pb], font, &[])[0].text, "PB 9.4");
         });
     }
