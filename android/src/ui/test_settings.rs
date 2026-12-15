@@ -347,26 +347,16 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> bool {
                     }
                     ui.add(
                         egui::Label::new(
-                            RichText::new(
-                                "The air's drag, ½ρ·Cd·A·v², as a slope for your weight: more the faster you go.",
-                            )
-                            .small()
-                            .weak(),
+                            RichText::new("Drag rises with speed, scaled to your weight.")
+                                .small()
+                                .weak(),
                         )
                         .wrap(),
                     );
                 }
             } else {
                 ui.add(
-                    egui::Label::new(
-                        RichText::new(
-                            "The same at every level, 0.0 to 15.0%. Off: each level's own, \
-                             worked out from the turns.",
-                        )
-                        .small()
-                        .weak(),
-                    )
-                    .wrap(),
+                    egui::Label::new(RichText::new("Same at every level.").small().weak()).wrap(),
                 );
             }
         });
@@ -401,19 +391,14 @@ pub(crate) const WEIGHT: &str = "Body weight, kg";
 /// shows and that Auto stop is off; and whether the watch has it.
 fn treadmill_words(on: bool, watch: &WatchState) -> String {
     let old = if watch.version.is_some() && watch.tm.is_none() {
-        " The watch needs Beep Test 0.0.16 for it: update it there."
+        " Needs Beep Test 0.0.16 on the watch."
     } else {
         ""
     };
     if on {
-        format!(
-            "Run at each level's speed with the treadmill at its incline: the slope that takes \
-             the work of the turns (speeding up again from each stop, ½mv², climbed over a \
-             shuttle). The Test page and the watch show it, and the next level's on a level's \
-             last shuttle. No turns, so Auto stop is off.{old}"
-        )
+        format!("Each level's incline matches the turns' work. No Auto stop.{old}")
     } else {
-        format!("On a treadmill instead of between two lines: an incline for each level.{old}")
+        format!("Run on a treadmill, with an incline per level.{old}")
     }
 }
 
@@ -745,17 +730,7 @@ fn ring_row(ui: &mut egui::Ui, ring: RingLevels, best: u32) -> Option<RingLevels
             None => {}
         }
     }
-    ui.add(
-        egui::Label::new(
-            RichText::new(
-                "How many levels the Test page's innermost ring shows: it adds one for each \
-                 level you get past them. My best: your highest level so far.",
-            )
-            .small()
-            .weak(),
-        )
-        .wrap(),
-    );
+    ui.add(egui::Label::new(RichText::new("Grows as you pass it.").small().weak()).wrap());
     (next != ring).then_some(next)
 }
 
