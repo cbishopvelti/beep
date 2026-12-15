@@ -189,7 +189,7 @@ fn a_result_on_other_speeds_says_them_and_has_its_own_best() {
     assert_eq!(fast.len(), 2);
     let best = fast.iter().max_by_key(|r| r.entry.d).unwrap();
     assert_eq!(
-        store.bests().get(&(20, Prog::Preset(2))),
+        store.bests().get(&(20, Prog::Preset(2), 0)),
         Some(&best.entry.f),
         "{:?}",
         store.bests()
@@ -269,14 +269,14 @@ fn on(harness: &Harness<'_, App>, label: &str) -> bool {
 fn the_test_type_chips_are_the_key_and_filter_the_results() {
     let store = store();
     // Each course and speed progression the chart has dots for.
-    let mut types: Vec<(u32, Prog)> = Vec::new();
+    let mut types: Vec<(u32, Prog, u32)> = Vec::new();
     for r in store.results() {
-        if !types.contains(&(r.entry.m, r.entry.p)) {
-            types.push((r.entry.m, r.entry.p));
+        if !types.contains(&r.entry.kind()) {
+            types.push(r.entry.kind());
         }
     }
     assert!(types.len() >= 3, "{types:?}");
-    let label = |(m, p): (u32, Prog)| {
+    let label = |(m, p, _): (u32, Prog, u32)| {
         if p == Prog::STANDARD {
             format!("{m} m")
         } else {
@@ -343,7 +343,7 @@ fn the_test_type_chips_are_the_key_and_filter_the_results() {
             let of_type = store
                 .results()
                 .iter()
-                .filter(|r| (r.entry.m, r.entry.p) == t)
+                .filter(|r| r.entry.kind() == t)
                 .count();
             assert_eq!(cards(&harness), of_type, "{width}: {t:?}");
             // The chart while the type has two or more.

@@ -305,8 +305,8 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool, watch_edit: bool) -> O
         if let Some(late) = e.late {
             status::fact(ui, "Stopped", &late_words(late));
         }
-        if e.tm {
-            status::fact(ui, "Run on", "a treadmill, an incline for each level");
+        if e.treadmill() {
+            status::fact(ui, "Run on", &treadmill_fact(e.tm));
         }
         status::fact(ui, "Distance", &format!("{} m", e.d));
         status::fact(ui, "Time", &super::duration(f64::from(e.dur)));
@@ -709,6 +709,24 @@ pub(super) fn delete_dialog(app: &mut App, ctx: &egui::Context) {
     } else if cancel || modal.should_close() {
         app.dialog = None;
     }
+}
+
+/// The result page's "Run on" for a test on a treadmill with setting `tm`:
+/// "a treadmill at 2.0% throughout", or at each level's incline and what
+/// it counted.
+pub(crate) fn treadmill_fact(tm: u32) -> String {
+    use crate::link;
+    if let Some(f) = link::tm_fixed(tm) {
+        return format!("a treadmill at {:.1}% throughout", f64::from(f) / 10.0);
+    }
+    let air = format!("air resistance for {} kg", link::tm_kg(tm));
+    let counted = match (tm & link::TM_BRAKE != 0, tm & link::TM_AIR != 0) {
+        (true, true) => format!("speeding up, braking and {air}"),
+        (true, false) => "speeding up and braking".into(),
+        (false, true) => format!("speeding up and {air}"),
+        (false, false) => "speeding up".into(),
+    };
+    format!("a treadmill, each level's incline counting {counted}")
 }
 
 #[cfg(test)]

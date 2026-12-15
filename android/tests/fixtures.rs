@@ -353,7 +353,7 @@ fn run_exchange(store: &Store, engine: &mut Engine, events: &[Input]) -> (i64, V
         max: 139,
         avg: 120,
         late: None,
-        tm: false,
+        tm: 0,
     };
     store
         .merge_history(std::slice::from_ref(&c), Hist { len: 1, crc: 1 })
@@ -392,7 +392,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
             max: 139,
             avg: 120,
             late: None,
-            tm: false,
+            tm: 0,
         }
     );
     // B ran on speed progression 1, its entry and log as an engine with
@@ -1030,14 +1030,17 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
     assert_eq!((end.level, end.shuttle, end.dist), (13.0, 12.0, 1875.0));
     // Its own best: it compares only with police tests.
     assert_eq!(
-        store.bests().get(&(15, Prog::POLICE)).map(|b| b.as_str()),
+        store
+            .bests()
+            .get(&(15, Prog::POLICE, 0))
+            .map(|b| b.as_str()),
         Some(L3)
     );
     // (B, on 15 m too, stays the best of its own speeds: 3.5 to 13.12.)
     assert_eq!(
         store
             .bests()
-            .get(&(15, Prog::Preset(1)))
+            .get(&(15, Prog::Preset(1), 0))
             .map(|b| b.as_str()),
         Some(B)
     );
@@ -1263,7 +1266,7 @@ fn watch_lines_txt_has_a_table_test() {
     let end = log.end.unwrap();
     assert_eq!((end.level, end.shuttle, end.dist), (3.0, 2.0, 50.0));
     assert_eq!(
-        store.bests().get(&(10, short)).map(|b| b.as_str()),
+        store.bests().get(&(10, short, 0)).map(|b| b.as_str()),
         Some(L4)
     );
     let w = store.watch_state();

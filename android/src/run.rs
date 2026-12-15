@@ -500,7 +500,7 @@ pub struct Snapshot {
     /// setting ([`link::TM_ON`] and its options; 0 off one): the page
     /// shows the level's incline ([`tables::incline`]), and the next
     /// level's on a level's last shuttle.
-    pub tm: u8,
+    pub tm: u32,
     /// When done.
     pub result: Option<Finished>,
     /// Ready, because the test followed was cancelled on the watch (or
@@ -569,7 +569,7 @@ struct Test {
     mw: bool,
     /// On a treadmill, the treadmill setting (0 off one): no turns (so
     /// no turn detection), the incline shown with its options.
-    tm: u8,
+    tm: u32,
     /// The phone's own turn detection: running alone with Auto stop on.
     turns: Option<Turns>,
     /// It stopped it: scored to this `t` (just past the last beep reached
@@ -1704,7 +1704,7 @@ pub fn phone_log(
         max: 0,
         avg: 0,
         late: done.late,
-        tm: false,
+        tm: 0,
     };
     (s, entry)
 }
@@ -1714,7 +1714,7 @@ pub fn phone_log(
 fn save_alone(store: &Store, test: &Test, done: &Finished) -> Option<String> {
     let tz = -crate::watch_ble::utc_offset(test.wall_origin_ms.div_euclid(1000)) / 60;
     let (log, mut entry) = phone_log(test.m, test.p, test.wall_origin_ms, tz, done);
-    entry.tm = test.tm != 0;
+    entry.tm = test.tm;
     match store.add_phone_result(&entry, &log) {
         Ok(()) => Some(entry.f),
         Err(e) => {
@@ -2519,16 +2519,20 @@ mod tests {
             said.extend(t.go(Input::Frame).say);
         }
         assert_eq!(said.len(), 1, "{said:?}");
-        assert_eq!(said[0].incline.as_deref(), Some("4.2"));
+        assert_eq!(said[0].incline.as_deref(), Some("3.4"));
         assert_eq!(
             said[0].words(Say::default()).as_deref(),
-            Some("Level 2. 9 kilometres an hour. Incline 4.2 percent.")
+            Some("Level 2. 9 kilometres an hour. Incline 3.4 percent.")
         );
         t.now += 10.0;
         t.go(Input::Stop { cancel: false });
         let kept = t.store.results();
         assert_eq!(kept.len(), 1);
-        assert!(kept[0].entry.tm, "kept as run on a treadmill");
+        assert_eq!(
+            kept[0].entry.tm,
+            link::TM_ON | link::DEFAULT_TM,
+            "kept with its options"
+        );
         // Off one: no incline said, and the sensors on as ever.
         let mut t = T::new(false);
         t.go(Input::Start);
@@ -3520,7 +3524,7 @@ mod tests {
             max: 171,
             avg: 150,
             late: None,
-            tm: false,
+            tm: 0,
         };
         t.store
             .merge_history(std::slice::from_ref(&e), link::Hist::default())

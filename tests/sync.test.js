@@ -415,14 +415,14 @@ test("set: mt and mw (Auto stop counting in the whole test, warning only) true o
   await h.gb({ t: "beeptest-stop", cancel: true });
 });
 
-test("set: tm (treadmill mode, 0 to 7) a bad one ignored; state says it, \"6\" unless set; start runs with it, without turn detection; live says it", async h => {
+test("set: tm (treadmill mode, its options, fixed incline and weight) a bad one ignored; state says it, \"6\" unless set; start runs with it, without turn detection; live says it", async h => {
   await h.connect();
   await h.gb({ t: "beeptest-set", m: 20 });
   assert.eq(last(h).tm, "6", "off unless set (braking and air its options)");
   await h.gb({ t: "beeptest-set", tm: 7 });
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, tm: 7 });
   assert.eq(last(h).tm, "7");
-  for (const tm of [8, -1, 1.5, true, "1", null]) {
+  for (const tm of [8 * 152, 2048 * 20 + 7, -1, 1.5, true, "1", null]) {
     await h.gb({ t: "beeptest-set", tm });
     assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").tm'), 7, "a bad tm is ignored: " + JSON.stringify(tm));
   }

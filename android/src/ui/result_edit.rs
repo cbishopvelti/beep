@@ -173,7 +173,7 @@ mod tests {
                 max: 180,
                 avg: 150,
                 late: None,
-                tm: false,
+                tm: 0,
             },
             log: LogState::Complete,
             edited: None,

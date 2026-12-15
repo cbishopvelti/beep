@@ -600,18 +600,18 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
 /// `value` saved (`None` until set, shown as an empty box), its `unit`
 /// beside the box, and the `range` it allows.
 #[derive(Clone, Copy)]
-struct Number {
-    name: &'static str,
+pub(crate) struct Number {
+    pub name: &'static str,
     /// Give the box focus, as a tap would.
-    focus: bool,
-    value: Option<u32>,
-    unit: &'static str,
-    range: (u32, u32),
+    pub focus: bool,
+    pub value: Option<u32>,
+    pub unit: &'static str,
+    pub range: (u32, u32),
 }
 
 /// What a row asks for: a step down or up (-1, 1), or a number typed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Change {
+pub(crate) enum Change {
     By(i32),
     To(u32),
 }
@@ -624,7 +624,7 @@ const DIGITS: usize = 3;
 /// the left, then "−", the box with its unit, and "+" (each button named
 /// for TalkBack and the tests, and on only while it can go that way).
 /// Under the label when they don't fit beside it.
-fn stepper(
+pub(crate) fn stepper(
     ui: &mut egui::Ui,
     label: &str,
     number: Number,

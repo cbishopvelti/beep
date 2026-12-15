@@ -169,7 +169,7 @@ fn auto_stop_in_settings_on_the_test_page_and_on_a_result() {
         max: 170,
         avg: 150,
         late: Some(2),
-        tm: false,
+        tm: 0,
     };
     let mut kept = store.watch_history().listed.clone();
     kept.push(a.f.clone());

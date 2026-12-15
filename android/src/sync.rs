@@ -219,7 +219,7 @@ pub enum Input {
     /// options (the whole setting, `link::TM_*` added up): saved with the test
     /// settings and sent to the watch (pending as Auto stop, and kept
     /// pending for a watch app without it).
-    SetTreadmill(u8),
+    SetTreadmill(u32),
     /// The user changed how Auto stop counts: late beeps in the whole test
     /// (`mt`), warnings only (`mw`). Saved and sent as Auto stop is.
     SetLate { mt: bool, mw: bool },
@@ -787,10 +787,9 @@ impl Engine {
 
     /// Treadmill mode ([`Input::SetTreadmill`]): saved and pending, and
     /// sent to a watch that has it.
-    fn set_tm(&mut self, store: &Store, tm: u8, out: &mut Output) {
+    fn set_tm(&mut self, store: &Store, tm: u32, out: &mut Output) {
         let (mut set, mut pending) = store.test_settings_pending();
-        let tm = tm.min(link::MAX_TM);
-        if set.tm == tm && !pending.tm {
+        if !link::tm_ok(tm) || set.tm == tm && !pending.tm {
             return;
         }
         set.tm = tm;
@@ -1395,7 +1394,7 @@ mod tests {
             max: 150,
             avg: 130,
             late: None,
-            tm: false,
+            tm: 0,
         }
     }
 
@@ -2501,7 +2500,7 @@ mod tests {
 
     /// A `state` with the treadmill setting `tm` (`None`: a watch app
     /// without it).
-    fn says_tm(tm: Option<u8>) -> Input {
+    fn says_tm(tm: Option<u32>) -> Input {
         let Input::Watch(WatchEvent::State(s)) = says(20, false, Some(Prog::STANDARD), true) else {
             unreachable!()
         };
@@ -2543,8 +2542,18 @@ mod tests {
         // watch's.
         t.go(says_tm(Some(4)));
         assert_eq!(t.store.test_settings().tm, 4);
-        // At most 7.
-        assert_eq!(t.go(Input::SetTreadmill(9)), [link::tm_line(7)]);
+        // A fixed incline and a weight go in it too; one the watch
+        // wouldn't take doesn't go.
+        let fixed = link::with_kg(link::with_fixed(7, Some(20)), 80);
+        assert_eq!(t.go(Input::SetTreadmill(fixed)), [link::tm_line(fixed)]);
+        assert_eq!(
+            link::tm_line(fixed),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"tm\":164015})\n"
+        );
+        t.go(says_tm(Some(fixed)));
+        assert!(t.go(Input::SetTreadmill(8 * 160)).is_empty());
+        assert_eq!(t.store.test_settings().tm, fixed);
+        assert!(t.go(Input::SetTreadmill(7)).len() == 1);
         t.go(says_tm(Some(7)));
         // A watch app without it: nothing sent, kept pending for when it's
         // updated, and the other settings aren't held up.

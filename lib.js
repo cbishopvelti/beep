@@ -98,20 +98,37 @@ function shuttleTime(m, l, p) { return p === POLICE ? POLICE_T.s[l - 1] : m * 3.
 // shuttle. Climbing a shuttle's length up a slope takes M g L sin(a), so
 // the slope that takes as much has sin(a) = v^2 / (2 g L) (the runner's
 // mass M drops out); a treadmill's incline is the grade, 100 tan(a).
-// Shown to one decimal. f, the treadmill setting's options (TM_*):
-// TM_BRAKE counts the stop as well (the muscles take the energy then
-// too), so twice the work; TM_AIR adds AIR for the air a treadmill runner
-// doesn't push through.
-var G = 9.80665, AIR = 1; // m/s^2, %
+// Shown to one decimal. f, the treadmill setting (tmSet): TM_BRAKE counts
+// the stop as well (the muscles take the energy then too), so twice the
+// work; TM_AIR adds the air a treadmill runner doesn't push through, the
+// slope whose pull M g sin(a) is the drag 1/2 rho CdA v^2, for the body
+// weight in f (tmKg). A fixed incline in f (tmFixed) is that at every level.
+var G = 9.80665, RHO = 1.225, CDA = 0.4; // m/s^2, kg/m^3, m^2
 var TM_ON = 1, TM_BRAKE = 2, TM_AIR = 4, TM = 6; // TM: the options until chosen
+var TM_FIXED = 8, MAX_FIXED = 150, TM_KG = 2048, KG = 70, MIN_KG = 30, MAX_KG = 200;
 function incline(m, l, p, f) {
   p = prog(p) || 0;
-  var v = speed(l, p) / 3.6, x = Math.min(1, v * v / (2 * G * courseFor(m, p)) * (f & TM_BRAKE ? 2 : 1));
-  return x < 1 ? 100 * x / Math.sqrt(1 - x * x) + (f & TM_AIR ? AIR : 0) : Infinity;
+  var v = speed(l, p) / 3.6, fx = tmFixed(f);
+  if (fx !== undefined) return fx / 10;
+  var x = Math.min(1, v * v / (2 * G * courseFor(m, p)) * (f & TM_BRAKE ? 2 : 1));
+  return x < 1 ? 100 * x / Math.sqrt(1 - x * x) + (f & TM_AIR ? air(v, tmKg(f)) : 0) : Infinity;
 }
-// The treadmill setting: TM_ON (on), TM_BRAKE and TM_AIR added up, 0 to
-// 7; true is on with TM's options, anything else TM (off)
-function tmSet(v) { return v === true ? TM | TM_ON : typeof v == "number" && v >= 0 && v <= 7 && v == Math.floor(v) ? v : TM; }
+// Air resistance as a slope, %, at v m/s for kg
+function air(v, kg) { return 100 * RHO * CDA * v * v / (2 * kg * G); }
+// The treadmill setting's fixed incline, tenths of a percent (undefined:
+// each level's own) and body weight, kg
+function tmFixed(f) { var n = Math.floor(f % TM_KG / TM_FIXED); return n ? n - 1 : undefined; }
+function tmKg(f) { return Math.floor(f / TM_KG) || KG; }
+// The treadmill setting: TM_ON (on), TM_BRAKE and TM_AIR added up, plus
+// TM_FIXED x (1 + a fixed incline in tenths of a percent, to MAX_FIXED;
+// 0 for each level's own), plus TM_KG x the body weight (MIN_KG to MAX_KG;
+// 0 for KG); true is on with TM's options, anything else TM (off)
+function tmSet(v) {
+  if (v === true) return TM | TM_ON;
+  if (typeof v != "number" || v < 0 || v != Math.floor(v)) return TM;
+  var kg = Math.floor(v / TM_KG);
+  return Math.floor(v % TM_KG / TM_FIXED) <= MAX_FIXED + 1 && (!kg || kg >= MIN_KG && kg <= MAX_KG) ? v : TM;
+}
 // A course and progression's table: n, shuttles per level (TESTS for the
 // standard speeds on 20 or 15m, POLICE_T's for the police test, a custom
 // table's own; else the fewest that make a level last over a minute, the
@@ -701,6 +718,8 @@ exports.tmSet = tmSet;
 exports.TM_ON = TM_ON;
 exports.TM_BRAKE = TM_BRAKE;
 exports.TM_AIR = TM_AIR;
+exports.tmFixed = tmFixed;
+exports.tmKg = tmKg;
 exports.shuttles = shuttles;
 exports.counts = counts;
 // The tables kept, for the tests: made's key and tab1's string.

@@ -30,7 +30,7 @@ fn entry(f: &str, t_s: i64) -> Entry {
         max: 120,
         avg: 100,
         late: None,
-        tm: false,
+        tm: 0,
     }
 }
 

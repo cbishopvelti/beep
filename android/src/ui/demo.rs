@@ -142,7 +142,7 @@ pub fn test_log(
         max: hr_max,
         avg,
         late: None,
-        tm: false,
+        tm: 0,
     };
     (text, entry)
 }

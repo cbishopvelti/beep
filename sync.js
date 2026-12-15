@@ -116,11 +116,10 @@ function tombstones() {
    score edited on the phone (beeptest-edit, from 0.0.11), and shift "1":
    it takes beeptest-shift (from 0.0.14), and miss: the auto stop
    setting (turn detection: beeps missed in a row that stop a test, "0"
-   off, "1" to "5"; from 0.0.15), and tm: treadmill mode ("0" to "7":
-   1 on, 2 the incline counts braking, 4 it adds air resistance, added
-   up, as lib.js tmSet; from 0.0.16, and its presence says the app has
-   it), and mt and mw: Auto stop counts late beeps in the whole test, and
-   only warns ("1" or "0"; from 0.0.17, the same). A preset p is left out until
+   off, "1" to "5"; from 0.0.15), and tm: treadmill mode (lib.js tmSet:
+   1 on, 2 the incline counts braking, 4 it adds air resistance, a fixed incline and the body weight, added
+   up, as lib.js tmSet; from 0.0.16, and its presence says the app has it), and mt and mw: Auto stop counts late beeps in the
+   whole test, and only warns ("1" or "0"; from 0.0.17, the same). A preset p is left out until
    a phone has said it knows it (beeptest-sync's presets, or police for p
    3), and a table until one has said table 1: a phone app from before it
    refuses a whole state with a p it doesn't know, and one without p reads
@@ -308,7 +307,7 @@ function edit(e) {
 
 /* The course (5 to 100 m), GPS speed, auto stop (miss, 0 to 5; mt and mw,
    true or false: late beeps counted in the whole test, warnings only),
-   treadmill mode (tm, 0 to 7, as lib.js tmSet) and speed progression (an index
+   treadmill mode (tm, as lib.js tmSet) and speed progression (an index
    into the engine's PROGS: speeds, the police test, a custom [start, inc]
    or a custom table, "t8.5x7;9x8")
    chosen on the phone, saved and shown by the app if it's open (a

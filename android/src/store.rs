@@ -131,12 +131,30 @@ pub struct Entry {
     /// beeps missed in a row (`late`, 0.0.15 on). The score is the last
     /// shuttle made in time.
     pub late: Option<u32>,
-    /// It ran on a treadmill (`tm` 1, 0.0.16 on): no turns, each level's
-    /// incline.
-    pub tm: bool,
+    /// Its treadmill setting (`tm`, 0.0.16 on), as the watch's `tm`: 0 when
+    /// it ran between two lines, else `link::TM_ON` with `link::TM_BRAKE`
+    /// and `link::TM_AIR` for the incline's options (no turns, each
+    /// level's incline). A result saved by an earlier build as `tm` 1 reads
+    /// as on with neither option.
+    pub tm: u32,
 }
 
+/// A test type: a course, a speed progression and the treadmill setting
+/// (0 off), as the Results page's filter, the chart's dots and Best keep
+/// them apart: a result compares only with its own type's.
+pub type Kind = (u32, Prog, u32);
+
 impl Entry {
+    /// Its test type.
+    pub fn kind(&self) -> Kind {
+        (self.m, self.p, link::tm_kind(self.tm))
+    }
+
+    /// Whether it ran on a treadmill.
+    pub fn treadmill(&self) -> bool {
+        self.tm & link::TM_ON != 0
+    }
+
     /// The result as `level.shuttle`: "9.4".
     pub fn score_text(&self) -> String {
         format!("{}.{}", self.l, self.s)
@@ -172,8 +190,8 @@ impl Entry {
         if let Some(late) = self.late {
             v["late"] = late.into();
         }
-        if self.tm {
-            v["tm"] = 1.into();
+        if self.treadmill() {
+            v["tm"] = self.tm.into();
         }
         v
     }
@@ -201,9 +219,15 @@ impl Entry {
             max: small("max")?,
             avg: small("avg")?,
             late: small("late").filter(|&n| n > 0),
-            tm: small("tm").is_some_and(|n| n > 0),
+            tm: tm_entry(small("tm")),
         })
     }
+}
+
+/// A result's `tm` as it's kept: the setting, on, 0 for anything else.
+pub(crate) fn tm_entry(n: Option<u32>) -> u32 {
+    n.filter(|&n| link::tm_ok(n) && n & link::TM_ON != 0)
+        .unwrap_or(0)
 }
 
 /// How much of a result's log the phone has.
@@ -449,7 +473,7 @@ pub struct WatchState {
     pub miss: Option<u8>,
     /// Its treadmill setting (`tm`, 0.0.16 on: [`link::TM_ON`] and its
     /// options added up); `None` while its app hasn't got it.
-    pub tm: Option<u8>,
+    pub tm: Option<u32>,
     /// How its Auto stop counts (`mt`, `mw`, 0.0.17 on); `None` while its
     /// app hasn't got them.
     pub mt: Option<bool>,
@@ -524,7 +548,7 @@ pub struct TestSettings {
     /// detection (Auto stop is off, whatever `miss` says), and the Test
     /// page shows each level's incline ([`crate::tables::incline`]) with
     /// its options. Goes to the watch.
-    pub tm: u8,
+    pub tm: u32,
     /// Auto stop counts late beeps in the whole test, not in a row
     /// (Settings' "Count late"). Goes to the watch.
     pub mt: bool,
@@ -536,13 +560,13 @@ pub struct TestSettings {
 /// A treadmill setting in `test.json` or `watch.json`: 0 to
 /// [`link::MAX_TM`]; true or false (a build's before the options) is on
 /// or off with [`link::DEFAULT_TM`]'s.
-fn tm_json(v: &Value) -> Option<u8> {
+fn tm_json(v: &Value) -> Option<u32> {
     match v {
         Value::Bool(on) => Some(link::DEFAULT_TM | if *on { link::TM_ON } else { 0 }),
         v => v
             .as_u64()
-            .filter(|&n| n <= u64::from(link::MAX_TM))
-            .map(|n| n as u8),
+            .filter(|&n| n <= u64::from(link::MAX_TM) && link::tm_ok(n as u32))
+            .map(|n| n as u32),
     }
 }
 
@@ -1027,11 +1051,11 @@ impl Store {
     /// score's), the earlier one on a tie. A result on one progression
     /// isn't compared with another's: a 9.1 on 8.5, 9.5... km/h isn't one
     /// on the standard speeds.
-    pub fn bests(&self) -> BTreeMap<(u32, Prog), String> {
-        let mut best: BTreeMap<(u32, Prog), Entry> = BTreeMap::new();
+    pub fn bests(&self) -> BTreeMap<Kind, String> {
+        let mut best: BTreeMap<Kind, Entry> = BTreeMap::new();
         for r in self.data().results {
             let e = r.shown(LogState::Missing).entry;
-            let key = (e.m, e.p);
+            let key = e.kind();
             let better = best.get(&key).is_none_or(|b| {
                 (e.d, std::cmp::Reverse((e.t, &e.f))) > (b.d, std::cmp::Reverse((b.t, &b.f)))
             });
@@ -1739,7 +1763,7 @@ mod tests {
             max: 170,
             avg: 150,
             late: None,
-            tm: false,
+            tm: 0,
         }
     }
 
@@ -1806,8 +1830,8 @@ mod tests {
         assert_eq!(
             store.bests(),
             BTreeMap::from([
-                ((15, Prog::STANDARD), B.to_string()),
-                ((20, Prog::STANDARD), C.to_string())
+                ((15, Prog::STANDARD, 0), B.to_string()),
+                ((20, Prog::STANDARD, 0), C.to_string())
             ])
         );
         // On other speeds, a best of their own, even when it's shorter: a
@@ -1829,10 +1853,10 @@ mod tests {
         assert_eq!(
             store.bests(),
             BTreeMap::from([
-                ((15, Prog::STANDARD), B.to_string()),
-                ((20, Prog::STANDARD), C.to_string()),
-                ((20, Prog::Preset(1)), "beeptest.8.csv".to_string()),
-                ((20, Prog::Preset(2)), "beeptest.7.csv".to_string()),
+                ((15, Prog::STANDARD, 0), B.to_string()),
+                ((20, Prog::STANDARD, 0), C.to_string()),
+                ((20, Prog::Preset(1), 0), "beeptest.8.csv".to_string()),
+                ((20, Prog::Preset(2), 0), "beeptest.7.csv".to_string()),
             ])
         );
         assert_eq!(
@@ -1854,8 +1878,8 @@ mod tests {
             )
             .unwrap();
         let bests = store.bests();
-        assert_eq!(bests[&(18, custom)], "beeptest.9.csv");
-        assert_eq!(bests[&(18, Prog::STANDARD)], "beeptest.10.csv");
+        assert_eq!(bests[&(18, custom, 0)], "beeptest.9.csv");
+        assert_eq!(bests[&(18, Prog::STANDARD, 0)], "beeptest.10.csv");
         assert_eq!(store.result("beeptest.9.csv").unwrap().entry.p, custom);
         // A new store on the same directory reads the same.
         let again = Store::open(dir.path()).unwrap();
@@ -2287,7 +2311,7 @@ mod tests {
             .merge_history(&[eight_one(A, 2_000), eight_one(B, 1_000)], hist)
             .unwrap();
         assert_eq!(
-            store.bests()[&(20, Prog::STANDARD)],
+            store.bests()[&(20, Prog::STANDARD, 0)],
             B,
             "the earlier, on a tie"
         );
@@ -2332,9 +2356,9 @@ mod tests {
             )
         );
         // Best goes by the edited distance: B's 8.1 now.
-        assert_eq!(store.bests()[&(20, Prog::STANDARD)], B);
+        assert_eq!(store.bests()[&(20, Prog::STANDARD, 0)], B);
         assert!(store.edit(A, Some(at(9, 2))).unwrap());
-        assert_eq!(store.bests()[&(20, Prog::STANDARD)], A);
+        assert_eq!(store.bests()[&(20, Prog::STANDARD, 0)], A);
         // The same again changes nothing; a score the test can't have is
         // refused; so is a result that isn't there.
         assert!(!store.edit(A, Some(at(9, 2))).unwrap());
@@ -2615,7 +2639,8 @@ mod tests {
         assert!(!csv.contains("Sports hall"));
     }
 
-    /// The treadmill setting: 0 to 7 kept; true or false (a build's
+    /// The treadmill setting: one the watch takes kept (`link::tm_ok`:
+    /// options, a fixed incline, a weight); true or false (a build's
     /// before its options) is on or off with braking and air; anything
     /// else the default.
     #[test]
@@ -2627,7 +2652,11 @@ mod tests {
             (json!(0), 0),
             (json!(true), 7),
             (json!(false), 6),
-            (json!(8), 6),
+            (json!(8), 8),
+            (json!(7 + 8 * 21 + 2048 * 80), 7 + 8 * 21 + 2048 * 80),
+            (json!(8 * 160), 6),
+            (json!(2048 * 20 + 7), 6),
+            (json!(2048 * 201 + 7), 6),
             (json!("1"), 6),
         ] {
             std::fs::write(store.test_path(), json!({ "tm": v }).to_string()).unwrap();

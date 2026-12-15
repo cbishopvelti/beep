@@ -377,7 +377,7 @@ impl FakeWatch {
             max: rng.below(200) as u32,
             avg: rng.below(180) as u32,
             late: None,
-            tm: false,
+            tm: 0,
         };
         let h = self.history.get_or_insert_with(Vec::new);
         h.insert(0, e);

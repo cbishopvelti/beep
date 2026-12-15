@@ -120,7 +120,7 @@ fn phone_result(store: &Store, t: i64, m: u32, p: Prog, s: Score) -> String {
         max: 0,
         avg: 0,
         late: None,
-        tm: false,
+        tm: 0,
     };
     let log = format!(
         "start,{},0,{m}\n0.0,0,0,1,0,0.0\n1.0,0,0,1,0,2.0\n",
@@ -272,7 +272,12 @@ fn a_results_score_is_edited_within_its_own_test() {
             "The watch shows the recorded score until its Beep Test app is updated."
         });
         // Best goes by it: 21.16 is the best there can be.
-        assert_eq!(store.bests()[&(20, Prog::STANDARD)], f, "{}", case("Best"));
+        assert_eq!(
+            store.bests()[&(20, Prog::STANDARD, 0)],
+            f,
+            "{}",
+            case("Best")
+        );
         harness.get_by_label_contains("Best");
         let edited = harness
             .get_by_label(&format!("Edited. Recorded: {}", rec.text()))

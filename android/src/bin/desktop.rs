@@ -295,7 +295,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         // Results showing the 15 m standard test's alone.
         "results-15" => {
             app.open(Page::Results);
-            app.set_results_filter(Some((15, beep_android::tables::Prog::STANDARD)));
+            app.set_results_filter(Some((15, beep_android::tables::Prog::STANDARD, 0)));
         }
         "menu" => {
             app.open(Page::Results);
@@ -359,11 +359,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                     sh: None,
                     miss: None,
                     late: None,
-                    tm: if e.tm {
-                        store.test_settings().tm | beep_android::link::TM_ON
-                    } else {
-                        0
-                    },
+                    tm: e.tm,
                 }));
                 live(Live::Idle {
                     f: Some(e.f.clone()),
