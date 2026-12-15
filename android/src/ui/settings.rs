@@ -1,13 +1,14 @@
 //! The Settings page, as blink's: the test's settings ("Beep test",
-//! `ui/test_settings.rs`: distance, speeds, GPS speed, Beep on the phone,
-//! Test ring levels), the theme, light, dark or the phone's
-//! (`Store::theme`, applied each frame by [`Themer`], with
+//! `ui/test_settings.rs`: distance, speeds, treadmill, Auto stop, Beep on
+//! the phone, Test ring levels), the heart rate, and the theme, light, dark
+//! or the phone's (`Store::theme`, applied each frame by [`Themer`], with
 //! `platform::system_dark` and `platform::light_bars` for the status bar's
-//! icons); "Connect to the watch directly, without Gadgetbridge" with the
-//! pop-up that picks the watch (`watch_ble::settings` / `save`,
-//! `platform::keep_watch`, `platform::scan_watches`,
-//! `watch_ble::found_watches`, the Nearby devices permission); and the
-//! app's version (`CARGO_PKG_VERSION`).
+//! icons); then the **Technical settings** button, to their page
+//! (`ui/technical.rs`), which has "Connect to the watch directly, without
+//! Gadgetbridge" from here ([`watch`]) with the pop-up that picks the
+//! watch (`watch_ble::settings` / `save`, `platform::keep_watch`,
+//! `platform::scan_watches`, `watch_ble::found_watches`, the Nearby devices
+//! permission), and the app's version (`CARGO_PKG_VERSION`).
 
 use super::{App, Dialog, card, chip, dialog, section, toggle};
 use crate::platform;
@@ -108,16 +109,45 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     });
 
     ui.add_space(12.0);
-    section(ui, "Watch");
-    watch(app, ui);
-
-    ui.add_space(12.0);
-    ui.label(RichText::new(format!("Beep Test {}", env!("CARGO_PKG_VERSION"))).weak());
+    if technical_row(ui) {
+        app.open(super::Page::Technical);
+    }
 }
+
+/// The row to Technical settings: its name and what's there, with a "›",
+/// the whole card a button. Whether it was tapped.
+fn technical_row(ui: &mut egui::Ui) -> bool {
+    card(ui, |ui| {
+        let button = egui::Button::new(TECHNICAL)
+            .frame(false)
+            .min_size(Vec2::new(ui.available_width(), 32.0));
+        let row = ui.scope(|ui| {
+            ui.spacing_mut().button_padding.x = 0.0;
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| ui.add(button))
+                .inner
+        });
+        let r = row.inner;
+        ui.painter().text(
+            r.rect.right_center(),
+            egui::Align2::RIGHT_CENTER,
+            "›",
+            egui::FontId::proportional(30.0),
+            ui.visuals().weak_text_color(),
+        );
+        ui.add(egui::Label::new(RichText::new(TECHNICAL_WORDS).small().weak()).wrap());
+        r.clicked()
+    })
+    .0
+}
+
+/// The row to Technical settings, at the page's foot, and what it says is
+/// there.
+pub(crate) const TECHNICAL: &str = "Technical settings";
+const TECHNICAL_WORDS: &str = "GPS, the treadmill's incline options and the watch connection.";
 
 /// How the phone reaches the watch: through Gadgetbridge (the default), or
 /// connected directly, with the watch it connects to and how that's going.
-fn watch(app: &mut App, ui: &mut egui::Ui) {
+pub(super) fn watch(app: &mut App, ui: &mut egui::Ui) {
     let saved = watch_ble::settings();
     let mut settings = saved.clone();
     let mut pick = false;
@@ -265,7 +295,7 @@ pub(super) fn picker(app: &mut App, ctx: &egui::Context) {
                 };
                 let row = egui::Button::new(RichText::new(format!("⌚ {}  ·  {signal}", w.name)))
                     .frame(false)
-                    .min_size(Vec2::new(ui.available_width(), 40.0));
+                    .min_size(Vec2::new(ui.available_width(), 32.0));
                 if ui.add(row).clicked() {
                     picked = Some(w.clone());
                 }

@@ -100,6 +100,7 @@ mod say;
 mod settings;
 mod status;
 mod test;
+mod technical;
 mod test_settings;
 mod toggle;
 mod watch;
@@ -120,6 +121,8 @@ pub enum Page {
     Test,
     Watch,
     Settings,
+    /// Technical settings, from the foot of Settings.
+    Technical,
 }
 
 impl Page {
@@ -136,6 +139,7 @@ impl Page {
             Page::Test => "Test",
             Page::Watch => "Watch",
             Page::Settings => "Settings",
+            Page::Technical => "Technical settings",
         }
     }
 
@@ -145,7 +149,7 @@ impl Page {
             Page::Results | Page::Result(_) | Page::Progress => "🏆",
             Page::Test => "⏱",
             Page::Watch => "⌚",
-            Page::Settings => "⚙",
+            Page::Settings | Page::Technical => "⚙",
         }
     }
 }
@@ -162,6 +166,8 @@ pub enum Back {
     ToResults,
     /// Goes back to Test, the page the app opens on.
     ToTest,
+    /// Goes back from Technical settings to Settings.
+    ToSettings,
 }
 
 /// The pop-ups a page can have open.
@@ -399,7 +405,7 @@ impl App {
     /// Opens `page` (and what it shows read again).
     pub fn open(&mut self, page: Page) {
         if page != self.page {
-            if self.page == Page::Settings {
+            if matches!(self.page, Page::Settings | Page::Technical) {
                 // The steppers' last taps go now, not after the page.
                 self.test_settings.flush();
                 self.heart.flush(&mut self.error, &self.store);
@@ -551,6 +557,7 @@ impl App {
             match self.page {
                 Page::Test => None,
                 Page::Result(_) | Page::Progress => Some(Back::ToResults),
+                Page::Technical => Some(Back::ToSettings),
                 _ => Some(Back::ToTest),
             }
         }
@@ -564,15 +571,19 @@ impl App {
             Some(Back::Dialog) => self.close_dialog(),
             Some(Back::ToResults) => self.open(self.up()),
             Some(Back::ToTest) => self.open(Page::Test),
+            Some(Back::ToSettings) => self.open(Page::Settings),
             None => return false,
         }
         true
     }
 
     /// Where back goes from a result or the progress chart: the chart, for
-    /// a result opened from it, else Results.
+    /// a result opened from it, else Results; from Technical settings,
+    /// Settings.
     fn up(&self) -> Page {
-        if matches!(self.page, Page::Result(_)) && self.from_progress {
+        if self.page == Page::Technical {
+            Page::Settings
+        } else if matches!(self.page, Page::Result(_)) && self.from_progress {
             Page::Progress
         } else {
             Page::Results
@@ -747,7 +758,7 @@ impl App {
             .show_separator_line(false)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if matches!(self.page, Page::Result(_) | Page::Progress) {
+                    if matches!(self.page, Page::Result(_) | Page::Progress | Page::Technical) {
                         go_back = back_arrow(ui).on_hover_text("Back").clicked();
                     } else {
                         let r = hamburger(ui).on_hover_text("Menu");
@@ -827,6 +838,7 @@ impl App {
                         Page::Test => test::show(self, ui),
                         Page::Watch => watch::show(self, ui),
                         Page::Settings => settings::show(self, ui),
+                        Page::Technical => technical::show(self, ui),
                     }
                     // Clear of the navigation bar at the end.
                     ui.add_space(24.0 + below);
@@ -986,7 +998,8 @@ impl App {
                         for page in Page::MENU {
                             let on = self.page == page
                                 || (page == Page::Results
-                                    && matches!(self.page, Page::Result(_) | Page::Progress));
+                                    && matches!(self.page, Page::Result(_) | Page::Progress))
+                                || (page == Page::Settings && self.page == Page::Technical);
                             let text = RichText::new(format!("{}   {}", page.icon(), page.title()))
                                 .size(18.0 * text_scale());
                             let text = if on {

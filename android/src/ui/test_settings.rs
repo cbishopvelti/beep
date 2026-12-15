@@ -274,21 +274,24 @@ fn auto_stop(ui: &mut egui::Ui, set: &TestSettings, watch: &WatchState) -> Optio
 }
 
 /// Settings' Treadmill switch and what it does, and while it's on, under
-/// it: the Incline stepper (each level's own, or a fixed one), and with
-/// each level's own its two options, braking (twice the work) and air
-/// resistance, with the body weight it goes by. `tm` is the setting
-/// (`link::TM_*`, the fixed incline and the weight); whether it changed,
-/// and if so whether by a switch (sent at once) or by the Incline's or
-/// Body weight's stepper or box (gathered, as the other steppers' taps).
-fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent> {
-    let bit = |tm: u32, b: u32| tm & b != 0;
-    let mut on = bit(*tm, link::TM_ON);
+/// it: the Fixed incline switch, with its Incline box and stepper, or with
+/// it off a line saying each level's incline comes from the turns' work,
+/// and a link to Technical settings, where its options are
+/// ([`treadmill_options`]). `tm` is the setting (`link::TM_*`, the fixed
+/// incline and the weight); whether it changed, and if so whether by a
+/// switch (sent at once) or by the Incline's stepper or box (gathered, as
+/// the other steppers' taps). `technical` is set when the link is tapped.
+fn treadmill(
+    ui: &mut egui::Ui,
+    tm: &mut u32,
+    watch: &WatchState,
+    technical: &mut bool,
+) -> Option<Sent> {
+    let mut on = *tm & link::TM_ON != 0;
     let mut changed = toggle::show(ui, &mut on, "Treadmill").changed();
     let mut stepped = false;
     ui.add(egui::Label::new(RichText::new(treadmill_words(on, watch)).small().weak()).wrap());
-    let (mut brake, mut air) = (bit(*tm, link::TM_BRAKE), bit(*tm, link::TM_AIR));
     let mut fixed = link::tm_fixed(*tm);
-    let mut kg_set = None;
     if on {
         ui.indent("treadmill", |ui| {
             // The last fixed incline, for when it's turned back on.
@@ -330,67 +333,89 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent
                     fixed = Some(n);
                     stepped = true;
                 }
-            }
-            if fixed.is_none() {
-                changed |= toggle::show(ui, &mut brake, BRAKE).changed();
-                changed |= toggle::show(ui, &mut air, AIR).changed();
-                if air {
-                    let now = link::tm_kg(*tm);
-                    let weight = super::heart::Number {
-                        name: WEIGHT,
-                        focus: false,
-                        value: Some(now),
-                        unit: "kg",
-                        range: link::KG,
-                        tenths: false,
-                        hint: "–",
-                    };
-                    let to = match super::heart::stepper(
-                        ui,
-                        "Body weight",
-                        weight,
-                        ("Lighter", now > link::KG.0),
-                        ("Heavier", now < link::KG.1),
-                    ) {
-                        Some(super::heart::Change::By(d)) => Some(now.saturating_add_signed(d)),
-                        Some(super::heart::Change::To(kg)) => Some(kg),
-                        None => None,
-                    };
-                    if let Some(kg) = to.map(|kg| kg.clamp(link::KG.0, link::KG.1))
-                        && kg != now
-                    {
-                        kg_set = Some(kg);
-                        stepped = true;
-                    }
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new("Drag rises with speed, scaled to your weight.")
-                                .small()
-                                .weak(),
-                        )
-                        .wrap(),
-                    );
-                }
-            } else {
                 ui.add(
                     egui::Label::new(RichText::new("Same at every level.").small().weak()).wrap(),
                 );
+            } else {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Each level's own, from the turns' work.")
+                            .small()
+                            .weak(),
+                    )
+                    .wrap(),
+                );
+                *technical |= ui.link(RichText::new(TECHNICAL_LINK).small()).clicked();
             }
         });
     }
+    let rest = *tm & !link::TM_ON;
+    *tm = link::with_fixed(rest | if on { link::TM_ON } else { 0 }, fixed);
+    if changed {
+        Some(Sent::Now)
+    } else if stepped {
+        Some(Sent::Held)
+    } else {
+        None
+    }
+}
+
+/// Technical settings' Treadmill incline options, for each level's own
+/// incline: braking (twice the work) and air resistance, with the body
+/// weight it goes by. Whether `tm` changed, as [`treadmill`].
+fn treadmill_options(ui: &mut egui::Ui, tm: &mut u32) -> Option<Sent> {
+    let bit = |tm: u32, b: u32| tm & b != 0;
+    let (mut brake, mut air) = (bit(*tm, link::TM_BRAKE), bit(*tm, link::TM_AIR));
+    let mut changed = toggle::show(ui, &mut brake, BRAKE).changed();
+    changed |= toggle::show(ui, &mut air, AIR).changed();
+    let mut kg_set = None;
+    if air {
+        let now = link::tm_kg(*tm);
+        let weight = super::heart::Number {
+            name: WEIGHT,
+            focus: false,
+            value: Some(now),
+            unit: "kg",
+            range: link::KG,
+            tenths: false,
+            hint: "–",
+        };
+        let to = match super::heart::stepper(
+            ui,
+            "Body weight",
+            weight,
+            ("Lighter", now > link::KG.0),
+            ("Heavier", now < link::KG.1),
+        ) {
+            Some(super::heart::Change::By(d)) => Some(now.saturating_add_signed(d)),
+            Some(super::heart::Change::To(kg)) => Some(kg),
+            None => None,
+        };
+        if let Some(kg) = to.map(|kg| kg.clamp(link::KG.0, link::KG.1))
+            && kg != now
+        {
+            kg_set = Some(kg);
+        }
+        ui.add(
+            egui::Label::new(
+                RichText::new("Drag rises with speed, scaled to your weight.")
+                    .small()
+                    .weak(),
+            )
+            .wrap(),
+        );
+    }
     let flag = |v: bool, b: u32| if v { b } else { 0 };
-    let kept_kg = *tm - *tm % link::TM_KG;
-    let mut next = link::with_fixed(
-        kept_kg | flag(on, link::TM_ON) | flag(brake, link::TM_BRAKE) | flag(air, link::TM_AIR),
-        fixed,
-    );
+    let mut next = (*tm & !(link::TM_BRAKE | link::TM_AIR))
+        | flag(brake, link::TM_BRAKE)
+        | flag(air, link::TM_AIR);
     if let Some(kg) = kg_set {
         next = link::with_kg(next, kg);
     }
     *tm = next;
     if changed {
         Some(Sent::Now)
-    } else if stepped {
+    } else if kg_set.is_some() {
         Some(Sent::Held)
     } else {
         None
@@ -428,7 +453,7 @@ fn treadmill_words(on: bool, watch: &WatchState) -> String {
         ""
     };
     if on {
-        format!("Each level's incline matches the turns' work. No Auto stop.{old}")
+        format!("The Test page shows the incline to set. No Auto stop.{old}")
     } else {
         format!("Run on a treadmill, with an incline per level.{old}")
     }
@@ -441,8 +466,10 @@ pub(crate) fn too_old(watch: &WatchState, set: &TestSettings) -> bool {
     watch.version.is_some() && !watch.takes(set.m, set.p)
 }
 
-/// Draws the section (its heading is the page's).
-pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
+/// Dispatches what the steppers gathered once [`HOLD_S`] has gone by since
+/// the last tap (on Settings and on Technical settings alike), else asks to
+/// be drawn again to see. The time now.
+fn tick(app: &mut App, ui: &egui::Ui) -> f64 {
     let now = ui.input(|i| i.time);
     if app.test_settings.held() {
         if now - app.test_settings.at >= HOLD_S {
@@ -454,6 +481,100 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
+    now
+}
+
+/// Technical settings' part of the test's settings, each in a card under
+/// its heading: **Record GPS speed on the watch**, and the **Treadmill
+/// incline** options ([`treadmill_options`]), with what isn't on the watch
+/// yet of them.
+pub(super) fn technical(app: &mut App, ui: &mut egui::Ui) {
+    let now = tick(app, ui);
+    let stored = app.view.settings.clone();
+    let pending = app.view.pending;
+    let mut gps = stored.gps;
+    let mut gps_changed = false;
+    super::section(ui, "Recording");
+    card(ui, |ui| {
+        gps_changed = toggle::show(ui, &mut gps, GPS).changed();
+        ui.add(
+            egui::Label::new(
+                RichText::new("The watch logs your speed from GPS through the test.")
+                    .small()
+                    .weak(),
+            )
+            .wrap(),
+        );
+    });
+    ui.add_space(12.0);
+    super::section(ui, "Treadmill incline");
+    let mut tm = app.test_settings.draft_tm.unwrap_or(stored.tm);
+    let mut tm_changed = None;
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        tm_changed = treadmill_options(ui, &mut tm);
+        ui.add(
+            egui::Label::new(
+                RichText::new("How each level's incline is worked out, unless it's fixed.")
+                    .small()
+                    .weak(),
+            )
+            .wrap(),
+        );
+    });
+    let mine = Pending {
+        gps: pending.gps,
+        tm: pending.tm,
+        ..Pending::default()
+    };
+    if let Some(what) = pending_words(mine) {
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!(
+                    "{what}: not on the watch yet. They go to it when it's connected."
+                ))
+                .small()
+                .color(status::amber_text(ui)),
+            )
+            .wrap(),
+        );
+    }
+    if gps_changed {
+        platform::dispatch(Input::SetTest {
+            m: None,
+            p: None,
+            gps: Some(gps),
+            beep: None,
+        });
+    }
+    send_treadmill(app, tm_changed, tm, now);
+}
+
+/// Sends the Treadmill setting `tm` as `how` says (none: unchanged).
+fn send_treadmill(app: &mut App, how: Option<Sent>, tm: u32, now: f64) {
+    match how {
+        Some(Sent::Now) => {
+            app.test_settings.draft_tm = None;
+            platform::dispatch(Input::SetTreadmill(tm));
+            // Shown now, as Auto stop is.
+            app.view.settings.tm = tm;
+        }
+        Some(Sent::Held) => {
+            app.test_settings.draft_tm = Some(tm);
+            app.test_settings.at = now;
+        }
+        None => {}
+    }
+}
+
+/// GPS speed's switch, on Technical settings.
+pub(crate) const GPS: &str = "Record GPS speed on the watch";
+/// The link from the Treadmill to its options.
+pub(crate) const TECHNICAL_LINK: &str = "Braking and air resistance: Technical settings";
+
+/// Draws the section (its heading is the page's).
+pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
+    let now = tick(app, ui);
     let stored = app.view.settings.clone();
     let pending = app.view.pending;
     let st = &mut app.test_settings;
@@ -467,9 +588,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut set_m = None;
     let mut set_p = None;
-    let mut gps = stored.gps;
     let mut beep = stored.beep;
-    let (mut gps_changed, mut beep_changed) = (false, false);
+    let mut beep_changed = false;
+    let mut open_technical = false;
     let mut tm = st.draft_tm.unwrap_or(stored.tm);
     let mut tm_changed = None;
     // Auto stop as stepped, before it goes.
@@ -611,8 +732,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         });
         ui.add_space(2.0);
-        gps_changed = toggle::show(ui, &mut gps, "Record GPS speed on the watch").changed();
-        tm_changed = treadmill(ui, &mut tm, &watch);
+        tm_changed = treadmill(ui, &mut tm, &watch, &mut open_technical);
         // No turns on a treadmill: nothing for Auto stop to see.
         if !shown.treadmill() {
             set_miss = auto_stop(ui, &shown, &watch);
@@ -684,29 +804,16 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         st.draft_m = None;
         st.draft_p = None;
     }
-    let gps = gps_changed.then_some(gps);
     let beep = beep_changed.then_some(beep);
-    if set_m.is_some() || set_p.is_some() || gps.is_some() || beep.is_some() {
+    if set_m.is_some() || set_p.is_some() || beep.is_some() {
         platform::dispatch(Input::SetTest {
             m: set_m,
             p: set_p,
-            gps,
+            gps: None,
             beep,
         });
     }
-    match tm_changed {
-        Some(Sent::Now) => {
-            app.test_settings.draft_tm = None;
-            platform::dispatch(Input::SetTreadmill(tm));
-            // Shown now, as Auto stop is.
-            app.view.settings.tm = tm;
-        }
-        Some(Sent::Held) => {
-            app.test_settings.draft_tm = Some(tm);
-            app.test_settings.at = now;
-        }
-        None => {}
-    }
+    send_treadmill(app, tm_changed, tm, now);
     if late_changed {
         platform::dispatch(Input::SetLate { mt, mw });
         // Shown now, as Auto stop is.
@@ -733,6 +840,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     if let Some(t) = ask_start_again {
         app.dialog = Some(Dialog::StartAgain(t));
+    }
+    if open_technical {
+        app.open(super::Page::Technical);
     }
 }
 
