@@ -744,6 +744,46 @@ pub(crate) fn stepper(
     change
 }
 
+/// A row with only the box: `label` on the left, the box with its unit on
+/// the right, where a [`stepper`]'s box would be (with no "−" or "+"
+/// beside it), so the boxes line up. For a number something else steps,
+/// such as a slider under it. Returns a number typed, as [`number_box`].
+pub(crate) fn number_row(ui: &mut egui::Ui, label: &str, number: Number) -> Option<u32> {
+    const TALL: f32 = 40.0;
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let width = |t: &str| {
+        ui.painter()
+            .layout_no_wrap(t.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
+            .size()
+            .x
+    };
+    let box_w = width(if number.tenths { "00.0" } else { "000" }).max(width(number.hint)) + 12.0;
+    let unit_w = width("bpm");
+    let value_w = box_w + 2.0 + unit_w;
+    let mut change = None;
+    ui.horizontal(|ui| {
+        ui.set_min_height(TALL);
+        let label = ui.label(label).id;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Where a stepper's "+" would be, and the gap before it.
+            ui.add_space(TALL + 6.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(value_w, TALL),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    change = number_box(ui, number, box_w, label);
+                    ui.add_sized(
+                        Vec2::new(unit_w, TALL),
+                        egui::Label::new(RichText::new(number.unit).weak()).selectable(false),
+                    );
+                },
+            );
+        });
+    });
+    change
+}
+
 /// The box a row's number is typed into, `width` wide, named by its row's
 /// `label` and `number.name`. While it has focus it shows what's typed
 /// (digits only, [`DIGITS`] of them), all of it chosen when it's tapped so
