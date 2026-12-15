@@ -203,6 +203,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.view.results.iter().filter(|r| shows(r)).count() >= 2 {
         let mut series = chart::progress_series(&app.view.results);
         series.retain(|s| filter.is_none_or(|f| s.kind() == f));
+        let mut expand = false;
         card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             // The units by the heading, so a legend with long speed
@@ -218,7 +219,14 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                     });
                 });
             });
-            chart::progress(ui, &series, 130.0);
+            // Tapped, it opens on a page of its own.
+            let chart = chart::progress(ui, &series, 130.0);
+            chart.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Open the progress chart")
+            });
+            if chart.clicked() {
+                expand = true;
+            }
             // With the filter above, its chips are the key.
             if types.len() < 2 {
                 let items: Vec<_> = series
@@ -228,6 +236,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 chart::legend(ui, &items);
             }
         });
+        if expand {
+            app.open(Page::Progress);
+            return;
+        }
         ui.add_space(4.0);
     }
     let mut open = None;
@@ -242,11 +254,14 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Results' own state: the test type it shows, `None` for all of them.
-/// Kept while the app runs, whichever page is open.
+/// Results' own state: the test type it shows, `None` for all of them,
+/// and on the progress chart's page the dates it covers and the result
+/// whose dot was tapped. Kept while the app runs, whichever page is open.
 #[derive(Debug, Default)]
 pub struct State {
     pub filter: Option<Kind>,
+    pub range: super::progress::Range,
+    pub picked: Option<String>,
 }
 
 /// The test types in `results`, a course, speed progression and
@@ -304,7 +319,11 @@ pub(crate) fn treadmill_short(tm: u32) -> Option<String> {
 /// The filter: "All", then a chip a test type with the colour of its
 /// dots on the chart, so it's the chart's key too. What was tapped:
 /// `Some(None)` for All, `Some(Some(type))` for a type.
-fn type_filter(ui: &mut egui::Ui, types: &[Kind], on: Option<Kind>) -> Option<Option<Kind>> {
+pub(super) fn type_filter(
+    ui: &mut egui::Ui,
+    types: &[Kind],
+    on: Option<Kind>,
+) -> Option<Option<Kind>> {
     const TALL: f32 = 36.0;
     let mut tapped = None;
     ui.scope(|ui| {
@@ -363,7 +382,7 @@ pub(super) fn when_row(
 }
 
 /// A result's card; true when it was tapped.
-fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i64) -> bool {
+pub(super) fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i64) -> bool {
     let text = card_text(r, now);
     let ((), response) = card(ui, |ui| {
         // Rows as high as their text, not a touch target each: the whole

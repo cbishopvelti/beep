@@ -165,6 +165,8 @@ pub struct Series {
     /// between two lines).
     pub tm: u32,
     pub points: Vec<(i64, f64)>,
+    /// Each point's result, by its log's file name.
+    pub files: Vec<String>,
 }
 
 impl Series {
@@ -191,13 +193,24 @@ pub fn progress_series(results: &[TestResult]) -> Vec<Series> {
     keys.dedup();
     keys.into_iter()
         .filter_map(|(m, p, tm)| {
-            let mut points: Vec<(i64, f64)> = results
+            let mut dots: Vec<((i64, f64), String)> = results
                 .iter()
                 .filter(|r| r.entry.kind() == (m, p, tm))
-                .map(|r| (r.entry.t.div_euclid(1000), r.entry.level_position()))
+                .map(|r| {
+                    let at = (r.entry.t.div_euclid(1000), r.entry.level_position());
+                    (at, r.entry.f.clone())
+                })
                 .collect();
-            points.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-            (!points.is_empty()).then_some(Series { m, p, tm, points })
+            dots.sort_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let (points, files) = dots.into_iter().unzip();
+            let s = Series {
+                m,
+                p,
+                tm,
+                points,
+                files,
+            };
+            (!s.points.is_empty()).then_some(s)
         })
         .collect()
 }
@@ -205,15 +218,27 @@ pub fn progress_series(results: &[TestResult]) -> Vec<Series> {
 /// The progress chart's scale: from the first result to the last (a day
 /// either side when they're on one day), and the levels widened to whole
 /// ones with at least half a level of room above and below (never under
-/// 0).
-pub fn progress_scale(series: &[Series]) -> Scale {
-    let all = || series.iter().flat_map(|s| s.points.iter());
-    let t0 = all().map(|p| p.0).min().unwrap_or(0) as f64;
-    let t1 = all().map(|p| p.0).max().unwrap_or(0) as f64;
-    let (t0, t1) = if t1 - t0 < 86_400.0 {
-        (t0 - 86_400.0, t1 + 86_400.0)
-    } else {
-        (t0, t1)
+/// 0). Over `range` (Unix s, from and to), when there's one: across from
+/// its start to its end, and up the levels of the results in it alone.
+pub fn progress_scale_in(series: &[Series], range: Option<(i64, i64)>) -> Scale {
+    let shown = |t: i64| range.is_none_or(|(a, b)| a <= t && t <= b);
+    let all = || {
+        series
+            .iter()
+            .flat_map(|s| s.points.iter())
+            .filter(move |p| shown(p.0))
+    };
+    let (t0, t1) = match range {
+        Some((a, b)) => (a as f64, b as f64),
+        None => {
+            let t0 = all().map(|p| p.0).min().unwrap_or(0) as f64;
+            let t1 = all().map(|p| p.0).max().unwrap_or(0) as f64;
+            if t1 - t0 < 86_400.0 {
+                (t0 - 86_400.0, t1 + 86_400.0)
+            } else {
+                (t0, t1)
+            }
+        }
     };
     let ys = || all().map(|p| p.1).filter(|y| y.is_finite());
     let lo = ys().fold(f64::INFINITY, f64::min);
@@ -387,20 +412,51 @@ pub fn date_labels(
     }
 }
 
-/// The progress chart, `height` points high, the page's width.
-pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+/// The progress chart, `height` points high, the page's width; its
+/// response, which a tap on it opens it on a page of its own with.
+pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) -> egui::Response {
+    progress_in(ui, series, height, None, None).0
+}
+
+/// How near a tap must be to a dot to pick it, in points.
+pub const PICK_RADIUS: f32 = 24.0;
+
+/// The dot nearest `at`, of those at `dots`, when it's within `radius`.
+pub fn nearest(dots: &[Pos2], at: Pos2, radius: f32) -> Option<usize> {
+    dots.iter()
+        .enumerate()
+        .map(|(i, d)| (i, d.distance(at)))
+        .filter(|&(_, d)| d <= radius)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// The progress chart over `range` (Unix s, from and to; `None` for from
+/// the first result to the last), `height` points high, the page's width,
+/// with the result `picked` (its log's file name) ringed. Its response,
+/// and the result whose dot was tapped.
+pub fn progress_in(
+    ui: &mut egui::Ui,
+    series: &[Series],
+    height: f32,
+    range: Option<(i64, i64)>,
+    picked: Option<&str>,
+) -> (egui::Response, Option<String>) {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
     let plot = Rect::from_min_max(
         rect.min + Vec2::new(margins().0, 8.0),
         rect.max - Vec2::new(8.0, margins().1),
     );
-    let scale = progress_scale(series);
+    let shown = |t: i64| range.is_none_or(|(a, b)| a <= t && t <= b);
+    let scale = progress_scale_in(series, range);
     // A line at each level (every 2, 4... when there are many).
     y_grid(ui, plot, &scale, y_step(&scale, 1.0));
     let painter = ui.painter();
     let font = TextStyle::Small.resolve(ui.style());
     let weak = ui.visuals().weak_text_color();
-    // The first and last results' dates, under their ends.
+    // The dates under its ends: the first and last results', or the
+    // range's.
     let date = |t: f64| {
         crate::health::local(t as i64).map_or_else(String::new, |l| {
             format!(
@@ -413,8 +469,17 @@ pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) {
     let all: Vec<i64> = series
         .iter()
         .flat_map(|s| s.points.iter().map(|p| p.0))
+        .filter(|&t| shown(t))
         .collect();
-    if let (Some(&first), Some(&last)) = (all.iter().min(), all.iter().max()) {
+    let ends = match range {
+        Some((a, b)) => Some((a, b)),
+        None => all
+            .iter()
+            .min()
+            .zip(all.iter().max())
+            .map(|(&a, &b)| (a, b)),
+    };
+    if let Some((first, last)) = ends {
         let y = plot.bottom() + 3.0;
         let at = |t: i64| scale.at(plot, t as f64, scale.y0).x;
         let width = |text: &str| {
@@ -434,19 +499,37 @@ pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) {
             painter.text(pos2(x, y), align, text, font.clone(), weak);
         }
     }
+    let mut dots = Vec::new();
+    let mut ring = None;
     for s in series {
         let color = kind_color(s.kind());
-        let points: Vec<Pos2> = s
-            .points
-            .iter()
-            .map(|&(t, y)| scale.at(plot, t as f64, y))
-            .collect();
-        // Dots alone: a line between them would say the score went up
-        // or down in between, which no test says.
-        for p in points {
+        for (&(t, y), f) in s.points.iter().zip(&s.files) {
+            if !shown(t) {
+                continue;
+            }
+            let p = scale.at(plot, t as f64, y);
+            // Dots alone: a line between them would say the score went up
+            // or down in between, which no test says.
             painter.circle_filled(p, 3.5, color);
+            if picked == Some(f.as_str()) {
+                ring = Some((p, color));
+            }
+            dots.push((p, f));
         }
     }
+    if let Some((p, color)) = ring {
+        painter.circle_stroke(p, 7.0, Stroke::new(2.0_f32, color));
+    }
+    let tapped = response
+        .clicked()
+        .then(|| response.interact_pointer_pos())
+        .flatten()
+        .and_then(|at| {
+            let at_dots: Vec<Pos2> = dots.iter().map(|d| d.0).collect();
+            nearest(&at_dots, at, PICK_RADIUS)
+        })
+        .map(|i| dots[i].1.clone());
+    (response, tapped)
 }
 
 /// The heart rate chart, `height` points high, the page's width: the
@@ -673,7 +756,7 @@ mod tests {
         assert_eq!(series[1].points.len(), 1);
         assert!(progress_series(&results[1..2]).iter().all(|s| s.m == 15));
 
-        let scale = progress_scale(&series);
+        let scale = progress_scale_in(&series, None);
         assert_eq!((scale.x0, scale.x1), (1_000_000.0, 3_000_000.0));
         // Every point is on the chart, on round lines.
         for s in &series {
@@ -789,9 +872,43 @@ mod tests {
     }
 
     #[test]
+    fn a_tap_picks_the_nearest_dot_near_enough() {
+        let dots = [pos2(10.0, 10.0), pos2(40.0, 10.0), pos2(100.0, 100.0)];
+        assert_eq!(nearest(&dots, pos2(22.0, 10.0), PICK_RADIUS), Some(0));
+        assert_eq!(nearest(&dots, pos2(28.0, 12.0), PICK_RADIUS), Some(1));
+        assert_eq!(nearest(&dots, pos2(70.0, 60.0), PICK_RADIUS), None);
+        assert_eq!(nearest(&[], pos2(0.0, 0.0), PICK_RADIUS), None);
+    }
+
+    #[test]
+    fn a_range_spans_the_chart_and_its_results_set_the_levels() {
+        let results = vec![
+            result(1_000_000, 20, 4, 1),
+            result(5_000_000, 20, 8, 1),
+            result(6_000_000, 20, 9, 4),
+        ];
+        let series = progress_series(&results);
+        assert_eq!(
+            series[0].files,
+            [
+                "beeptest.1000000.csv",
+                "beeptest.5000000.csv",
+                "beeptest.6000000.csv"
+            ]
+        );
+        // From the range's start to its end, up the levels of the two in
+        // it (8.1 and 9.4), not the 4.1 before it.
+        let s = progress_scale_in(&series, Some((4_000_000, 7_000_000)));
+        assert_eq!((s.x0, s.x1), (4_000_000.0, 7_000_000.0));
+        assert_eq!((s.y0, s.y1), (7.0, 10.0));
+        let all = progress_scale_in(&series, None);
+        assert_eq!((all.y0, all.y1), (3.0, 10.0));
+    }
+
+    #[test]
     fn one_day_of_results_still_spreads_across() {
         let series = progress_series(&[result(5_000_000, 20, 5, 1)]);
-        let scale = progress_scale(&series);
+        let scale = progress_scale_in(&series, None);
         assert_eq!(scale.x1 - scale.x0, 2.0 * 86_400.0);
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0));
         assert_eq!(scale.at(rect, 5_000_000.0, scale.y0).x, 50.0);
