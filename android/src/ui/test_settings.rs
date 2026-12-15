@@ -339,16 +339,21 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent
                     let typed = super::heart::number_row(
                         ui,
                         "Braking effort",
-                        super::heart::Number::whole(BRAKE_SHARE, Some(brake_pct), "%", (5, 100)),
+                        super::heart::Number::whole(BRAKE_SHARE, Some(brake_pct), "%", (0, 100)),
                     );
-                    if let Some(p) = typed.map(|p| link::tm_brake_share(link::with_brake_pct(0, p)))
+                    // 0 stays 0 (braking off, below); the rest in 5% steps.
+                    let typed = typed.map(|p| match p {
+                        0 => 0,
+                        p => link::tm_brake_share(link::with_brake_pct(0, p)),
+                    });
+                    if let Some(p) = typed
                         && p != brake_pct
                     {
                         brake_pct = p;
                         stepped = true;
                     }
                     ui.spacing_mut().slider_width = ui.available_width();
-                    let slider = egui::Slider::new(&mut brake_pct, 5..=100)
+                    let slider = egui::Slider::new(&mut brake_pct, 0..=100)
                         .step_by(5.0)
                         .show_value(false);
                     let slider = ui.add(slider);
@@ -357,6 +362,13 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent
                     });
                     if slider.changed() {
                         stepped = true;
+                    }
+                    // None of the braking: Count braking too goes off, and
+                    // comes back on at all of it.
+                    if brake_pct == 0 {
+                        brake = false;
+                        brake_pct = 100;
+                        changed = true;
                     }
                 }
                 changed |= toggle::show(ui, &mut air, AIR).changed();

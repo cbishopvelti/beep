@@ -1,6 +1,6 @@
 //! Settings' Treadmill options (`egui_kittest`, no pixels, the demo data):
 //! Braking effort, a box to type into and a slider under it in 5% steps,
-//! shown only while Count braking too is on, its share kept while that is off; and Shuttle beeps, on at
+//! shown only while Count braking too is on (0 turns that off), its share kept while that is off; and Shuttle beeps, on at
 //! first, off for no beep or buzz each shuttle. A file of its own: the
 //! process has one store.
 
@@ -94,11 +94,39 @@ fn braking_effort_shows_with_braking_and_shuttle_beeps_turn_off() {
     click(&mut h, BRAKE);
     assert_eq!(link::tm_brake_pct(tm()), 90);
     assert_eq!(share(&h), Some(90.0));
+    // Down to 0: Count braking too goes off, and back on at 100%.
+    let node = h
+        .get_all_by_label(SHARE)
+        .find(|n| n.value().is_some())
+        .unwrap();
+    node.click();
+    h.run_steps(2);
+    h.get_all_by_label(SHARE)
+        .find(|n| n.value().is_some())
+        .unwrap()
+        .type_text("0");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(HOLD);
+    assert_eq!(link::tm_brake_pct(tm()), 0);
+    assert_eq!(share(&h), None);
+    click(&mut h, BRAKE);
+    assert_eq!(link::tm_brake_pct(tm()), 100);
+    h.get_by_role(Role::Slider).focus();
+    h.run_steps(2);
+    for _ in 0..20 {
+        h.key_press(egui::Key::ArrowLeft);
+        h.run_steps(2);
+    }
+    h.run_steps(HOLD);
+    assert_eq!(link::tm_brake_pct(tm()), 0, "slid to 0");
+    assert_eq!(share(&h), None);
     // Shuttle beeps: on at first; off sets the bit, the rest kept.
     assert_eq!(tm() & link::TM_QUIET, 0);
     click(&mut h, "Shuttle beeps");
     assert_ne!(tm() & link::TM_QUIET, 0);
-    assert_eq!(link::tm_brake_pct(tm()), 90);
+    assert_eq!(link::tm_brake_pct(tm()), 0);
+    assert_eq!(link::tm_brake_share(tm()), 100);
     click(&mut h, "Shuttle beeps");
     assert_eq!(tm() & link::TM_QUIET, 0);
 }
