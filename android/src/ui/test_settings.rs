@@ -337,13 +337,13 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent
                 changed |= toggle::show(ui, &mut brake, BRAKE).changed();
                 if brake {
                     ui.horizontal(|ui| {
-                        ui.label(BRAKE_SHARE);
+                        let label = ui.label(BRAKE_SHARE);
                         ui.spacing_mut().slider_width =
-                            (ui.available_width() - 70.0).clamp(80.0, 220.0);
+                            (ui.available_width() - 100.0).clamp(60.0, 220.0);
                         let slider = egui::Slider::new(&mut brake_pct, 5..=100)
                             .step_by(5.0)
                             .suffix("%");
-                        if ui.add(slider).changed() {
+                        if ui.add(slider).labelled_by(label.id).changed() {
                             stepped = true;
                         }
                     });
