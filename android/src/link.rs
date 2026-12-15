@@ -66,16 +66,82 @@ pub const EXTRAS: [&str; 33] = [
     "table", "edit", "shift", "sh", "miss", "late", "tm",
 ];
 /// The treadmill setting (`tm`, 0 to [`MAX_TM`]): these added up. On.
-pub const TM_ON: u8 = 1;
+pub const TM_ON: u32 = 1;
 /// The incline counts braking as well as speeding up again (twice the work).
-pub const TM_BRAKE: u8 = 2;
-/// The incline adds [`crate::tables::AIR`] for air resistance.
-pub const TM_AIR: u8 = 4;
+pub const TM_BRAKE: u32 = 2;
+/// The incline adds air resistance's slope ([`crate::tables::air`]).
+pub const TM_AIR: u32 = 4;
+/// A fixed incline, the same at every level, is the setting's rest:
+/// `tm` / [`TM_FIXED`], 0 for each level's own (worked out from the
+/// turns), else 1 more than the incline in tenths of a percent (so 1 is a
+/// flat 0.0%, 21 is 2.0%). The braking and air options are kept with it,
+/// for when it's back on each level's own, but don't change it.
+pub const TM_FIXED: u32 = 8;
+/// The highest fixed incline, tenths of a percent (15%, a treadmill's
+/// usual most).
+pub const MAX_FIXED: u32 = 150;
+/// The runner's body weight, whole kg, for the air resistance
+/// ([`crate::tables::air`]), is the setting's top: `tm` / [`TM_KG`]; 0
+/// until set, as [`DEFAULT_KG`].
+pub const TM_KG: u32 = 2048;
+/// The body weights the setting takes, kg.
+pub const KG: (u32, u32) = (30, 200);
+/// The body weight until one is set, kg.
+pub const DEFAULT_KG: u32 = 70;
 /// The highest treadmill setting.
-pub const MAX_TM: u8 = 7;
+pub const MAX_TM: u32 = KG.1 * TM_KG + (MAX_FIXED + 1) * TM_FIXED + 7;
 /// The treadmill setting until one is chosen: off, with braking and air
 /// resistance for when it's turned on.
-pub const DEFAULT_TM: u8 = TM_BRAKE | TM_AIR;
+pub const DEFAULT_TM: u32 = TM_BRAKE | TM_AIR;
+
+/// The fixed incline in treadmill setting `tm`, tenths of a percent;
+/// `None` for each level's own.
+pub fn tm_fixed(tm: u32) -> Option<u32> {
+    (tm % TM_KG / TM_FIXED).checked_sub(1)
+}
+
+/// The body weight in treadmill setting `tm`, kg.
+pub fn tm_kg(tm: u32) -> u32 {
+    match tm / TM_KG {
+        0 => DEFAULT_KG,
+        kg => kg,
+    }
+}
+
+/// `tm` with body weight `kg` (brought into [`KG`]).
+pub fn with_kg(tm: u32, kg: u32) -> u32 {
+    tm % TM_KG + kg.clamp(KG.0, KG.1) * TM_KG
+}
+
+/// Whether `tm` is a treadmill setting the watch takes: a whole number to
+/// [`MAX_TM`] with its fixed incline to [`MAX_FIXED`] and its weight 0 or
+/// in [`KG`].
+pub fn tm_ok(tm: u32) -> bool {
+    let kg = tm / TM_KG;
+    tm <= MAX_TM
+        && (tm % TM_KG / TM_FIXED) <= MAX_FIXED + 1
+        && (kg == 0 || (KG.0..=KG.1).contains(&kg))
+}
+
+/// `tm` with fixed incline `fixed` (tenths of a percent, at most
+/// [`MAX_FIXED`]; `None` for each level's own).
+pub fn with_fixed(tm: u32, fixed: Option<u32>) -> u32 {
+    tm - tm % TM_KG + tm % TM_FIXED + fixed.map_or(0, |f| f.min(MAX_FIXED) + 1) * TM_FIXED
+}
+
+/// What of treadmill setting `tm` makes a test a type of its own: 0 off
+/// one; with a fixed incline, not the options it doesn't use; never the
+/// body weight.
+pub fn tm_kind(tm: u32) -> u32 {
+    let tm = tm % TM_KG;
+    if tm & TM_ON == 0 {
+        0
+    } else if tm_fixed(tm).is_some() {
+        tm & !(TM_BRAKE | TM_AIR)
+    } else {
+        tm
+    }
+}
 
 /// The most beeps missed in a row Auto stop can be set to (0 is off).
 pub const MAX_MISS: u8 = 5;
@@ -326,7 +392,7 @@ pub fn miss_line(miss: u8) -> String {
 /// ([`TM_ON`] on: no turns, so no turn detection, and each level's
 /// incline shown, with [`TM_BRAKE`] and [`TM_AIR`] its options), at most
 /// [`MAX_TM`]. Only to a watch whose `state` has `tm` (0.0.16 on).
-pub fn tm_line(tm: u8) -> String {
+pub fn tm_line(tm: u32) -> String {
     gb(&format!(
         "{{\"t\":\"beeptest-set\",\"tm\":{}}}",
         tm.min(MAX_TM)
@@ -447,7 +513,7 @@ pub struct State {
     /// Its treadmill setting (`tm`, from 0.0.16: 0 to [`MAX_TM`], the
     /// `TM_*` added up): `None` from a watch app without it (or a `tm`
     /// that isn't one).
-    pub tm: Option<u8>,
+    pub tm: Option<u32>,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -557,7 +623,7 @@ pub struct LiveRun {
     /// It runs on a treadmill (`tm`, from 0.0.16: the treadmill setting,
     /// with [`TM_ON`]; 0 off one): no turn detection, each level's incline
     /// shown.
-    pub tm: u8,
+    pub tm: u32,
 }
 
 // `t` and `gs` are checked finite.
@@ -600,6 +666,16 @@ fn shown(s: &str) -> String {
     } else {
         format!("{cut:?}")
     }
+}
+
+/// A treadmill setting ([`tm_ok`]), else `None`.
+fn tm_text(v: &str) -> Option<u32> {
+    (1..=6)
+        .contains(&v.len())
+        .then(|| unsigned(v))
+        .flatten()
+        .filter(|&n| n <= u64::from(MAX_TM) && tm_ok(n as u32))
+        .map(|n| n as u32)
 }
 
 /// A whole number from 0 to `max` written with at most 2 digits, else
@@ -730,7 +806,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 edit: extras.get("edit").is_some_and(|l| l == "1"),
                 shift: extras.get("shift").is_some_and(|l| l == "1"),
                 miss: extras.get("miss").and_then(|v| small(v, MAX_MISS)),
-                tm: extras.get("tm").and_then(|v| small(v, MAX_TM)),
+                tm: extras.get("tm").and_then(|v| tm_text(v)),
             }))
         }
         "live" => match get("st")? {
@@ -783,7 +859,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                     late: extras.get("late").and_then(|v| small(v, 99)),
                     tm: extras
                         .get("tm")
-                        .and_then(|v| small(v, MAX_TM))
+                        .and_then(|v| tm_text(v))
                         .filter(|&n| n & TM_ON != 0)
                         .unwrap_or(0),
                 })))
@@ -1047,7 +1123,7 @@ fn history_entry(v: &serde_json::Value) -> Option<crate::store::Entry> {
         avg: small("avg")?,
         // (Stopped by turn detection, for so many beeps late in a row.)
         late: small("late").filter(|&n| n > 0 && n <= 99),
-        tm: small("tm").is_some_and(|n| n > 0),
+        tm: crate::store::tm_entry(small("tm")),
     })
 }
 
@@ -1705,7 +1781,7 @@ mod tests {
                 max: 139,
                 avg: 120,
                 late: None,
-                tm: false,
+                tm: 0,
             }
         );
         assert_eq!((entries[1].t, entries[1].dur), (1_781_258_400_000, 151));

@@ -19,13 +19,20 @@ test("tables: 8.0 then 9.0 km/h, +0.5 a level, about a minute each", async h => 
     }
 });
 
-test("incline (treadmill mode): the slope whose climb over a shuttle takes the kinetic energy a turn restarts, v^2 / (2 g L); twice that counting braking, and 1% for the air", async h => {
-  // worked out here: sin a = v^2 / (2 g L), the grade 100 tan a (braking: v^2 / (g L); air: +1)
-  const grade = (kmh, L, f) => { const v = kmh / 3.6, x = v * v / (2 * 9.80665 * L) * (f & 2 ? 2 : 1); return 100 * x / Math.sqrt(1 - x * x) + (f & 4 ? 1 : 0); };
+test("incline (treadmill mode): the slope whose climb over a shuttle takes the kinetic energy a turn restarts, v^2 / (2 g L); twice that counting braking; the air's drag as a slope for the body weight; or a fixed one", async h => {
+  // worked out here: sin a = v^2 / (2 g L), the grade 100 tan a (braking: v^2 / (g L);
+  // air: + 100 x 1/2 rho CdA v^2 / (kg g), rho 1.225, CdA 0.4, 70 kg unless the setting says)
+  const air = (v, kg) => 100 * 0.5 * 1.225 * 0.4 * v * v / ((kg || 70) * 9.80665);
+  const grade = (kmh, L, f) => { const v = kmh / 3.6, x = v * v / (2 * 9.80665 * L) * (f & 2 ? 2 : 1); return 100 * x / Math.sqrt(1 - x * x) + (f & 4 ? air(v, Math.floor(f / 2048)) : 0); };
   const inc = (m, l, p, f) => h.eval(`${BT}.incline(${m},${l},${JSON.stringify(p)},${f || 0})`);
-  for (const f of [1, 3, 5, 7])
+  for (const f of [1, 3, 5, 7, 7 + 2048 * 55, 5 + 2048 * 120])
     assert.near(inc(20, 3, 0, f), grade(9.5, 20, f), 1e-9, "options " + f);
-  assert.eq([1, 3, 5, 7].map(f => inc(20, 1, 0, f).toFixed(1)), ["1.3", "2.5", "2.3", "3.5"]);
+  assert.eq([1, 3, 5, 7].map(f => inc(20, 1, 0, f).toFixed(1)), ["1.3", "2.5", "1.4", "2.7"]);
+  assert.eq([5, 7, 7 + 2048 * 55, 7 + 2048 * 90].map(f => inc(20, 21, 0, f).toFixed(1)), ["7.7", "14.5", "14.8", "14.3"]);
+  // a fixed incline (8 x (1 + tenths of a percent)): that at every level, whatever the options
+  assert.eq([1, 21].map(l => inc(20, l, 0, 7 + 8 * 26).toFixed(1)), ["2.5", "2.5"]);
+  assert.eq(inc(20, 9, 0, 1 + 8).toFixed(1), "0.0");
+  assert.eq(h.eval(`[${BT}.tmFixed(7), ${BT}.tmFixed(7 + 8 * 26), ${BT}.tmKg(7), ${BT}.tmKg(7 + 2048 * 82)]`), [null, 25, 70, 82]);
   for (const [m, l, p, kmh] of [[20, 1, 0, 8], [20, 2, 0, 9], [20, 21, 0, 18.5], [15, 1, 0, 8], [18, 3, 4, 9.5], [20, 2, [10, 1], 11]])
     assert.near(inc(m, l, p), grade(kmh, m), 1e-9, `${m}m level ${l} of ${JSON.stringify(p)}`);
   // the police test: its table's seconds a shuttle, always on 15m
@@ -34,8 +41,10 @@ test("incline (treadmill mode): the slope whose climb over a shuttle takes the k
   assert.near(inc(20, 2, "t8.5x7;9x8"), grade(9, 20), 1e-9);
   // the screens' one decimal: 1.3% at the standard test's start, 6.7% at its end
   assert.eq([inc(20, 1, 0).toFixed(1), inc(20, 21, 0).toFixed(1), inc(15, 21, 0).toFixed(1)], ["1.3", "6.7", "9.0"]);
-  // the setting: 0 to 7, true is on with braking and air, anything else 6 (off, with them)
-  assert.eq(h.eval(`[0,1,7,true,8,-1,1.5,"1",undefined].map(${BT}.tmSet)`), [0, 1, 7, 7, 6, 6, 6, 6, 6]);
+  // the setting: options, a fixed incline to 15% and a weight of 30 to 200 kg; true is on with
+  // braking and air, anything else 6 (off, with them)
+  assert.eq(h.eval(`[0,1,7,true,8,7+8*151,7+8*152,7+2048*30,7+2048*200,7+2048*29,7+2048*201,-1,1.5,"1",undefined].map(${BT}.tmSet)`),
+    [0, 1, 7, 7, 8, 1215, 6, 61447, 409607, 6, 6, 6, 6, 6, 6]);
 });
 
 test("other speed progressions: 8.0, 8.5, 9.0... and 8.5, 9.5, 10.0..., levels over a minute", async h => {

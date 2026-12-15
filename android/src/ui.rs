@@ -202,7 +202,7 @@ pub(crate) struct View {
     pub results: Vec<TestResult>,
     /// The best result on each course and speed progression: (course in
     /// m, `p`) to its log's name.
-    pub bests: BTreeMap<(u32, crate::tables::Prog), String>,
+    pub bests: BTreeMap<crate::store::Kind, String>,
     pub watch: WatchState,
     /// The test settings, and which aren't on the watch yet.
     pub settings: TestSettings,
@@ -242,7 +242,7 @@ impl View {
 
     /// Whether `r` is the best on its course and speed progression.
     pub fn is_best(&self, r: &TestResult) -> bool {
-        self.bests.get(&(r.entry.m, r.entry.p)) == Some(&r.entry.f)
+        self.bests.get(&r.entry.kind()) == Some(&r.entry.f)
     }
 }
 
@@ -353,14 +353,15 @@ impl App {
         &self.page
     }
 
-    /// The test type Results shows (a course and speed progression), or
+    /// The test type Results shows (a course, speed progression and
+    /// treadmill setting), or
     /// `None` for all of them.
-    pub fn results_filter(&self) -> Option<(u32, crate::tables::Prog)> {
+    pub fn results_filter(&self) -> Option<crate::store::Kind> {
         self.results.filter
     }
 
     /// Shows test type `filter` on Results (the desktop's screenshots).
-    pub fn set_results_filter(&mut self, filter: Option<(u32, crate::tables::Prog)>) {
+    pub fn set_results_filter(&mut self, filter: Option<crate::store::Kind>) {
         self.results.filter = filter;
     }
 

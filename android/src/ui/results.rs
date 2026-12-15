@@ -24,8 +24,9 @@
 
 use super::{App, Page, card, chart, chip, medium, status};
 use crate::health;
+use crate::link;
 use crate::platform;
-use crate::store::{LogState, TestResult};
+use crate::store::{Kind, LogState, TestResult};
 use crate::sync::{Input, Progress};
 use crate::tables::Prog;
 use egui::{Frame, Margin, RichText};
@@ -112,6 +113,29 @@ pub(crate) fn heart_rate(avg: u32, max: u32) -> String {
     }
 }
 
+/// What a result's treadmill setting `tm` is called (on a card, the
+/// filter's chip): "Treadmill" with what its incline counted besides
+/// speeding up, "Treadmill (braking, air)", or with a fixed one,
+/// "Treadmill 2.0%"; `None` for a test run between two lines.
+pub(crate) fn treadmill_label(tm: u32) -> Option<String> {
+    if tm & link::TM_ON == 0 {
+        return None;
+    }
+    if let Some(f) = link::tm_fixed(tm) {
+        return Some(format!("Treadmill {:.1}%", f64::from(f) / 10.0));
+    }
+    let options: Vec<&str> = [(link::TM_BRAKE, "braking"), (link::TM_AIR, "air")]
+        .into_iter()
+        .filter(|&(b, _)| tm & b != 0)
+        .map(|(_, w)| w)
+        .collect();
+    Some(if options.is_empty() {
+        "Treadmill".into()
+    } else {
+        format!("Treadmill ({})", options.join(", "))
+    })
+}
+
 /// What a card says of a test the phone ran alone (`Entry::on_phone`), in
 /// place of its heart rate.
 pub(crate) const ON_PHONE: &str = "📱 Run on the phone, no heart rate";
@@ -121,10 +145,9 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
     let e = &r.entry;
     CardText {
         when: when(e.t, now_s),
-        course: if e.tm {
-            format!("{} m · treadmill", e.m)
-        } else {
-            format!("{} m", e.m)
+        course: match treadmill_label(e.tm) {
+            Some(t) => format!("{} m · {t}", e.m),
+            None => format!("{} m", e.m),
         },
         score: e.score_text(),
         facts: format!(
@@ -175,10 +198,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         app.results.filter = pick;
     }
     let filter = app.results.filter;
-    let shows = |r: &TestResult| filter.is_none_or(|f| (r.entry.m, r.entry.p) == f);
+    let shows = |r: &TestResult| filter.is_none_or(|f| r.entry.kind() == f);
     if app.view.results.iter().filter(|r| shows(r)).count() >= 2 {
         let mut series = chart::progress_series(&app.view.results);
-        series.retain(|s| filter.is_none_or(|f| (s.m, s.p) == f));
+        series.retain(|s| filter.is_none_or(|f| s.kind() == f));
         card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             // The units by the heading, so a legend with long speed
@@ -199,7 +222,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             if types.len() < 2 {
                 let items: Vec<_> = series
                     .iter()
-                    .map(|s| (chart::series_color(s.m, s.p), chart::series_label(s.m, s.p)))
+                    .map(|s| (chart::kind_color(s.kind()), chart::kind_label(s.kind())))
                     .collect();
                 chart::legend(ui, &items);
             }
@@ -222,41 +245,43 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
 /// Kept while the app runs, whichever page is open.
 #[derive(Debug, Default)]
 pub struct State {
-    pub filter: Option<(u32, Prog)>,
+    pub filter: Option<Kind>,
 }
 
-/// The test types in `results`, a course and speed progression each (as
-/// the chart's colours and Best: a result compares only with its own
-/// type's), in the chart's order (20 m first, the standard speeds first).
-pub(crate) fn test_types(results: &[TestResult]) -> Vec<(u32, Prog)> {
+/// The test types in `results`, a course, speed progression and
+/// treadmill setting each (as the chart's colours and Best: a result
+/// compares only with its own type's), in the chart's order (20 m first,
+/// the standard speeds first, between two lines before a treadmill).
+pub(crate) fn test_types(results: &[TestResult]) -> Vec<Kind> {
     chart::progress_series(results)
         .into_iter()
-        .map(|s| (s.m, s.p))
+        .map(|s| s.kind())
         .collect()
 }
 
 /// What the filter calls a test type, short enough for a chip: "20 m";
 /// on other speeds, how the watch's Speeds menu says them after the
 /// course, "20 m · 8.5, 9.5", "20 m · 8.5 +0.25" or "20 m · Table"; the
-/// police test (always on 15 m), "UK police".
-pub(crate) fn type_label(m: u32, p: Prog) -> String {
-    if p.is_police() {
+/// police test (always on 15 m), "UK police"; then on a treadmill its
+/// [`treadmill_label`], "20 m · Treadmill (braking, air)".
+pub(crate) fn type_label((m, p, tm): Kind) -> String {
+    let course = if p.is_police() {
         "UK police".into()
     } else if p == Prog::STANDARD {
         format!("{m} m")
     } else {
         format!("{m} m · {}", p.short())
+    };
+    match treadmill_label(tm) {
+        Some(t) => format!("{course} · {t}"),
+        None => course,
     }
 }
 
 /// The filter: "All", then a chip a test type with the colour of its
 /// dots on the chart, so it's the chart's key too. What was tapped:
 /// `Some(None)` for All, `Some(Some(type))` for a type.
-fn type_filter(
-    ui: &mut egui::Ui,
-    types: &[(u32, Prog)],
-    on: Option<(u32, Prog)>,
-) -> Option<Option<(u32, Prog)>> {
+fn type_filter(ui: &mut egui::Ui, types: &[Kind], on: Option<Kind>) -> Option<Option<Kind>> {
     const TALL: f32 = 36.0;
     let mut tapped = None;
     ui.scope(|ui| {
@@ -266,11 +291,11 @@ fn type_filter(
             if chip::choice(ui, ALL, on.is_none(), TALL).clicked() {
                 tapped = Some(None);
             }
-            for &(m, p) in types {
-                let text = type_label(m, p);
-                let dot = chart::series_color(m, p);
-                if chip::choice_dot(ui, &text, on == Some((m, p)), TALL, dot).clicked() {
-                    tapped = Some(Some((m, p)));
+            for &k in types {
+                let text = type_label(k);
+                let dot = chart::kind_color(k);
+                if chip::choice_dot(ui, &text, on == Some(k), TALL, dot).clicked() {
+                    tapped = Some(Some(k));
                 }
             }
         });
@@ -573,7 +598,7 @@ mod tests {
                 max: 187,
                 avg: 160,
                 late: None,
-                tm: false,
+                tm: 0,
             },
             log,
             edited: None,
@@ -585,12 +610,31 @@ mod tests {
     /// watch's Speeds menu calls them; the police test by name.
     #[test]
     fn a_test_type_is_named_short_enough_for_a_chip() {
-        assert_eq!(type_label(20, Prog::STANDARD), "20 m");
-        assert_eq!(type_label(15, Prog::STANDARD), "15 m");
-        assert_eq!(type_label(20, Prog::Preset(2)), "20 m · 8.5, 9.5");
-        assert_eq!(type_label(15, Prog::POLICE), "UK police");
+        assert_eq!(type_label((20, Prog::STANDARD, 0)), "20 m");
+        assert_eq!(type_label((15, Prog::STANDARD, 0)), "15 m");
+        assert_eq!(type_label((20, Prog::Preset(2), 0)), "20 m · 8.5, 9.5");
+        assert_eq!(type_label((15, Prog::POLICE, 0)), "UK police");
         let custom = Prog::custom(8.5, 0.25).unwrap();
-        assert_eq!(type_label(25, custom), "25 m · 8.5 +0.25");
+        assert_eq!(type_label((25, custom, 0)), "25 m · 8.5 +0.25");
+        // On a treadmill: what its incline counted, or the fixed one.
+        assert_eq!(
+            type_label((20, Prog::STANDARD, 7)),
+            "20 m · Treadmill (braking, air)"
+        );
+        assert_eq!(
+            type_label((20, Prog::STANDARD, 5)),
+            "20 m · Treadmill (air)"
+        );
+        assert_eq!(type_label((15, Prog::STANDARD, 1)), "15 m · Treadmill");
+        let two = link::with_fixed(link::TM_ON, Some(20));
+        assert_eq!(
+            type_label((20, Prog::STANDARD, two)),
+            "20 m · Treadmill 2.0%"
+        );
+        assert_eq!(
+            type_label((20, Prog::STANDARD, link::with_fixed(1, Some(0)))),
+            "20 m · Treadmill 0.0%"
+        );
     }
 
     /// The types are the chart's, in its order, each once.
@@ -613,10 +657,35 @@ mod tests {
         assert_eq!(
             test_types(&results),
             [
-                (20, Prog::STANDARD),
-                (20, Prog::Preset(2)),
-                (15, Prog::STANDARD),
-                (15, Prog::POLICE),
+                (20, Prog::STANDARD, 0),
+                (20, Prog::Preset(2), 0),
+                (15, Prog::STANDARD, 0),
+                (15, Prog::POLICE, 0),
+            ]
+        );
+        // On a treadmill, a type of its own for each setting, after the
+        // same course and speeds between lines; a fixed incline's type
+        // doesn't keep the options it didn't use.
+        let tm = |tm: u32, t: i64| {
+            let mut r = on(20, Prog::STANDARD, t);
+            r.entry.tm = tm;
+            r
+        };
+        let fixed = |tm| link::with_fixed(tm, Some(20));
+        let results = [
+            on(20, Prog::STANDARD, 1),
+            tm(7, 2),
+            tm(1, 3),
+            tm(fixed(7), 4),
+            tm(fixed(1), 5),
+        ];
+        assert_eq!(
+            test_types(&results),
+            [
+                (20, Prog::STANDARD, 0),
+                (20, Prog::STANDARD, 1),
+                (20, Prog::STANDARD, 7),
+                (20, Prog::STANDARD, fixed(1)),
             ]
         );
         assert!(test_types(&[]).is_empty());
