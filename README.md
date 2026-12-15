@@ -98,8 +98,8 @@ incline makes up for the turns you no longer do:
   **sin a = v² / (2 g L)** (your weight drops out). The incline shown is its grade, 100 tan a, to
   one decimal.
 * Two options, in the phone app's Settings under Treadmill (both on at first; the watch follows
-  them): **Count braking too**, as stopping takes work from your muscles as well, which doubles
-  it (sin a = v² / (g L)), and **Add 1% for air resistance**, the air you don't push through on
+  them): **Count braking too**, as stopping takes as much work from your muscles as speeding
+  up, so twice the work goes into the slope (sin a = v² / (g L)), and **Add 1% for air resistance**, the air you don't push through on
   a treadmill.
 
   | | 20 m, level 1 (8 km/h) | 20 m, level 21 (18.5 km/h) | 15 m, level 1 | 15 m, level 21 |
@@ -433,7 +433,7 @@ corrected on the phone only; the watch shows them.
   With a watch it needs Beep Test 0.0.15 there, and says so on an older one; a test on the
   phone alone uses the phone's own sensors.
 * **Treadmill**: run the test on a treadmill ([Treadmill](#treadmill)), with its two options
-  under it while it's on, **Count braking too (doubles the incline)** and **Add 1% for air
+  under it while it's on, **Count braking too (stopping takes work as well)** and **Add 1% for air
   resistance** (both on at first). The Test page shows the
   level's incline under its speed, and on a level's last shuttle the next level's speed and
   incline; the countdown says level 1's. With "Its speed" said at each new level, the incline is

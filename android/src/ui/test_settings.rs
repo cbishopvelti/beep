@@ -270,7 +270,7 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u8, watch: &WatchState) -> bool {
 }
 
 /// The Treadmill options' switches.
-pub(crate) const BRAKE: &str = "Count braking too (doubles the incline)";
+pub(crate) const BRAKE: &str = "Count braking too (stopping takes work as well)";
 pub(crate) const AIR: &str = "Add 1% for air resistance";
 
 /// What the Treadmill switch does, under it: with it on, what the test
