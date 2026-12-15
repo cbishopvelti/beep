@@ -39,7 +39,7 @@ test("button on the start screen opens the menu and never starts a test", async 
   await open(h);
   press(h, 150);
   assert.eq(h.eval("view"), "menu");
-  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "GPS speed", "Auto stop", "Results", "Exit"]);
+  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "GPS speed", "Treadmill", "Auto stop", "Results", "Exit"]);
   assert(!h.eval(`${BT}.active()`));
   assert.eq(h.eval("MENU.Course.format(MENU.Course.value)"), "20m");
   assert.eq(h.eval("MENU.Course.max"), 1, "only 20m and 15m");
@@ -169,6 +169,46 @@ test("Auto stop: 2 late by default, Off to 5 in the menu, remembered and used; t
   await h.wait(3100);
   assert.eq(h.eval('require("Storage").readJSON("beeptest.state.json",1).ms'), 0);
   assert.eq(h.eval("MAG_USERS"), {});
+});
+
+test("Treadmill: off by default, remembered; the start screen says it, the countdown says level 1's speed and incline, the running screen the incline and the next level's on its last shuttle; no compass; the result says so", async h => {
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval('MENU.Treadmill.value'), false);
+  h.tx('MENU.Treadmill.onchange(true)');
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").tm'), true);
+  await h.load("beeptest.app.js");
+  spyMenu(h);
+  spyDraw(h);
+  h.tx("showReady()");
+  assert(h.eval("DRAWN").includes("Treadmill"), h.eval("DRAWN"));
+  h.tx("showMenu()");
+  assert.eq(h.eval('MENU.Treadmill.value'), true);
+  h.tx('MENU["Start test"]()');
+  await h.wait(100);
+  h.tx("DRAWN=[];drawRun()");
+  assert(h.eval("DRAWN").includes("8.0km/h 1.3%"), "countdown: " + h.eval("DRAWN"));
+  await h.wait(3100);
+  const st = h.eval('require("Storage").readJSON("beeptest.state.json",1)');
+  assert.eq([st.tm, st.ms], [1, 0], "Auto stop 2 (the default) is off on a treadmill");
+  assert.eq(h.eval("MAG_USERS"), {});
+  h.tx("DRAWN=[];drawRun()");
+  assert(h.eval("DRAWN").includes("1.3% incline"), "running: " + h.eval("DRAWN"));
+  assert(h.eval("DRAWN").some(d => /^0:0\d  0m$/.test(d)), "the distance by the time: " + h.eval("DRAWN"));
+  // the level's last shuttle: what to set for the next one
+  h.tx(`${BT}.cancel()`);
+  h.tx(`${BT}.start(20,{tm:true,start:Date.now()-${Math.round(timeAt(h, 20, 1, 6) * 1000 + 500)}})`);
+  h.tx("DRAWN=[];drawRun()");
+  assert(h.eval("DRAWN").some(d => /^NEXT 9\.0km\/h 1\.6% \ds$/.test(d)), "next: " + h.eval("DRAWN"));
+  assert(h.eval("DRAWN").includes("1.3% incline"), h.eval("DRAWN"));
+  const res = h.eval(`${BT}.stop(false)`);
+  assert.eq(res.tm, 1);
+  h.tx("DRAWN=[]");
+  h.tx(`showResult(${JSON.stringify(res)},showReady)`);
+  assert(h.eval("DRAWN").includes("on a treadmill  (20m)"), h.eval("DRAWN"));
+  h.tx("showReady()");
+  assert(h.eval("DRAWN").includes("Last: 1.6 (20m tm)"), h.eval("DRAWN"));
+  assert.eq(h.errors, []);
 });
 
 test("button during the countdown cancels it", async h => {

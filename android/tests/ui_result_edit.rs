@@ -120,6 +120,7 @@ fn phone_result(store: &Store, t: i64, m: u32, p: Prog, s: Score) -> String {
         max: 0,
         avg: 0,
         late: None,
+        tm: false,
     };
     let log = format!(
         "start,{},0,{m}\n0.0,0,0,1,0,0.0\n1.0,0,0,1,0,2.0\n",

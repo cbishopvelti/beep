@@ -215,6 +215,10 @@ pub enum Input {
     /// (pending until it says it has it, as the course; kept pending for a
     /// watch app without it, which gets it once it's updated).
     SetMiss(u8),
+    /// The user turned Settings' Treadmill on or off: saved with the test
+    /// settings and sent to the watch (pending as Auto stop, and kept
+    /// pending for a watch app without it).
+    SetTreadmill(bool),
     /// For the phone's test (`crate::run`): Start, Stop, the Test page
     /// showing, a frame.
     Test(run::Input),
@@ -471,6 +475,7 @@ impl Engine {
             Input::SetBell(on) => self.set_bell(store, on, &mut out),
             Input::SetSay(say) => self.set_say(store, say, &mut out),
             Input::SetMiss(miss) => self.set_miss(store, miss, &mut out),
+            Input::SetTreadmill(tm) => self.set_tm(store, tm, &mut out),
             Input::Opened | Input::SyncNow => self.ask(store, now_ms, &mut out),
             Input::LinkConnected => {
                 self.ask(store, now_ms, &mut out);
@@ -754,6 +759,26 @@ impl Engine {
         }
     }
 
+    /// Treadmill mode ([`Input::SetTreadmill`]): saved and pending, and
+    /// sent to a watch that has it.
+    fn set_tm(&mut self, store: &Store, tm: bool, out: &mut Output) {
+        let (mut set, mut pending) = store.test_settings_pending();
+        if set.tm == tm && !pending.tm {
+            return;
+        }
+        set.tm = tm;
+        pending.tm = true;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+        if store.watch_state().tm.is_some() {
+            out.lines.push(link::tm_line(tm));
+            self.set_tries = 1;
+        }
+    }
+
     /// The pending test settings, on a `state` from the watch (`before` is
     /// what its last one said): those it says are done, those changed on
     /// the watch since (or that it hasn't taken after [`SET_TRIES`] tries)
@@ -848,17 +873,26 @@ impl Engine {
             ),
             None => None,
         };
-        if (m, gps, p, miss) != (None, None, None, None) && !given_up {
+        // Treadmill mode the same way.
+        let tm = match s.tm {
+            Some(wt) => field(&mut pending.tm, &mut set.tm, wt, before.tm, given_up, true),
+            None => None,
+        };
+        if (m, gps, p, miss, tm) != (None, None, None, None, None) && !given_up {
             if (m, gps, p) != (None, None, None) {
                 out.lines.push(link::set_line(m, gps, p));
             }
             if let Some(miss) = miss {
                 out.lines.push(link::miss_line(miss));
             }
+            if let Some(tm) = tm {
+                out.lines.push(link::tm_line(tm));
+            }
             self.set_tries += 1;
         }
         if !(crate::store::Pending {
             miss: pending.miss && s.miss.is_some(),
+            tm: pending.tm && s.tm.is_some(),
             ..pending
         })
         .any()
@@ -978,6 +1012,7 @@ impl Engine {
             miss: s.miss,
             run: s.run.clone(),
             heard: Some(now_ms.div_euclid(1000)),
+            tm: s.tm,
         };
         if let Err(e) = store.save_watch_state(&saved) {
             warn("save", "watch.json", &e);
@@ -1316,6 +1351,7 @@ mod tests {
             max: 150,
             avg: 130,
             late: None,
+            tm: false,
         }
     }
 
@@ -1356,6 +1392,7 @@ mod tests {
             edit: false,
             shift: false,
             miss: None,
+            tm: None,
         }))
     }
 
@@ -2218,6 +2255,7 @@ mod tests {
                     sh: None,
                     miss: None,
                     late: None,
+                    tm: false,
                 },
             ))));
             t.go(Input::Test(run::Input::Page(false)));
@@ -2340,6 +2378,64 @@ mod tests {
         assert!(!t.store.test_settings_pending().1.any());
         // The watch's state keeps it.
         assert_eq!(t.store.watch_state().miss, Some(1));
+    }
+
+    /// A `state` with treadmill mode `tm` (`None`: a watch app without it).
+    fn says_tm(tm: Option<bool>) -> Input {
+        let Input::Watch(WatchEvent::State(s)) = says(20, false, Some(Prog::STANDARD), true) else {
+            unreachable!()
+        };
+        Input::Watch(WatchEvent::State(State { tm, ..s }))
+    }
+
+    #[test]
+    fn treadmill_goes_to_the_watch_and_comes_from_it_and_waits_for_an_older_one() {
+        let mut t = T::new();
+        assert!(!t.store.test_settings().tm, "off at first");
+        // The watch's becomes the phone's while none is pending.
+        t.go(says_tm(Some(true)));
+        assert!(t.store.test_settings().tm);
+        assert!(!t.store.test_settings_pending().1.any());
+        // Changed on the phone: sent at once, pending until the watch says it.
+        assert_eq!(t.go(Input::SetTreadmill(false)), [link::tm_line(false)]);
+        assert_eq!(
+            link::tm_line(true),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"tm\":true})\n"
+        );
+        assert!(t.store.test_settings_pending().1.tm);
+        let lines = t.go(says_tm(Some(true)));
+        assert!(
+            lines.contains(&link::tm_line(false)),
+            "sent again: {lines:?}"
+        );
+        assert!(!t.store.test_settings().tm);
+        let lines = t.go(says_tm(Some(false)));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert!(!t.store.test_settings_pending().1.any());
+        // Changed on the watch since: the watch's.
+        t.go(says_tm(Some(true)));
+        assert!(t.store.test_settings().tm);
+        // A watch app without it: nothing sent, kept pending for when it's
+        // updated, and the other settings aren't held up.
+        t.go(says_tm(None));
+        assert!(t.go(Input::SetTreadmill(false)).is_empty());
+        let lines = t.go(says_tm(None));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert!(t.store.test_settings_pending().1.tm);
+        // Updated (it says off, its own first setting): the phone's goes.
+        t.go(Input::SetTreadmill(true));
+        let lines = t.go(says_tm(Some(false)));
+        assert!(lines.contains(&link::tm_line(true)), "{lines:?}");
+        assert!(t.store.test_settings().tm);
+        t.go(says_tm(Some(true)));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(t.store.watch_state().tm, Some(true));
     }
 
     #[test]
@@ -2898,6 +2994,7 @@ mod tests {
                 sh: None,
                 miss: None,
                 late: None,
+                tm: false,
             },
         ))));
         let watch = t.store.watch_state();

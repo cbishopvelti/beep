@@ -59,11 +59,11 @@ pub const MAX_DEL: usize = 30;
 /// `table` say what the watch app can run, `edit` that it keeps an
 /// edited score, and `shift` that it takes [`shift_line`] (whose answer is
 /// `live`'s `sh`); `state`'s and `live`'s `miss` and `live`'s `late` are
-/// turn detection's (Auto stop).
-pub const EXTRAS: [&str; 32] = [
+/// turn detection's (Auto stop), and their `tm` treadmill mode.
+pub const EXTRAS: [&str; 33] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
-    "table", "edit", "shift", "sh", "miss", "late",
+    "table", "edit", "shift", "sh", "miss", "late", "tm",
 ];
 /// The most beeps missed in a row Auto stop can be set to (0 is off).
 pub const MAX_MISS: u8 = 5;
@@ -310,6 +310,13 @@ pub fn miss_line(miss: u8) -> String {
     ))
 }
 
+/// `\x10GB({"t":"beeptest-set","tm":true})\n`: the watch's treadmill
+/// mode: no turns, so no turn detection, and each level's incline shown.
+/// Only to a watch whose `state` has `tm` (0.0.16 on).
+pub fn tm_line(tm: bool) -> String {
+    gb(&format!("{{\"t\":\"beeptest-set\",\"tm\":{tm}}}"))
+}
+
 /// `\x10GB({"t":"beeptest-edit","f":"...","l":7,"s":3})\n`: the score
 /// the runner says they reached in result `f` (its log's name), which the
 /// watch keeps on its history entry beside the recorded one (`el`, `es`,
@@ -421,6 +428,9 @@ pub struct State {
     /// that stop a test, 0 off): `None` from a watch app without turn
     /// detection (or a `miss` that isn't 0 to [`MAX_MISS`]).
     pub miss: Option<u8>,
+    /// Its treadmill mode (`tm`, from 0.0.16: `"1"` on, `"0"` off): `None`
+    /// from a watch app without it (or a `tm` that isn't either).
+    pub tm: Option<bool>,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -527,6 +537,9 @@ pub struct LiveRun {
     /// Beeps missed in a row now (`late`); `None` while the watch can't
     /// tell the runner's turns yet, or with Auto stop off.
     pub late: Option<u8>,
+    /// It runs on a treadmill (`tm` `"1"`, from 0.0.16): no turn
+    /// detection, each level's incline shown.
+    pub tm: bool,
 }
 
 // `t` and `gs` are checked finite.
@@ -699,6 +712,11 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 edit: extras.get("edit").is_some_and(|l| l == "1"),
                 shift: extras.get("shift").is_some_and(|l| l == "1"),
                 miss: extras.get("miss").and_then(|v| small(v, MAX_MISS)),
+                tm: match extras.get("tm").map(String::as_str) {
+                    Some("1") => Some(true),
+                    Some("0") => Some(false),
+                    _ => None,
+                },
             }))
         }
         "live" => match get("st")? {
@@ -749,6 +767,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                         .and_then(|v| small(v, MAX_MISS))
                         .filter(|&n| n > 0),
                     late: extras.get("late").and_then(|v| small(v, 99)),
+                    tm: extras.get("tm").is_some_and(|v| v == "1"),
                 })))
             }
             "idle" => {
@@ -1010,6 +1029,7 @@ fn history_entry(v: &serde_json::Value) -> Option<crate::store::Entry> {
         avg: small("avg")?,
         // (Stopped by turn detection, for so many beeps late in a row.)
         late: small("late").filter(|&n| n > 0 && n <= 99),
+        tm: small("tm").is_some_and(|n| n > 0),
     })
 }
 
@@ -1250,6 +1270,7 @@ mod tests {
                 edit: false,
                 shift: false,
                 miss: None,
+                tm: None,
             }))
         );
         let mut s = state();
@@ -1666,6 +1687,7 @@ mod tests {
                 max: 139,
                 avg: 120,
                 late: None,
+                tm: false,
             }
         );
         assert_eq!((entries[1].t, entries[1].dur), (1_781_258_400_000, 151));
@@ -1733,6 +1755,7 @@ mod tests {
                 sh: None,
                 miss: None,
                 late: None,
+                tm: false,
             })))
         );
         let Ok(WatchEvent::Live(Live::Run(r))) = parse_event(&live(&[

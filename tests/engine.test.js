@@ -19,6 +19,20 @@ test("tables: 8.0 then 9.0 km/h, +0.5 a level, about a minute each", async h => 
     }
 });
 
+test("incline (treadmill mode): the slope whose climb over a shuttle takes the kinetic energy a turn loses, v^2 / (2 g L)", async h => {
+  // worked out here: sin a = v^2 / (2 g L), the grade 100 tan a
+  const grade = (kmh, L) => { const v = kmh / 3.6, x = v * v / (2 * 9.80665 * L); return 100 * x / Math.sqrt(1 - x * x); };
+  const inc = (m, l, p) => h.eval(`${BT}.incline(${m},${l},${JSON.stringify(p)})`);
+  for (const [m, l, p, kmh] of [[20, 1, 0, 8], [20, 2, 0, 9], [20, 21, 0, 18.5], [15, 1, 0, 8], [18, 3, 4, 9.5], [20, 2, [10, 1], 11]])
+    assert.near(inc(m, l, p), grade(kmh, m), 1e-9, `${m}m level ${l} of ${JSON.stringify(p)}`);
+  // the police test: its table's seconds a shuttle, always on 15m
+  assert.near(inc(20, 5, 3), grade(15 * 3.6 / 5.5, 15), 1e-9);
+  // a custom table's own speeds
+  assert.near(inc(20, 2, "t8.5x7;9x8"), grade(9, 20), 1e-9);
+  // the screens' one decimal: 1.3% at the standard test's start, 6.7% at its end
+  assert.eq([inc(20, 1, 0).toFixed(1), inc(20, 21, 0).toFixed(1), inc(15, 21, 0).toFixed(1)], ["1.3", "6.7", "9.0"]);
+});
+
 test("other speed progressions: 8.0, 8.5, 9.0... and 8.5, 9.5, 10.0..., levels over a minute", async h => {
   const sp = p => h.eval(`[1,2,3,21].map(function(l){return ${BT}.speed(l,${p})})`);
   assert.eq(sp(1), [8, 8.5, 9, 18]);

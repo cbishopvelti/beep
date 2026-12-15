@@ -377,6 +377,7 @@ impl FakeWatch {
             max: rng.below(200) as u32,
             avg: rng.below(180) as u32,
             late: None,
+            tm: false,
         };
         let h = self.history.get_or_insert_with(Vec::new);
         h.insert(0, e);
@@ -550,8 +551,11 @@ fn junk(rng: &mut Rng) -> BTreeMap<String, String> {
     // (Not what a `state` says the watch app can run: optional, they never
     // decide whether an event is taken, and leaving them out keeps every
     // run as it was before they were read.)
-    // (Nor `live`'s `sh`, which none of these events reads, nor turn detection's `miss` and `late`.)
-    let caps = ["police", "presets", "table", "shift", "sh", "miss", "late"];
+    // (Nor `live`'s `sh`, which none of these events reads, nor turn detection's `miss` and `late`,
+    // nor treadmill mode's `tm`.)
+    let caps = [
+        "police", "presets", "table", "shift", "sh", "miss", "late", "tm",
+    ];
     for key in link::EXTRAS.iter().skip(1).filter(|k| !caps.contains(k)) {
         if rng.chance(0.6) {
             let v = values[rng.below(values.len() as u64) as usize];

@@ -87,6 +87,27 @@ for the beeps anyway):
   again. Standing at the line before the start doesn't count.
 * With the watch, it's the watch's detection, not the phone's.
 
+### Treadmill
+
+Turn on **Treadmill** in the menu (or in the phone app's Settings) to run the test on a treadmill
+instead of between two lines. You run without stopping, at each level's speed, and the treadmill's
+incline makes up for the turns you no longer do:
+
+* A turn stops you and you speed up again: the kinetic energy you had, ½ m v², is lost and made
+  again at each end, once a shuttle. Running a shuttle's length L up a slope takes m g L sin a,
+  so the slope that takes as much work has **sin a = v² / (2 g L)** (your weight drops out). The
+  incline shown is its grade, 100 tan a, to one decimal: 1.3% at the start of the standard 20 m
+  test (8 km/h), 6.7% at level 21 (18.5 km/h); 1.7% to 9.0% on 15 m.
+* The countdown says what to set the treadmill to for level 1 ("8.0km/h 1.3%"). While it runs,
+  the test screen shows the level's incline where the distance was (the distance moves beside the
+  time), and on a level's last shuttle the line under the bars says the next level's speed and
+  incline ("NEXT 9.0km/h 1.6%"), to set at the three buzzes.
+* There are no turns to see, so Auto stop (turn detection) is off whatever it's set to: stop the
+  test yourself when you can't keep up.
+* The start screen says **Treadmill**, and the result says "on a treadmill" (`tm` in Results).
+* It's only the work of the turns: not the air you don't push through on a treadmill (often
+  given as another 1%), nor what braking costs your muscles.
+
 ### Buttons and swipes
 
 | | Short press | Long press or swipe right |
@@ -402,6 +423,11 @@ corrected on the phone only; the watch shows them.
   (**Off**, or 1 to 5 late, with **-** and **+**; 2 at first): [Auto stop](#auto-stop-turn-detection).
   With a watch it needs Beep Test 0.0.15 there, and says so on an older one; a test on the
   phone alone uses the phone's own sensors.
+* **Treadmill**: run the test on a treadmill ([Treadmill](#treadmill)). The Test page shows the
+  level's incline under its speed, and on a level's last shuttle the next level's speed and
+  incline; the countdown says level 1's. With "Its speed" said at each new level, the incline is
+  said after it ("Incline 1.6 percent"). Auto stop is hidden while it's on (there are no turns),
+  and results run on one say so. With a watch it needs Beep Test 0.0.16 there.
 * **Levels on the test ring**: how many levels the Test page's innermost ring shows, 1 to 21
   with **-** and **+** (10 at first). One below 1 is **My best**: the highest level you've
   reached so far on the distance and speeds you're running (on any test if you've none on
@@ -415,7 +441,7 @@ corrected on the phone only; the watch shows them.
   at the same level and shuttle of that test (5.4 is level 5, shuttle 4, of whatever you run),
   as a guide: it isn't the same effort as the police test's 5.4.
 
-Distance, Speeds, GPS speed and Auto stop are the watch's settings too (Beep on the phone, Levels on
+Distance, Speeds, GPS speed, Treadmill and Auto stop are the watch's settings too (Beep on the phone, Levels on
 the test ring and Police role levels on the rings are the phone's alone): a change goes to the watch straight away, and the section
 says "not on the watch yet" until the watch has it. A change made on the watch shows on the
 phone. A watch app too old for another distance, custom speeds, the police test (one before

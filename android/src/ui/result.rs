@@ -305,6 +305,9 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool, watch_edit: bool) -> O
         if let Some(late) = e.late {
             status::fact(ui, "Stopped", &late_words(late));
         }
+        if e.tm {
+            status::fact(ui, "Run on", "a treadmill, an incline for each level");
+        }
         status::fact(ui, "Distance", &format!("{} m", e.d));
         status::fact(ui, "Time", &super::duration(f64::from(e.dur)));
         status::fact(

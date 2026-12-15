@@ -139,6 +139,21 @@ test("turns: Auto stop off: no compass, no detection, and a runner who stops doe
   assert.eq(h.eval(`[${BT}.status().turn===undefined,${BT}.info().turn===undefined]`), [true, true]);
 });
 
+test("turns: on a treadmill: no compass whatever Auto stop says, no detection, a runner who stops doesn't end it; the result says tm", async h => {
+  h.tx(RUNNER);
+  h.tx(`${BT}.start(20,{ms:2,tm:true,start:Date.now()-${Math.round(timeAt(h, 20, 2, 0) * 1000)}})`);
+  assert.eq(h.eval("MAG_USERS"), {});
+  await h.wait(30000);
+  h.tx(`RUN.stop=${h.eval(`${BT}.info().t`)}`);
+  await h.wait(40000);
+  assert(h.eval(`${BT}.active()`));
+  assert.eq(h.eval(`[${BT}.status().turn===undefined,${BT}.status().tm,${BT}.info().tm]`), [true, true, true]);
+  assert.eq(h.eval("MISSES"), []);
+  const res = h.eval(`${BT}.stop(false)`);
+  assert.eq([res.tm, res.late], [1, undefined]);
+  assert.eq(hist(h)[0].tm, 1);
+});
+
 test("turns: no clear difference between out and back (no signal): it never says late, and never stops a test", async h => {
   h.tx(RUNNER + "RUN.H=0;");
   startAt(h, 2, 0, 2);

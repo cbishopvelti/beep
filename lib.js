@@ -92,6 +92,19 @@ function speed(l, p) { // km/h at level l of progression p
 }
 // seconds (the police test's are its table's)
 function shuttleTime(m, l, p) { return p === POLICE ? POLICE_T.s[l - 1] : m * 3.6 / speed(l, p); }
+// Treadmill mode: the incline (%) at level l on an m metre course with
+// progression p that takes the work the turns do. Each turn stops the
+// runner and they speed up again: the kinetic energy, 1/2 M v^2, is lost
+// and made again once a shuttle. Climbing a shuttle's length up a slope
+// takes M g L sin(a), so the slope that takes as much has sin(a) = v^2 /
+// (2 g L) (the runner's mass M drops out); a treadmill's incline is the
+// grade, 100 tan(a). Shown to one decimal.
+var G = 9.80665; // m/s^2
+function incline(m, l, p) {
+  p = prog(p) || 0;
+  var v = speed(l, p) / 3.6, x = Math.min(1, v * v / (2 * G * courseFor(m, p)));
+  return x < 1 ? 100 * x / Math.sqrt(1 - x * x) : Infinity;
+}
 // A course and progression's table: n, shuttles per level (TESTS for the
 // standard speeds on 20 or 15m, POLICE_T's for the police test, a custom
 // table's own; else the fewest that make a level last over a minute, the
@@ -482,7 +495,8 @@ function halt() {
 // POLICE, which is always on 15m, a custom [start, inc] or a custom
 // table, "t8.5x7;9x8", default 0).
 // opts.ms: misses in a row that stop it (turn detection, 1 to 5; 0 or
-// none: off).
+// none: off). opts.tm: on a treadmill (no turns: turn detection is off
+// whatever ms says, and the screens show each level's incline).
 // opts.start: start time (ms, as Date.now()). In the future, it counts
 // down to it (a buzz each second, the sensors already on); in the past, it begins partway through a test, e.g.
 // start(20, {start: Date.now() - 400000}) when testing on the watch.
@@ -495,7 +509,8 @@ exports.start = function (m, opts) {
   var s = Math.floor(start);
   if (s <= lastS) s = lastS + 1;
   lastS = s;
-  st = { start: start, m: m, file: "beeptest." + s + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: p, ms: opts.ms > 0 ? misses(opts.ms) : 0 };
+  st = { start: start, m: m, file: "beeptest." + s + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: p, ms: opts.ms > 0 && !opts.tm ? misses(opts.ms) : 0 };
+  if (opts.tm) st.tm = 1;
   gps.speed = gps.lat = gps.lon = NaN;
   hr.bpm = hr.conf = 0; // (the last test's reading isn't this one's)
   S.writeJSON(STATE, st);
@@ -608,6 +623,7 @@ function stop(completed, at, upTo) {
     max: st.hrMax, avg: st.hrN ? Math.round(st.hrSum / st.hrN) : 0, f: st.file
   };
   if (upTo !== undefined) res.late = st.tn.x; // (stopped for so many beeps missed)
+  if (st.tm) res.tm = 1; // (on a treadmill)
   write("end," + t.toFixed(1) + "," + res.l + "," + res.s + "," + res.d + "," + res.max + "," + res.avg + "\n");
   log = undefined;
   var hist = S.readJSON(HISTORY, 1) || [];
@@ -636,7 +652,7 @@ exports.status = function () {
     m: st.m, t: t, level: p.level, shuttle: p.shuttle, shuttles: shuttles(st.m, st.p)[p.level - 1], p: st.p || 0,
     total: p.total, dist: p.total * st.m, speed: speed(p.level, st.p),
     left: p.nextAt - t, dur: p.nextAt - p.shuttleStart, bpm: hr.bpm,
-    gps: st.gps, gpsSpeed: gps.speed, f: st.file, turn: turnInfo()
+    gps: st.gps, gpsSpeed: gps.speed, f: st.file, turn: turnInfo(), tm: !!st.tm
   };
 };
 
@@ -645,7 +661,7 @@ exports.status = function () {
 exports.info = function () {
   if (!st) return;
   var t = now();
-  return { f: st.file, m: st.m, p: st.p, gps: st.gps, t: t, bpm: hr.bpm, gs: gps.speed, next: cueAt - t, turn: turnInfo() };
+  return { f: st.file, m: st.m, p: st.p, gps: st.gps, t: t, bpm: hr.bpm, gs: gps.speed, next: cueAt - t, turn: turnInfo(), tm: !!st.tm };
 };
 
 exports.TESTS = TESTS;
@@ -653,6 +669,7 @@ exports.position = position;
 exports.result = result;
 exports.speed = speed;
 exports.shuttleTime = shuttleTime;
+exports.incline = incline;
 exports.shuttles = shuttles;
 exports.counts = counts;
 // The tables kept, for the tests: made's key and tab1's string.

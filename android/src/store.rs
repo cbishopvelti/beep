@@ -131,6 +131,9 @@ pub struct Entry {
     /// beeps missed in a row (`late`, 0.0.15 on). The score is the last
     /// shuttle made in time.
     pub late: Option<u32>,
+    /// It ran on a treadmill (`tm` 1, 0.0.16 on): no turns, each level's
+    /// incline.
+    pub tm: bool,
 }
 
 impl Entry {
@@ -169,6 +172,9 @@ impl Entry {
         if let Some(late) = self.late {
             v["late"] = late.into();
         }
+        if self.tm {
+            v["tm"] = 1.into();
+        }
         v
     }
 
@@ -195,6 +201,7 @@ impl Entry {
             max: small("max")?,
             avg: small("avg")?,
             late: small("late").filter(|&n| n > 0),
+            tm: small("tm").is_some_and(|n| n > 0),
         })
     }
 }
@@ -440,6 +447,9 @@ pub struct WatchState {
     /// that stop a test, 0 off); `None` while its app has no turn
     /// detection.
     pub miss: Option<u8>,
+    /// Its treadmill mode (`tm`, 0.0.16 on); `None` while its app hasn't
+    /// got it.
+    pub tm: Option<bool>,
     /// The running test's log file name, while one runs.
     pub run: Option<String>,
     /// When the phone got that `state`, Unix seconds. (`crate::health`'s
@@ -504,6 +514,11 @@ pub struct TestSettings {
     /// test on the watch stops after this many beeps missed in a row, 0
     /// off. [`link::DEFAULT_MISS`] at first. Goes to the watch.
     pub miss: u8,
+    /// Treadmill mode (Settings' switch, off at first): no turns, so no
+    /// turn detection (Auto stop is off, whatever `miss` says), and the
+    /// Test page shows each level's incline ([`crate::tables::incline`]).
+    /// Goes to the watch.
+    pub tm: bool,
 }
 
 impl TestSettings {
@@ -533,6 +548,7 @@ impl Default for TestSettings {
             bell: true,
             say: Say::default(),
             miss: link::DEFAULT_MISS,
+            tm: false,
         }
     }
 }
@@ -658,11 +674,12 @@ pub struct Pending {
     pub p: bool,
     pub gps: bool,
     pub miss: bool,
+    pub tm: bool,
 }
 
 impl Pending {
     pub fn any(self) -> bool {
-        self.m || self.p || self.gps || self.miss
+        self.m || self.p || self.gps || self.miss || self.tm
     }
 }
 
@@ -1441,6 +1458,7 @@ impl Store {
                 .and_then(Value::as_u64)
                 .filter(|&n| n <= link::MAX_MISS as u64)
                 .map(|n| n as u8),
+            tm: v.get("tm").and_then(Value::as_bool),
             run: v
                 .get("run")
                 .and_then(Value::as_str)
@@ -1479,6 +1497,7 @@ impl Store {
             put("edit", state.edit.then_some(Value::from(true)));
             put("shift", state.shift.then_some(Value::from(true)));
             put("miss", state.miss.map(Value::from));
+            put("tm", state.tm.map(Value::from));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
         })
@@ -1538,6 +1557,7 @@ impl Store {
                 .and_then(Value::as_u64)
                 .filter(|&n| n <= link::MAX_MISS as u64)
                 .map_or(d.miss, |n| n as u8),
+            tm: v.get("tm").and_then(Value::as_bool).unwrap_or(d.tm),
         };
         // The police test is on 15 m, whatever the file says.
         settings.m = tables::course_for(settings.m, settings.p);
@@ -1548,6 +1568,7 @@ impl Store {
             p: flag("p"),
             gps: flag("gps"),
             miss: flag("miss"),
+            tm: flag("tm"),
         };
         (settings, pending)
     }
@@ -1573,9 +1594,10 @@ impl Store {
             o.insert("bell".into(), s.bell.into());
             o.insert("say".into(), s.say.json());
             o.insert("miss".into(), s.miss.into());
+            o.insert("tm".into(), s.tm.into());
             o.insert(
                 "pending".into(),
-                json!({"m": pending.m, "p": pending.p, "gps": pending.gps, "miss": pending.miss}),
+                json!({"m": pending.m, "p": pending.p, "gps": pending.gps, "miss": pending.miss, "tm": pending.tm}),
             );
         })
     }
@@ -1674,6 +1696,7 @@ mod tests {
             max: 170,
             avg: 150,
             late: None,
+            tm: false,
         }
     }
 
@@ -1996,6 +2019,7 @@ mod tests {
             miss: Some(4),
             run: Some(A.into()),
             heard: Some(1_781_344_800),
+            tm: None,
         };
         store.save_watch_state(&s).unwrap();
         assert_eq!(store.watch_state(), s);
@@ -2570,12 +2594,14 @@ mod tests {
                 bpm: false,
                 role: false,
             },
+            tm: false,
         };
         let pending = Pending {
             m: true,
             p: false,
             gps: true,
             miss: false,
+            tm: false,
         };
         store.save_test_settings(&s, pending).unwrap();
         assert_eq!(store.test_settings_pending(), (s, pending));

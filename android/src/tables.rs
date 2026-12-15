@@ -781,6 +781,33 @@ pub fn shuttle_time(m: u32, level: u32, p: Prog) -> f64 {
     f64::from(m) * 3.6 / speed(level, p)
 }
 
+/// Standard gravity, m/s².
+const G: f64 = 9.80665;
+
+/// Treadmill mode: the incline, percent, of `level` of a test on an `m`
+/// metre course in progression `p` that takes the work of the turns, as
+/// `lib.js` `incline(m, l, p)`. A turn stops the runner and they speed up
+/// again: the kinetic energy `½ M v²` is lost and made again once a
+/// shuttle. Climbing a shuttle's length `L` up a slope takes `M g L sin a`,
+/// so the slope that takes as much has `sin a = v² / (2 g L)` (the mass
+/// drops out); a treadmill's incline is the grade, `100 tan a`. Infinite
+/// past vertical; NaN for a level the test hasn't got.
+pub fn incline(m: u32, level: u32, p: Prog) -> f64 {
+    let v = speed(level, p) / 3.6;
+    let x = v * v / (2.0 * G * f64::from(course_for(m, p)));
+    if x.is_nan() || x < 1.0 {
+        100.0 * x / (1.0 - x * x).sqrt()
+    } else {
+        f64::INFINITY
+    }
+}
+
+/// An incline as the phone and the watch show it: one decimal and a
+/// percent sign, "1.3%".
+pub fn incline_text(v: f64) -> String {
+    format!("{v:.1}%")
+}
+
 /// When `level` starts, seconds after the start of the test on an `m` metre
 /// course in progression `p`: 0 for level 1, the end of the last level for
 /// one past the table.
@@ -989,6 +1016,37 @@ pub fn clamp_score(m: u32, score: Score, p: Prog) -> Score {
 
 #[cfg(test)]
 mod tests {
+    /// Treadmill mode's incline: `sin a = v² / (2 g L)`, as a grade, with
+    /// the values the watch's tests have (`engine.test.js`).
+    #[test]
+    fn incline_takes_the_turns_kinetic_energy() {
+        let grade = |kmh: f64, l: f64| {
+            let v = kmh / 3.6;
+            let x = v * v / (2.0 * 9.80665 * l);
+            100.0 * x / (1.0 - x * x).sqrt()
+        };
+        for (m, l, p, kmh) in [
+            (20, 1, Prog::STANDARD, 8.0),
+            (20, 21, Prog::STANDARD, 18.5),
+            (15, 1, Prog::STANDARD, 8.0),
+            (18, 3, Prog::Preset(4), 9.5),
+        ] {
+            assert!((incline(m, l, p) - grade(kmh, f64::from(m))).abs() < 1e-9);
+        }
+        // The police test: on 15 m whatever the course.
+        assert!((incline(20, 5, Prog::POLICE) - grade(15.0 * 3.6 / 5.5, 15.0)).abs() < 1e-9);
+        let t = |v| incline_text(v);
+        assert_eq!(
+            [
+                t(incline(20, 1, Prog::STANDARD)),
+                t(incline(20, 21, Prog::STANDARD)),
+                t(incline(15, 21, Prog::STANDARD))
+            ],
+            ["1.3%", "6.7%", "9.0%"]
+        );
+        assert!(incline(20, 22, Prog::POLICE).is_nan());
+    }
+
     use super::*;
 
     fn pos(level: u32, shuttle: u32, total: u32, start: f64, next: f64, done: bool) -> Position {

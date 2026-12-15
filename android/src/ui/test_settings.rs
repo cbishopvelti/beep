@@ -132,6 +132,7 @@ pub(crate) fn pending_words(p: Pending) -> Option<String> {
         (p.p, "speeds"),
         (p.gps, "GPS setting"),
         (p.miss, "Auto stop"),
+        (p.tm, "Treadmill setting"),
     ]
     .into_iter()
     .filter_map(|(on, name)| on.then_some(name))
@@ -247,6 +248,26 @@ fn auto_stop(ui: &mut egui::Ui, miss: u8, watch: &WatchState) -> Option<u8> {
     chosen
 }
 
+/// What the Treadmill switch does, under it: with it on, what the test
+/// shows and that Auto stop is off; and whether the watch has it.
+fn treadmill_words(tm: bool, watch: &WatchState) -> String {
+    let old = if watch.version.is_some() && watch.tm.is_none() {
+        " The watch needs Beep Test 0.0.16 for it: update it there."
+    } else {
+        ""
+    };
+    if tm {
+        format!(
+            "Run at each level's speed with the treadmill at its incline: the slope that takes \
+             the work of the turns (each turn's kinetic energy, ½mv², climbed over a shuttle). \
+             The Test page and the watch show it, and the next level's on a level's last \
+             shuttle. No turns, so Auto stop is off.{old}"
+        )
+    } else {
+        format!("On a treadmill instead of between two lines: an incline for each level.{old}")
+    }
+}
+
 /// Whether the watch's app is too old for `set` (a course other than 20 or
 /// 15 m, or custom speeds, before the live link; the police test before
 /// 0.0.8; a table before 0.0.10), so they stay on the phone.
@@ -283,6 +304,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut gps = stored.gps;
     let mut beep = stored.beep;
     let (mut gps_changed, mut beep_changed) = (false, false);
+    let mut tm = stored.tm;
+    let mut tm_changed = false;
     let mut set_miss = None;
     let watch = app.view.watch.clone();
     let mut show_levels = false;
@@ -419,7 +442,19 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         ui.add_space(2.0);
         gps_changed = toggle::show(ui, &mut gps, "Record GPS speed on the watch").changed();
-        set_miss = auto_stop(ui, stored.miss, &watch);
+        tm_changed = toggle::show(ui, &mut tm, "Treadmill").changed();
+        ui.add(
+            egui::Label::new(
+                RichText::new(treadmill_words(stored.tm, &watch))
+                    .small()
+                    .weak(),
+            )
+            .wrap(),
+        );
+        // No turns on a treadmill: nothing for Auto stop to see.
+        if !stored.tm {
+            set_miss = auto_stop(ui, stored.miss, &watch);
+        }
         beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
         super::say::rows(ui, &mut app.view.settings.say);
         ring = ring_row(ui, stored.ring, best);
@@ -487,6 +522,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             gps,
             beep,
         });
+    }
+    if tm_changed {
+        platform::dispatch(Input::SetTreadmill(tm));
+        // Shown now, as Auto stop is.
+        app.view.settings.tm = tm;
     }
     if let Some(miss) = set_miss {
         platform::dispatch(Input::SetMiss(miss));
@@ -707,11 +747,14 @@ mod tests {
             p: true,
             gps: true,
             miss: true,
+            tm: false,
         };
         assert_eq!(
             pending_words(all).unwrap(),
             "The distance, speeds, GPS setting and Auto stop"
         );
+        let tm = Pending { tm: true, ..none };
+        assert_eq!(pending_words(tm).unwrap(), "The Treadmill setting");
         let miss = Pending { miss: true, ..none };
         assert_eq!(pending_words(miss).unwrap(), "The Auto stop");
     }

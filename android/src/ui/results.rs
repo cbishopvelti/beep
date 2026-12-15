@@ -121,7 +121,11 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
     let e = &r.entry;
     CardText {
         when: when(e.t, now_s),
-        course: format!("{} m", e.m),
+        course: if e.tm {
+            format!("{} m · treadmill", e.m)
+        } else {
+            format!("{} m", e.m)
+        },
         score: e.score_text(),
         facts: format!(
             "{} m · {} · {}",
@@ -569,6 +573,7 @@ mod tests {
                 max: 187,
                 avg: 160,
                 late: None,
+                tm: false,
             },
             log,
             edited: None,
