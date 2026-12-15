@@ -9,7 +9,7 @@ use beep_android::ui::{App, Page};
 use beep_android::{health, platform, ui};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// The process's store, on the demo data: filled once, shared by the
 /// tests here (which each leave alone what the other looks at).
@@ -21,6 +21,15 @@ fn store() -> Arc<Store> {
         dir
     });
     platform::open(dir.path()).unwrap()
+}
+
+/// Held by a test that deletes a result, and by one that counts them all:
+/// the tests run at once, on the one store, and a count taken while
+/// another test deletes is one off. (A test that fails while holding it
+/// leaves it poisoned: the others carry on.)
+fn the_whole_list() -> MutexGuard<'static, ()> {
+    static LIST: Mutex<()> = Mutex::new(());
+    LIST.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn harness() -> (Arc<Store>, Harness<'static, App>) {
@@ -36,6 +45,7 @@ fn harness() -> (Arc<Store>, Harness<'static, App>) {
 
 #[test]
 fn open_a_result_share_it_go_back_and_delete_one() {
+    let _list = the_whole_list();
     let (store, mut harness) = harness();
     // The first frame asked the watch.
     assert!(platform::progress().active() || !platform::progress().words().is_empty());
@@ -267,6 +277,7 @@ fn on(harness: &Harness<'_, App>, label: &str) -> bool {
 
 #[test]
 fn the_test_type_chips_are_the_key_and_filter_the_results() {
+    let _list = the_whole_list();
     let store = store();
     // Each course and speed progression the chart has dots for.
     let mut types: Vec<(u32, Prog, u32)> = Vec::new();
@@ -365,7 +376,6 @@ fn the_test_type_chips_are_the_key_and_filter_the_results() {
         harness.get_by_label("All").click();
         harness.run_steps(3);
         assert_eq!(harness.state().results_filter(), None);
-        // (Another test here deletes one meanwhile.)
         assert_eq!(cards(&harness), store.results().len());
     }
 }
