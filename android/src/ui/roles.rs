@@ -1,5 +1,5 @@
 //! Settings' "Police role levels on the rings" (in the Beep test section,
-//! under Levels on the test ring), with any speeds: a switch for whether
+//! under Test ring levels), with any speeds: a switch for whether
 //! the Test page's rings name the level each police role needs, where it's
 //! reached (`ui/ring_text.rs`, `crate::police`), and under it, while that's
 //! on, "Bell at each role's level", on at first, for a bell as the test

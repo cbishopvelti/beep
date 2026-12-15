@@ -8,7 +8,7 @@
 //! | `logs/<f>` | A result's log, complete. |
 //! | `logs/<f>.part` | A log still arriving: the bytes so far, appended a piece at a time. |
 //! | `watch.json` | What the watch last said ([`WatchState`]: version, course, GPS, speeds, whether it has the live link, running test, when), and the direct link's setting (`crate::watch_ble::Settings`), each owner writing only its own keys ([`update_json`]). |
-//! | `test.json` | The phone's test settings ([`TestSettings`]: course, speeds, GPS speed, Beep on the phone, Levels on the test ring, Police role levels on the rings) and which of them are still to go to the watch ([`Pending`]). |
+//! | `test.json` | The phone's test settings ([`TestSettings`]: course, speeds, GPS speed, Beep on the phone, Test ring levels, Police role levels on the rings) and which of them are still to go to the watch ([`Pending`]). |
 //! | `app.json` | The theme ([`Theme`]). |
 //! | `health/` | When the watch was last heard from and last synced (`crate::health`). |
 //! | `exports/` | TCX and CSV files made to share ([`Store::export`]); Android's share sheet reads them through the `FileProvider`. |
@@ -520,7 +520,7 @@ pub struct TestSettings {
     /// Beep on the phone (Settings' switch, on by default; the phone's
     /// alone).
     pub beep: bool,
-    /// Levels on the test ring (Settings' stepper, 10 by default; the
+    /// Test ring levels (Settings' stepper, 10 by default; the
     /// phone's alone).
     pub ring: RingLevels,
     /// Police role levels on the rings (Settings' switch, with any speeds;

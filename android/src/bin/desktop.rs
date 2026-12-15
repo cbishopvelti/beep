@@ -245,7 +245,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         "settings" => app.open(Page::Settings),
         "settings-heart" => {
             app.open(Page::Settings);
-            app.focus_heart_box("Maximum heart rate, bpm");
+            app.focus_heart_box("Max heart rate, bpm");
         }
         "settings-custom" => {
             platform::dispatch(Input::SetTest {

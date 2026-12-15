@@ -27,9 +27,10 @@ fn harness(page: Page) -> Harness<'static, App> {
     harness
 }
 
+/// Taps `name`, and waits past Settings' hold on a stepper's taps.
 fn click(harness: &mut Harness<'_, App>, name: &str) {
     harness.get_by_label(name).click();
-    harness.run_steps(2);
+    harness.run_steps(25);
 }
 
 /// The watch's `live` for its test `f`, `t` s in, with `miss` and `late`.

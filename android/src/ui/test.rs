@@ -26,7 +26,7 @@
 //!   through the zones' colours, the whole test's in one colour a zone),
 //!   and the whole test's ring is as high as the heart rate was, with the zones' boundaries dotted across
 //!   it (`ui/heart.rs`) and its levels' numbers along its inner edge,
-//!   under all that. It shows Settings' "Levels on the test ring"
+//!   under all that. It shows Settings' "Test ring levels"
 //!   (10, or My best: [`ring_levels`]) and grows a segment for each level
 //!   past them, up to the test's own count. Nothing is written in the
 //!   middle: the box under the rings has the level and the shuttle as one
@@ -161,13 +161,25 @@ pub(crate) fn treadmill_words(s: &Snapshot, level: u32) -> String {
     )
 }
 
-/// On a treadmill, on a level's last shuttle (not the test's): the next
-/// level, whose speed and incline to set at its beeps.
+/// On a treadmill, on a level's last shuttle (not the test's), and in its
+/// last [`NEXT_S`] at least (a shuttle at the top levels is under 4 s, too
+/// short to set a treadmill): the next level, whose speed and incline to
+/// set at its beeps.
 pub(crate) fn next_level(s: &Snapshot) -> Option<u32> {
-    let levels = tables::shuttles(s.m, s.p).len() as u32;
-    (s.treadmill() && s.phase == Phase::Running && s.shuttle + 1 >= s.shuttles && s.level < levels)
+    let to_end = s.left + f64::from(s.shuttles.saturating_sub(s.shuttle + 1)) * s.dur;
+    let near = s.shuttle + 1 >= s.shuttles || to_end <= NEXT_S;
+    (s.treadmill() && s.phase == Phase::Running && near && s.level < level_count(s))
         .then_some(s.level + 1)
 }
+
+/// The levels the test has.
+fn level_count(s: &Snapshot) -> u32 {
+    tables::shuttles(s.m, s.p).len() as u32
+}
+
+/// How long before a level ends the next one's speed and incline show at
+/// least, s (the watch's too).
+pub(crate) const NEXT_S: f64 = 10.0;
 
 /// What the line about the watch says, and its dot.
 pub(crate) fn watch_words(line: WatchLine, active: bool) -> (Dot, &'static str) {
@@ -295,7 +307,7 @@ pub(crate) fn segments(s: &Snapshot) -> (u32, u32, f32) {
 }
 
 /// How many levels the whole test's ring shows before the test passes them
-/// (Settings' "Levels on the test ring"): the number set, or for My best
+/// (Settings' "Test ring levels"): the number set, or for My best
 /// the highest level reached so far ([`my_best`] on `results`, for a test
 /// on an `m` metre course at speeds `p`), 10 with no results.
 pub(crate) fn ring_levels<'a>(
@@ -619,13 +631,19 @@ fn readings(
                     );
                     job.halign = egui::Align::Center;
                     ui.add(egui::Label::new(job).wrap());
-                    if let Some(next) = next_level(s) {
-                        ui.label(
-                            RichText::new(format!("Next: {}", treadmill_words(s, next)))
-                                .small()
-                                .strong(),
-                        );
-                    }
+                    // Its room kept when it isn't shown, so what's under
+                    // it doesn't jump at each level.
+                    let next = next_level(s);
+                    let words = format!(
+                        "Next: {}",
+                        treadmill_words(s, next.unwrap_or(s.level + 1).min(level_count(s)))
+                    );
+                    let text = RichText::new(words).small().strong();
+                    ui.label(if next.is_some() {
+                        text
+                    } else {
+                        text.color(egui::Color32::TRANSPARENT)
+                    });
                 });
             }
             if let Some(g) = s.gps_speed {
@@ -727,7 +745,11 @@ fn readings(
 pub(crate) fn late_words(late: Option<run::Late>) -> Option<(String, bool)> {
     let run::Late { x, of, mt, mw } = late?;
     Some(match (x > 0, mw, mt) {
-        (true, true, _) => (
+        (true, true, true) => (
+            format!("Late for the beep: {x} in the test · warning only"),
+            true,
+        ),
+        (true, true, false) => (
             format!("Late for the beep: {x} in a row · warning only"),
             true,
         ),
@@ -1627,6 +1649,57 @@ mod tests {
         }
     }
 
+    /// Turn detection's line: warnings only counts in a row or in the
+    /// whole test as Settings has it, and says which.
+    #[test]
+    fn late_words_say_how_they_count() {
+        let late = |x, mt, mw| late_words(Some(run::Late { x, of: 2, mt, mw })).unwrap().0;
+        assert_eq!(
+            late(2, false, true),
+            "Late for the beep: 2 in a row · warning only"
+        );
+        assert_eq!(
+            late(2, true, true),
+            "Late for the beep: 2 in the test · warning only"
+        );
+        assert_eq!(late(1, true, false), "Late turns: 1 of 2 in the test");
+        assert_eq!(late(1, false, false), "Late for the beep: 1 of 2");
+    }
+
+    /// On a treadmill, the next level's speed and incline show on a
+    /// level's last shuttle, and in its last 10 s when that's longer.
+    #[test]
+    fn the_next_level_shows_on_the_last_shuttle_or_the_last_ten_seconds() {
+        let tm = crate::link::TM_ON | crate::link::DEFAULT_TM;
+        let at = |shuttle, left, dur| {
+            next_level(&Snapshot {
+                phase: Phase::Running,
+                tm,
+                level: 2,
+                shuttle,
+                shuttles: 8,
+                left,
+                dur,
+                ..snap(Phase::Running)
+            })
+        };
+        // Shuttles of 8 s: the last only (the one before ends 8 s after).
+        assert_eq!(at(7, 5.0, 8.0), Some(3));
+        assert_eq!(at(6, 5.0, 8.0), None);
+        // Of 4 s: from 10 s before the level's end.
+        assert_eq!(at(5, 1.5, 4.0), Some(3));
+        assert_eq!(at(5, 2.5, 4.0), None);
+        // Not off a treadmill, nor past the last level.
+        assert_eq!(
+            next_level(&Snapshot {
+                tm: 0,
+                shuttle: 7,
+                ..snap(Phase::Running)
+            }),
+            None
+        );
+    }
+
     #[test]
     fn the_graphs_levels_are_the_tests_so_far() {
         // 100 s into the standard test on 20 m: level 1 (7 shuttles of 9 s)
@@ -1755,6 +1828,7 @@ mod tests {
         let done = |score: Score, unheard| Snapshot {
             result: Some(Finished {
                 late: None,
+                tm: 0,
                 m: 15,
                 p: Prog::POLICE,
                 score,
@@ -1860,6 +1934,7 @@ mod tests {
             speed: 25.0,
             result: Some(Finished {
                 late: None,
+                tm: 0,
                 m: 15,
                 p: Prog::STANDARD,
                 score: Score {
@@ -2172,6 +2247,7 @@ mod tests {
     fn done_says_where_the_result_is() {
         let r = Finished {
             late: None,
+            tm: 0,
             m: 20,
             p: Prog::STANDARD,
             score: Score {

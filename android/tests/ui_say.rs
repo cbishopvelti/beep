@@ -71,8 +71,8 @@ fn group_fits(harness: &Harness<'_, App>, want: [bool; 3], case: &str) {
         })
         .count();
     assert_eq!(between, 0, "{case}: right under Beep on the phone");
-    // And Levels on the test ring after them.
-    let ring = harness.get_by_label("Levels on the test ring").rect();
+    // And Test ring levels after them.
+    let ring = harness.get_by_label("Test ring levels").rect();
     assert!(ring.top() >= above.bottom() - 0.5, "{case}: {ring:?}");
     for (s, want) in SWITCHES.iter().zip(want) {
         assert_eq!(on(harness, s), want, "{case}: {s}");

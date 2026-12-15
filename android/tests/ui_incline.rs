@@ -1,8 +1,10 @@
 //! Settings' Treadmill incline (`egui_kittest`, no pixels, the demo data):
 //! the Fixed incline switch turns a box on, at 1.0% at first, that steps by
 //! 0.1% and takes a number typed with a point, brought into 0.0 to 15.0%;
-//! off, each level's own again, and on, the last one back. A file of its
-//! own: the process has one store.
+//! off, each level's own again, and on, the last one back. Steps and
+//! digits go to the watch as one `beeptest-set`, once they stop. A comma
+//! typed for the point is the point. A file of its own: the process has
+//! one store.
 
 use beep_android::link;
 use beep_android::sync::Input;
@@ -13,9 +15,21 @@ use egui_kittest::kittest::Queryable as _;
 
 const BOX: &str = "Incline, %";
 
+/// Frames past Settings' hold on a stepper's taps (0.7 s at 30 a second).
+const HOLD: usize = 25;
+
+/// Taps `name`, and waits past the hold.
 fn click(harness: &mut Harness<'_, App>, name: &str) {
     harness.get_by_label(name).click();
-    harness.run_steps(3);
+    harness.run_steps(HOLD);
+}
+
+/// The `beeptest-set` lines sent since the last call.
+fn sets() -> Vec<String> {
+    platform::take_sent()
+        .into_iter()
+        .filter(|l| l.contains("beeptest-set"))
+        .collect()
 }
 
 /// What the box holds.
@@ -43,7 +57,7 @@ fn type_into(harness: &mut Harness<'_, App>, text: &str) {
         harness.run_steps(2);
     }
     harness.key_press(egui::Key::Enter);
-    harness.run_steps(4);
+    harness.run_steps(HOLD);
 }
 
 #[test]
@@ -80,10 +94,27 @@ fn a_fixed_incline_is_switched_on_stepped_by_a_tenth_and_typed() {
     click(&mut h, "Less incline");
     assert_eq!(fixed(), Some(9));
     assert_eq!(shown(&h), "0.9");
-    // Typed, with a point; past 15%, 15%.
+    // Quick taps (or a held button): shown at once, sent once they stop.
+    sets();
+    h.get_by_label("More incline").click();
+    h.run_steps(3);
+    h.get_by_label("More incline").click();
+    h.run_steps(3);
+    assert_eq!(shown(&h), "1.1");
+    assert!(sets().is_empty(), "not while they're coming");
+    assert_eq!(fixed(), Some(9));
+    h.run_steps(HOLD);
+    assert_eq!(fixed(), Some(11));
+    assert_eq!(sets().len(), 1, "one line for both");
+    // Typed, with a point, or the comma a keyboard may have for it; past
+    // 15%, 15%.
     type_into(&mut h, "2.5");
     assert_eq!(fixed(), Some(25));
     assert_eq!(shown(&h), "2.5");
+    assert_eq!(sets().len(), 1, "one line for the digits");
+    type_into(&mut h, "3,5");
+    assert_eq!(fixed(), Some(35));
+    assert_eq!(shown(&h), "3.5");
     type_into(&mut h, "40");
     assert_eq!(fixed(), Some(150));
     // Off: each level's own, the options kept; on, the last one back.

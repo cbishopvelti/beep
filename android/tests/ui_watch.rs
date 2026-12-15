@@ -98,7 +98,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.get_by_label(&format!("Beep Test {v}, up to date"));
 
     // Its settings in a line, and the way to change them.
-    harness.get_by_label("20 m · 8.0, 9.0, 9.5... kmh · GPS speed off");
+    harness.get_by_label("20 m · 8.0, 9.0, 9.5... kmh · GPS speed off · Auto stop 2 late");
     assert!(harness.query_by_label("Course").is_none(), "no chips here");
     harness.get_by_label("Change in Settings").click();
     harness.run_steps(3);
@@ -181,7 +181,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.state_mut().open(Page::Watch);
     harness.run_steps(3);
     assert_eq!(store.test_settings().m, 24);
-    harness.get_by_label("24 m · 9.5, 9.75, 10.0... kmh · GPS speed on");
+    harness.get_by_label("24 m · 9.5, 9.75, 10.0... kmh · GPS speed on · Auto stop 2 late");
     watch_says(&[("gps", "true"), ("m", "24"), ("p", "9.5+0.25")]);
     harness.run_steps(3);
     assert!(

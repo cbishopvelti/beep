@@ -675,6 +675,7 @@ function stop(completed, at, upTo) {
   while (hist.length > 30) hist.pop();
   st = undefined;
   try { S.writeJSON(HISTORY, hist); } catch (e) { }
+  oldLogs(hist);
   S.erase(STATE);
   cue(2, 350);
   updateWidget();
@@ -684,6 +685,19 @@ function stop(completed, at, upTo) {
 }
 exports.stop = stop;
 exports.cancel = cancel;
+
+// The logs of results gone from the history (past the last 30) stay for
+// the App Loader (and a phone that hasn't fetched them), but only the
+// newest OLD_LOGS: each test would otherwise leave one, and Storage fills
+var OLD_LOGS = 10;
+function oldLogs(hist) {
+  var keep = {};
+  hist.forEach(function (h) { if (h.f) keep[h.f] = 1; });
+  var old = S.list(/^beeptest\.\d+\.csv\x01$/).map(function (n) { return n.slice(0, -1); })
+    .filter(function (n) { return !keep[n]; })
+    .sort(function (a, b) { return a.slice(9, -4) - b.slice(9, -4); });
+  while (old.length > OLD_LOGS) S.open(old.shift(), "r").erase();
+}
 
 // A test is counting down or running
 exports.active = function () { return !!st; };

@@ -433,6 +433,9 @@ pub struct Finished {
     /// The phone's turn detection stopped it, after this many beeps in a
     /// row reached late (a test it ran alone).
     pub late: Option<u32>,
+    /// The treadmill setting it ran on (0 off one), as the snapshot's
+    /// `tm`: what Done says of it, whatever Settings has since.
+    pub tm: u32,
 }
 
 /// Turn detection's count, as the Test page shows it.
@@ -806,7 +809,10 @@ impl Test {
             speed: tables::speed_text_for(tables::speed(level, self.p), self.p),
             bpm,
             incline: (self.tm != 0)
-                .then(|| format!("{:.1}", tables::incline(self.m, level, self.p, self.tm))),
+                .then(|| tables::incline(self.m, level, self.p, self.tm))
+                // None to say when no slope can give it.
+                .filter(|v| v.is_finite())
+                .map(|v| format!("{v:.1}")),
         }
     }
 
@@ -848,6 +854,7 @@ impl Test {
                 .scored_to
                 .filter(|_| !completed)
                 .map(|s| u32::from(s.1)),
+            tm: self.tm,
         }
     }
 
@@ -1009,11 +1016,11 @@ impl Run {
         for (r, t) in readings.iter().zip(at) {
             match turns.motion(r, t) {
                 Some(Turned::Miss { x, k }) => {
-                    log::info!("test: late for beep {k} ({x} in a row)");
+                    log::info!("test: late for beep {k} ({x} counted)");
                     out.cues.push(Cue::Late);
                 }
                 Some(Turned::Stop { g }) => {
-                    stop = Some((turns.beep_at(g) + 0.001, turns.x));
+                    stop = Some((turns.beep_at(g) + 0.001, turns.count()));
                     break;
                 }
                 None => {}
@@ -1529,6 +1536,7 @@ impl Run {
                     speed: tables::speed(level, done.p),
                     dist: done.dist,
                     total: done.dist / done.m.max(1),
+                    tm: done.tm,
                     result: Some(done.clone()),
                     ..s
                 }
@@ -2461,6 +2469,23 @@ mod tests {
         assert!(!t.run.wants_motion());
     }
 
+    /// Counting late beeps in the whole test on the phone alone: two late
+    /// apart stop it, and it's kept with two late, not the one in a row.
+    #[test]
+    fn the_phone_alone_counting_in_the_whole_test_keeps_how_many() {
+        let mut t = T::new(false);
+        t.settings.mt = true;
+        t.go(Input::Start);
+        let cues = frames_carried(&mut t, "twice", 1003.0 + 150.0);
+        let late = cues.iter().filter(|c| c.1 == Cue::Late).count();
+        assert_eq!(late, 1, "the second stops it: {cues:?}");
+        assert_eq!(cues.last().unwrap().1, Cue::End);
+        let done = t.snap().result.unwrap();
+        assert_eq!(done.late, Some(2));
+        let r = t.store.result(done.f.as_deref().unwrap()).unwrap();
+        assert_eq!(r.entry.late, Some(2));
+    }
+
     /// Auto stop's counting on the phone alone: warnings only never stop
     /// it (a late cue each beep), and the page says so; and a watch's
     /// `live` with `mt` shows counted in the whole test.
@@ -3057,6 +3082,7 @@ mod tests {
     fn the_phones_log_is_the_watchs_format() {
         let done = Finished {
             late: None,
+            tm: 0,
             m: 20,
             p: Prog::STANDARD,
             score: Score {
