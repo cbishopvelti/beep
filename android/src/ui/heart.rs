@@ -467,6 +467,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             value: h.age,
             unit: "",
             range: AGE,
+            tenths: false,
+            hint: "–",
         };
         match stepper(
             ui,
@@ -489,6 +491,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             value: h.min,
             unit: "bpm",
             range: MIN,
+            tenths: false,
+            hint: "–",
         };
         match stepper(
             ui,
@@ -511,6 +515,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             value: h.max,
             unit: "bpm",
             range: MAX,
+            tenths: false,
+            hint: "–",
         };
         match stepper(
             ui,
@@ -597,8 +603,10 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
 
 /// A number a row's box holds: `name` for TalkBack and the tests (and
 /// `focus` to give the box focus), the
-/// `value` saved (`None` until set, shown as an empty box), its `unit`
-/// beside the box, and the `range` it allows.
+/// `value` saved (`None` until set, shown as an empty box with `hint` in
+/// it), its `unit` beside the box, and the `range` it allows; with
+/// `tenths`, the value is in tenths and the box shows and takes one
+/// decimal ("2.5" for 25).
 #[derive(Clone, Copy)]
 pub(crate) struct Number {
     pub name: &'static str,
@@ -607,6 +615,49 @@ pub(crate) struct Number {
     pub value: Option<u32>,
     pub unit: &'static str,
     pub range: (u32, u32),
+    pub tenths: bool,
+    pub hint: &'static str,
+}
+
+impl Number {
+    /// A whole number's row, an empty box showing "–".
+    pub(crate) fn whole(
+        name: &'static str,
+        value: Option<u32>,
+        unit: &'static str,
+        range: (u32, u32),
+    ) -> Number {
+        Number {
+            name,
+            focus: false,
+            value,
+            unit,
+            range,
+            tenths: false,
+            hint: "–",
+        }
+    }
+
+    /// How the box shows `v`.
+    fn text(&self, v: u32) -> String {
+        if self.tenths {
+            format!("{}.{}", v / 10, v % 10)
+        } else {
+            v.to_string()
+        }
+    }
+
+    /// What's typed as a value: `None` for nothing, or what isn't one.
+    fn parse(&self, text: &str) -> Option<u32> {
+        if self.tenths {
+            text.parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite() && *x >= 0.0 && *x < 1e6)
+                .map(|x| (x * 10.0).round() as u32)
+        } else {
+            text.parse::<u32>().ok()
+        }
+    }
 }
 
 /// What a row asks for: a step down or up (-1, 1), or a number typed.
@@ -641,7 +692,7 @@ pub(crate) fn stepper(
     };
     // The box fits the longest number ("000") and the unit's room the
     // longest unit, so the boxes line up and the buttons don't move.
-    let box_w = width("000") + 12.0;
+    let box_w = width(if number.tenths { "00.0" } else { "000" }).max(width(number.hint)) + 12.0;
     let unit_w = width("bpm");
     let value_w = box_w + 2.0 + unit_w;
     let controls = TALL + value_w + TALL + 2.0 * 6.0;
@@ -705,19 +756,24 @@ fn number_box(ui: &mut egui::Ui, number: Number, width: f32, label: egui::Id) ->
     let typing = id.with("typing");
     let kept: Option<String> = ui.data(|d| d.get_temp(typing));
     let fresh = kept.is_none();
-    let mut text = kept.unwrap_or_else(|| number.value.map_or_else(String::new, |v| v.to_string()));
+    let mut text =
+        kept.unwrap_or_else(|| number.value.map_or_else(String::new, |v| number.text(v)));
     let out = egui::TextEdit::singleline(&mut text)
         .id(id)
         // `width` with the frame's margin.
         .desired_width(width - 8.0)
         .margin(egui::Margin::symmetric(4, 2))
-        .char_limit(DIGITS)
+        .char_limit(if number.tenths { DIGITS + 2 } else { DIGITS })
         .horizontal_align(egui::Align::Center)
         .vertical_align(egui::Align::Center)
         .min_size(Vec2::new(width, 36.0))
-        .hint_text("–")
+        .hint_text(number.hint)
         .show(ui);
-    crate::ime::number(id);
+    if number.tenths {
+        crate::ime::decimal(id);
+    } else {
+        crate::ime::number(id);
+    }
     let response = out.response.labelled_by(label);
     // An outline, so it reads as a box to type into on either theme: the
     // accent while it has focus.
@@ -740,8 +796,8 @@ fn number_box(ui: &mut egui::Ui, number: Number, width: f32, label: egui::Id) ->
         label: Some(number.name.to_owned()),
         ..egui::WidgetInfo::text_edit(ui.is_enabled(), &text, &text, "")
     });
-    text.retain(|c| c.is_ascii_digit());
-    let typed = text.parse::<u32>().ok();
+    text.retain(|c| c.is_ascii_digit() || number.tenths && c == '.');
+    let typed = number.parse(&text);
     let (low, high) = number.range;
     let mut take = None;
     if response.has_focus() {
@@ -1182,6 +1238,8 @@ mod tests {
                         value: row.value,
                         unit: "bpm",
                         range: MAX,
+                        tenths: false,
+                        hint: "–",
                     };
                     let asked = stepper(
                         ui,

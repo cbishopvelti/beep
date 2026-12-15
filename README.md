@@ -115,8 +115,9 @@ incline makes up for the turns you no longer do:
   | Braking too | 2.5% | 13.6% | 3.4% | 18.2% |
   | Air too (70 kg) | 1.4% | 7.7% | 1.9% | 10.0% |
   | Braking and air (the default, 70 kg) | 2.7% | 14.5% | 3.5% | 19.2% |
-* Or a fixed **Incline** (the phone's stepper under Treadmill, 0.0% to 15% by 0.5%; down past
-  0.0% back to "Each level"): the same at every level, and the options don't apply.
+* Or a fixed incline (the phone's **Fixed incline** switch under Treadmill, then the **Incline**
+  box, 0.0% to 15.0%, typed or stepped by 0.1%): the same at every level, and the options
+  don't apply.
 * The countdown says what to set the treadmill to for level 1 ("8.0km/h 2.7%"). While it runs,
   the test screen shows the level's incline where the distance was (the distance moves beside the
   time), and on a level's last shuttle the line under the bars says the next level's speed and
@@ -448,18 +449,19 @@ corrected on the phone only; the watch shows them.
   With a watch it needs Beep Test 0.0.15 there, and says so on an older one; a test on the
   phone alone uses the phone's own sensors.
 * **Treadmill**: run the test on a treadmill ([Treadmill](#treadmill)). Under it while it's on:
-  **Incline** ("Each level", or a fixed one from 0.0% to 15%), and with each level's own
+  **Fixed incline** (off: each level's own; on: an **Incline** box, 0.0% to 15.0%, typed or
+  stepped by 0.1%), and with each level's own
   **Count braking too (stopping takes work as well)** and **Count air resistance** (both on at
   first) with **Body weight** (typed or stepped, 30 to 200 kg). The Test page shows the
   level's incline under its speed, and on a level's last shuttle the next level's speed and
   incline; the countdown says level 1's. With "Its speed" said at each new level, the incline is
   said after it ("Incline 3.4 percent"). Auto stop is hidden while it's on (there are no turns),
   and results run on one say so. With a watch it needs Beep Test 0.0.16 there.
-* **Levels on the test ring**: how many levels the Test page's innermost ring shows, 1 to 21
-  with **-** and **+** (10 at first). One below 1 is **My best**: the highest level you've
-  reached so far on the distance and speeds you're running (on any test if you've none on
-  those, and 10 if you've no results yet), shown beside it ("My best (7)"). Either way the ring
-  grows when you go past it.
+* **Levels on the test ring**: how many levels the Test page's innermost ring shows, 1 to 21,
+  typed or with **-** and **+** (10 at first). Or **Test ring to my best**, a switch above it:
+  the highest level you've reached so far on the distance and speeds you're running (on any
+  test if you've none on those, and 10 if you've no results yet), shown beside it ("(level
+  7)"). Either way the ring grows when you go past it.
 * **Police role levels on the rings** (off at first; choosing the UK police test turns it on,
   and you can turn it on or off with any speeds): whether the Test page's rings name the level
   each police role needs, where it's reached. These are the College of Policing's recommended
