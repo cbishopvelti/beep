@@ -447,9 +447,9 @@ pub struct WatchState {
     /// that stop a test, 0 off); `None` while its app has no turn
     /// detection.
     pub miss: Option<u8>,
-    /// Its treadmill mode (`tm`, 0.0.16 on); `None` while its app hasn't
-    /// got it.
-    pub tm: Option<bool>,
+    /// Its treadmill setting (`tm`, 0.0.16 on: [`link::TM_ON`] and its
+    /// options added up); `None` while its app hasn't got it.
+    pub tm: Option<u8>,
     /// How its Auto stop counts (`mt`, `mw`, 0.0.17 on); `None` while its
     /// app hasn't got them.
     pub mt: Option<bool>,
@@ -518,11 +518,13 @@ pub struct TestSettings {
     /// test on the watch stops after this many beeps missed in a row, 0
     /// off. [`link::DEFAULT_MISS`] at first. Goes to the watch.
     pub miss: u8,
-    /// Treadmill mode (Settings' switch, off at first): no turns, so no
-    /// turn detection (Auto stop is off, whatever `miss` says), and the
-    /// Test page shows each level's incline ([`crate::tables::incline`]).
-    /// Goes to the watch.
-    pub tm: bool,
+    /// Treadmill mode (Settings' switch, off at first, and the two under
+    /// it: [`link::TM_ON`], [`link::TM_BRAKE`] and [`link::TM_AIR`] added
+    /// up, [`link::DEFAULT_TM`] at first): on, no turns, so no turn
+    /// detection (Auto stop is off, whatever `miss` says), and the Test
+    /// page shows each level's incline ([`crate::tables::incline`]) with
+    /// its options. Goes to the watch.
+    pub tm: u8,
     /// Auto stop counts late beeps in the whole test, not in a row
     /// (Settings' "Count late"). Goes to the watch.
     pub mt: bool,
@@ -531,7 +533,25 @@ pub struct TestSettings {
     pub mw: bool,
 }
 
+/// A treadmill setting in `test.json` or `watch.json`: 0 to
+/// [`link::MAX_TM`]; true or false (a build's before the options) is on
+/// or off with [`link::DEFAULT_TM`]'s.
+fn tm_json(v: &Value) -> Option<u8> {
+    match v {
+        Value::Bool(on) => Some(link::DEFAULT_TM | if *on { link::TM_ON } else { 0 }),
+        v => v
+            .as_u64()
+            .filter(|&n| n <= u64::from(link::MAX_TM))
+            .map(|n| n as u8),
+    }
+}
+
 impl TestSettings {
+    /// Treadmill mode is on.
+    pub fn treadmill(&self) -> bool {
+        self.tm & link::TM_ON != 0
+    }
+
     /// The phone says something during a test: at each new level, or as
     /// each role's standard is reached (with the roles on the rings). It
     /// gets its voice ready for one then.
@@ -558,7 +578,7 @@ impl Default for TestSettings {
             bell: true,
             say: Say::default(),
             miss: link::DEFAULT_MISS,
-            tm: false,
+            tm: link::DEFAULT_TM,
             mt: false,
             mw: false,
         }
@@ -1472,7 +1492,7 @@ impl Store {
                 .and_then(Value::as_u64)
                 .filter(|&n| n <= link::MAX_MISS as u64)
                 .map(|n| n as u8),
-            tm: v.get("tm").and_then(Value::as_bool),
+            tm: v.get("tm").and_then(tm_json),
             mt: v.get("mt").and_then(Value::as_bool),
             mw: v.get("mw").and_then(Value::as_bool),
             run: v
@@ -1575,7 +1595,7 @@ impl Store {
                 .and_then(Value::as_u64)
                 .filter(|&n| n <= link::MAX_MISS as u64)
                 .map_or(d.miss, |n| n as u8),
-            tm: v.get("tm").and_then(Value::as_bool).unwrap_or(d.tm),
+            tm: v.get("tm").and_then(tm_json).unwrap_or(d.tm),
             mt: v.get("mt").and_then(Value::as_bool).unwrap_or(d.mt),
             mw: v.get("mw").and_then(Value::as_bool).unwrap_or(d.mw),
         };
@@ -2595,6 +2615,26 @@ mod tests {
         assert!(!csv.contains("Sports hall"));
     }
 
+    /// The treadmill setting: 0 to 7 kept; true or false (a build's
+    /// before its options) is on or off with braking and air; anything
+    /// else the default.
+    #[test]
+    fn the_treadmill_setting_reads_numbers_and_the_old_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        for (v, want) in [
+            (json!(5), 5),
+            (json!(0), 0),
+            (json!(true), 7),
+            (json!(false), 6),
+            (json!(8), 6),
+            (json!("1"), 6),
+        ] {
+            std::fs::write(store.test_path(), json!({ "tm": v }).to_string()).unwrap();
+            assert_eq!(store.test_settings().tm, want, "{v}");
+        }
+    }
+
     #[test]
     fn test_settings_read_back() {
         let dir = tempfile::tempdir().unwrap();
@@ -2621,7 +2661,7 @@ mod tests {
                 bpm: false,
                 role: false,
             },
-            tm: false,
+            tm: 0,
         };
         let pending = Pending {
             late: false,

@@ -19,10 +19,13 @@ test("tables: 8.0 then 9.0 km/h, +0.5 a level, about a minute each", async h => 
     }
 });
 
-test("incline (treadmill mode): the slope whose climb over a shuttle takes the kinetic energy a turn loses, v^2 / (2 g L)", async h => {
-  // worked out here: sin a = v^2 / (2 g L), the grade 100 tan a
-  const grade = (kmh, L) => { const v = kmh / 3.6, x = v * v / (2 * 9.80665 * L); return 100 * x / Math.sqrt(1 - x * x); };
-  const inc = (m, l, p) => h.eval(`${BT}.incline(${m},${l},${JSON.stringify(p)})`);
+test("incline (treadmill mode): the slope whose climb over a shuttle takes the kinetic energy a turn restarts, v^2 / (2 g L); twice that counting braking, and 1% for the air", async h => {
+  // worked out here: sin a = v^2 / (2 g L), the grade 100 tan a (braking: v^2 / (g L); air: +1)
+  const grade = (kmh, L, f) => { const v = kmh / 3.6, x = v * v / (2 * 9.80665 * L) * (f & 2 ? 2 : 1); return 100 * x / Math.sqrt(1 - x * x) + (f & 4 ? 1 : 0); };
+  const inc = (m, l, p, f) => h.eval(`${BT}.incline(${m},${l},${JSON.stringify(p)},${f || 0})`);
+  for (const f of [1, 3, 5, 7])
+    assert.near(inc(20, 3, 0, f), grade(9.5, 20, f), 1e-9, "options " + f);
+  assert.eq([1, 3, 5, 7].map(f => inc(20, 1, 0, f).toFixed(1)), ["1.3", "2.5", "2.3", "3.5"]);
   for (const [m, l, p, kmh] of [[20, 1, 0, 8], [20, 2, 0, 9], [20, 21, 0, 18.5], [15, 1, 0, 8], [18, 3, 4, 9.5], [20, 2, [10, 1], 11]])
     assert.near(inc(m, l, p), grade(kmh, m), 1e-9, `${m}m level ${l} of ${JSON.stringify(p)}`);
   // the police test: its table's seconds a shuttle, always on 15m
@@ -31,6 +34,8 @@ test("incline (treadmill mode): the slope whose climb over a shuttle takes the k
   assert.near(inc(20, 2, "t8.5x7;9x8"), grade(9, 20), 1e-9);
   // the screens' one decimal: 1.3% at the standard test's start, 6.7% at its end
   assert.eq([inc(20, 1, 0).toFixed(1), inc(20, 21, 0).toFixed(1), inc(15, 21, 0).toFixed(1)], ["1.3", "6.7", "9.0"]);
+  // the setting: 0 to 7, true is on with braking and air, anything else 6 (off, with them)
+  assert.eq(h.eval(`[0,1,7,true,8,-1,1.5,"1",undefined].map(${BT}.tmSet)`), [0, 1, 7, 7, 6, 6, 6, 6, 6]);
 });
 
 test("other speed progressions: 8.0, 8.5, 9.0... and 8.5, 9.5, 10.0..., levels over a minute", async h => {

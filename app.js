@@ -17,8 +17,10 @@ var COUNTDOWN = 3;
    custom table, "t8.5x7;9x8", kept as its string), gps, miss (the beeps
    missed in a row that stop a test, from turn detection: 0 off, 1 to 5,
    default 2), mt (true: those in the whole test, not in a row), mw (true:
-   warnings only, the test isn't stopped), tm (treadmill mode: no turns, so no turn detection, and
-   each level's incline shown); cm and cp the
+   warnings only, the test isn't stopped), tm (treadmill mode, lib.js
+   tmSet: bt.TM_ON on, with no turns, so no turn detection, and each
+   level's incline shown, and the incline's options, bt.TM_BRAKE and
+   bt.TM_AIR, chosen on the phone); cm and cp the
    last custom course and speeds the phone set, which
    Course and Speeds offer after the standard ones. Speeds lists the presets
    by their speeds, not their index (a new one has the next index): 8, 9 /
@@ -29,7 +31,7 @@ function readSettings() {
   s.m = bt.course(s.m) || 20;
   s.p = bt.prog(s.p) || 0;
   s.m = bt.courseFor(s.m, s.p);
-  if (s.tm !== true) delete s.tm;
+  if (s.tm !== undefined) s.tm = bt.tmSet(s.tm);
   if (s.mt !== true) delete s.mt;
   if (s.mw !== true) delete s.mw;
   if (s.m != 20 && s.m != 15) s.cm = s.m;
@@ -66,10 +68,12 @@ function levelKmh(l, p) {
   return p === bt.POLICE ? v.toFixed(1) : kmh(v);
 }
 
-// Treadmill mode: level l's incline, "1.3%"
-function fmtIncline(m, l, p) {
-  return bt.incline(m, l, p).toFixed(1) + "%";
+// Treadmill mode: level l's incline with the setting's options f, "1.3%"
+function fmtIncline(m, l, p, f) {
+  return bt.incline(m, l, p, f).toFixed(1) + "%";
 }
+// Treadmill mode is on
+function onTm() { return bt.tmSet(settings.tm) & bt.TM_ON; }
 
 // A speed progression as its first speeds, "8.0, 9.0, 9.5... km/h", or
 // "UK police test", or "Custom table" (not parsed: a result's or the
@@ -151,7 +155,7 @@ function showReady() {
   if (bt.active()) return showRun();
   setScreen("ready", { touch: startCountdown });
   var R = Bangle.appRect, cx = R.x + R.w / 2;
-  g.setFontAlign(0, -1).setFont("6x8", 2).drawString(settings.tm ? "Treadmill" : "Beep Test", cx, R.y + 4);
+  g.setFontAlign(0, -1).setFont("6x8", 2).drawString(onTm() ? "Treadmill" : "Beep Test", cx, R.y + 4);
   g.setFont("Vector", 40).drawString(settings.m + "m", cx, R.y + 24);
   g.setFont("6x8").drawString(fmtSpeeds(settings.p), cx, R.y + 64);
   g.setFont("6x8", 2).drawString("Tap to start", cx, R.y + 80);
@@ -166,7 +170,7 @@ function showReady() {
 // and its "start" event brings up the countdown screen (below), as for a
 // test the phone starts. It carries on at the clock, like the test.
 function startCountdown() {
-  bt.start(settings.m, { gps: settings.gps, p: settings.p, ms: bt.misses(settings.miss), mt: settings.mt, mw: settings.mw, tm: settings.tm, start: (getTime() + COUNTDOWN) * 1000 });
+  bt.start(settings.m, { gps: settings.gps, p: settings.p, ms: bt.misses(settings.miss), mt: settings.mt, mw: settings.mw, tm: bt.tmSet(settings.tm), start: (getTime() + COUNTDOWN) * 1000 });
 }
 
 // The countdown screen, from the engine's status (t < 0). It redraws on
@@ -177,7 +181,7 @@ function drawCountdown(s) {
   g.reset().clearRect(R);
   g.setFontAlign(0, 0).setFont("6x8", 2).drawString("Get ready " + s.m + "m", cx, R.y + 20);
   g.setFont("Vector", 60).drawString(Math.ceil(-s.t), cx, R.y + R.h / 2 + 5);
-  var set = s.tm && levelKmh(1, s.p) + "km/h " + fmtIncline(s.m, 1, s.p);
+  var set = s.tm && levelKmh(1, s.p) + "km/h " + fmtIncline(s.m, 1, s.p, s.tm);
   if (set) {
     g.setFont("6x8", 2);
     if (g.stringWidth(set) > R.w - 4) g.setFont("6x8");
@@ -244,7 +248,7 @@ function drawRun() {
   g.setFont("6x8").setFontAlign(0, -1);
   if (late) g.setColor(dark ? "#f44" : "#c00");
   if (next) g.setColor(cL);
-  g.drawString(next ? "NEXT " + levelKmh(s.level + 1, s.p) + "km/h " + fmtIncline(s.m, s.level + 1, s.p) + " " + Math.max(0, s.left).toFixed(0) + "s" :
+  g.drawString(next ? "NEXT " + levelKmh(s.level + 1, s.p) + "km/h " + fmtIncline(s.m, s.level + 1, s.p, s.tm) + " " + Math.max(0, s.left).toFixed(0) + "s" :
     (late ? "LATE " + tn.x + (tn.mw ? "" : "/" + tn.of) : s.m + "m") + "  " + Math.max(0, s.left).toFixed(1) + "s", cx, by + 22);
   g.setColor(g.theme.fg);
   // heart rate and target speed side by side, the same size
@@ -256,7 +260,7 @@ function drawRun() {
   g.setFontAlign(1, -1).drawString(v, R.x2 - 30, ry + (v.length > 4 ? 4 : 0));
   g.setFont("6x8").setFontAlign(1, 1).drawString("km/h", R.x2 - 4, ry + 22);
   // the distance, or on a treadmill the incline (and the distance by the time)
-  g.setFont("Vector", 20).setFontAlign(0, -1).drawString(s.tm ? fmtIncline(s.m, s.level, s.p) + " incline" : s.dist + "m", cx, ry + 28);
+  g.setFont("Vector", 20).setFontAlign(0, -1).drawString(s.tm ? fmtIncline(s.m, s.level, s.p, s.tm) + " incline" : s.dist + "m", cx, ry + 28);
   g.setFont("6x8").setFontAlign(-1, 1).drawString(fmtTime(s.t) + (s.tm ? "  " + s.dist + "m" : ""), R.x + 4, R.y2 - 2);
   if (s.gps) g.setFontAlign(1, 1).drawString("GPS " + (isNaN(s.gpsSpeed) ? "--" : s.gpsSpeed.toFixed(1)) + " km/h", R.x2 - 4, R.y2 - 2);
 }
@@ -327,8 +331,9 @@ function showMenu(stopAt) {
       },
       // on a treadmill: no turns (Auto stop doesn't apply), the incline shown
       "Treadmill": {
-        value: !!settings.tm,
-        onchange: function (v) { settings.tm = v; storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
+        // (the incline's options, set on the phone, stay as they are)
+        value: !!onTm(),
+        onchange: function (v) { settings.tm = bt.tmSet(settings.tm) & ~bt.TM_ON | (v ? bt.TM_ON : 0); storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
       },
       // turn detection: off, warnings only (1), or stop after so many
       // beeps missed (2 to 6: 1 to 5), in a row or in the whole test

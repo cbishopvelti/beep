@@ -189,7 +189,9 @@ fn main() -> eframe::Result {
 /// Opens the page `BEEP_PAGE` names.
 fn open(app: &mut App, store: &Arc<Store>, page: &str) {
     if std::env::var_os("BEEP_TREADMILL").is_some() {
-        platform::dispatch(Input::SetTreadmill(true));
+        platform::dispatch(Input::SetTreadmill(
+            beep_android::link::DEFAULT_TM | beep_android::link::TM_ON,
+        ));
     }
     if let Ok(h) = std::env::var("BEEP_HEART") {
         use beep_android::heart::{self, Heart};
@@ -343,7 +345,11 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                     sh: None,
                     miss: None,
                     late: None,
-                    tm: e.tm,
+                    tm: if e.tm {
+                        store.test_settings().tm | beep_android::link::TM_ON
+                    } else {
+                        0
+                    },
                 }));
                 live(Live::Idle {
                     f: Some(e.f.clone()),
@@ -481,10 +487,12 @@ impl FakeWatch {
                 // it can't tell the runner's turns yet).
                 // (None on a treadmill.)
                 miss: Some(store.test_settings().miss)
-                    .filter(|&n| n > 0 && !store.test_settings().tm),
+                    .filter(|&n| n > 0 && !store.test_settings().treadmill()),
                 late: std::env::var("BEEP_LATE").ok().and_then(|v| v.parse().ok()),
                 // Treadmill mode as the phone's Settings have it.
-                tm: store.test_settings().tm,
+                tm: Some(store.test_settings())
+                    .filter(|s| s.treadmill())
+                    .map_or(0, |s| s.tm),
             }),
             origin: platform::mono_s() - t,
             next: 0.0,

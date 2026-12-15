@@ -190,19 +190,25 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     // (What the ring says to TalkBack. It has nothing written in it: the
     // level, the shuttle and the seconds are in the box under it.)
     // The level and the shuttle are one reading, "2.3", with the level's
-    // shuttles after it; the test's average heart rate is beside it, at
-    // the box's top right.
+    // shuttles after it; the level's speed is beside it, at the box's top
+    // right, and the test's average heart rate under that, beside the
+    // heart rate (Chris, 15 Dec).
     let level = harness.get_by_label("Level").rect();
     harness.get_by_label("2.3/8");
     assert!(harness.query_by_label("Shuttle").is_none());
     harness.get_by_label_contains(" s to the beep");
-    let avg = harness.get_by_label("Avg bpm").rect();
+    let speed = harness.get_by_label("Speed").rect();
     assert!(
-        avg.left() > level.right() && avg.top() == level.top(),
-        "{avg:?} right of {level:?}"
+        speed.left() > level.right() && speed.top() == level.top(),
+        "{speed:?} right of {level:?}"
     );
     let rate = harness.get_by_label("Heart rate").rect();
-    assert!(avg.bottom() < rate.top(), "{avg:?} over {rate:?}");
+    let avg = harness.get_by_label("Avg bpm").rect();
+    assert!(
+        avg.left() > rate.right() && avg.top() == rate.top(),
+        "{avg:?} right of {rate:?}"
+    );
+    assert!(speed.bottom() < avg.top(), "{speed:?} over {avg:?}");
     harness.get_by_label("♥ 151 bpm");
     harness.get_by_label("9.0 kmh");
     harness.get_by_label("Distance");

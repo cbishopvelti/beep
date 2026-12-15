@@ -230,7 +230,7 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         run: running.then(|| format!("beeptest.{}.csv", now_s - 95)),
         heard: Some(now_s - 240),
         // Treadmill mode, with 0.0.16.
-        tm: crate::watch_app::newer(version, "0.0.15").then_some(false),
+        tm: crate::watch_app::newer(version, "0.0.15").then_some(crate::link::DEFAULT_TM),
         // How Auto stop counts, with 0.0.17.
         mt: crate::watch_app::newer(version, "0.0.16").then_some(false),
         mw: crate::watch_app::newer(version, "0.0.16").then_some(false),

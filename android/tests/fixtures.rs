@@ -124,8 +124,8 @@ fn phone_lines() -> String {
         link::miss_line(0),
         link::miss_line(3),
         // Treadmill on and off again (the tests below run off it).
-        link::tm_line(true),
-        link::tm_line(false),
+        link::tm_line(link::TM_ON | link::DEFAULT_TM),
+        link::tm_line(link::DEFAULT_TM),
         // Auto stop warning only, in the whole test, then as at first.
         link::late_line(true, true),
         link::late_line(false, false),
@@ -446,7 +446,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
             Some(true),
             None,
             Some(2),
-            Some(false)
+            Some(link::DEFAULT_TM)
         )
     );
     assert_eq!((w.mt, w.mw), (Some(false), Some(false)));
@@ -567,7 +567,7 @@ fn watch_lines_txt_live_events_are_read_as_the_watch_meant_them() {
             sh: (d != 0.0).then_some((1, d)),
             miss: Some(2),
             late: None,
-            tm: false,
+            tm: 0,
         })
     };
     let run =
@@ -1001,7 +1001,7 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
             sh: None,
             miss: Some(2),
             late: None,
-            tm: false,
+            tm: 0,
         })]
     );
     // Through the phone's sync engine as they come: it asks for the new

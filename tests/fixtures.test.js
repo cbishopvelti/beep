@@ -342,7 +342,7 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
       if (m.gps !== undefined) assert.eq(state.gps, String(m.gps), "GPS: " + line);
       if (m.p !== undefined) assert.eq(state.p, text(m.p), "the speeds: " + line);
       if (m.miss !== undefined) assert.eq(state.miss, String(m.miss), "Auto stop: " + line);
-      if (m.tm !== undefined) assert.eq(state.tm, m.tm ? "1" : "0", "Treadmill: " + line);
+      if (m.tm !== undefined) assert.eq(state.tm, String(m.tm), "Treadmill: " + line);
       assert.eq(state.live, "1", "a watch with the live link");
     }
     if (m.t == "beeptest-live" && m.on === true) assert.eq(live, [{ event: "live", st: "idle", f: "", end: "" }], "no test yet");
@@ -353,8 +353,8 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
       started = live[0].f;
       assert(/^beeptest\.\d+\.csv$/.test(started), "the test's log: " + started);
       assert.eq(live[0], { event: "live", st: "run", f: started, m: String(m.m), p: text(m.p), gps: String(m.gps),
-        t: (-m.cd).toFixed(2), bpm: "0", gs: "", miss: state.miss, late: "", tm: state.tm == "1" ? "1" : "",
-        mt: state.miss != "0" && state.tm != "1" && state.mt == "1" ? "1" : "", mw: state.miss != "0" && state.tm != "1" && state.mw == "1" ? "1" : "" }, "the test started: " + line);
+        t: (-m.cd).toFixed(2), bpm: "0", gs: "", miss: state.miss, late: "", tm: +state.tm & 1 ? state.tm : "",
+        mt: state.miss != "0" && !(+state.tm & 1) && state.mt == "1" ? "1" : "", mw: state.miss != "0" && !(+state.tm & 1) && state.mw == "1" ? "1" : "" }, "the test started: " + line);
       assert.eq(state.run, started, "state says it's running");
       // the app opens, to show the countdown
       for (let i = 0; i < 50 && h.eval("global.__FILE__") != "beeptest.app.js"; i++) await h.wait(50);
@@ -385,7 +385,7 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
   assert(has(m => m.t == "beeptest-start" && m.p === 0) && has(m => m.t == "beeptest-start" && Array.isArray(m.p) && m.m != 20 && m.m != 15),
     "a start with the standard speeds, and one with custom speeds on another course");
   assert(has(m => m.t == "beeptest-stop" && !m.cancel) && has(m => m.t == "beeptest-stop" && m.cancel === true), "stop and cancel");
-  assert(has(m => m.t == "beeptest-set" && m.tm === true) && has(m => m.t == "beeptest-set" && m.tm === false), "Treadmill on and off");
+  assert(has(m => m.t == "beeptest-set" && m.tm & 1) && has(m => m.t == "beeptest-set" && m.tm === 6), "Treadmill on and off");
   assert(has(m => m.t == "beeptest-set" && Array.isArray(m.p) && m.m != 20 && m.m != 15), "a set with a custom course and speeds");
   assert(has(m => m.t == "beeptest-set" && m.p === 3 && m.m === 15) && has(m => m.t == "beeptest-start" && m.p === 3 && m.m === 15),
     "a set and a start with the police test, on 15 m");

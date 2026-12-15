@@ -72,7 +72,7 @@ function history() {
    police test), p a progression (default 0, the standard speeds; a custom
    table as its string), gps, miss, mt and mw (Auto stop counts late
    beeps in the whole test, and warns only: true or false), tm (treadmill
-   mode, true or false);
+   mode: lib.js tmSet);
    and cm and cp, the last custom course and
    speeds set, which the app's menu offers again. */
 function settings() {
@@ -80,7 +80,7 @@ function settings() {
   s.p = b.prog(s.p) || 0;
   s.m = b.courseFor(s.m, s.p);
   s.miss = b.misses(s.miss);
-  s.tm = s.tm === true;
+  s.tm = b.tmSet(s.tm);
   s.mt = s.mt === true;
   s.mw = s.mw === true;
   return s;
@@ -116,10 +116,11 @@ function tombstones() {
    score edited on the phone (beeptest-edit, from 0.0.11), and shift "1":
    it takes beeptest-shift (from 0.0.14), and miss: the auto stop
    setting (turn detection: beeps missed in a row that stop a test, "0"
-   off, "1" to "5"; from 0.0.15), and tm: treadmill mode ("1" on, "0"
-   off; from 0.0.16, and its presence says the app has it), and mt and mw:
-   Auto stop counts late beeps in the whole test, and only warns ("1" or
-   "0"; from 0.0.17, the same). A preset p is left out until
+   off, "1" to "5"; from 0.0.15), and tm: treadmill mode ("0" to "7":
+   1 on, 2 the incline counts braking, 4 it adds air resistance, added
+   up, as lib.js tmSet; from 0.0.16, and its presence says the app has
+   it), and mt and mw: Auto stop counts late beeps in the whole test, and
+   only warns ("1" or "0"; from 0.0.17, the same). A preset p is left out until
    a phone has said it knows it (beeptest-sync's presets, or police for p
    3), and a table until one has said table 1: a phone app from before it
    refuses a whole state with a p it doesn't know, and one without p reads
@@ -146,7 +147,7 @@ function state(n) {
     edit: "1",
     shift: "1",
     miss: String(s.miss),
-    tm: s.tm ? "1" : "0",
+    tm: String(s.tm),
     mt: s.mt ? "1" : "0",
     mw: s.mw ? "1" : "0"
   });
@@ -307,7 +308,7 @@ function edit(e) {
 
 /* The course (5 to 100 m), GPS speed, auto stop (miss, 0 to 5; mt and mw,
    true or false: late beeps counted in the whole test, warnings only),
-   treadmill mode (tm, true or false) and speed progression (an index
+   treadmill mode (tm, 0 to 7, as lib.js tmSet) and speed progression (an index
    into the engine's PROGS: speeds, the police test, a custom [start, inc]
    or a custom table, "t8.5x7;9x8")
    chosen on the phone, saved and shown by the app if it's open (a
@@ -324,7 +325,7 @@ function save(e) {
   }
   if (typeof e.gps == "boolean") s.gps = e.gps;
   if (e.miss !== undefined && b.misses(e.miss) === e.miss) s.miss = e.miss;
-  if (typeof e.tm == "boolean") s.tm = e.tm;
+  if (e.tm !== undefined && e.tm !== true && b.tmSet(e.tm) === e.tm) s.tm = e.tm;
   if (typeof e.mt == "boolean") s.mt = e.mt;
   if (typeof e.mw == "boolean") s.mw = e.mw;
   if (p !== undefined) {
@@ -370,8 +371,8 @@ function fresh() {
    Running, with turn detection on: miss, the test's auto stop setting
    ("2"), late, the late beeps that count ("0"; "" while it can't tell
    the runner's turns yet): in a row, or with mt "1" in the whole test, and
-   mw "1": warnings only. Without it, all "". tm: "1" on a treadmill
-   (no turn detection then), else "". */
+   mw "1": warnings only. Without it, all "". tm: on a treadmill (no
+   turn detection then), its setting ("1", "7": tmSet's), else "". */
 function liveEvent(end, f, sh) {
   // (t to the nearest hundredth, and never "-0.00": toFixed alone cuts)
   var i = require("beeptest").info();
@@ -382,7 +383,7 @@ function liveEvent(end, f, sh) {
     gps: i.gps ? "true" : "false", t: (Math.round(i.t * 100) / 100 || 0).toFixed(2), bpm: String(Math.round(i.bpm) || 0),
     gs: i.gps && !isNaN(i.gs) ? i.gs.toFixed(1) : "", sh: sh,
     miss: i.turn ? String(i.turn.of) : "", late: i.turn && i.turn.ok ? String(i.turn.x) : "",
-    tm: i.tm ? "1" : "",
+    tm: i.tm ? String(i.tm) : "",
     mt: i.turn && i.turn.mt ? "1" : "", mw: i.turn && i.turn.mw ? "1" : ""
   });
 }

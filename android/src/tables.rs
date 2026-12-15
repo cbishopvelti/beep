@@ -784,19 +784,36 @@ pub fn shuttle_time(m: u32, level: u32, p: Prog) -> f64 {
 /// Standard gravity, m/s².
 const G: f64 = 9.80665;
 
+/// What treadmill mode's incline adds for the air a runner on one
+/// doesn't push through, percent (with [`crate::link::TM_AIR`]).
+pub const AIR: f64 = 1.0;
+
 /// Treadmill mode: the incline, percent, of `level` of a test on an `m`
-/// metre course in progression `p` that takes the work of the turns, as
-/// `lib.js` `incline(m, l, p)`. A turn stops the runner and they speed up
-/// again: the kinetic energy `½ M v²` is lost and made again once a
-/// shuttle. Climbing a shuttle's length `L` up a slope takes `M g L sin a`,
-/// so the slope that takes as much has `sin a = v² / (2 g L)` (the mass
-/// drops out); a treadmill's incline is the grade, `100 tan a`. Infinite
-/// past vertical; NaN for a level the test hasn't got.
-pub fn incline(m: u32, level: u32, p: Prog) -> f64 {
+/// metre course in progression `p` that takes the work of the turns, with
+/// the treadmill setting's options `tm`, as `lib.js` `incline(m, l, p, f)`.
+/// At each turn the runner speeds up again from a stop: the kinetic energy
+/// `½ M v²` a shuttle. Climbing a shuttle's length `L` up a slope takes
+/// `M g L sin a`, so the slope that takes as much has
+/// `sin a = v² / (2 g L)` (the mass drops out); a treadmill's incline is
+/// the grade, `100 tan a`. With [`crate::link::TM_BRAKE`] the stop counts
+/// too (the muscles take the energy then), twice the work; with
+/// [`crate::link::TM_AIR`], [`AIR`] more. Infinite past vertical; NaN for
+/// a level the test hasn't got.
+pub fn incline(m: u32, level: u32, p: Prog, tm: u8) -> f64 {
     let v = speed(level, p) / 3.6;
-    let x = v * v / (2.0 * G * f64::from(course_for(m, p)));
+    let brake = if tm & crate::link::TM_BRAKE != 0 {
+        2.0
+    } else {
+        1.0
+    };
+    let x = brake * v * v / (2.0 * G * f64::from(course_for(m, p)));
+    let air = if tm & crate::link::TM_AIR != 0 {
+        AIR
+    } else {
+        0.0
+    };
     if x.is_nan() || x < 1.0 {
-        100.0 * x / (1.0 - x * x).sqrt()
+        100.0 * x / (1.0 - x * x).sqrt() + air
     } else {
         f64::INFINITY
     }
@@ -1016,8 +1033,9 @@ pub fn clamp_score(m: u32, score: Score, p: Prog) -> Score {
 
 #[cfg(test)]
 mod tests {
-    /// Treadmill mode's incline: `sin a = v² / (2 g L)`, as a grade, with
-    /// the values the watch's tests have (`engine.test.js`).
+    /// Treadmill mode's incline: `sin a = v² / (2 g L)`, as a grade, twice
+    /// as steep counting braking and 1% more for the air, with the values
+    /// the watch's tests have (`engine.test.js`).
     #[test]
     fn incline_takes_the_turns_kinetic_energy() {
         let grade = |kmh: f64, l: f64| {
@@ -1025,6 +1043,7 @@ mod tests {
             let x = v * v / (2.0 * 9.80665 * l);
             100.0 * x / (1.0 - x * x).sqrt()
         };
+        let incline = |m, l, p| incline(m, l, p, crate::link::TM_ON);
         for (m, l, p, kmh) in [
             (20, 1, Prog::STANDARD, 8.0),
             (20, 21, Prog::STANDARD, 18.5),
@@ -1045,6 +1064,12 @@ mod tests {
             ["1.3%", "6.7%", "9.0%"]
         );
         assert!(incline(20, 22, Prog::POLICE).is_nan());
+        // The options: braking twice as steep, air 1% more.
+        let with = |tm| incline_text(super::incline(20, 1, Prog::STANDARD, tm));
+        assert_eq!(
+            [with(1), with(3), with(5), with(7)],
+            ["1.3%", "2.5%", "2.3%", "3.5%"]
+        );
     }
 
     use super::*;

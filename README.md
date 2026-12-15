@@ -97,20 +97,29 @@ Turn on **Treadmill** in the menu (or in the phone app's Settings) to run the te
 instead of between two lines. You run without stopping, at each level's speed, and the treadmill's
 incline makes up for the turns you no longer do:
 
-* A turn stops you and you speed up again: the kinetic energy you had, ½ m v², is lost and made
-  again at each end, once a shuttle. Running a shuttle's length L up a slope takes m g L sin a,
-  so the slope that takes as much work has **sin a = v² / (2 g L)** (your weight drops out). The
-  incline shown is its grade, 100 tan a, to one decimal: 1.3% at the start of the standard 20 m
-  test (8 km/h), 6.7% at level 21 (18.5 km/h); 1.7% to 9.0% on 15 m.
-* The countdown says what to set the treadmill to for level 1 ("8.0km/h 1.3%"). While it runs,
+* At each end you speed up again from a stop: the kinetic energy ½ m v², once a shuttle. Running
+  a shuttle's length L up a slope takes m g L sin a, so the slope that takes as much work has
+  **sin a = v² / (2 g L)** (your weight drops out). The incline shown is its grade, 100 tan a, to
+  one decimal.
+* Two options, in the phone app's Settings under Treadmill (both on at first; the watch follows
+  them): **Count braking too**, as stopping takes as much work from your muscles as speeding
+  up, so twice the work goes into the slope (sin a = v² / (g L)), and **Add 1% for air resistance**, the air you don't push through on
+  a treadmill.
+
+  | | 20 m, level 1 (8 km/h) | 20 m, level 21 (18.5 km/h) | 15 m, level 1 | 15 m, level 21 |
+  |---|---|---|---|---|
+  | Speeding up only | 1.3% | 6.7% | 1.7% | 9.0% |
+  | Braking too | 2.5% | 13.6% | 3.4% | 18.2% |
+  | Braking and air (the default) | 3.5% | 14.6% | 4.4% | 19.2% |
+* The countdown says what to set the treadmill to for level 1 ("8.0km/h 3.5%"). While it runs,
   the test screen shows the level's incline where the distance was (the distance moves beside the
   time), and on a level's last shuttle the line under the bars says the next level's speed and
-  incline ("NEXT 9.0km/h 1.6%"), to set at the three buzzes.
+  incline ("NEXT 9.0km/h 4.2%"), to set at the three buzzes.
 * There are no turns to see, so Auto stop (turn detection) is off whatever it's set to: stop the
   test yourself when you can't keep up.
 * The start screen says **Treadmill**, and the result says "on a treadmill" (`tm` in Results).
-* It's only the work of the turns: not the air you don't push through on a treadmill (often
-  given as another 1%), nor what braking costs your muscles.
+* It leaves out the extra speed between turns that the turns cost you in the real test.
+  Treadmills often stop at 12% or 15%: past that, set the most yours has.
 
 ### Buttons and swipes
 
@@ -429,10 +438,12 @@ corrected on the phone only; the watch shows them.
   whole test** counts them whether in a row or not (both need Beep Test 0.0.17 on a watch).
   With a watch it needs Beep Test 0.0.15 there, and says so on an older one; a test on the
   phone alone uses the phone's own sensors.
-* **Treadmill**: run the test on a treadmill ([Treadmill](#treadmill)). The Test page shows the
+* **Treadmill**: run the test on a treadmill ([Treadmill](#treadmill)), with its two options
+  under it while it's on, **Count braking too (stopping takes work as well)** and **Add 1% for air
+  resistance** (both on at first). The Test page shows the
   level's incline under its speed, and on a level's last shuttle the next level's speed and
   incline; the countdown says level 1's. With "Its speed" said at each new level, the incline is
-  said after it ("Incline 1.6 percent"). Auto stop is hidden while it's on (there are no turns),
+  said after it ("Incline 4.2 percent"). Auto stop is hidden while it's on (there are no turns),
   and results run on one say so. With a watch it needs Beep Test 0.0.16 there.
 * **Levels on the test ring**: how many levels the Test page's innermost ring shows, 1 to 21
   with **-** and **+** (10 at first). One below 1 is **My best**: the highest level you've
