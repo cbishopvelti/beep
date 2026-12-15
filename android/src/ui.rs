@@ -99,8 +99,8 @@ mod roles;
 mod say;
 mod settings;
 mod status;
-mod test;
 mod technical;
+mod test;
 mod test_settings;
 mod toggle;
 mod watch;
@@ -758,7 +758,10 @@ impl App {
             .show_separator_line(false)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if matches!(self.page, Page::Result(_) | Page::Progress | Page::Technical) {
+                    if matches!(
+                        self.page,
+                        Page::Result(_) | Page::Progress | Page::Technical
+                    ) {
                         go_back = back_arrow(ui).on_hover_text("Back").clicked();
                     } else {
                         let r = hamburger(ui).on_hover_text("Menu");
@@ -1378,6 +1381,13 @@ mod tests {
             assert_eq!(app.page, Page::Test);
             assert_eq!(app.back_step(), None);
         }
+
+        // Technical settings goes back to Settings, then Test.
+        app.open(Page::Technical);
+        assert_eq!(app.back_step(), Some(Back::ToSettings));
+        assert!(app.back());
+        assert_eq!(app.page, Page::Settings);
+        assert_eq!(app.back_step(), Some(Back::ToTest));
     }
 
     #[test]

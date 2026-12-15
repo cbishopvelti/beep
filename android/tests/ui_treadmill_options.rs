@@ -1,7 +1,8 @@
-//! Settings' Treadmill options (`egui_kittest`, no pixels, the demo data):
-//! Braking effort, a slider in 5% steps shown only while Count braking too
-//! is on, its share kept while that is off; and Shuttle beeps, on at
-//! first, off for no beep or buzz each shuttle. A file of its own: the
+//! The Treadmill's options (`egui_kittest`, no pixels, the demo data):
+//! Braking effort on Technical settings, a slider in 5% steps shown only
+//! while Count braking too is on, its share kept while that is off; and
+//! Shuttle beeps under Settings' Treadmill, on at first, off for no beep or
+//! buzz each shuttle. A file of its own: the
 //! process has one store.
 
 use beep_android::link;
@@ -42,7 +43,7 @@ fn braking_effort_shows_with_braking_and_shuttle_beeps_turn_off() {
         .with_step_dt(1.0 / 30.0)
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     h.run_steps(3);
-    h.state_mut().open(Page::Settings);
+    h.state_mut().open(Page::Technical);
     h.run_steps(5);
     let tm = || store.test_settings().tm;
     // Braking on at first, all of it; the slider at 100%.
@@ -66,7 +67,12 @@ fn braking_effort_shows_with_braking_and_shuttle_beeps_turn_off() {
     click(&mut h, BRAKE);
     assert_eq!(link::tm_brake_pct(tm()), 90);
     assert_eq!(share(&h), Some(90.0));
-    // Shuttle beeps: on at first; off sets the bit, the rest kept.
+    // Shuttle beeps, on Settings: on at first; off sets the bit, the rest
+    // kept.
+    assert!(h.query_all_by_label("Shuttle beeps").next().is_none());
+    h.state_mut().open(Page::Settings);
+    h.run_steps(5);
+    assert_eq!(share(&h), None, "braking effort isn't on Settings");
     assert_eq!(tm() & link::TM_QUIET, 0);
     click(&mut h, "Shuttle beeps");
     assert_ne!(tm() & link::TM_QUIET, 0);

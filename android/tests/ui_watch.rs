@@ -128,7 +128,15 @@ fn the_menu_the_watch_settings_and_the_theme() {
     assert!(chosen(&harness, "20 m") && !chosen(&harness, "15 m"));
     assert_eq!(store.test_settings().m, 20);
 
-    // GPS speed, the same way.
+    // GPS speed, the same way, on Technical settings (from the foot of
+    // Settings; back goes back there).
+    harness.get_by_label("Technical settings").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().page(), &Page::Technical);
+    assert!(
+        harness.query_by_label("15 m").is_none(),
+        "the test's are on Settings"
+    );
     harness
         .get_by_label("Record GPS speed on the watch")
         .click();
@@ -139,6 +147,14 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.run_steps(3);
     assert!(harness.query_by_label_contains(NOT_YET).is_none());
     assert!(store.test_settings().gps);
+    assert!(harness.state_mut().back());
+    harness.run_steps(3);
+    assert_eq!(harness.state().page(), &Page::Settings);
+    assert!(
+        harness
+            .query_by_label("Record GPS speed on the watch")
+            .is_none()
+    );
 
     // A preset's speeds, with what they give on the course in a line.
     harness.get_by_label("8.5, 9.5").click();
@@ -295,5 +311,8 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.get_by_label("Light").click();
     harness.run_steps(3);
     assert_eq!(harness.ctx.theme(), egui::Theme::Light);
+    // The app's version, on Technical settings.
+    harness.state_mut().open(Page::Technical);
+    harness.run_steps(3);
     harness.get_by_label(&format!("Beep Test {}", env!("CARGO_PKG_VERSION")));
 }

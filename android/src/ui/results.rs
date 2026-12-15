@@ -630,11 +630,11 @@ fn how_to_connect(app: &mut App, ui: &mut egui::Ui) {
         ui.label(RichText::new("Or directly").font(medium(16.0)).strong());
         ui.label(RichText::new(
             "Without Gadgetbridge: turn on \"Connect to the watch directly\" in \
-                 Settings and pick the watch.",
+                 Technical settings and pick the watch.",
         ));
         ui.add_space(4.0);
-        if super::secondary(ui, "Open Settings", None) {
-            app.open(Page::Settings);
+        if super::secondary(ui, "Open Technical settings", None) {
+            app.open(Page::Technical);
         }
     });
 }

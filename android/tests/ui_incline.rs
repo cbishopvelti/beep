@@ -1,7 +1,8 @@
 //! Settings' Treadmill incline (`egui_kittest`, no pixels, the demo data):
 //! the Fixed incline switch turns a box on, at 1.0% at first, that steps by
 //! 0.1% and takes a number typed with a point, brought into 0.0 to 15.0%;
-//! off, each level's own again, and on, the last one back. Steps and
+//! off, each level's own again, and on, the last one back; with each
+//! level's own, a link to Technical settings, where its options are. Steps and
 //! digits go to the watch as one `beeptest-set`, once they stop. A comma
 //! typed for the point is the point. A file of its own: the process has
 //! one store.
@@ -14,6 +15,8 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 
 const BOX: &str = "Incline, %";
+/// The way from each level's own incline to its options.
+const LINK: &str = "Braking and air resistance: Technical settings";
 
 /// Frames past Settings' hold on a stepper's taps (0.7 s at 30 a second).
 const HOLD: usize = 25;
@@ -74,19 +77,21 @@ fn a_fixed_incline_is_switched_on_stepped_by_a_tenth_and_typed() {
     h.state_mut().open(Page::Settings);
     h.run_steps(5);
     let fixed = || link::tm_fixed(store.test_settings().tm);
-    // Each level's own: the options, no box.
+    // Each level's own: no box, and the way to its options (on Technical
+    // settings, not here).
     assert_eq!(fixed(), None);
     assert!(h.query_all_by_label(BOX).next().is_none());
-    h.get_by_label("Count air resistance");
-    // On: 1.0%, and the options go.
-    click(&mut h, "Fixed incline");
-    assert_eq!(fixed(), Some(10));
-    assert_eq!(shown(&h), "1.0");
     assert!(
         h.query_all_by_label("Count air resistance")
             .next()
             .is_none()
     );
+    h.get_by_label(LINK);
+    // On: 1.0%, and the way to the options goes.
+    click(&mut h, "Fixed incline");
+    assert_eq!(fixed(), Some(10));
+    assert_eq!(shown(&h), "1.0");
+    assert!(h.query_all_by_label(LINK).next().is_none());
     // A tenth a step.
     click(&mut h, "More incline");
     assert_eq!(fixed(), Some(11));
@@ -127,4 +132,10 @@ fn a_fixed_incline_is_switched_on_stepped_by_a_tenth_and_typed() {
     click(&mut h, "Fixed incline");
     assert_eq!(fixed(), Some(150));
     assert_eq!(shown(&h), "15.0");
+    // Each level's own again; the link opens Technical settings, with the
+    // options.
+    click(&mut h, "Fixed incline");
+    click(&mut h, LINK);
+    assert_eq!(h.state().page(), &Page::Technical);
+    h.get_by_label("Count air resistance");
 }

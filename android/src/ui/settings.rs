@@ -123,8 +123,10 @@ fn technical_row(ui: &mut egui::Ui) -> bool {
             .min_size(Vec2::new(ui.available_width(), 32.0));
         let row = ui.scope(|ui| {
             ui.spacing_mut().button_padding.x = 0.0;
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| ui.add(button))
-                .inner
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.add(button)
+            })
+            .inner
         });
         let r = row.inner;
         ui.painter().text(
