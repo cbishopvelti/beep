@@ -839,9 +839,14 @@ pub fn incline(m: u32, level: u32, p: Prog, tm: u32) -> f64 {
 }
 
 /// An incline as the phone and the watch show it: one decimal and a
-/// percent sign, "1.3%".
+/// percent sign, "1.3%"; "--%" for one no slope can give (braking at a
+/// speed past what a short course allows: [`incline`] is infinite).
 pub fn incline_text(v: f64) -> String {
-    format!("{v:.1}%")
+    if v.is_finite() {
+        format!("{v:.1}%")
+    } else {
+        "--%".into()
+    }
 }
 
 /// When `level` starts, seconds after the start of the test on an `m` metre

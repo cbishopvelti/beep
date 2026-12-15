@@ -412,7 +412,8 @@ function onTest(e) {
     if (live.t) clearTimeout(live.t);
     live.t = undefined;
     tick();
-  } else if (e.type == "done") liveEvent("saved", e.data.f);
+  } else if (e.type == "miss") liveEvent(); // a beep reached late: shown on the phone now
+  else if (e.type == "done") liveEvent("saved", e.data.f);
   else if (e.type == "cancel") liveEvent("cancelled", e.data && e.data.f);
 }
 

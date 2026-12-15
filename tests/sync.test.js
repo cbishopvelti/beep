@@ -450,8 +450,10 @@ test("live: miss and late while a test runs with Auto stop; a miss sends live at
   let l = ours(h).filter(e => e.event == "live").pop();
   assert.eq([l.miss, l.late], ["2", ""], "can't tell turns yet");
   // a beep missed (the event the detector sends)
+  const before = ours(h).length;
   h.tx(`Bangle.emit("beeptest",{type:"miss",data:{x:1,k:9}})`);
   await h.wait(50);
+  assert.eq(ours(h).length, before + 1, "a live of its own");
   l = ours(h).pop();
   assert.eq([l.event, l.miss, l.late], ["live", "2", ""], "sent at once");
   h.tx(`${BT}.cancel()`);

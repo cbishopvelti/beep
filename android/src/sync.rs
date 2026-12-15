@@ -99,7 +99,7 @@
 //!
 //! **The test settings** ([`crate::store::TestSettings`]: course, speeds,
 //! GPS speed, Beep on the phone) are the phone's, set on its Settings page
-//! ([`Input::SetTest`]; Levels on the test ring with [`Input::SetRing`] and
+//! ([`Input::SetTest`]; Test ring levels with [`Input::SetRing`] and
 //! Police role levels on the rings with [`Input::SetRoles`], its bell with
 //! [`Input::SetBell`] and Say at each new level with [`Input::SetSay`], the
 //! phone's alone, as Beep on the phone is), and the watch's: a change goes
@@ -194,7 +194,7 @@ pub enum Input {
         gps: Option<bool>,
         beep: Option<bool>,
     },
-    /// The user changed Settings' "Levels on the test ring": saved with
+    /// The user changed Settings' "Test ring levels": saved with
     /// the test settings, the phone's alone (nothing goes to the watch).
     SetRing(RingLevels),
     /// The user turned Settings' "Police role levels on the rings" on or off:
@@ -689,7 +689,7 @@ impl Engine {
         }
     }
 
-    /// Levels on the test ring ([`Input::SetRing`]): saved, with what's
+    /// Test ring levels ([`Input::SetRing`]): saved, with what's
     /// pending for the watch as it was.
     fn set_ring(&mut self, store: &Store, ring: RingLevels, out: &mut Output) {
         let (mut set, pending) = store.test_settings_pending();

@@ -90,7 +90,7 @@ fn set(dir: &std::path::Path, h: Heart) {
 
 const AGE: &str = "Age";
 const RESTING: &str = "Resting heart rate, bpm";
-const MAXIMUM: &str = "Maximum heart rate, bpm";
+const MAXIMUM: &str = "Max heart rate, bpm";
 
 /// What the box `name` holds.
 fn shown(harness: &Harness<'_, App>, name: &str) -> String {

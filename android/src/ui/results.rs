@@ -40,6 +40,9 @@ pub(crate) struct CardText {
     pub when: String,
     /// "20 m".
     pub course: String,
+    /// "Treadmill (braking, air)", for a test run on one, on a line of its
+    /// own (beside the score it runs past the card on a narrow phone).
+    pub treadmill: Option<String>,
     /// "9.4".
     pub score: String,
     /// "1480 m · 9:03 · ♥ 160 / 187".
@@ -145,10 +148,8 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
     let e = &r.entry;
     CardText {
         when: when(e.t, now_s),
-        course: match treadmill_label(e.tm) {
-            Some(t) => format!("{} m · {t}", e.m),
-            None => format!("{} m", e.m),
-        },
+        course: format!("{} m", e.m),
+        treadmill: treadmill_label(e.tm),
         score: e.score_text(),
         facts: format!(
             "{} m · {} · {}",
@@ -262,8 +263,9 @@ pub(crate) fn test_types(results: &[TestResult]) -> Vec<Kind> {
 /// What the filter calls a test type, short enough for a chip: "20 m";
 /// on other speeds, how the watch's Speeds menu says them after the
 /// course, "20 m · 8.5, 9.5", "20 m · 8.5 +0.25" or "20 m · Table"; the
-/// police test (always on 15 m), "UK police"; then on a treadmill its
-/// [`treadmill_label`], "20 m · Treadmill (braking, air)".
+/// police test (always on 15 m), "UK police"; then on a treadmill
+/// [`treadmill_short`], "20 m · Treadmill" (as it's set at first),
+/// "20 m · Treadmill (air)", "20 m · Treadmill 2.0%".
 pub(crate) fn type_label((m, p, tm): Kind) -> String {
     let course = if p.is_police() {
         "UK police".into()
@@ -272,10 +274,31 @@ pub(crate) fn type_label((m, p, tm): Kind) -> String {
     } else {
         format!("{m} m · {}", p.short())
     };
-    match treadmill_label(tm) {
+    match treadmill_short(tm) {
         Some(t) => format!("{course} · {t}"),
         None => course,
     }
+}
+
+/// [`treadmill_label`] short enough for a chip on a narrow phone: the
+/// options as they're set at first (braking and air) go without saying,
+/// others are named ("(braking)", "(air)", "(turns only)").
+pub(crate) fn treadmill_short(tm: u32) -> Option<String> {
+    if tm & link::TM_ON == 0 {
+        return None;
+    }
+    if link::tm_fixed(tm).is_some() {
+        return treadmill_label(tm);
+    }
+    Some(
+        match (tm & link::TM_BRAKE != 0, tm & link::TM_AIR != 0) {
+            (true, true) => "Treadmill",
+            (true, false) => "Treadmill (braking)",
+            (false, true) => "Treadmill (air)",
+            (false, false) => "Treadmill (turns only)",
+        }
+        .into(),
+    )
 }
 
 /// The filter: "All", then a chip a test type with the colour of its
@@ -359,6 +382,9 @@ fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i64) -> bool 
         ui.label(&text.facts);
         if let Some(speeds) = &text.speeds {
             ui.label(RichText::new(speeds).small().weak());
+        }
+        if let Some(treadmill) = &text.treadmill {
+            ui.add(egui::Label::new(RichText::new(treadmill).small().weak()).wrap());
         }
         if let Some(log) = text.log {
             ui.label(RichText::new(log).small().weak());
@@ -617,15 +643,19 @@ mod tests {
         let custom = Prog::custom(8.5, 0.25).unwrap();
         assert_eq!(type_label((25, custom, 0)), "25 m · 8.5 +0.25");
         // On a treadmill: what its incline counted, or the fixed one.
-        assert_eq!(
-            type_label((20, Prog::STANDARD, 7)),
-            "20 m · Treadmill (braking, air)"
-        );
+        assert_eq!(type_label((20, Prog::STANDARD, 7)), "20 m · Treadmill");
         assert_eq!(
             type_label((20, Prog::STANDARD, 5)),
             "20 m · Treadmill (air)"
         );
-        assert_eq!(type_label((15, Prog::STANDARD, 1)), "15 m · Treadmill");
+        assert_eq!(
+            type_label((20, Prog::STANDARD, 3)),
+            "20 m · Treadmill (braking)"
+        );
+        assert_eq!(
+            type_label((15, Prog::STANDARD, 1)),
+            "15 m · Treadmill (turns only)"
+        );
         let two = link::with_fixed(link::TM_ON, Some(20));
         assert_eq!(
             type_label((20, Prog::STANDARD, two)),

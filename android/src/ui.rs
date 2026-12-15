@@ -19,7 +19,7 @@
 //!   sync), and its settings in a line, with a link to Settings.
 //! - **Settings** (`ui/settings.rs`): the test's settings ("Beep test",
 //!   `ui/test_settings.rs`: distance, speeds, GPS speed, Beep on the phone,
-//!   Levels on the test ring, Police role levels on the rings), the heart rate
+//!   Test ring levels, Police role levels on the rings), the heart rate
 //!   ("Heart rate", `ui/heart.rs`), the theme, the direct link with its
 //!   picker, the app's version.
 //!
@@ -346,7 +346,7 @@ impl App {
     }
 
     /// Gives Settings' heart rate box `name` focus, as a tap would
-    /// ("Age", "Resting heart rate, bpm" or "Maximum heart rate, bpm"; the
+    /// ("Age", "Resting heart rate, bpm" or "Max heart rate, bpm"; the
     /// desktop's screenshots).
     pub fn focus_heart_box(&mut self, name: &'static str) {
         self.heart.focus = Some(name);
