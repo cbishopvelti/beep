@@ -336,17 +336,28 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent
             if fixed.is_none() {
                 changed |= toggle::show(ui, &mut brake, BRAKE).changed();
                 if brake {
-                    ui.horizontal(|ui| {
-                        let label = ui.label(BRAKE_SHARE);
-                        ui.spacing_mut().slider_width =
-                            (ui.available_width() - 100.0).clamp(60.0, 220.0);
-                        let slider = egui::Slider::new(&mut brake_pct, 5..=100)
-                            .step_by(5.0)
-                            .suffix("%");
-                        if ui.add(slider).labelled_by(label.id).changed() {
-                            stepped = true;
-                        }
+                    let typed = super::heart::number_row(
+                        ui,
+                        "Braking effort",
+                        super::heart::Number::whole(BRAKE_SHARE, Some(brake_pct), "%", (5, 100)),
+                    );
+                    if let Some(p) = typed.map(|p| link::tm_brake_share(link::with_brake_pct(0, p)))
+                        && p != brake_pct
+                    {
+                        brake_pct = p;
+                        stepped = true;
+                    }
+                    ui.spacing_mut().slider_width = ui.available_width();
+                    let slider = egui::Slider::new(&mut brake_pct, 5..=100)
+                        .step_by(5.0)
+                        .show_value(false);
+                    let slider = ui.add(slider);
+                    slider.widget_info(|| {
+                        egui::WidgetInfo::slider(true, f64::from(brake_pct), BRAKE_SLIDER)
                     });
+                    if slider.changed() {
+                        stepped = true;
+                    }
                 }
                 changed |= toggle::show(ui, &mut air, AIR).changed();
                 if air {
@@ -450,7 +461,9 @@ const FIRST_FIXED: u32 = 10;
 /// The Treadmill options' switches.
 pub(crate) const BRAKE: &str = "Count braking too (stopping takes work as well)";
 /// The braking's share, under it while it's on.
-pub(crate) const BRAKE_SHARE: &str = "Braking effort";
+pub(crate) const BRAKE_SHARE: &str = "Braking effort, %";
+/// The slider under it.
+pub(crate) const BRAKE_SLIDER: &str = "Braking effort slider";
 pub(crate) const AIR: &str = "Count air resistance";
 /// The body weight's box.
 pub(crate) const WEIGHT: &str = "Body weight, kg";

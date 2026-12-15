@@ -1,6 +1,6 @@
 //! Settings' Treadmill options (`egui_kittest`, no pixels, the demo data):
-//! Braking effort, a slider in 5% steps shown only while Count braking too
-//! is on, its share kept while that is off; and Shuttle beeps, on at
+//! Braking effort, a box to type into and a slider under it in 5% steps,
+//! shown only while Count braking too is on, its share kept while that is off; and Shuttle beeps, on at
 //! first, off for no beep or buzz each shuttle. A file of its own: the
 //! process has one store.
 
@@ -12,7 +12,7 @@ use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
-const SHARE: &str = "Braking effort";
+const SHARE: &str = "Braking effort, %";
 const BRAKE: &str = "Count braking too (stopping takes work as well)";
 
 /// Frames past Settings' hold on a stepper's (or slider's) changes.
@@ -53,6 +53,34 @@ fn braking_effort_shows_with_braking_and_shuttle_beeps_turn_off() {
     h.run_steps(2);
     for _ in 0..2 {
         h.key_press(egui::Key::ArrowLeft);
+        h.run_steps(2);
+    }
+    h.run_steps(HOLD);
+    assert_eq!(link::tm_brake_pct(tm()), 90);
+    // Typed: taken in 5% steps.
+    let node = h
+        .get_all_by_label(SHARE)
+        .find(|n| n.value().is_some())
+        .unwrap();
+    assert_eq!(node.value().as_deref(), Some("90"));
+    node.click();
+    h.run_steps(2);
+    for c in ["7", "7"] {
+        h.get_all_by_label(SHARE)
+            .find(|n| n.value().is_some())
+            .unwrap()
+            .type_text(c);
+        h.run_steps(2);
+    }
+    h.key_press(egui::Key::Enter);
+    h.run_steps(HOLD);
+    assert_eq!(link::tm_brake_pct(tm()), 75);
+    assert_eq!(share(&h), Some(75.0));
+    // Back to 90 with the slider's keys.
+    h.get_by_role(Role::Slider).focus();
+    h.run_steps(2);
+    for _ in 0..3 {
+        h.key_press(egui::Key::ArrowRight);
         h.run_steps(2);
     }
     h.run_steps(HOLD);
