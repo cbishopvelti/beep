@@ -1127,6 +1127,7 @@ mod tests {
             shuttle,
             result: (phase == Phase::Done).then_some(Finished {
                 late: None,
+                tm: 0,
                 m: ready.m,
                 p,
                 score,

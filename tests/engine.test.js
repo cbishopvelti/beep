@@ -117,6 +117,22 @@ test("stop: result is the last completed shuttle, saved with HR stats", async h 
   assert(/\nend,[\d.]+,8,5,1320,170,160\n$/.test(readFile(h, res.f)), "log ends with the result");
 });
 
+test("stop: the logs of results gone from the history (past the last 30) are kept, the newest 10 of them", async h => {
+  // 3 results' logs in the history, and 15 older ones that aren't
+  const names = [];
+  for (let i = 0; i < 18; i++) {
+    const f = `beeptest.${1700000000 + i * 1000}.csv`;
+    names.push(f);
+    h.tx(`require("Storage").open(${JSON.stringify(f)},"w").write("start\\n")`);
+  }
+  h.tx(`require("Storage").writeJSON("beeptest.json",${JSON.stringify(names.slice(15).reverse().map((f, i) => ({ t: i, m: 20, p: 0, l: 1, s: 1, d: 20, dur: 9, max: 0, avg: 0, f })))})`);
+  startAgo(h, 20, 20);
+  const res = h.eval(`${BT}.stop(false)`);
+  const left = h.eval('require("Storage").list(/^beeptest\\.\\d+\\.csv\\x01$/).map(function(n){return n.slice(0,-1)})').sort();
+  assert.eq(left, names.slice(5).concat([res.f]).sort(), "the 5 oldest not in the history erased");
+  assert.eq(hist(h).length, 4);
+});
+
 test("stop at a given time (when the button was pressed)", async h => {
   startAgo(h, 15, timeAt(h, 15, 3, 2) + 1);
   const at = h.eval(`${BT}.status().t`);

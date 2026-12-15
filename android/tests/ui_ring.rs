@@ -1,4 +1,4 @@
-//! Settings' "Levels on the test ring" (`egui_kittest`, no pixels, the demo
+//! Settings' "Test ring levels" (`egui_kittest`, no pixels, the demo
 //! data) on a 320 dp phone with text at 1.5 and on 411 dp: 10 at first in
 //! its box; "−" steps down to 1 and no lower; the My best switch, which
 //! says the level it gives (the highest reached on the test set, 20 m at
@@ -20,7 +20,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use std::collections::BTreeMap;
 
-const ROW: &str = "Levels on the test ring";
+const ROW: &str = "Test ring levels";
 const BOX: &str = "Levels shown";
 
 /// What the box holds.

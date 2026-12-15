@@ -174,7 +174,7 @@ test("Auto stop: 2 late by default, Off, Warn only or 1 to 5 in the menu, rememb
 test("Auto stop: Warn only and Count late in the test, remembered and passed to the test; LATE without a limit when warning only", async h => {
   await open(h);
   press(h, 150);
-  assert.eq(h.eval('[MENU["Count late"].value,MENU["Count late"].format(false),MENU["Count late"].format(true)]'), [false, "In a row", "In test"]);
+  assert.eq(h.eval('[MENU["Count late"].value,MENU["Count late"].format(false),MENU["Count late"].format(true)]'), [false, "In a row", "Whole test"]);
   h.tx('MENU["Count late"].onchange(true)');
   h.tx('MENU["Auto stop"].onchange(1)');
   assert.eq(h.eval('(function(s){return [s.miss,s.mw,s.mt]})(require("Storage").readJSON("beeptest.settings.json"))'), [2, true, true]);
@@ -196,6 +196,30 @@ test("Auto stop: Warn only and Count late in the test, remembered and passed to 
   assert.eq(h.eval('(function(s){return [s.miss,s.mw]})(require("Storage").readJSON("beeptest.settings.json"))'), [2, undefined]);
   h.tx('MENU["Auto stop"].onchange(0)');
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").miss'), 0);
+});
+
+test("the menu: Auto stop and Count late hidden on a treadmill, Count late with Auto stop off; built again as they change, and when the phone changes a setting", async h => {
+  await open(h);
+  press(h, 150);
+  const items = ["Start test", "Course", "Speeds", "GPS speed", "Treadmill"];
+  h.tx('MENU["Auto stop"].onchange(0)');
+  await h.wait(100);
+  assert.eq(menuItems(h), items.concat(["Auto stop", "Results", "Exit"]), "no Count late with Auto stop off");
+  assert.eq(h.eval("MENU[''].selected"), 5, "Auto stop still chosen");
+  h.tx('MENU["Auto stop"].onchange(3)');
+  await h.wait(100);
+  assert.eq(menuItems(h), items.concat(["Auto stop", "Count late", "Results", "Exit"]));
+  h.tx('MENU.Treadmill.onchange(true)');
+  await h.wait(100);
+  assert.eq(menuItems(h), items.concat(["Results", "Exit"]), "nothing to see turns on a treadmill");
+  assert.eq(h.eval("MENU[''].selected"), 4, "Treadmill still chosen");
+  // the phone turns it off: the menu shows it at once
+  await h.connect();
+  await h.gb({ t: "beeptest-set", tm: 6, m: 15 });
+  await h.wait(100);
+  assert.eq(h.eval("view"), "menu");
+  assert.eq(menuItems(h), items.concat(["Auto stop", "Count late", "Results", "Exit"]));
+  assert.eq([h.eval("MENU.Treadmill.value"), h.eval("MENU.Course.format(MENU.Course.value)")], [false, "15m"]);
 });
 
 test("Treadmill: off by default, remembered; the start screen says it, the countdown says level 1's speed and incline, the running screen the incline and the next level's on its last shuttle; no compass; the result says so", async h => {

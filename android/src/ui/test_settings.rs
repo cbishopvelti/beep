@@ -23,7 +23,7 @@
 //! - **Record GPS speed** (the watch's) and **Beep on the phone**, and
 //!   under it **Say at each new level** (`ui/say.rs`): three switches, the
 //!   phone's alone.
-//! - **Levels on the test ring** ([`ring_row`]): how many levels the Test
+//! - **Test ring levels** ([`ring_row`]): how many levels the Test
 //!   page's innermost ring shows, 1 to 21 (10 at first) in a box to type
 //!   into or step, or with its switch on, **my best**, the highest level
 //!   reached so far, with the number that gives ("(level 7)"). The phone's alone, like Beep on the
@@ -74,6 +74,10 @@ pub const START_AGAIN: &str = "Start again from a starting speed";
 pub(crate) struct State {
     draft_m: Option<u32>,
     draft_p: Option<Prog>,
+    /// The Treadmill setting with the Incline or Body weight stepped or
+    /// typed, and Auto stop stepped, not yet dispatched.
+    draft_tm: Option<u32>,
+    draft_miss: Option<u8>,
     /// When the last stepper tap was (egui's time).
     at: f64,
     other_m: Option<u32>,
@@ -92,10 +96,19 @@ impl State {
                 beep: None,
             });
         }
+        if let Some(tm) = self.draft_tm.take() {
+            platform::dispatch(Input::SetTreadmill(tm));
+        }
+        if let Some(miss) = self.draft_miss.take() {
+            platform::dispatch(Input::SetMiss(miss));
+        }
     }
 
     fn held(&self) -> bool {
-        self.draft_m.is_some() || self.draft_p.is_some()
+        self.draft_m.is_some()
+            || self.draft_p.is_some()
+            || self.draft_tm.is_some()
+            || self.draft_miss.is_some()
     }
 }
 
@@ -263,11 +276,14 @@ fn auto_stop(ui: &mut egui::Ui, set: &TestSettings, watch: &WatchState) -> Optio
 /// it: the Incline stepper (each level's own, or a fixed one), and with
 /// each level's own its two options, braking (twice the work) and air
 /// resistance, with the body weight it goes by. `tm` is the setting
-/// (`link::TM_*`, the fixed incline and the weight); whether it changed.
-fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> bool {
+/// (`link::TM_*`, the fixed incline and the weight); whether it changed,
+/// and if so whether by a switch (sent at once) or by the Incline's or
+/// Body weight's stepper or box (gathered, as the other steppers' taps).
+fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent> {
     let bit = |tm: u32, b: u32| tm & b != 0;
     let mut on = bit(*tm, link::TM_ON);
     let mut changed = toggle::show(ui, &mut on, "Treadmill").changed();
+    let mut stepped = false;
     ui.add(egui::Label::new(RichText::new(treadmill_words(on, watch)).small().weak()).wrap());
     let (mut brake, mut air) = (bit(*tm, link::TM_BRAKE), bit(*tm, link::TM_AIR));
     let mut fixed = link::tm_fixed(*tm);
@@ -311,7 +327,7 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> bool {
                     && n != f
                 {
                     fixed = Some(n);
-                    changed = true;
+                    stepped = true;
                 }
             }
             if fixed.is_none() {
@@ -343,7 +359,7 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> bool {
                         && kg != now
                     {
                         kg_set = Some(kg);
-                        changed = true;
+                        stepped = true;
                     }
                     ui.add(
                         egui::Label::new(
@@ -371,7 +387,22 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> bool {
         next = link::with_kg(next, kg);
     }
     *tm = next;
-    changed
+    if changed {
+        Some(Sent::Now)
+    } else if stepped {
+        Some(Sent::Held)
+    } else {
+        None
+    }
+}
+
+/// How a change goes to the engine: at once (a switch, a chip), or
+/// gathered for [`HOLD_S`] after the last (a stepper's taps, a box's
+/// keys), so the watch gets one `beeptest-set`, not one a tap.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Sent {
+    Now,
+    Held,
 }
 
 /// The switch between each level's own incline and a fixed one.
@@ -438,21 +469,23 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut gps = stored.gps;
     let mut beep = stored.beep;
     let (mut gps_changed, mut beep_changed) = (false, false);
-    let mut tm = stored.tm;
-    let mut tm_changed = false;
+    let mut tm = st.draft_tm.unwrap_or(stored.tm);
+    let mut tm_changed = None;
+    // Auto stop as stepped, before it goes.
+    let shown = TestSettings {
+        miss: st.draft_miss.unwrap_or(stored.miss),
+        tm,
+        ..stored
+    };
     let mut set_miss = None;
     let (mut mt, mut mw) = (stored.mt, stored.mw);
     let mut late_changed = false;
     let watch = app.view.watch.clone();
     let mut show_levels = false;
-    // My best's levels, as the ring shows them (no more than the test has).
-    let best = super::test::ring_levels(
-        RingLevels::Best,
-        app.view.results.iter().map(|r| &r.entry),
-        m,
-        p,
-    )
-    .min(tables::levels(p));
+    // My best's levels, as the ring shows them (no more than the test has);
+    // none with no results yet.
+    let best = super::test::my_best(app.view.results.iter().map(|r| &r.entry), m, p)
+        .map(|b| b.min(tables::levels(p)));
     let mut ring = None;
     let mut ask_start_again = None;
     card(ui, |ui| {
@@ -580,15 +613,15 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         gps_changed = toggle::show(ui, &mut gps, "Record GPS speed on the watch").changed();
         tm_changed = treadmill(ui, &mut tm, &watch);
         // No turns on a treadmill: nothing for Auto stop to see.
-        if !stored.treadmill() {
-            set_miss = auto_stop(ui, &stored, &watch);
-            if stored.miss > 0 {
+        if !shown.treadmill() {
+            set_miss = auto_stop(ui, &shown, &watch);
+            if shown.miss > 0 {
                 late_changed |=
                     toggle::show(ui, &mut mw, "Warn only: never stop the test").changed();
-                if !mw {
-                    late_changed |=
-                        toggle::show(ui, &mut mt, "Count late beeps in the whole test").changed();
-                }
+                // With warnings only too: it's what the late beeps shown
+                // count.
+                late_changed |=
+                    toggle::show(ui, &mut mt, "Count late beeps in the whole test").changed();
             }
         }
         beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
@@ -659,10 +692,18 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             beep,
         });
     }
-    if tm_changed {
-        platform::dispatch(Input::SetTreadmill(tm));
-        // Shown now, as Auto stop is.
-        app.view.settings.tm = tm;
+    match tm_changed {
+        Some(Sent::Now) => {
+            app.test_settings.draft_tm = None;
+            platform::dispatch(Input::SetTreadmill(tm));
+            // Shown now, as Auto stop is.
+            app.view.settings.tm = tm;
+        }
+        Some(Sent::Held) => {
+            app.test_settings.draft_tm = Some(tm);
+            app.test_settings.at = now;
+        }
+        None => {}
     }
     if late_changed {
         platform::dispatch(Input::SetLate { mt, mw });
@@ -670,9 +711,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         (app.view.settings.mt, app.view.settings.mw) = (mt, mw);
     }
     if let Some(miss) = set_miss {
-        platform::dispatch(Input::SetMiss(miss));
-        // Shown now, as the ring's levels are.
-        app.view.settings.miss = miss;
+        // Gathered as the other steppers' taps, and shown meanwhile.
+        app.test_settings.draft_miss = Some(miss);
+        app.test_settings.at = now;
     }
     if let Some(ring) = ring {
         platform::dispatch(Input::SetRing(ring));
@@ -693,15 +734,20 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Levels on the test ring: a My best switch (`best` levels), and with it
+/// Test ring levels: a My best switch (`best` levels), and with it
 /// off a number, 1 to 21, to step or type, and a word on what it is. The
 /// new setting, when it changed.
-fn ring_row(ui: &mut egui::Ui, ring: RingLevels, best: u32) -> Option<RingLevels> {
+fn ring_row(ui: &mut egui::Ui, ring: RingLevels, best: Option<u32>) -> Option<RingLevels> {
     // The last number, for when My best is turned back off.
     let last = ui.id().with("last ring levels");
     let mut mine = ring == RingLevels::Best;
     let mut next = ring;
-    if toggle::show(ui, &mut mine, format!("{MY_BEST} (level {best})")).changed() {
+    let best = match best {
+        Some(b) => format!("level {b}"),
+        // The ring shows the first ten until there's one.
+        None => "no results yet".to_string(),
+    };
+    if toggle::show(ui, &mut mine, format!("{MY_BEST} ({best})")).changed() {
         next = if mine {
             RingLevels::Best
         } else {
@@ -734,8 +780,8 @@ fn ring_row(ui: &mut egui::Ui, ring: RingLevels, best: u32) -> Option<RingLevels
     (next != ring).then_some(next)
 }
 
-/// Levels on the test ring's row, its box, and its My best switch.
-pub(crate) const RING: &str = "Levels on the test ring";
+/// Test ring levels's row, its box, and its My best switch.
+pub(crate) const RING: &str = "Test ring levels";
 pub(crate) const RING_BOX: &str = "Levels shown";
 pub(crate) const MY_BEST: &str = "Test ring to my best";
 

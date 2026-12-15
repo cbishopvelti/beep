@@ -70,7 +70,9 @@ function levelKmh(l, p) {
 
 // Treadmill mode: level l's incline with the setting's options f, "1.3%"
 function fmtIncline(m, l, p, f) {
-  return bt.incline(m, l, p, f).toFixed(1) + "%";
+  // infinite when no slope can do it (braking, fast, on a short course)
+  var v = bt.incline(m, l, p, f);
+  return (isFinite(v) ? v.toFixed(1) : "--") + "%";
 }
 // Treadmill mode is on
 function onTm() { return bt.tmSet(settings.tm) & bt.TM_ON; }
@@ -242,13 +244,15 @@ function drawRun() {
   bar(R.x + 6, by + 2, R.x2 - 6, by + 8, odd ? f : 0, odd ? 1 : f, cS);
   bar(R.x + 6, by + 11, R.x2 - 6, by + 17, 0, lf, cL);
   // a beep missed (turn detection): red, how many of the misses that stop it.
-  // On a treadmill, the level's last shuttle says what the next level's
-  // speed and incline will be, to set it to at the buzz.
-  var tn = s.turn, late = tn && tn.x > 0, next = s.tm && s.shuttle + 1 == s.shuttles && s.level < bt.shuttles(s.m, s.p).length;
+  // On a treadmill, the level's last shuttle (and its last 10 s at least,
+  // as a shuttle at the top levels is under 4 s) says what the next level's
+  // speed and incline will be, and the seconds to its buzz.
+  var tn = s.turn, late = tn && tn.x > 0, lvEnd = s.left + (s.shuttles - s.shuttle - 1) * s.dur,
+    next = s.tm && (s.shuttle + 1 == s.shuttles || lvEnd <= 10) && s.level < bt.shuttles(s.m, s.p).length;
   g.setFont("6x8").setFontAlign(0, -1);
   if (late) g.setColor(dark ? "#f44" : "#c00");
   if (next) g.setColor(cL);
-  g.drawString(next ? "NEXT " + levelKmh(s.level + 1, s.p) + "km/h " + fmtIncline(s.m, s.level + 1, s.p, s.tm) + " " + Math.max(0, s.left).toFixed(0) + "s" :
+  g.drawString(next ? "NEXT " + levelKmh(s.level + 1, s.p) + "km/h " + fmtIncline(s.m, s.level + 1, s.p, s.tm) + " " + Math.max(0, lvEnd).toFixed(0) + "s" :
     (late ? "LATE " + tn.x + (tn.mw ? "" : "/" + tn.of) : s.m + "m") + "  " + Math.max(0, s.left).toFixed(1) + "s", cx, by + 22);
   g.setColor(g.theme.fg);
   // heart rate and target speed side by side, the same size
@@ -275,9 +279,12 @@ Bangle.on("beeptest", function (e) {
 });
 
 // ---------- menu ----------
-// stopAt: when the menu was first opened, if it is being shown again
-function showMenu(stopAt) {
+// stopAt: when the menu was first opened, if it is being shown again;
+// sel: the item to show chosen (the menu rebuilt where it was)
+var menuOf; // which menu shows: "main", "history" or "entry" (to redraw it)
+function showMenu(stopAt, sel) {
   view = "menu";
+  menuOf = "main";
   var m;
   if (bt.active()) {
     // the moment the button was pressed counts as dropping out
@@ -298,8 +305,11 @@ function showMenu(stopAt) {
       }
     };
   } else {
+    // a change that shows or hides items (Treadmill, Auto stop) builds it
+    // again, with the item changed still chosen
+    var again = function (i) { setTimeout(function () { if (view == "menu" && menuOf == "main") showMenu(undefined, i); }, 10); };
     m = {
-      "": { title: "Beep Test", back: showReady },
+      "": { title: "Beep Test", back: showReady, selected: sel },
       "Start test": startCountdown,
       "Course": {
         value: courses.indexOf(settings.m),
@@ -333,29 +343,41 @@ function showMenu(stopAt) {
       "Treadmill": {
         // (the incline's options, set on the phone, stay as they are)
         value: !!onTm(),
-        onchange: function (v) { settings.tm = bt.tmSet(settings.tm) & ~bt.TM_ON | (v ? bt.TM_ON : 0); storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
-      },
-      // turn detection: off, warnings only (1), or stop after so many
-      // beeps missed (2 to 6: 1 to 5), in a row or in the whole test
-      "Auto stop": {
-        value: autoStop(),
-        min: 0, max: 6,
-        format: function (v) { return v == 0 ? "Off" : v == 1 ? "Warn only" : v - 1 + " late"; },
-        onchange: function (v) {
-          if (v == 0) { settings.miss = 0; delete settings.mw; }
-          else if (v == 1) { settings.miss = bt.misses(settings.miss) || bt.MISS; settings.mw = true; }
-          else { settings.miss = v - 1; delete settings.mw; }
-          storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state();
-        }
-      },
-      "Count late": {
-        value: !!settings.mt,
-        format: function (v) { return v ? "In test" : "In a row"; },
-        onchange: function (v) { if (v) settings.mt = true; else delete settings.mt; storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
+        onchange: function (v) { settings.tm = bt.tmSet(settings.tm) & ~bt.TM_ON | (v ? bt.TM_ON : 0); storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); again(4); }
       },
       "Results": showHistory,
       "Exit": function () { load(); }
     };
+    // turn detection: off, warnings only (1), or stop after so many
+    // beeps missed (2 to 6: 1 to 5), in a row or in the whole test. Not
+    // on a treadmill (no turns), and Count late only with it on.
+    if (!onTm()) {
+      var after = {
+        "Auto stop": {
+          value: autoStop(),
+          min: 0, max: 6,
+          format: function (v) { return v == 0 ? "Off" : v == 1 ? "Warn only" : v - 1 + " late"; },
+          onchange: function (v) {
+            var was = autoStop();
+            if (v == 0) { settings.miss = 0; delete settings.mw; }
+            else if (v == 1) { settings.miss = bt.misses(settings.miss) || bt.MISS; settings.mw = true; }
+            else { settings.miss = v - 1; delete settings.mw; }
+            storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state();
+            if (!was != !v) again(5);
+          }
+        }
+      };
+      if (autoStop()) after["Count late"] = {
+        value: !!settings.mt,
+        format: function (v) { return v ? "Whole test" : "In a row"; },
+        onchange: function (v) { if (v) settings.mt = true; else delete settings.mt; storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
+      };
+      // (in their place, before Results)
+      var rest = { "Results": m.Results, "Exit": m.Exit };
+      delete m.Results; delete m.Exit;
+      for (var k in after) m[k] = after[k];
+      for (k in rest) m[k] = rest[k];
+    }
   }
   E.showMenu(m);
 }
@@ -389,6 +411,7 @@ function entryItem(i, f) { return function () { showEntry(i, f); }; }
 
 function showHistory() {
   view = "menu";
+  menuOf = "history";
   var hist = storage.readJSON(HISTORY, 1) || [];
   var m = { "": { title: "Results", back: showMenu } };
   if (!hist.length) m["No results yet"] = function () {};
@@ -420,6 +443,7 @@ function showEntry(i, f) {
   if (!res) return showHistory();
   showResult(res, function () {
     view = "menu";
+    menuOf = "entry";
     E.showMenu({
       "": { title: fmtScore(res), back: showHistory },
       "Show again": function () { showEntry(i, res.f); },
@@ -449,11 +473,18 @@ function showEntry(i, f) {
 }
 
 // The phone app changed the course, speeds or GPS setting, or a result's
-// score (sync.js): the start screen shows them (its "Last:" line)
+// score (sync.js): the start screen shows them (its "Last:" line), and so
+// do the menu's items and the Results list, if they're showing
 Bangle.on("beeptest", function (e) {
   if (e.type != "settings" && e.type != "edit") return;
+  var was = JSON.stringify(settings);
   if (e.type == "settings") readSettings();
   if (view == "ready") showReady();
+  else if (view == "menu" && !bt.active()) {
+    // (only when they changed: the phone sends them again unchanged)
+    if (menuOf == "main" && e.type == "settings" && JSON.stringify(settings) != was) showMenu();
+    else if (menuOf == "history" && e.type == "edit") showHistory();
+  }
 });
 
 g.clear();

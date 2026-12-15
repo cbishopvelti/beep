@@ -69,8 +69,8 @@ pub fn series_color(m: u32, p: Prog) -> Color32 {
 }
 
 /// The lines of tests on a treadmill, picked by the treadmill setting
-/// (the first four by the options, the last two fixed inclines) and the
-/// course: a slate, a sea green, a rust, a plum, an olive and a brown.
+/// (by the options, or a fixed incline's half percents, from the fifth)
+/// and the course: a slate, a sea green, a rust, a plum, an olive and a brown.
 const TREADMILL: [Color32; 6] = [
     Color32::from_rgb(0x5e, 0x72, 0x88),
     Color32::from_rgb(0x2f, 0x8f, 0x6f),
@@ -88,7 +88,8 @@ pub fn kind_color((m, p, tm): Kind) -> Color32 {
     }
     let own = match crate::link::tm_fixed(tm) {
         None => (tm % 8 / 2) as usize,
-        Some(f) => 4 + (f / 5 % 2) as usize,
+        // On by a colour every half a percent, so 1%, 2% and 3% differ.
+        Some(f) => 4 + (f / 5) as usize,
     };
     let other = usize::from(m != 20) + usize::from(p != Prog::STANDARD);
     TREADMILL[(own + other) % TREADMILL.len()]
