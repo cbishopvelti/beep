@@ -24,9 +24,9 @@
 //!   under it **Say at each new level** (`ui/say.rs`): three switches, the
 //!   phone's alone.
 //! - **Levels on the test ring** ([`ring_row`]): how many levels the Test
-//!   page's innermost ring shows, 1 to 21 (10 at first), or below 1
-//!   **My best**, the highest level reached so far, with the number that
-//!   gives beside it ("My best (7)"). The phone's alone, like Beep on the
+//!   page's innermost ring shows, 1 to 21 (10 at first) in a box to type
+//!   into or step, or with its switch on, **my best**, the highest level
+//!   reached so far, with the number that gives ("(level 7)"). The phone's alone, like Beep on the
 //!   phone: saved at once with `Input::SetRing`, never sent to the watch.
 //! - **Police role levels on the rings** (`ui/roles.rs`), with any speeds
 //!   (choosing the UK police test turns it on), and under it, while it's
@@ -274,19 +274,45 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> bool {
     let mut kg_set = None;
     if on {
         ui.indent("treadmill", |ui| {
-            let value = fixed.map_or(PER_LEVEL.to_string(), |f| {
-                format!("{:.1}%", f64::from(f) / 10.0)
-            });
-            let dir = stepper(
-                ui,
-                "Incline",
-                &value,
-                ("Less incline", fixed.is_some()),
-                ("More incline", fixed.is_none_or(|f| f < link::MAX_FIXED)),
-            );
-            if dir != 0 {
-                fixed = fixed_step(fixed, dir);
+            // The last fixed incline, for when it's turned back on.
+            let last = ui.id().with("last fixed");
+            let mut is_fixed = fixed.is_some();
+            if toggle::show(ui, &mut is_fixed, FIXED).changed() {
+                fixed = if is_fixed {
+                    Some(ui.data(|d| d.get_temp::<u32>(last)).unwrap_or(FIRST_FIXED))
+                } else {
+                    None
+                };
                 changed = true;
+            }
+            if let Some(f) = fixed {
+                ui.data_mut(|d| d.insert_temp(last, f));
+                let incline = super::heart::Number {
+                    name: INCLINE,
+                    focus: false,
+                    value: Some(f),
+                    unit: "%",
+                    range: (0, link::MAX_FIXED),
+                    tenths: true,
+                    hint: "–",
+                };
+                let to = match super::heart::stepper(
+                    ui,
+                    "Incline",
+                    incline,
+                    ("Less incline", f > 0),
+                    ("More incline", f < link::MAX_FIXED),
+                ) {
+                    Some(super::heart::Change::By(d)) => Some(f.saturating_add_signed(d)),
+                    Some(super::heart::Change::To(n)) => Some(n),
+                    None => None,
+                };
+                if let Some(n) = to.map(|n| n.min(link::MAX_FIXED))
+                    && n != f
+                {
+                    fixed = Some(n);
+                    changed = true;
+                }
             }
             if fixed.is_none() {
                 changed |= toggle::show(ui, &mut brake, BRAKE).changed();
@@ -299,6 +325,8 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> bool {
                         value: Some(now),
                         unit: "kg",
                         range: link::KG,
+                        tenths: false,
+                        hint: "–",
                     };
                     let to = match super::heart::stepper(
                         ui,
@@ -319,23 +347,16 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> bool {
                     }
                     ui.add(
                         egui::Label::new(
-                            RichText::new(
-                                "The air's drag, ½ρ·Cd·A·v², as a slope for your weight: more the faster you go.",
-                            )
-                            .small()
-                            .weak(),
+                            RichText::new("Drag rises with speed, scaled to your weight.")
+                                .small()
+                                .weak(),
                         )
                         .wrap(),
                     );
                 }
             } else {
                 ui.add(
-                    egui::Label::new(
-                        RichText::new("The same at every level. Below 0.0%, each level's own.")
-                            .small()
-                            .weak(),
-                    )
-                    .wrap(),
+                    egui::Label::new(RichText::new("Same at every level.").small().weak()).wrap(),
                 );
             }
         });
@@ -353,25 +374,12 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> bool {
     changed
 }
 
-/// What the Incline stepper says before a fixed one: each level's own.
-pub(crate) const PER_LEVEL: &str = "Each level";
-
-/// The fixed incline a step `dir` (-1 or 1) from `fixed`, by
-/// [`FIXED_STEP`] tenths of a percent: from each level's own (`None`) up
-/// to 0.0%, and from 0.0% down back to it.
-pub(crate) fn fixed_step(fixed: Option<u32>, dir: i32) -> Option<u32> {
-    match (fixed, dir) {
-        (None, d) if d > 0 => Some(0),
-        (None, _) => None,
-        (Some(0), d) if d < 0 => None,
-        (Some(f), d) => {
-            Some((f as i32 + d * FIXED_STEP as i32).clamp(0, link::MAX_FIXED as i32) as u32)
-        }
-    }
-}
-
-/// The fixed incline's stepper's step, tenths of a percent.
-const FIXED_STEP: u32 = 5;
+/// The switch between each level's own incline and a fixed one.
+pub(crate) const FIXED: &str = "Fixed incline";
+/// The fixed incline's box (tenths of a percent, a step of 0.1%).
+pub(crate) const INCLINE: &str = "Incline, %";
+/// The fixed incline the switch starts at, tenths of a percent.
+const FIRST_FIXED: u32 = 10;
 
 /// The Treadmill options' switches.
 pub(crate) const BRAKE: &str = "Count braking too (stopping takes work as well)";
@@ -383,19 +391,14 @@ pub(crate) const WEIGHT: &str = "Body weight, kg";
 /// shows and that Auto stop is off; and whether the watch has it.
 fn treadmill_words(on: bool, watch: &WatchState) -> String {
     let old = if watch.version.is_some() && watch.tm.is_none() {
-        " The watch needs Beep Test 0.0.16 for it: update it there."
+        " Needs Beep Test 0.0.16 on the watch."
     } else {
         ""
     };
     if on {
-        format!(
-            "Run at each level's speed with the treadmill at its incline: the slope that takes \
-             the work of the turns (speeding up again from each stop, ½mv², climbed over a \
-             shuttle). The Test page and the watch show it, and the next level's on a level's \
-             last shuttle. No turns, so Auto stop is off.{old}"
-        )
+        format!("Each level's incline matches the turns' work. No Auto stop.{old}")
     } else {
-        format!("On a treadmill instead of between two lines: an incline for each level.{old}")
+        format!("Run on a treadmill, with an incline per level.{old}")
     }
 }
 
@@ -690,33 +693,51 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Levels on the test ring: a stepper from My best (`best` levels) up to
-/// 21, and a word on what it is. The new setting, when it was stepped.
+/// Levels on the test ring: a My best switch (`best` levels), and with it
+/// off a number, 1 to 21, to step or type, and a word on what it is. The
+/// new setting, when it changed.
 fn ring_row(ui: &mut egui::Ui, ring: RingLevels, best: u32) -> Option<RingLevels> {
-    let value = match ring {
-        RingLevels::Best => format!("My best ({best})"),
-        RingLevels::Levels(n) => n.to_string(),
-    };
-    let dir = stepper(
-        ui,
-        "Levels on the test ring",
-        &value,
-        ("Fewer levels", ring != RingLevels::Best),
-        ("More levels", ring != RingLevels::Levels(RingLevels::MAX)),
-    );
-    ui.add(
-        egui::Label::new(
-            RichText::new(
-                "How many levels the Test page's innermost ring shows: it adds one for each \
-                 level you get past them. My best: your highest level so far.",
+    // The last number, for when My best is turned back off.
+    let last = ui.id().with("last ring levels");
+    let mut mine = ring == RingLevels::Best;
+    let mut next = ring;
+    if toggle::show(ui, &mut mine, format!("{MY_BEST} (level {best})")).changed() {
+        next = if mine {
+            RingLevels::Best
+        } else {
+            RingLevels::Levels(
+                ui.data(|d| d.get_temp::<u32>(last))
+                    .unwrap_or(RingLevels::DEFAULT),
             )
-            .small()
-            .weak(),
-        )
-        .wrap(),
-    );
-    (dir != 0).then(|| ring.step(dir)).filter(|&r| r != ring)
+        };
+    }
+    if let RingLevels::Levels(n) = next {
+        ui.data_mut(|d| d.insert_temp(last, n));
+        let levels = super::heart::Number::whole(RING_BOX, Some(n), "", (1, RingLevels::MAX));
+        match super::heart::stepper(
+            ui,
+            RING,
+            levels,
+            ("Fewer levels", n > 1),
+            ("More levels", n < RingLevels::MAX),
+        ) {
+            Some(super::heart::Change::By(d)) => {
+                next = RingLevels::Levels(n.saturating_add_signed(d).clamp(1, RingLevels::MAX));
+            }
+            Some(super::heart::Change::To(t)) => {
+                next = RingLevels::Levels(t.clamp(1, RingLevels::MAX));
+            }
+            None => {}
+        }
+    }
+    ui.add(egui::Label::new(RichText::new("Grows as you pass it.").small().weak()).wrap());
+    (next != ring).then_some(next)
 }
+
+/// Levels on the test ring's row, its box, and its My best switch.
+pub(crate) const RING: &str = "Levels on the test ring";
+pub(crate) const RING_BOX: &str = "Levels shown";
+pub(crate) const MY_BEST: &str = "Test ring to my best";
 
 /// Distance while the police test is chosen: 15 m, not a choice, and why.
 fn fixed_distance(ui: &mut egui::Ui) {

@@ -1,8 +1,9 @@
 //! Settings' "Levels on the test ring" (`egui_kittest`, no pixels, the demo
-//! data) on a 320 dp phone with text at 1.5 and on 411 dp: 10 at first; its
-//! "−" steps down to 1 and then to My best, which says the level it gives
-//! (the highest reached on the test set, 20 m at the standard speeds) and
-//! goes no lower; "+" steps back up, to 21 and no higher. Each step is
+//! data) on a 320 dp phone with text at 1.5 and on 411 dp: 10 at first in
+//! its box; "−" steps down to 1 and no lower; the My best switch, which
+//! says the level it gives (the highest reached on the test set, 20 m at
+//! the standard speeds), takes the box away; off again, "+" steps up to 21
+//! and no higher, and a number typed in the box is taken. Each change is
 //! saved at once (nothing goes to the watch), and a new App reads it back.
 //! The row's buttons and value keep clear of its label and inside the
 //! card, and the Test page's ring says how many levels it shows. A file of
@@ -20,6 +21,35 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use std::collections::BTreeMap;
 
 const ROW: &str = "Levels on the test ring";
+const BOX: &str = "Levels shown";
+
+/// What the box holds.
+fn shown(harness: &Harness<'_, App>) -> String {
+    harness
+        .get_all_by_label(BOX)
+        .find_map(|n| n.value())
+        .unwrap_or_else(|| panic!("no box"))
+}
+
+/// Taps the box and types `text` into it, then Done.
+fn type_into(harness: &mut Harness<'_, App>, text: &str) {
+    let node = harness
+        .get_all_by_label(BOX)
+        .find(|n| n.value().is_some())
+        .unwrap();
+    node.click();
+    harness.run_steps(2);
+    for c in text.chars() {
+        let node = harness
+            .get_all_by_label(BOX)
+            .find(|n| n.value().is_some())
+            .unwrap();
+        node.type_text(&c.to_string());
+        harness.run_steps(2);
+    }
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(4);
+}
 
 fn harness(width: f32, page: Page) -> Harness<'static, App> {
     let store = platform::store().unwrap();
@@ -33,14 +63,17 @@ fn harness(width: f32, page: Page) -> Harness<'static, App> {
     harness
 }
 
-/// The row's buttons and `value`: clear of the label and each other, and
+/// The row's buttons and box: clear of the label and each other, and
 /// inside the card (whose width the Beep on the phone switch takes).
-fn row_fits(harness: &Harness<'_, App>, value: &str, case: &str) {
+fn row_fits(harness: &Harness<'_, App>, case: &str) {
     let label = harness.get_by_label(ROW).rect();
     let right = harness.get_by_label("Beep on the phone").rect().right();
-    let parts: Vec<_> = ["Fewer levels", value, "More levels"]
+    let parts: Vec<_> = ["Fewer levels", BOX, "More levels"]
         .iter()
-        .map(|p| (*p, harness.get_by_label(p).rect()))
+        .map(|p| {
+            let n = harness.get_all_by_label(p).last().unwrap();
+            (*p, n.rect())
+        })
         .collect();
     for (i, (p, r)) in parts.iter().enumerate() {
         assert!(!r.intersects(label), "{case}: {p} {r:?} is over the label");
@@ -108,25 +141,25 @@ fn levels_on_the_test_ring_step_down_to_my_best_and_back() {
         platform::dispatch(Input::SetRing(RingLevels::default()));
         platform::take_sent();
         let mut h = harness(width, Page::Settings);
+        let mine = |n: u32| format!("Test ring to my best (level {n})");
         // 10 at first.
-        h.get_by_label("10");
-        row_fits(&h, "10", &case);
-        // Down to 1, then My best, with its number; no lower.
+        assert_eq!(shown(&h), "10");
+        row_fits(&h, &case);
+        // Down to 1, and no lower.
         for _ in 0..9 {
             click(&mut h, "Fewer levels");
         }
-        h.get_by_label("1");
+        assert_eq!(shown(&h), "1");
         assert_eq!(store.test_settings().ring, RingLevels::Levels(1));
-        click(&mut h, "Fewer levels");
-        let mine = format!("My best ({best})");
-        h.get_by_label(&mine);
-        row_fits(&h, &mine, &case);
-        assert_eq!(store.test_settings().ring, RingLevels::Best);
         assert!(
             h.get_by_label("Fewer levels")
                 .accesskit_node()
                 .is_disabled()
         );
+        // My best: its switch, with the level; the box goes.
+        click(&mut h, &mine(best));
+        assert_eq!(store.test_settings().ring, RingLevels::Best);
+        assert!(h.query_all_by_label(BOX).next().is_none());
         // The phone's alone: nothing went to the watch.
         let sent: Vec<String> = platform::take_sent()
             .into_iter()
@@ -136,7 +169,8 @@ fn levels_on_the_test_ring_step_down_to_my_best_and_back() {
         // Read back by a new App.
         drop(h);
         let mut h = harness(width, Page::Settings);
-        h.get_by_label(&mine);
+        h.get_by_label(&mine(best));
+        assert!(h.query_all_by_label(BOX).next().is_none());
         // On other speeds, the best on them (8.5, 9.5: the demo has two);
         // with none on them (8, 8.5), the best on any test.
         let on = |p: Prog| {
@@ -160,21 +194,27 @@ fn levels_on_the_test_ring_step_down_to_my_best_and_back() {
                 beep: None,
             });
             h.run_steps(3);
-            h.get_by_label(&format!("My best ({want})"));
+            h.get_by_label(&mine(want));
         }
-        // Back up, a step at a time, to 21 and no higher.
-        click(&mut h, "More levels");
-        h.get_by_label("1");
-        assert_eq!(store.test_settings().ring, RingLevels::Levels(1));
+        // Off: a number again (10, this App not having seen another), up a
+        // step at a time to 21 and no higher.
+        click(&mut h, &mine(best));
+        assert_eq!(store.test_settings().ring, RingLevels::Levels(10));
         for _ in 0..25 {
             if h.get_by_label("More levels").accesskit_node().is_disabled() {
                 break;
             }
             click(&mut h, "More levels");
         }
-        h.get_by_label("21");
+        assert_eq!(shown(&h), "21");
         assert_eq!(store.test_settings().ring, RingLevels::Levels(21));
-        row_fits(&h, "21", &case);
+        row_fits(&h, &case);
+        // Typed: taken; past 21, brought down to it.
+        type_into(&mut h, "7");
+        assert_eq!(store.test_settings().ring, RingLevels::Levels(7));
+        assert_eq!(shown(&h), "7");
+        type_into(&mut h, "40");
+        assert_eq!(store.test_settings().ring, RingLevels::Levels(21));
     }
 
     // The Test page's ring says how many levels it shows: My best's, and
