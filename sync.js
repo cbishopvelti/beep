@@ -271,7 +271,9 @@ function whole(x) {
    before, plus es, times the course). Without l and s, or with the
    recorded ones, the edit is taken off. A score that result's own test
    can't have is refused: 0.0, or a level from 1 to its last and from 1 to
-   that level's shuttles (the scores lib.js result() gives). So is a
+   that level's shuttles (the scores lib.js result() gave before 0.0.19;
+   the phone still sends a level run to its end as its last shuttle, not
+   the next level's 0, so a watch from before takes it). So is a
    result the history hasn't got (the running test's isn't in it yet).
    Taken while a test runs, as a delete is. No answer: the beeptest-sync
    the phone sends after it answers state, with the new history's hist. */

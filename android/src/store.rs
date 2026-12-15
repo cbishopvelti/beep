@@ -204,29 +204,48 @@ impl Entry {
 
     fn from_json(v: &Value) -> Option<Entry> {
         let small = |key: &str| v[key].as_u64().and_then(|n| u32::try_from(n).ok());
-        Some(Entry {
-            f: v["f"]
-                .as_str()
-                .filter(|f| link::is_result_name(f))?
-                .to_string(),
-            t: v["t"].as_i64()?,
-            m: small("m")?,
-            // Absent in a results.json from before the speeds: the standard.
-            p: match v.get("p") {
-                None => Prog::STANDARD,
-                // A whole number (not 1.0), custom speeds or a table.
-                Some(p) if p.is_u64() || p.is_array() || p.is_string() => Prog::from_json(p)?,
-                Some(_) => return None,
+        Some(
+            Entry {
+                f: v["f"]
+                    .as_str()
+                    .filter(|f| link::is_result_name(f))?
+                    .to_string(),
+                t: v["t"].as_i64()?,
+                m: small("m")?,
+                // Absent in a results.json from before the speeds: the standard.
+                p: match v.get("p") {
+                    None => Prog::STANDARD,
+                    // A whole number (not 1.0), custom speeds or a table.
+                    Some(p) if p.is_u64() || p.is_array() || p.is_string() => Prog::from_json(p)?,
+                    Some(_) => return None,
+                },
+                l: small("l")?,
+                s: small("s")?,
+                d: small("d")?,
+                dur: small("dur")?,
+                max: small("max")?,
+                avg: small("avg")?,
+                late: small("late").filter(|&n| n > 0),
+                tm: tm_entry(small("tm")),
+            }
+            .canonical(),
+        )
+    }
+
+    /// With its score as [`crate::tables::result`] gives it: a level run
+    /// to its end read as the next level's 0 (`6.9` is `7.0`), as a watch
+    /// app before 0.0.19 and the phone before it scored it.
+    pub fn canonical(mut self) -> Entry {
+        let s = tables::canonical(
+            self.m,
+            Score {
+                level: self.l,
+                shuttle: self.s,
             },
-            l: small("l")?,
-            s: small("s")?,
-            d: small("d")?,
-            dur: small("dur")?,
-            max: small("max")?,
-            avg: small("avg")?,
-            late: small("late").filter(|&n| n > 0),
-            tm: tm_entry(small("tm")),
-        })
+            self.p,
+        );
+        (self.l, self.s) = (s.level, s.shuttle);
+        self
     }
 }
 
@@ -338,7 +357,8 @@ impl Rec {
             (Some(level), Some(shuttle)) => Some(Score { level, shuttle }),
             _ => None,
         }
-        .filter(|s| tables::is_score(entry.m, *s, entry.p));
+        .filter(|s| tables::is_score(entry.m, *s, entry.p))
+        .map(|s| tables::canonical(entry.m, s, entry.p));
         Some(Rec {
             nolog: v["nolog"].as_bool().unwrap_or(false),
             pending: v["ep"].as_bool().unwrap_or(false) && link::is_log_name(&entry.f),
@@ -1278,6 +1298,7 @@ impl Store {
             if score.is_some_and(|s| !tables::is_score(e.m, s, e.p)) {
                 return false;
             }
+            let score = score.map(|s| tables::canonical(e.m, s, e.p));
             let score = score.filter(|s| (s.level, s.shuttle) != (e.l, e.s));
             if r.edit == score {
                 return false;
@@ -1312,14 +1333,19 @@ impl Store {
 
     /// The edits made on the phone the watch hasn't been seen with yet, by
     /// log file name: the score, or `None` for an edit taken off. What the
-    /// sync sends a watch that takes them (`beeptest-edit`).
+    /// sync sends a watch that takes them (`beeptest-edit`), a level's 0
+    /// as the level before's last shuttle, as every such watch takes it
+    /// ([`tables::sent`]).
     pub fn pending_edits(&self) -> Vec<(String, Option<Score>)> {
         let mut out: Vec<(String, Option<Score>)> = self
             .data()
             .results
             .into_iter()
             .filter(|r| r.pending)
-            .map(|r| (r.entry.f, r.edit))
+            .map(|r| {
+                let sent = r.edit.map(|s| tables::sent(r.entry.m, s, r.entry.p));
+                (r.entry.f, sent)
+            })
             .collect();
         out.sort();
         out
@@ -2386,10 +2412,21 @@ mod tests {
         // The same again changes nothing; a score the test can't have is
         // refused; so is a result that isn't there.
         assert!(!store.edit(A, Some(at(9, 2))).unwrap());
-        for bad in [at(9, 0), at(9, 12), at(22, 1), at(0, 1), at(21, 17)] {
+        for bad in [at(1, 0), at(9, 12), at(22, 1), at(0, 1), at(21, 17)] {
             assert!(!store.edit(A, Some(bad)).unwrap(), "{}", bad.text());
         }
         assert_eq!(store.result(A).unwrap().score(), at(9, 2));
+        // Level 10 reached is 10.0 here, 9.11 the same, and goes to the
+        // watch as 9.11, as every watch with edits takes it.
+        assert!(store.edit(A, Some(at(10, 0))).unwrap());
+        assert!(!store.edit(A, Some(at(9, 11))).unwrap());
+        assert_eq!(store.result(A).unwrap().score(), at(10, 0));
+        assert!(
+            store
+                .pending_edits()
+                .contains(&(A.to_string(), Some(at(9, 11))))
+        );
+        assert!(store.edit(A, Some(at(9, 2))).unwrap());
         assert!(!store.edit(C, Some(at(1, 1))).unwrap());
         // 0.0 and 21.16 are its lowest and highest.
         assert!(store.edit(A, Some(at(0, 0))).unwrap());
@@ -2514,9 +2551,14 @@ mod tests {
             .merge_history_edited(&[(eight_one(A, 2_000), None)], h2, None)
             .unwrap();
         assert_eq!(fresh.result(A).unwrap().edited, None);
+        // ...level 9 reached as the watch keeps it (8.11) is 9.0...
+        fresh
+            .merge_history_edited(&[(eight_one(A, 2_000), Some(at(8, 11)))], h1, None)
+            .unwrap();
+        assert_eq!(fresh.result(A).unwrap().score(), at(9, 0));
         // ...and one the watch has that its test can't score is none.
         fresh
-            .merge_history_edited(&[(eight_one(A, 2_000), Some(at(9, 0)))], h1, None)
+            .merge_history_edited(&[(eight_one(A, 2_000), Some(at(9, 12)))], h2, None)
             .unwrap();
         assert_eq!(fresh.result(A).unwrap().edited, None);
 

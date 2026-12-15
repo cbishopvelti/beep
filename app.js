@@ -103,10 +103,12 @@ function fmtCourse(res) {
 
 /* A result's score, "8.1", the one the phone edited when it has one
    ("7.3*": the star marks it; the recorded l and s stay on the entry, and
-   the result screen says them) */
+   the result screen says them). A level run to its end is the next one's
+   0 (bt.score: 7.0, not 6.9, older results too) */
 function fmtScore(res) {
-  return res.el !== undefined ? res.el + "." + res.es + "*" : res.l + "." + res.s;
+  return res.el !== undefined ? bt.score(res.m, res.p, res.el, res.es) + "*" : fmtRecorded(res);
 }
+function fmtRecorded(res) { return bt.score(res.m, res.p, res.l, res.s); }
 
 function fmtTime(s) {
   s = Math.floor(s);
@@ -396,7 +398,7 @@ function showResult(res, back) {
   // an edited score (from the phone) with the recorded one under it
   var ed = res.el !== undefined;
   g.setFont("Vector", 40).drawString(fmtScore(res), cx, R.y + 14);
-  g.setFont("6x8").drawString((ed ? "* recorded " + res.l + "." + res.s : res.late ? "stopped: " + res.late + " late" : res.tm ? "on a treadmill" : "level . shuttle") + "  (" + (res.m || 20) + "m)", cx, R.y + 56);
+  g.setFont("6x8").drawString((ed ? "* recorded " + fmtRecorded(res) : res.late ? "stopped: " + res.late + " late" : res.tm ? "on a treadmill" : "level . shuttle") + "  (" + (res.m || 20) + "m)", cx, R.y + 56);
   g.setFont("6x8", 2);
   g.drawString((ed && res.ed !== undefined ? res.ed : res.d) + "m  " + fmtTime(res.dur), cx, R.y + 76);
   g.drawString("HR " + (res.avg || "--") + " / " + (res.max || "--"), cx, R.y + 100);

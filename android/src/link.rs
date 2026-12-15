@@ -1128,7 +1128,8 @@ fn history_edit(v: &serde_json::Value, entry: &crate::store::Entry) -> Option<ta
             score.text()
         );
     }
-    ok.then_some(score)
+    // (Kept as it was sent, a level's 0 as the level before's end.)
+    ok.then(|| tables::canonical(entry.m, score, entry.p))
 }
 
 fn history_entry(v: &serde_json::Value) -> Option<crate::store::Entry> {
@@ -1140,26 +1141,30 @@ fn history_entry(v: &serde_json::Value) -> Option<crate::store::Entry> {
             .map(|n| n as u32)
     };
     let t = num("t").filter(|t| t.abs() <= 8.64e15)? as i64;
-    Some(crate::store::Entry {
-        f: f.to_string(),
-        t,
-        m: small("m")?,
-        // An index, so exactly 0, 1 or 2 (not rounded to one), or custom
-        // speeds.
-        p: match v.get("p") {
-            None => Prog::STANDARD,
-            Some(p) => Prog::from_json(p)?,
-        },
-        l: small("l")?,
-        s: small("s")?,
-        d: small("d")?,
-        dur: small("dur")?,
-        max: small("max")?,
-        avg: small("avg")?,
-        // (Stopped by turn detection, for so many beeps late in a row.)
-        late: small("late").filter(|&n| n > 0 && n <= 99),
-        tm: crate::store::tm_entry(small("tm")),
-    })
+    Some(
+        crate::store::Entry {
+            f: f.to_string(),
+            t,
+            m: small("m")?,
+            // An index, so exactly 0, 1 or 2 (not rounded to one), or custom
+            // speeds.
+            p: match v.get("p") {
+                None => Prog::STANDARD,
+                Some(p) => Prog::from_json(p)?,
+            },
+            l: small("l")?,
+            s: small("s")?,
+            d: small("d")?,
+            dur: small("dur")?,
+            max: small("max")?,
+            avg: small("avg")?,
+            // (Stopped by turn detection, for so many beeps late in a row.)
+            late: small("late").filter(|&n| n > 0 && n <= 99),
+            tm: crate::store::tm_entry(small("tm")),
+        }
+        // (A level run to its end as the next one's 0, from a watch before 0.0.19.)
+        .canonical(),
+    )
 }
 
 #[cfg(test)]
@@ -2181,8 +2186,9 @@ mod tests {
                 at(5, 2),
                 None,
                 at(0, 0),
-                // 9.0 isn't a score, nor 21.17 (21 has 16), nor half of one.
-                None,
+                // 9.0 is level 9 reached (8.11, as a watch keeps it); 21.17
+                // isn't a score (21 has 16), nor half of one.
+                at(9, 0),
                 None,
                 None,
                 None,
@@ -2191,5 +2197,20 @@ mod tests {
                 None,
             ]
         );
+    }
+
+    /// A watch app before 0.0.19 scored a level run to its end as its last
+    /// shuttle (7.10): read as the next level's 0 (8.0), as it scores now.
+    #[test]
+    fn a_level_run_to_its_end_is_the_next_ones_0() {
+        let h = br#"[{"t":3,"m":20,"l":7,"s":10,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.1.csv","el":6,"es":10,"ed":980},
+            {"t":3,"m":20,"l":8,"s":0,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.2.csv"},
+            {"t":3,"m":20,"l":21,"s":16,"d":4940,"dur":1321,"max":0,"avg":0,"f":"beeptest.3.csv"}]"#;
+        let e = parse_history_edited(h).unwrap();
+        let at = |level, shuttle| tables::Score { level, shuttle };
+        let score = |i: usize| at(e[i].0.l, e[i].0.s);
+        assert_eq!((score(0), e[0].1), (at(8, 0), Some(at(7, 0))));
+        assert_eq!((score(1), e[1].1), (at(8, 0), None));
+        assert_eq!(score(2), at(21, 16), "the last level's end stays");
     }
 }

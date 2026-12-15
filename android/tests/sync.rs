@@ -882,7 +882,8 @@ impl World {
             let r = results
                 .get(&e.f)
                 .unwrap_or_else(|| panic!("{}", ctx(&format!("{} isn't on the phone", e.f))));
-            assert_eq!(&r.entry, e, "{}", ctx("the same entry"));
+            // (A level run to its end read as the next one's 0.)
+            assert_eq!(r.entry, e.clone().canonical(), "{}", ctx("the same entry"));
             assert_eq!(
                 r.log,
                 LogState::Complete,
