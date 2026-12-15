@@ -301,8 +301,8 @@ fn the_menu_the_watch_settings_and_the_theme() {
             .is_none()
     );
 
-    // Settings: the theme, kept.
-    harness.state_mut().open(Page::Settings);
+    // Technical settings: the theme, kept, and the app's version.
+    harness.state_mut().open(Page::Technical);
     harness.run_steps(3);
     harness.get_by_label("Dark").click();
     harness.run_steps(3);
@@ -311,8 +311,5 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.get_by_label("Light").click();
     harness.run_steps(3);
     assert_eq!(harness.ctx.theme(), egui::Theme::Light);
-    // The app's version, on Technical settings.
-    harness.state_mut().open(Page::Technical);
-    harness.run_steps(3);
     harness.get_by_label(&format!("Beep Test {}", env!("CARGO_PKG_VERSION")));
 }

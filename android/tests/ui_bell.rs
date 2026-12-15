@@ -28,7 +28,7 @@ fn harness(width: f32) -> Harness<'static, App> {
         .with_step_dt(1.0 / 30.0)
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store));
     harness.run_steps(3);
-    harness.state_mut().open(Page::Settings);
+    harness.state_mut().open(Page::Technical);
     harness.run_steps(5);
     harness
 }
@@ -62,8 +62,12 @@ fn the_bell_at_each_roles_level() {
         assert!(h.query_by_label(BELL).is_none(), "{}", case("standard"));
         // There, on, once the police test is chosen (which turns the roles
         // on): under the roles' switch and its line, inside the card.
+        h.state_mut().open(Page::Settings);
+        h.run_steps(3);
         h.get_by_label(POLICE).click();
         h.run_steps(3);
+        h.state_mut().open(Page::Technical);
+        h.run_steps(5);
         assert_eq!(store.test_settings().p, Prog::POLICE);
         assert!(on(&h, BELL), "{}", case("on at first"));
         let beep = h.get_by_label("Beep on the phone").rect();
@@ -124,8 +128,12 @@ fn the_bell_at_each_roles_level() {
         assert!(on(&h, BELL), "{}", case("roles on again"));
 
         // Other speeds: still there with the roles, and kept.
+        h.state_mut().open(Page::Settings);
+        h.run_steps(3);
         h.get_by_label("8, 9").click();
         h.run_steps(3);
+        h.state_mut().open(Page::Technical);
+        h.run_steps(5);
         assert!(on(&h, BELL), "{}", case("8, 9 again"));
         assert!(store.test_settings().bell && store.test_settings().roles);
         drop(h);

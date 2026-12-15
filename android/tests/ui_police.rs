@@ -158,7 +158,7 @@ fn the_police_test_in_settings_and_on_the_test_page() {
         harness.get_by_label_contains(WHY);
         // What it gives in a line, the standard for officers and the Levels
         // button, inside the card.
-        let right = harness.get_by_label("Beep on the phone").rect().right();
+        let right = harness.get_by_label("Treadmill").rect().right();
         for line in [
             "13 levels, 7.8 to 14.0 kmh, 10 min",
             STANDARD,

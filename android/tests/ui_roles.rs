@@ -122,7 +122,7 @@ fn role_levels_on_the_rings_with_any_speeds() {
         let case = |what: &str| format!("{width} wide, text at {scale}: {what}");
         set_speeds(Prog::STANDARD);
         platform::dispatch(Input::SetRoles(false));
-        let mut h = harness(width, Page::Settings);
+        let mut h = harness(width, Page::Technical);
 
         // There with other speeds, off, with their line.
         assert!(!on(&h), "{}", case("standard"));
@@ -130,8 +130,12 @@ fn role_levels_on_the_rings_with_any_speeds() {
         assert!(h.query_by_label_contains(UNDER).is_none());
         // There, on, once the police test is chosen, inside the card (whose
         // width the Beep on the phone switch takes), the line under it.
+        h.state_mut().open(Page::Settings);
+        h.run_steps(3);
         h.get_by_label(POLICE).click();
         h.run_steps(3);
+        h.state_mut().open(Page::Technical);
+        h.run_steps(5);
         assert_eq!(store.test_settings().p, Prog::POLICE);
         assert!(on(&h), "{}", case("on with the police test"));
         assert!(h.query_by_label_contains(UNDER_OTHER).is_none());
@@ -165,11 +169,15 @@ fn role_levels_on_the_rings_with_any_speeds() {
         assert!(sent.is_empty(), "{}: {sent:?}", case("sent"));
         // Read back by a new App.
         drop(h);
-        let mut h = harness(width, Page::Settings);
+        let mut h = harness(width, Page::Technical);
         assert!(!on(&h), "{}", case("read back"));
         // Other speeds: kept off, then on with them, and drawn so.
+        h.state_mut().open(Page::Settings);
+        h.run_steps(3);
         h.get_by_label("8, 9").click();
         h.run_steps(3);
+        h.state_mut().open(Page::Technical);
+        h.run_steps(5);
         assert!(!on(&h), "{}", case("8, 9 again"));
         assert!(!store.test_settings().roles);
         h.get_by_label(ROW).click();
@@ -188,9 +196,13 @@ fn role_levels_on_the_rings_with_any_speeds() {
         drop(h);
         // Off again, the police test turns it on.
         platform::dispatch(Input::SetRoles(false));
-        let mut h = harness(width, Page::Settings);
+        let mut h = harness(width, Page::Technical);
+        h.state_mut().open(Page::Settings);
+        h.run_steps(3);
         h.get_by_label(POLICE).click();
         h.run_steps(3);
+        h.state_mut().open(Page::Technical);
+        h.run_steps(5);
         assert!(on(&h), "{}", case("the police test again"));
         drop(h);
 

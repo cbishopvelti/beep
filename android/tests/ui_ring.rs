@@ -140,7 +140,7 @@ fn levels_on_the_test_ring_step_down_to_my_best_and_back() {
         let case = format!("{width} wide, text at {scale}");
         platform::dispatch(Input::SetRing(RingLevels::default()));
         platform::take_sent();
-        let mut h = harness(width, Page::Settings);
+        let mut h = harness(width, Page::Technical);
         let mine = |n: u32| format!("Test ring to my best (level {n})");
         // 10 at first.
         assert_eq!(shown(&h), "10");
@@ -168,7 +168,7 @@ fn levels_on_the_test_ring_step_down_to_my_best_and_back() {
         assert!(sent.is_empty(), "{case}: {sent:?}");
         // Read back by a new App.
         drop(h);
-        let mut h = harness(width, Page::Settings);
+        let mut h = harness(width, Page::Technical);
         h.get_by_label(&mine(best));
         assert!(h.query_all_by_label(BOX).next().is_none());
         // On other speeds, the best on them (8.5, 9.5: the demo has two);

@@ -29,7 +29,7 @@ fn harness(width: f32) -> Harness<'static, App> {
         .with_step_dt(1.0 / 30.0)
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store));
     harness.run_steps(3);
-    harness.state_mut().open(Page::Settings);
+    harness.state_mut().open(Page::Technical);
     harness.run_steps(5);
     harness
 }
@@ -101,8 +101,12 @@ fn say_at_each_new_level_has_three_switches() {
 
         // With every kind of test.
         for chip in ["UK police (15 m)", "Custom", "8, 9"] {
+            h.state_mut().open(Page::Settings);
+            h.run_steps(3);
             h.get_by_label(chip).click();
             h.run_steps(3);
+            h.state_mut().open(Page::Technical);
+            h.run_steps(5);
             group_fits(&h, [true; 3], &case(chip));
         }
         // Whether the phone beeps or not.

@@ -204,11 +204,14 @@ fn targets_are_added_changed_and_deleted_in_the_levels() {
         // there's a target of my own.
         click(&mut harness, "Close");
         platform::dispatch(Input::SetRoles(false));
-        harness.run_steps(3);
+        harness.state_mut().open(Page::Technical);
+        harness.run_steps(5);
         assert!(on(&harness, "Bell at each target"), "{}", case("the bell"));
         assert!(on(&harness, "Say each target reached"));
 
         // Deleted.
+        harness.state_mut().open(Page::Settings);
+        harness.run_steps(5);
         click(&mut harness, "Levels");
         click(&mut harness, "Show level 6");
         click(&mut harness, "Change target 6.7 My best");
@@ -221,7 +224,8 @@ fn targets_are_added_changed_and_deleted_in_the_levels() {
         );
         harness.get_by_label("No targets on this level.");
         click(&mut harness, "Close");
-        harness.run_steps(3);
+        harness.state_mut().open(Page::Technical);
+        harness.run_steps(5);
         assert!(harness.query_by_label("Bell at each target").is_none());
     }
 }

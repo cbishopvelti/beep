@@ -1,12 +1,11 @@
-//! The Settings page, as blink's: the test's settings ("Beep test",
-//! `ui/test_settings.rs`: distance, speeds, treadmill, Auto stop, Beep on
-//! the phone, Test ring levels), the heart rate, and the theme, light, dark
-//! or the phone's (`Store::theme`, applied each frame by [`Themer`], with
-//! `platform::system_dark` and `platform::light_bars` for the status bar's
-//! icons); then the **Technical settings** button, to their page
-//! (`ui/technical.rs`), which has "Connect to the watch directly, without
-//! Gadgetbridge" from here ([`watch`]) with the pop-up that picks the
-//! watch (`watch_ble::settings` / `save`, `platform::keep_watch`,
+//! The Settings page, as blink's: what sets the test ("Beep test",
+//! `ui/test_settings.rs`: distance, speeds, treadmill, Auto stop) and the
+//! heart rate; then the **Technical settings** row, to their page
+//! (`ui/technical.rs`), which has the theme from here ([`theme`]: light,
+//! dark or the phone's, `Store::theme`, applied each frame by [`Themer`],
+//! with `platform::system_dark` and `platform::light_bars` for the status
+//! bar's icons) and "Connect to the watch directly, without Gadgetbridge"
+//! ([`watch`]) with the pop-up that picks the watch (`watch_ble::settings` / `save`, `platform::keep_watch`,
 //! `platform::scan_watches`, `watch_ble::found_watches`, the Nearby devices
 //! permission), and the app's version (`CARGO_PKG_VERSION`).
 
@@ -81,16 +80,8 @@ impl Themer {
     }
 }
 
-/// Draws the page.
-pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
-    section(ui, "Beep test");
-    super::test_settings::show(app, ui);
-
-    ui.add_space(12.0);
-    section(ui, "Heart rate");
-    super::heart::show(app, ui);
-
-    ui.add_space(12.0);
+/// The theme's card, on Technical settings.
+pub(super) fn theme(app: &mut App, ui: &mut egui::Ui) {
     section(ui, "Theme");
     card(ui, |ui| {
         // Close together: three short choices don't need a full touch
@@ -107,6 +98,16 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     });
+}
+
+/// Draws the page.
+pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
+    section(ui, "Beep test");
+    super::test_settings::show(app, ui);
+
+    ui.add_space(12.0);
+    section(ui, "Heart rate");
+    super::heart::show(app, ui);
 
     ui.add_space(12.0);
     if technical_row(ui) {
@@ -145,7 +146,7 @@ fn technical_row(ui: &mut egui::Ui) -> bool {
 /// The row to Technical settings, at the page's foot, and what it says is
 /// there.
 pub(crate) const TECHNICAL: &str = "Technical settings";
-const TECHNICAL_WORDS: &str = "GPS recording and the watch connection.";
+const TECHNICAL_WORDS: &str = "Sounds, rings, theme, GPS recording and the watch connection.";
 
 /// How the phone reaches the watch: through Gadgetbridge (the default), or
 /// connected directly, with the watch it connects to and how that's going.

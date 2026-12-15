@@ -20,9 +20,16 @@
 //!   min") and, as the two steppers would mean nothing, **Start again from
 //!   a starting speed** takes their place (it asks first: the edited
 //!   levels go, [`start_again`]).
-//! - **Record GPS speed** (the watch's) and **Beep on the phone**, and
-//!   under it **Say at each new level** (`ui/say.rs`): three switches, the
-//!   phone's alone.
+//! - **Treadmill** ([`treadmill`]: Fixed incline, or each level's own with
+//!   braking, its effort, air resistance and body weight; Shuttle beeps)
+//!   and **Auto stop** with its two switches.
+//!
+//! What changes how a test sounds, shows or is recorded but not the test
+//! itself (Chris: "Sounds, ring levels ... don't effect the test
+//! parameters") is on Technical settings ([`technical`]):
+//!
+//! - **Beep on the phone**, and under it **Say at each new level**
+//!   (`ui/say.rs`): three switches, the phone's alone.
 //! - **Test ring levels** ([`ring_row`]): how many levels the Test
 //!   page's innermost ring shows, 1 to 21 (10 at first) in a box to type
 //!   into or step, or with its switch on, **my best**, the highest level
@@ -32,6 +39,7 @@
 //!   (choosing the UK police test turns it on), and under it, while it's
 //!   on, **Bell at each target** and **Say each target reached** (also with
 //!   targets of the runner's own).
+//! - **Record GPS speed** (the watch's).
 //!
 //! A stepper's taps are gathered for [`HOLD_S`] after the last before
 //! they're dispatched (or when the page is left), so ten taps send the
@@ -502,12 +510,52 @@ pub(crate) fn too_old(watch: &WatchState, set: &TestSettings) -> bool {
     watch.version.is_some() && !watch.takes(set.m, set.p)
 }
 
-/// Technical settings' part of the test's settings, in a card under its
-/// heading: **Record GPS speed on the watch**, and whether that isn't on
-/// the watch yet.
+/// Technical settings' part of the test's settings, what changes how a test
+/// sounds, shows and is recorded but not the test itself, each in a card
+/// under its heading: **Sounds** (Beep on the phone, Say at each new
+/// level), **Rings** (Test ring levels, Police role levels on the rings
+/// with the bell and the voice at each target), and **Recording** (Record
+/// GPS speed on the watch, and whether that isn't on the watch yet).
 pub(super) fn technical(app: &mut App, ui: &mut egui::Ui) {
     let stored = app.view.settings.clone();
     let pending = app.view.pending;
+    let (m, p) = (stored.m, stored.p);
+    let mut beep = stored.beep;
+    let mut beep_changed = false;
+    super::section(ui, "Sounds");
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
+        super::say::rows(ui, &mut app.view.settings.say);
+    });
+    ui.add_space(12.0);
+    // My best's levels, as the ring shows them (no more than the test has);
+    // none with no results yet.
+    let best = super::test::my_best(app.view.results.iter().map(|r| &r.entry), m, p)
+        .map(|b| b.min(tables::levels(p)));
+    let mut ring = None;
+    super::section(ui, "Rings");
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        ring = ring_row(ui, stored.ring, best);
+        let view = &mut app.view.settings;
+        let own = !view.targets.is_empty();
+        super::roles::row(ui, p, &mut view.roles, &mut view.bell, &mut view.say, own);
+    });
+    if beep_changed {
+        platform::dispatch(Input::SetTest {
+            m: None,
+            p: None,
+            gps: None,
+            beep: Some(beep),
+        });
+    }
+    if let Some(ring) = ring {
+        platform::dispatch(Input::SetRing(ring));
+        // Shown now, so a quick second tap steps on from it.
+        app.view.settings.ring = ring;
+    }
+    ui.add_space(12.0);
     let mut gps = stored.gps;
     let mut gps_changed = false;
     super::section(ui, "Recording");
@@ -577,8 +625,6 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut set_m = None;
     let mut set_p = None;
-    let mut beep = stored.beep;
-    let mut beep_changed = false;
     let mut tm = st.draft_tm.unwrap_or(stored.tm);
     let mut tm_changed = None;
     // Auto stop as stepped, before it goes.
@@ -592,11 +638,6 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut late_changed = false;
     let watch = app.view.watch.clone();
     let mut show_levels = false;
-    // My best's levels, as the ring shows them (no more than the test has);
-    // none with no results yet.
-    let best = super::test::my_best(app.view.results.iter().map(|r| &r.entry), m, p)
-        .map(|b| b.min(tables::levels(p)));
-    let mut ring = None;
     let mut ask_start_again = None;
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
@@ -733,12 +774,6 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                     toggle::show(ui, &mut mt, "Count late beeps in the whole test").changed();
             }
         }
-        beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
-        super::say::rows(ui, &mut app.view.settings.say);
-        ring = ring_row(ui, stored.ring, best);
-        let view = &mut app.view.settings;
-        let own = !view.targets.is_empty();
-        super::roles::row(ui, p, &mut view.roles, &mut view.bell, &mut view.say, own);
         // How it stands with the watch.
         let set = TestSettings { m, p, ..stored };
         if too_old(&watch, &set) {
@@ -792,13 +827,12 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         st.draft_m = None;
         st.draft_p = None;
     }
-    let beep = beep_changed.then_some(beep);
-    if set_m.is_some() || set_p.is_some() || beep.is_some() {
+    if set_m.is_some() || set_p.is_some() {
         platform::dispatch(Input::SetTest {
             m: set_m,
             p: set_p,
             gps: None,
-            beep,
+            beep: None,
         });
     }
     match tm_changed {
@@ -823,11 +857,6 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         // Gathered as the other steppers' taps, and shown meanwhile.
         app.test_settings.draft_miss = Some(miss);
         app.test_settings.at = now;
-    }
-    if let Some(ring) = ring {
-        platform::dispatch(Input::SetRing(ring));
-        // Shown now, so a quick second tap steps on from it.
-        app.view.settings.ring = ring;
     }
     if show_levels {
         if p.is_own() {

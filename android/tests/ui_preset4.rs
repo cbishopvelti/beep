@@ -106,7 +106,7 @@ fn nothing_overlaps(harness: &Harness<'_, App>, width: f32, case: &str) {
 /// by row), inside the card, under or beside the label and not over it.
 fn speeds_in_order(harness: &Harness<'_, App>, case: &str) {
     let label = harness.get_by_label("Speeds").rect();
-    let right = harness.get_by_label("Beep on the phone").rect().right();
+    let right = harness.get_by_label("Treadmill").rect().right();
     let rects: Vec<egui::Rect> = SPEEDS
         .iter()
         .map(|c| harness.get_by_label(c).rect())
