@@ -65,6 +65,18 @@ pub const EXTRAS: [&str; 33] = [
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
     "table", "edit", "shift", "sh", "miss", "late", "tm",
 ];
+/// The treadmill setting (`tm`, 0 to [`MAX_TM`]): these added up. On.
+pub const TM_ON: u8 = 1;
+/// The incline counts braking as well as speeding up again (twice the work).
+pub const TM_BRAKE: u8 = 2;
+/// The incline adds [`crate::tables::AIR`] for air resistance.
+pub const TM_AIR: u8 = 4;
+/// The highest treadmill setting.
+pub const MAX_TM: u8 = 7;
+/// The treadmill setting until one is chosen: off, with braking and air
+/// resistance for when it's turned on.
+pub const DEFAULT_TM: u8 = TM_BRAKE | TM_AIR;
+
 /// The most beeps missed in a row Auto stop can be set to (0 is off).
 pub const MAX_MISS: u8 = 5;
 /// Auto stop's setting until one is chosen: the test's own rule, two
@@ -310,11 +322,15 @@ pub fn miss_line(miss: u8) -> String {
     ))
 }
 
-/// `\x10GB({"t":"beeptest-set","tm":true})\n`: the watch's treadmill
-/// mode: no turns, so no turn detection, and each level's incline shown.
-/// Only to a watch whose `state` has `tm` (0.0.16 on).
-pub fn tm_line(tm: bool) -> String {
-    gb(&format!("{{\"t\":\"beeptest-set\",\"tm\":{tm}}}"))
+/// `\x10GB({"t":"beeptest-set","tm":7})\n`: the watch's treadmill mode
+/// ([`TM_ON`] on: no turns, so no turn detection, and each level's
+/// incline shown, with [`TM_BRAKE`] and [`TM_AIR`] its options), at most
+/// [`MAX_TM`]. Only to a watch whose `state` has `tm` (0.0.16 on).
+pub fn tm_line(tm: u8) -> String {
+    gb(&format!(
+        "{{\"t\":\"beeptest-set\",\"tm\":{}}}",
+        tm.min(MAX_TM)
+    ))
 }
 
 /// `\x10GB({"t":"beeptest-edit","f":"...","l":7,"s":3})\n`: the score
@@ -428,9 +444,10 @@ pub struct State {
     /// that stop a test, 0 off): `None` from a watch app without turn
     /// detection (or a `miss` that isn't 0 to [`MAX_MISS`]).
     pub miss: Option<u8>,
-    /// Its treadmill mode (`tm`, from 0.0.16: `"1"` on, `"0"` off): `None`
-    /// from a watch app without it (or a `tm` that isn't either).
-    pub tm: Option<bool>,
+    /// Its treadmill setting (`tm`, from 0.0.16: 0 to [`MAX_TM`], the
+    /// `TM_*` added up): `None` from a watch app without it (or a `tm`
+    /// that isn't one).
+    pub tm: Option<u8>,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -537,9 +554,10 @@ pub struct LiveRun {
     /// Beeps missed in a row now (`late`); `None` while the watch can't
     /// tell the runner's turns yet, or with Auto stop off.
     pub late: Option<u8>,
-    /// It runs on a treadmill (`tm` `"1"`, from 0.0.16): no turn
-    /// detection, each level's incline shown.
-    pub tm: bool,
+    /// It runs on a treadmill (`tm`, from 0.0.16: the treadmill setting,
+    /// with [`TM_ON`]; 0 off one): no turn detection, each level's incline
+    /// shown.
+    pub tm: u8,
 }
 
 // `t` and `gs` are checked finite.
@@ -712,11 +730,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 edit: extras.get("edit").is_some_and(|l| l == "1"),
                 shift: extras.get("shift").is_some_and(|l| l == "1"),
                 miss: extras.get("miss").and_then(|v| small(v, MAX_MISS)),
-                tm: match extras.get("tm").map(String::as_str) {
-                    Some("1") => Some(true),
-                    Some("0") => Some(false),
-                    _ => None,
-                },
+                tm: extras.get("tm").and_then(|v| small(v, MAX_TM)),
             }))
         }
         "live" => match get("st")? {
@@ -767,7 +781,11 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                         .and_then(|v| small(v, MAX_MISS))
                         .filter(|&n| n > 0),
                     late: extras.get("late").and_then(|v| small(v, 99)),
-                    tm: extras.get("tm").is_some_and(|v| v == "1"),
+                    tm: extras
+                        .get("tm")
+                        .and_then(|v| small(v, MAX_TM))
+                        .filter(|&n| n & TM_ON != 0)
+                        .unwrap_or(0),
                 })))
             }
             "idle" => {
@@ -1755,7 +1773,7 @@ mod tests {
                 sh: None,
                 miss: None,
                 late: None,
-                tm: false,
+                tm: 0,
             })))
         );
         let Ok(WatchEvent::Live(Live::Run(r))) = parse_event(&live(&[

@@ -248,20 +248,45 @@ fn auto_stop(ui: &mut egui::Ui, miss: u8, watch: &WatchState) -> Option<u8> {
     chosen
 }
 
+/// Settings' Treadmill switch and what it does, and while it's on the
+/// incline's two options under it: braking (twice the work) and air
+/// resistance (1% more). `tm` is the setting, `link::TM_*` added up;
+/// whether it changed.
+fn treadmill(ui: &mut egui::Ui, tm: &mut u8, watch: &WatchState) -> bool {
+    let bit = |tm: u8, b: u8| tm & b != 0;
+    let mut on = bit(*tm, link::TM_ON);
+    let mut changed = toggle::show(ui, &mut on, "Treadmill").changed();
+    ui.add(egui::Label::new(RichText::new(treadmill_words(on, watch)).small().weak()).wrap());
+    let (mut brake, mut air) = (bit(*tm, link::TM_BRAKE), bit(*tm, link::TM_AIR));
+    if on {
+        ui.indent("treadmill", |ui| {
+            changed |= toggle::show(ui, &mut brake, BRAKE).changed();
+            changed |= toggle::show(ui, &mut air, AIR).changed();
+        });
+    }
+    let flag = |v: bool, b: u8| if v { b } else { 0 };
+    *tm = flag(on, link::TM_ON) | flag(brake, link::TM_BRAKE) | flag(air, link::TM_AIR);
+    changed
+}
+
+/// The Treadmill options' switches.
+pub(crate) const BRAKE: &str = "Count braking too (doubles the incline)";
+pub(crate) const AIR: &str = "Add 1% for air resistance";
+
 /// What the Treadmill switch does, under it: with it on, what the test
 /// shows and that Auto stop is off; and whether the watch has it.
-fn treadmill_words(tm: bool, watch: &WatchState) -> String {
+fn treadmill_words(on: bool, watch: &WatchState) -> String {
     let old = if watch.version.is_some() && watch.tm.is_none() {
         " The watch needs Beep Test 0.0.16 for it: update it there."
     } else {
         ""
     };
-    if tm {
+    if on {
         format!(
             "Run at each level's speed with the treadmill at its incline: the slope that takes \
-             the work of the turns (each turn's kinetic energy, ½mv², climbed over a shuttle). \
-             The Test page and the watch show it, and the next level's on a level's last \
-             shuttle. No turns, so Auto stop is off.{old}"
+             the work of the turns (speeding up again from each stop, ½mv², climbed over a \
+             shuttle). The Test page and the watch show it, and the next level's on a level's \
+             last shuttle. No turns, so Auto stop is off.{old}"
         )
     } else {
         format!("On a treadmill instead of between two lines: an incline for each level.{old}")
@@ -442,17 +467,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         ui.add_space(2.0);
         gps_changed = toggle::show(ui, &mut gps, "Record GPS speed on the watch").changed();
-        tm_changed = toggle::show(ui, &mut tm, "Treadmill").changed();
-        ui.add(
-            egui::Label::new(
-                RichText::new(treadmill_words(stored.tm, &watch))
-                    .small()
-                    .weak(),
-            )
-            .wrap(),
-        );
+        tm_changed = treadmill(ui, &mut tm, &watch);
         // No turns on a treadmill: nothing for Auto stop to see.
-        if !stored.tm {
+        if !stored.treadmill() {
             set_miss = auto_stop(ui, stored.miss, &watch);
         }
         beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();

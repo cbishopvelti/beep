@@ -176,7 +176,7 @@ test("Treadmill: off by default, remembered; the start screen says it, the count
   press(h, 150);
   assert.eq(h.eval('MENU.Treadmill.value'), false);
   h.tx('MENU.Treadmill.onchange(true)');
-  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").tm'), true);
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").tm'), 7, "on, with braking and air until the phone says");
   await h.load("beeptest.app.js");
   spyMenu(h);
   spyDraw(h);
@@ -187,27 +187,47 @@ test("Treadmill: off by default, remembered; the start screen says it, the count
   h.tx('MENU["Start test"]()');
   await h.wait(100);
   h.tx("DRAWN=[];drawRun()");
-  assert(h.eval("DRAWN").includes("8.0km/h 1.3%"), "countdown: " + h.eval("DRAWN"));
+  assert(h.eval("DRAWN").includes("8.0km/h 3.5%"), "countdown: " + h.eval("DRAWN"));
   await h.wait(3100);
   const st = h.eval('require("Storage").readJSON("beeptest.state.json",1)');
-  assert.eq([st.tm, st.ms], [1, 0], "Auto stop 2 (the default) is off on a treadmill");
+  assert.eq([st.tm, st.ms], [7, 0], "Auto stop 2 (the default) is off on a treadmill");
   assert.eq(h.eval("MAG_USERS"), {});
   h.tx("DRAWN=[];drawRun()");
-  assert(h.eval("DRAWN").includes("1.3% incline"), "running: " + h.eval("DRAWN"));
+  assert(h.eval("DRAWN").includes("3.5% incline"), "running: " + h.eval("DRAWN"));
   assert(h.eval("DRAWN").some(d => /^0:0\d  0m$/.test(d)), "the distance by the time: " + h.eval("DRAWN"));
   // the level's last shuttle: what to set for the next one
   h.tx(`${BT}.cancel()`);
   h.tx(`${BT}.start(20,{tm:true,start:Date.now()-${Math.round(timeAt(h, 20, 1, 6) * 1000 + 500)}})`);
   h.tx("DRAWN=[];drawRun()");
-  assert(h.eval("DRAWN").some(d => /^NEXT 9\.0km\/h 1\.6% \ds$/.test(d)), "next: " + h.eval("DRAWN"));
-  assert(h.eval("DRAWN").includes("1.3% incline"), h.eval("DRAWN"));
+  assert(h.eval("DRAWN").some(d => /^NEXT 9\.0km\/h 4\.2% \ds$/.test(d)), "next: " + h.eval("DRAWN"));
+  assert(h.eval("DRAWN").includes("3.5% incline"), h.eval("DRAWN"));
   const res = h.eval(`${BT}.stop(false)`);
-  assert.eq(res.tm, 1);
+  assert.eq(res.tm, 7);
   h.tx("DRAWN=[]");
   h.tx(`showResult(${JSON.stringify(res)},showReady)`);
   assert(h.eval("DRAWN").includes("on a treadmill  (20m)"), h.eval("DRAWN"));
   h.tx("showReady()");
   assert(h.eval("DRAWN").includes("Last: 1.6 (20m tm)"), h.eval("DRAWN"));
+  // the phone's options: neither braking nor air, the restart's alone
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{tm:1})');
+  await h.load("beeptest.app.js");
+  spyMenu(h);
+  h.tx("startCountdown()");
+  await h.wait(100);
+  spyDraw(h);
+  h.tx("drawRun()");
+  assert(h.eval("DRAWN").includes("8.0km/h 1.3%"), "countdown: " + h.eval("DRAWN"));
+  h.tx(`${BT}.cancel()`);
+  // off in the menu keeps the options
+  h.tx("showMenu()");
+  h.tx('MENU.Treadmill.onchange(false)');
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").tm'), 0);
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{tm:5})');
+  await h.load("beeptest.app.js");
+  spyMenu(h);
+  h.tx("showMenu()");
+  h.tx('MENU.Treadmill.onchange(false)');
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").tm'), 4);
   assert.eq(h.errors, []);
 });
 

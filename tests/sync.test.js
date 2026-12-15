@@ -45,7 +45,7 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "5", table: "1", edit: "1", shift: "1", miss: "2", tm: "0" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "5", table: "1", edit: "1", shift: "1", miss: "2", tm: "6" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
 });
@@ -393,26 +393,26 @@ test("set: miss (Auto stop) 0 to 5, a bad one ignored; state says it, 2 unless s
   assert.eq(h.eval("MAG_USERS"), {});
 });
 
-test("set: tm (treadmill mode) true or false, a bad one ignored; state says it, \"0\" unless set; start runs with it, without turn detection; live says it", async h => {
+test("set: tm (treadmill mode, 0 to 7) a bad one ignored; state says it, \"6\" unless set; start runs with it, without turn detection; live says it", async h => {
   await h.connect();
   await h.gb({ t: "beeptest-set", m: 20 });
-  assert.eq(last(h).tm, "0", "off unless set");
-  await h.gb({ t: "beeptest-set", tm: true });
-  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, tm: true });
-  assert.eq(last(h).tm, "1");
-  for (const tm of [1, 0, "true", null, "1"]) {
+  assert.eq(last(h).tm, "6", "off unless set (braking and air its options)");
+  await h.gb({ t: "beeptest-set", tm: 7 });
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, tm: 7 });
+  assert.eq(last(h).tm, "7");
+  for (const tm of [8, -1, 1.5, true, "1", null]) {
     await h.gb({ t: "beeptest-set", tm });
-    assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").tm'), true, "a bad tm is ignored: " + JSON.stringify(tm));
+    assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").tm'), 7, "a bad tm is ignored: " + JSON.stringify(tm));
   }
   await h.gb({ t: "beeptest-start", m: 20, p: 0, gps: false, cd: 0 });
   const st = h.eval('require("Storage").readJSON("beeptest.state.json",1)');
-  assert.eq([st.tm, st.ms], [1, 0], "Auto stop (2) is off on a treadmill");
+  assert.eq([st.tm, st.ms], [7, 0], "Auto stop (2) is off on a treadmill");
   assert.eq(h.eval("MAG_USERS"), {});
   let l = ours(h).filter(e => e.event == "live").pop();
-  assert.eq([l.tm, l.miss, l.late], ["1", "", ""]);
+  assert.eq([l.tm, l.miss, l.late], ["7", "", ""]);
   await h.gb({ t: "beeptest-stop" });
-  assert.eq(h.eval('require("Storage").readJSON("beeptest.json",1)[0].tm'), 1, "the result says so");
-  await h.gb({ t: "beeptest-start", m: 20, p: 0, gps: false, tm: false, cd: 0 });
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.json",1)[0].tm'), 7, "the result says so");
+  await h.gb({ t: "beeptest-start", m: 20, p: 0, gps: false, tm: 6, cd: 0 });
   assert.eq(h.eval('require("Storage").readJSON("beeptest.state.json",1).tm'), null);
   assert.eq(h.eval("MAG_USERS"), { beeptest: 1 });
   l = ours(h).filter(e => e.event == "live").pop();

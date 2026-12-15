@@ -230,7 +230,7 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         run: running.then(|| format!("beeptest.{}.csv", now_s - 95)),
         heard: Some(now_s - 240),
         // Treadmill mode, with 0.0.16.
-        tm: crate::watch_app::newer(version, "0.0.15").then_some(false),
+        tm: crate::watch_app::newer(version, "0.0.15").then_some(crate::link::DEFAULT_TM),
     })?;
     health::seen(dir, Link::Watch, now_s - 240);
     health::seen(dir, Link::Synced, now_s - 26 * 3600);
