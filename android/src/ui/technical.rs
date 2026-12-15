@@ -1,5 +1,4 @@
-//! The Technical settings page, opened from the foot of Settings, with a
-//! back arrow to Settings: what changes how a test sounds, shows and is
+//! The Technical settings page, in the menu after Settings: what changes how a test sounds, shows and is
 //! recorded, and how the phone reaches the watch, rather than the test
 //! itself, so Settings keeps to what sets the test (the treadmill's
 //! incline, braking and weight included: Chris counts them as the test's).

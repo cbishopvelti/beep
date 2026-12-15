@@ -1,7 +1,7 @@
 //! The Settings page, as blink's: what sets the test ("Beep test",
 //! `ui/test_settings.rs`: distance, speeds, treadmill, Auto stop) and the
-//! heart rate; then the **Technical settings** row, to their page
-//! (`ui/technical.rs`), which has the theme from here ([`theme`]: light,
+//! heart rate. Technical settings, the menu's next page
+//! (`ui/technical.rs`), has the theme from here ([`theme`]: light,
 //! dark or the phone's, `Store::theme`, applied each frame by [`Themer`],
 //! with `platform::system_dark` and `platform::light_bars` for the status
 //! bar's icons) and "Connect to the watch directly, without Gadgetbridge"
@@ -108,45 +108,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(12.0);
     section(ui, "Heart rate");
     super::heart::show(app, ui);
-
-    ui.add_space(12.0);
-    if technical_row(ui) {
-        app.open(super::Page::Technical);
-    }
 }
-
-/// The row to Technical settings: its name and what's there, with a "›",
-/// the whole card a button. Whether it was tapped.
-fn technical_row(ui: &mut egui::Ui) -> bool {
-    card(ui, |ui| {
-        let button = egui::Button::new(TECHNICAL)
-            .frame(false)
-            .min_size(Vec2::new(ui.available_width(), 32.0));
-        let row = ui.scope(|ui| {
-            ui.spacing_mut().button_padding.x = 0.0;
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.add(button)
-            })
-            .inner
-        });
-        let r = row.inner;
-        ui.painter().text(
-            r.rect.right_center(),
-            egui::Align2::RIGHT_CENTER,
-            "›",
-            egui::FontId::proportional(30.0),
-            ui.visuals().weak_text_color(),
-        );
-        ui.add(egui::Label::new(RichText::new(TECHNICAL_WORDS).small().weak()).wrap());
-        r.clicked()
-    })
-    .0
-}
-
-/// The row to Technical settings, at the page's foot, and what it says is
-/// there.
-pub(crate) const TECHNICAL: &str = "Technical settings";
-const TECHNICAL_WORDS: &str = "Sounds, rings, theme, GPS recording and the watch connection.";
 
 /// How the phone reaches the watch: through Gadgetbridge (the default), or
 /// connected directly, with the watch it connects to and how that's going.

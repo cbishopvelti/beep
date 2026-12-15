@@ -121,14 +121,20 @@ pub enum Page {
     Test,
     Watch,
     Settings,
-    /// Technical settings, from the foot of Settings.
+    /// Technical settings, in the menu after Settings.
     Technical,
 }
 
 impl Page {
     /// The pages the menu offers, in order, Test first: the page the app
     /// opens on (a result opens from Results).
-    pub const MENU: [Page; 4] = [Page::Test, Page::Results, Page::Watch, Page::Settings];
+    pub const MENU: [Page; 5] = [
+        Page::Test,
+        Page::Results,
+        Page::Watch,
+        Page::Settings,
+        Page::Technical,
+    ];
 
     /// What the header and the menu call it.
     pub fn title(&self) -> &'static str {
@@ -149,7 +155,8 @@ impl Page {
             Page::Results | Page::Result(_) | Page::Progress => "🏆",
             Page::Test => "⏱",
             Page::Watch => "⌚",
-            Page::Settings | Page::Technical => "⚙",
+            Page::Settings => "⚙",
+            Page::Technical => "🔧",
         }
     }
 }
@@ -166,8 +173,6 @@ pub enum Back {
     ToResults,
     /// Goes back to Test, the page the app opens on.
     ToTest,
-    /// Goes back from Technical settings to Settings.
-    ToSettings,
 }
 
 /// The pop-ups a page can have open.
@@ -557,7 +562,6 @@ impl App {
             match self.page {
                 Page::Test => None,
                 Page::Result(_) | Page::Progress => Some(Back::ToResults),
-                Page::Technical => Some(Back::ToSettings),
                 _ => Some(Back::ToTest),
             }
         }
@@ -571,19 +575,15 @@ impl App {
             Some(Back::Dialog) => self.close_dialog(),
             Some(Back::ToResults) => self.open(self.up()),
             Some(Back::ToTest) => self.open(Page::Test),
-            Some(Back::ToSettings) => self.open(Page::Settings),
             None => return false,
         }
         true
     }
 
     /// Where back goes from a result or the progress chart: the chart, for
-    /// a result opened from it, else Results; from Technical settings,
-    /// Settings.
+    /// a result opened from it, else Results.
     fn up(&self) -> Page {
-        if self.page == Page::Technical {
-            Page::Settings
-        } else if matches!(self.page, Page::Result(_)) && self.from_progress {
+        if matches!(self.page, Page::Result(_)) && self.from_progress {
             Page::Progress
         } else {
             Page::Results
@@ -758,10 +758,7 @@ impl App {
             .show_separator_line(false)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if matches!(
-                        self.page,
-                        Page::Result(_) | Page::Progress | Page::Technical
-                    ) {
+                    if matches!(self.page, Page::Result(_) | Page::Progress) {
                         go_back = back_arrow(ui).on_hover_text("Back").clicked();
                     } else {
                         let r = hamburger(ui).on_hover_text("Menu");
@@ -1001,8 +998,7 @@ impl App {
                         for page in Page::MENU {
                             let on = self.page == page
                                 || (page == Page::Results
-                                    && matches!(self.page, Page::Result(_) | Page::Progress))
-                                || (page == Page::Settings && self.page == Page::Technical);
+                                    && matches!(self.page, Page::Result(_) | Page::Progress));
                             let text = RichText::new(format!("{}   {}", page.icon(), page.title()))
                                 .size(18.0 * text_scale());
                             let text = if on {
@@ -1374,20 +1370,13 @@ mod tests {
         assert!(app.back());
         assert_eq!(app.page, Page::Results);
 
-        for page in [Page::Results, Page::Watch, Page::Settings] {
+        for page in [Page::Results, Page::Watch, Page::Settings, Page::Technical] {
             app.open(page);
             assert_eq!(app.back_step(), Some(Back::ToTest));
             assert!(app.back());
             assert_eq!(app.page, Page::Test);
             assert_eq!(app.back_step(), None);
         }
-
-        // Technical settings goes back to Settings, then Test.
-        app.open(Page::Technical);
-        assert_eq!(app.back_step(), Some(Back::ToSettings));
-        assert!(app.back());
-        assert_eq!(app.page, Page::Settings);
-        assert_eq!(app.back_step(), Some(Back::ToTest));
     }
 
     #[test]
