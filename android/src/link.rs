@@ -90,7 +90,53 @@ pub const KG: (u32, u32) = (30, 200);
 /// The body weight until one is set, kg.
 pub const DEFAULT_KG: u32 = 70;
 /// The highest treadmill setting.
-pub const MAX_TM: u32 = KG.1 * TM_KG + (MAX_FIXED + 1) * TM_FIXED + 7;
+pub const MAX_TM: u32 =
+    MAX_BRAKES * TM_BRAKES + TM_QUIET + KG.1 * TM_KG + (MAX_FIXED + 1) * TM_FIXED + 7;
+/// How much of the braking counts, with [`TM_BRAKE`]: `tm` / [`TM_BRAKES`]
+/// 5% steps, 1 to [`MAX_BRAKES`]; 0 for all of it (0.0.20 on). Kept with
+/// the switch off, for when it's back on.
+pub const TM_BRAKES: u32 = 1 << 20;
+/// The most 5% steps of braking short of all of it (95%).
+pub const MAX_BRAKES: u32 = 19;
+
+/// The share of the braking treadmill setting `tm` counts, percent: 0
+/// without [`TM_BRAKE`].
+pub fn tm_brake_pct(tm: u32) -> u32 {
+    if tm & TM_BRAKE == 0 {
+        0
+    } else {
+        tm_brake_share(tm)
+    }
+}
+
+/// The share of the braking `tm` keeps for [`TM_BRAKE`], percent, whether
+/// the switch is on or not.
+pub fn tm_brake_share(tm: u32) -> u32 {
+    match tm / TM_BRAKES {
+        0 => 100,
+        n => n * 5,
+    }
+}
+
+/// `tm` with braking's share `pct` percent (to the nearest 5, 5 to 100),
+/// the switch as it was.
+pub fn with_brake_pct(tm: u32, pct: u32) -> u32 {
+    let base = tm % TM_BRAKES;
+    match (pct.clamp(5, 100) + 2) / 5 * 5 {
+        100 => base,
+        p => base | (p / 5 * TM_BRAKES),
+    }
+}
+/// No beep or buzz for each shuttle on a treadmill, only each level's (and
+/// the targets' bells): the setting's top bit, above the weight (0.0.20 on:
+/// [`takes_quiet`]).
+pub const TM_QUIET: u32 = 1 << 19;
+
+/// Whether a watch app of `version` takes [`TM_QUIET`] in `tm` (0.0.20
+/// on): an older one refuses a `tm` with it, so it goes without.
+pub fn takes_quiet(version: &str) -> bool {
+    !crate::watch_app::newer("0.0.20", version)
+}
 /// The treadmill setting until one is chosen: off, with braking and air
 /// resistance for when it's turned on.
 pub const DEFAULT_TM: u32 = TM_BRAKE | TM_AIR;
@@ -103,7 +149,7 @@ pub fn tm_fixed(tm: u32) -> Option<u32> {
 
 /// The body weight in treadmill setting `tm`, kg.
 pub fn tm_kg(tm: u32) -> u32 {
-    match tm / TM_KG {
+    match tm % TM_QUIET / TM_KG {
         0 => DEFAULT_KG,
         kg => kg,
     }
@@ -111,15 +157,17 @@ pub fn tm_kg(tm: u32) -> u32 {
 
 /// `tm` with body weight `kg` (brought into [`KG`]).
 pub fn with_kg(tm: u32, kg: u32) -> u32 {
-    tm % TM_KG + kg.clamp(KG.0, KG.1) * TM_KG
+    tm - tm % TM_QUIET + tm % TM_KG + kg.clamp(KG.0, KG.1) * TM_KG
 }
 
 /// Whether `tm` is a treadmill setting the watch takes: a whole number to
-/// [`MAX_TM`] with its fixed incline to [`MAX_FIXED`] and its weight 0 or
-/// in [`KG`].
+/// [`MAX_TM`] with its fixed incline to [`MAX_FIXED`], its weight 0 or
+/// in [`KG`] and its braking's share to [`MAX_BRAKES`].
 pub fn tm_ok(tm: u32) -> bool {
-    let kg = tm / TM_KG;
+    let kg = tm % TM_QUIET / TM_KG;
+    let brakes = tm / TM_BRAKES;
     tm <= MAX_TM
+        && brakes <= MAX_BRAKES
         && (tm % TM_KG / TM_FIXED) <= MAX_FIXED + 1
         && (kg == 0 || (KG.0..=KG.1).contains(&kg))
 }
@@ -134,13 +182,15 @@ pub fn with_fixed(tm: u32, fixed: Option<u32>) -> u32 {
 /// one; with a fixed incline, not the options it doesn't use; never the
 /// body weight.
 pub fn tm_kind(tm: u32) -> u32 {
-    let tm = tm % TM_KG;
-    if tm & TM_ON == 0 {
+    let own = tm % TM_KG;
+    if own & TM_ON == 0 {
         0
-    } else if tm_fixed(tm).is_some() {
-        tm & !(TM_BRAKE | TM_AIR)
+    } else if tm_fixed(own).is_some() {
+        own & !(TM_BRAKE | TM_AIR)
+    } else if own & TM_BRAKE == 0 {
+        own
     } else {
-        tm
+        own | (tm - tm % TM_BRAKES)
     }
 }
 
@@ -701,7 +751,7 @@ fn shown(s: &str) -> String {
 
 /// A treadmill setting ([`tm_ok`]), else `None`.
 fn tm_text(v: &str) -> Option<u32> {
-    (1..=6)
+    (1..=8)
         .contains(&v.len())
         .then(|| unsigned(v))
         .flatten()
@@ -1170,6 +1220,42 @@ fn history_entry(v: &serde_json::Value) -> Option<crate::store::Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The braking's share: all of it as ever without the steps, a share
+    /// in 5% steps with them, none without the bit; the setting's other
+    /// parts kept by each change, and a test type of its own for each share.
+    #[test]
+    fn the_braking_share_rides_in_the_setting() {
+        let base = with_kg(TM_ON | TM_AIR | TM_QUIET | TM_BRAKE, 80);
+        assert_eq!(tm_brake_pct(base & !TM_BRAKE), 0);
+        assert_eq!(tm_brake_pct(base), 100);
+        let half = with_brake_pct(base, 50);
+        assert_eq!(half, base | (10 * TM_BRAKES));
+        assert_eq!(tm_brake_pct(half), 50);
+        assert!(tm_ok(half));
+        assert_eq!(with_brake_pct(half, 100), base);
+        assert_eq!(
+            with_brake_pct(half, 0),
+            with_brake_pct(base, 5),
+            "5% the least"
+        );
+        assert_eq!(with_brake_pct(base, 52), half, "to the nearest 5");
+        assert_eq!(tm_brake_pct(with_brake_pct(base, 95)), 95);
+        // The switch off keeps the share, for when it's on again; it
+        // counts none, and its type is the switch's.
+        let off = half & !TM_BRAKE;
+        assert!(tm_ok(off));
+        assert_eq!((tm_brake_pct(off), tm_brake_share(off)), (0, 50));
+        assert_eq!(tm_kind(off), tm_kind(base & !TM_BRAKE));
+        assert_eq!(tm_kg(half), 80);
+        assert_eq!(tm_kg(with_kg(half, 60)), 60);
+        assert_eq!(tm_brake_pct(with_kg(half, 60)), 50);
+        assert_eq!(tm_brake_pct(with_fixed(half, Some(20))), 50);
+        assert_ne!(tm_kind(half), tm_kind(base | TM_BRAKE));
+        assert_eq!(tm_kind(half), tm_kind(with_kg(half, 60) & !TM_QUIET));
+        // Past 19 steps: not a setting.
+        assert!(!tm_ok(base | (20 * TM_BRAKES)));
+    }
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs

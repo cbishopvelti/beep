@@ -61,7 +61,8 @@
 //! - `BEEP_HEART`: the runner's heart, saved as Settings would: an age
 //!   (`35`: both rates from it), or `min,max` (`60,150`: with the demo's
 //!   results past 150, the question whether to update it opens).
-//! - `BEEP_TREADMILL`: Settings' Treadmill turned on, as Settings would.
+//! - `BEEP_TREADMILL`: Settings' Treadmill turned on, as Settings would; a
+//!   number above 1 is the whole `tm` setting (its options too).
 //! - `BEEP_AUTO_STOP`: how Settings' Auto stop counts, as Settings would:
 //!   `test` (late beeps in the whole test) or `warn` (warnings only).
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
@@ -228,10 +229,10 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             .collect();
         platform::dispatch(Input::SetTargets(targets));
     }
-    if std::env::var_os("BEEP_TREADMILL").is_some() {
-        platform::dispatch(Input::SetTreadmill(
-            beep_android::link::DEFAULT_TM | beep_android::link::TM_ON,
-        ));
+    if let Some(tm) = std::env::var_os("BEEP_TREADMILL") {
+        let on = beep_android::link::DEFAULT_TM | beep_android::link::TM_ON;
+        let tm = tm.to_str().and_then(|t| t.parse().ok()).filter(|&t| t > 1);
+        platform::dispatch(Input::SetTreadmill(tm.unwrap_or(on)));
     }
     match std::env::var("BEEP_AUTO_STOP").as_deref() {
         Ok("test") => platform::dispatch(Input::SetLate {

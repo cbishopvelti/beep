@@ -292,6 +292,7 @@ fn treadmill(
     let mut stepped = false;
     ui.add(egui::Label::new(RichText::new(treadmill_words(on, watch)).small().weak()).wrap());
     let mut fixed = link::tm_fixed(*tm);
+    let mut beeps = *tm & link::TM_QUIET == 0;
     if on {
         ui.indent("treadmill", |ui| {
             // The last fixed incline, for when it's turned back on.
@@ -347,10 +348,27 @@ fn treadmill(
                 );
                 *technical |= ui.link(RichText::new(TECHNICAL_LINK).small()).clicked();
             }
+            changed |= toggle::show(ui, &mut beeps, SHUTTLE_BEEPS).changed();
+            ui.add(
+                egui::Label::new(
+                    RichText::new(if beeps {
+                        "A beep or buzz each shuttle."
+                    } else {
+                        "Only each level's beeps and the targets' bells."
+                    })
+                    .small()
+                    .weak(),
+                )
+                .wrap(),
+            );
         });
     }
-    let rest = *tm & !link::TM_ON;
-    *tm = link::with_fixed(rest | if on { link::TM_ON } else { 0 }, fixed);
+    let flag = |v: bool, b: u32| if v { b } else { 0 };
+    let rest = *tm & !(link::TM_ON | link::TM_QUIET);
+    *tm = link::with_fixed(
+        rest | flag(on, link::TM_ON) | flag(!beeps, link::TM_QUIET),
+        fixed,
+    );
     if changed {
         Some(Sent::Now)
     } else if stepped {
@@ -361,12 +379,24 @@ fn treadmill(
 }
 
 /// Technical settings' Treadmill incline options, for each level's own
-/// incline: braking (twice the work) and air resistance, with the body
-/// weight it goes by. Whether `tm` changed, as [`treadmill`].
+/// incline: braking, with its Braking effort slider (the share of it that
+/// counts, 5% steps), and air resistance, with the body weight it goes by. Whether `tm` changed, as [`treadmill`].
 fn treadmill_options(ui: &mut egui::Ui, tm: &mut u32) -> Option<Sent> {
     let bit = |tm: u32, b: u32| tm & b != 0;
     let (mut brake, mut air) = (bit(*tm, link::TM_BRAKE), bit(*tm, link::TM_AIR));
+    let mut brake_pct = link::tm_brake_share(*tm);
+    let mut slid = false;
     let mut changed = toggle::show(ui, &mut brake, BRAKE).changed();
+    if brake {
+        ui.horizontal(|ui| {
+            let label = ui.label(BRAKE_SHARE);
+            ui.spacing_mut().slider_width = (ui.available_width() - 100.0).clamp(60.0, 220.0);
+            let slider = egui::Slider::new(&mut brake_pct, 5..=100)
+                .step_by(5.0)
+                .suffix("%");
+            slid = ui.add(slider).labelled_by(label.id).changed();
+        });
+    }
     changed |= toggle::show(ui, &mut air, AIR).changed();
     let mut kg_set = None;
     if air {
@@ -412,10 +442,10 @@ fn treadmill_options(ui: &mut egui::Ui, tm: &mut u32) -> Option<Sent> {
     if let Some(kg) = kg_set {
         next = link::with_kg(next, kg);
     }
-    *tm = next;
+    *tm = link::with_brake_pct(next, brake_pct);
     if changed {
         Some(Sent::Now)
-    } else if kg_set.is_some() {
+    } else if slid || kg_set.is_some() {
         Some(Sent::Held)
     } else {
         None
@@ -431,6 +461,8 @@ enum Sent {
     Held,
 }
 
+/// The treadmill's switch for a beep (and the watch's buzz) each shuttle.
+pub(crate) const SHUTTLE_BEEPS: &str = "Shuttle beeps";
 /// The switch between each level's own incline and a fixed one.
 pub(crate) const FIXED: &str = "Fixed incline";
 /// The fixed incline's box (tenths of a percent, a step of 0.1%).
@@ -440,6 +472,8 @@ const FIRST_FIXED: u32 = 10;
 
 /// The Treadmill options' switches.
 pub(crate) const BRAKE: &str = "Count braking too (stopping takes work as well)";
+/// The braking's share, under it while it's on.
+pub(crate) const BRAKE_SHARE: &str = "Braking effort";
 pub(crate) const AIR: &str = "Count air resistance";
 /// The body weight's box.
 pub(crate) const WEIGHT: &str = "Body weight, kg";

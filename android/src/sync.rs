@@ -826,8 +826,10 @@ impl Engine {
         }
         self.cache = None;
         out.changed = true;
-        if store.watch_state().tm.is_some() {
-            out.lines.push(link::tm_line(tm));
+        let watch = store.watch_state();
+        if watch.tm.is_some() {
+            out.lines
+                .push(link::tm_line(for_watch(tm, watch.version.as_deref())));
             self.set_tries = 1;
         }
     }
@@ -926,9 +928,29 @@ impl Engine {
             ),
             None => None,
         };
-        // Treadmill mode the same way.
+        // Treadmill mode the same way. A watch app before 0.0.20 hasn't
+        // the shuttle beeps' bit or the braking's share: the phone's stand
+        // for them.
+        let mine = set.tm - set.tm % link::TM_QUIET;
+        let quiet = |w: u32| {
+            if link::takes_quiet(&s.version) {
+                w
+            } else {
+                w | mine
+            }
+        };
         let tm = match s.tm {
-            Some(wt) => field(&mut pending.tm, &mut set.tm, wt, before.tm, given_up, true),
+            Some(wt) => {
+                let before = before.tm.map(quiet);
+                field(
+                    &mut pending.tm,
+                    &mut set.tm,
+                    quiet(wt),
+                    before,
+                    given_up,
+                    true,
+                )
+            }
             None => None,
         };
         // How Auto stop counts the same way, both together.
@@ -950,7 +972,8 @@ impl Engine {
                 out.lines.push(link::miss_line(miss));
             }
             if let Some(tm) = tm {
-                out.lines.push(link::tm_line(tm));
+                out.lines
+                    .push(link::tm_line(for_watch(tm, Some(&s.version))));
             }
             if let Some((mt, mw)) = late {
                 out.lines.push(link::late_line(mt, mw));
@@ -1396,6 +1419,17 @@ impl Engine {
                 self.again(store, f, now_ms, out);
             }
         }
+    }
+}
+
+/// Treadmill setting `tm` as it goes to a watch app of `version`: without
+/// [`link::TM_QUIET`] and the braking's share ([`link::TM_BRAKES`]) to one
+/// before 0.0.20, which would refuse it (it counts all of the braking).
+fn for_watch(tm: u32, version: Option<&str>) -> u32 {
+    if version.is_some_and(link::takes_quiet) {
+        tm
+    } else {
+        tm % link::TM_QUIET
     }
 }
 
@@ -2523,6 +2557,56 @@ mod tests {
             (t.store.watch_state().mt, t.store.watch_state().mw),
             (Some(true), Some(false))
         );
+    }
+
+    /// The shuttle beeps' bit goes to a watch app that takes it (0.0.20
+    /// on); to an older one, the setting without it, and its `state`
+    /// without it doesn't undo the phone's.
+    #[test]
+    fn the_shuttle_beeps_bit_goes_only_to_a_watch_that_takes_it() {
+        let q = link::TM_QUIET | link::TM_ON | link::DEFAULT_TM;
+        let on = link::TM_ON | link::DEFAULT_TM;
+        let says_from = |version: &str, tm: u32| {
+            let Input::Watch(WatchEvent::State(s)) = says_tm(Some(tm)) else {
+                unreachable!()
+            };
+            Input::Watch(WatchEvent::State(State {
+                version: version.into(),
+                ..s
+            }))
+        };
+        // 0.0.20: all of it.
+        let mut t = T::new();
+        t.go(says_from("0.0.20", on));
+        assert_eq!(t.go(Input::SetTreadmill(q)), [link::tm_line(q)]);
+        t.go(says_from("0.0.20", q));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(t.store.test_settings().tm, q);
+        // 0.0.19: without the bit; its state settles it, the phone's kept.
+        let mut t = T::new();
+        t.go(says_from("0.0.19", on));
+        assert_eq!(t.go(Input::SetTreadmill(q)), [link::tm_line(on)]);
+        let lines = t.go(says_from("0.0.19", on));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(t.store.test_settings().tm, q);
+        // Changed on that watch since (off): the watch's, with the bit.
+        t.go(says_from("0.0.19", on & !link::TM_ON));
+        assert_eq!(t.store.test_settings().tm, q & !link::TM_ON);
+        // A share of the braking: to that watch, all of it (it has no
+        // share); the phone's kept.
+        let half = link::with_brake_pct(on, 50);
+        assert_eq!(t.go(Input::SetTreadmill(half)), [link::tm_line(on)]);
+        t.go(says_from("0.0.19", on));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(t.store.test_settings().tm, half);
+        // To 0.0.20, all of it.
+        t.go(says_from("0.0.20", half));
+        let fifth = link::with_brake_pct(on, 20);
+        assert_eq!(t.go(Input::SetTreadmill(fifth)), [link::tm_line(fifth)]);
     }
 
     /// A `state` with the treadmill setting `tm` (`None`: a watch app
