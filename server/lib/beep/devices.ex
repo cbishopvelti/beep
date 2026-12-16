@@ -339,7 +339,6 @@ defmodule Beep.Devices do
   defp hash(bytes), do: :crypto.hash(:sha256, bytes)
   defp encode(bytes), do: Base.url_encode64(bytes, padding: false)
   defp decode(text) when is_binary(text), do: Base.url_decode64(text, padding: false)
-  defp decode(_), do: :error
 
   defp now, do: DateTime.utc_now(:second)
   defp expiry, do: DateTime.add(now(), @sign_in_minutes * 60)

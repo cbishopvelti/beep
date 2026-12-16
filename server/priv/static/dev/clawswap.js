@@ -7,7 +7,7 @@
   const script = document.currentScript;
   let CLAWSWAP = script.dataset.clawswap; // e.g. http://localhost:27390/p/beep
   if (!CLAWSWAP || navigator.webdriver) return; // and no chrome in Chrome a walkthrough drives
-  // A page opened at this computer's network address (http://192.168.2.227:4017) may not fetch
+  // A page opened at this computer's network address (http://192.168.1.20:4017) may not fetch
   // localhost (Chrome's Local Network Access), so it asks clawswap at that same address. clawswap
   // answers there browsers on this computer, and other devices once they've signed in: until then
   // the bar offers Sign in, which opens clawswap's sign-in form (it asks for the code that "Sign in a
