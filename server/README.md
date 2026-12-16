@@ -21,7 +21,7 @@ next to this repo (`../bdb`, which the phone app's build needs too):
 git clone git@github.com:cbishopvelti/bdb.git ../bdb   # once, beside the beep checkout
 cd server
 mix setup          # deps, esbuild and Tailwind
-iex -S mix holo    # http://localhost:4017
+iex -S mix holo    # http://localhost:2022
 ```
 
 Or let [clawswap](https://github.com/cbishopvelti/clawswap) run it: `clawswap up` from the repo
@@ -29,22 +29,21 @@ root (`clawswap.exs`) clones bdb if it's missing (`bin/ensure-bdb`), runs `mix s
 the server in a zellij or tmux session; `clawswap switch <branch or PR>` moves the checkout to
 another branch and restarts it. While clawswap runs it, the server's pages have a bar at the bottom
 with the branch, **Branches** (clawswap's page, http://localhost:27390/p/beep) and **Pull**
-(`priv/static/dev/clawswap.js`; `CLAWSWAP_URL=` turns it off). It uses port 4017, like blah's
-config, so the two don't run in clawswap at the same time.
+(`priv/static/dev/clawswap.js`; `CLAWSWAP_URL=` turns it off). It uses port 2022.
 
 Open it and **Register**: the first account can always register, and it's the one the Apps page
 is for. After that registration is closed unless `BEEP_OPEN_REGISTRATION=1`. Data is kept in
 `server/priv/bdb/dev`.
 
 To use it from the phone, the phone has to reach the computer: on the same Wi-Fi, the Phones
-page gives the computer's address on the network (`http://192.168.x.y:4017`). Then in the phone
+page gives the computer's address on the network (`http://192.168.x.y:2022`). Then in the phone
 app: **Technical settings → Server**, the address and the code from **Link a phone**, **Sign in**.
 
 Settings (environment variables):
 
 | Variable | |
 | --- | --- |
-| `PORT` | The port, 4017. |
+| `PORT` | The port, 2022. |
 | `BEEP_OPEN_REGISTRATION` | `1`: anyone may register. |
 | `BEEP_SYNC_URL` | Where phones open the sync link, if not `ws(s)://<this address>/v1/ws`. |
 | `BEEP_APK_DIR` | Where the phone app's versions are kept (`server/tmp/apks`). |
@@ -91,5 +90,5 @@ mix format --check-formatted && mix compile --warnings-as-errors && mix test
 ```
 
 The phone and the server together (two phones syncing through a running server, from
-`android/`): `BEEP_E2E_SERVER=http://localhost:4017 BEEP_E2E_EMAIL=… BEEP_E2E_PASSWORD=… cargo
+`android/`): `BEEP_E2E_SERVER=http://localhost:2022 BEEP_E2E_EMAIL=… BEEP_E2E_PASSWORD=… cargo
 test --test server_sync`.

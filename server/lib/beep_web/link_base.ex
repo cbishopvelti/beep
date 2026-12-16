@@ -13,7 +13,7 @@ defmodule BeepWeb.LinkBase do
   """
 
   @doc """
-  The address the request came to (`http://192.168.1.20:4017`), from the proxy's
+  The address the request came to (`http://192.168.1.20:2022`), from the proxy's
   `X-Forwarded-Proto` and `X-Forwarded-Host` when there is one, else the request's own.
   """
   def request_base(conn) do

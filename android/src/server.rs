@@ -56,7 +56,7 @@ pub type Id = [u8; 16];
 /// A signed-in phone, as `server.json` keeps it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Account {
-    /// The server's address, `http://192.168.1.20:4017`.
+    /// The server's address, `http://192.168.1.20:2022`.
     pub server: String,
     pub device_id: String,
     pub device_key: String,
@@ -913,18 +913,18 @@ mod tests {
     #[test]
     fn addresses() {
         assert_eq!(
-            normalize_server("192.168.2.10:4017/"),
-            "http://192.168.2.10:4017"
+            normalize_server("192.168.2.10:2022/"),
+            "http://192.168.2.10:2022"
         );
         assert_eq!(
-            normalize_server("chris-computer:4017"),
-            "http://chris-computer:4017"
+            normalize_server("chris-computer:2022"),
+            "http://chris-computer:2022"
         );
         assert_eq!(
             normalize_server("beep.example.com"),
             "https://beep.example.com"
         );
         assert_eq!(normalize_server("http://x.y"), "http://x.y");
-        assert_eq!(host_of("ws://10.0.2.2:4017/v1/ws"), "10.0.2.2:4017");
+        assert_eq!(host_of("ws://10.0.2.2:2022/v1/ws"), "10.0.2.2:2022");
     }
 }

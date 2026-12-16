@@ -3,12 +3,12 @@
 //! delete goes both ways.
 //!
 //! Needs a server and an account on it, so it runs only when
-//! `BEEP_E2E_SERVER` is set (e.g. `http://localhost:4017`), with
+//! `BEEP_E2E_SERVER` is set (e.g. `http://localhost:2022`), with
 //! `BEEP_E2E_EMAIL` and `BEEP_E2E_PASSWORD`:
 //!
 //! ```sh
 //! (cd ../server && iex -S mix holo)   # then register an account
-//! BEEP_E2E_SERVER=http://localhost:4017 BEEP_E2E_EMAIL=… BEEP_E2E_PASSWORD=… \
+//! BEEP_E2E_SERVER=http://localhost:2022 BEEP_E2E_EMAIL=… BEEP_E2E_PASSWORD=… \
 //!   cargo test --test server_sync -- --nocapture
 //! ```
 

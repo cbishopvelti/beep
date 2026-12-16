@@ -46,7 +46,7 @@ if System.get_env("PHX_SERVER") do
   config :beep, BeepWeb.Endpoint, server: true
 end
 
-config :beep, BeepWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4017"))]
+config :beep, BeepWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "2022"))]
 
 # A second dev server beside the first: its own port (PORT) and its own database.
 if config_env() == :dev and System.get_env("BDB_DATA_DIR") do

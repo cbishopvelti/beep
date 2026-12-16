@@ -95,7 +95,7 @@ fn signed_out(app: &mut App, ui: &mut egui::Ui) {
             .weak(),
         );
         ui.add_space(8.0);
-        field(ui, "Server address", address, "192.168.1.20:4017", false);
+        field(ui, "Server address", address, "192.168.1.20:2022", false);
         if form.with_password {
             field(ui, "Email", &mut form.email, "you@example.com", false);
             field(ui, "Password", &mut form.password, "", true);

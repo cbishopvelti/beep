@@ -154,10 +154,10 @@ defmodule BeepWeb.UserSessionControllerTest do
     } do
       conn
       |> Map.put(:host, "localhost")
-      |> Map.put(:port, 4017)
+      |> Map.put(:port, 2022)
       |> post(~p"/users/log-in", %{"user" => %{"email" => user.email}})
 
-      assert last_email_body() =~ "http://localhost:4017/users/log-in/"
+      assert last_email_body() =~ "http://localhost:2022/users/log-in/"
     end
 
     test "never links to a host the request names that isn't this server's", %{

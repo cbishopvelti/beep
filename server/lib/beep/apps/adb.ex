@@ -155,7 +155,7 @@ defmodule Beep.Apps.Adb do
   def install(serial, apk) when is_binary(serial) and serial != "" and is_binary(apk) do
     case run(:install, ["-s", serial, "install", "-r", apk]) do
       {:ok, output} ->
-        port = BeepWeb.Endpoint.config(:http)[:port] || 4017
+        port = BeepWeb.Endpoint.config(:http)[:port] || 2022
         _ = run(:devices, ["-s", serial, "reverse", "tcp:#{port}", "tcp:#{port}"])
         {:ok, output}
 
