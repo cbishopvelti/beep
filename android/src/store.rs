@@ -185,6 +185,18 @@ impl Entry {
         link::is_phone_log_name(&self.f)
     }
 
+    /// The entry as JSON, as `results.json` keeps it (without the phone's
+    /// own fields): what the server's `results.entry` holds
+    /// ([`crate::server`]).
+    pub fn json(&self) -> Value {
+        self.to_json(false)
+    }
+
+    /// An entry from its [`Entry::json`], `None` when it isn't one.
+    pub fn from_value(v: &Value) -> Option<Entry> {
+        Entry::from_json(v)
+    }
+
     fn to_json(&self, nolog: bool) -> Value {
         let mut v = json!({
             "f": self.f, "t": self.t, "m": self.m, "p": self.p.json(), "l": self.l, "s": self.s,
@@ -294,6 +306,21 @@ impl TestResult {
     /// The score the test recorded, edited or not.
     pub fn recorded(&self) -> Score {
         self.edited.map_or_else(|| self.score(), |e| e.score)
+    }
+
+    /// The entry as the test recorded it: with the recorded score and
+    /// distance when the score was edited.
+    pub fn recorded_entry(&self) -> Entry {
+        let mut entry = self.entry.clone();
+        if let Some(e) = self.edited {
+            (entry.l, entry.s, entry.d) = (e.score.level, e.score.shuttle, e.d);
+        }
+        entry
+    }
+
+    /// The edited score, `None` when it isn't edited.
+    pub fn edit(&self) -> Option<Score> {
+        self.edited.map(|_| self.score())
     }
 }
 
@@ -1613,6 +1640,72 @@ impl Store {
         })
     }
 
+    /// Keeps a result that came from the server ([`crate::server`]): its
+    /// entry as recorded, the edited score, the note and the log (when the
+    /// server has it). Nothing changes, and false, when the phone has it
+    /// already or deleted it (a tombstone). An edit comes as done: the
+    /// phone that made it sends it to its watch.
+    pub fn add_synced(
+        &self,
+        entry: &Entry,
+        edit: Option<Score>,
+        note: &str,
+        log: Option<&str>,
+    ) -> io::Result<bool> {
+        check_result_name(&entry.f)?;
+        let f = entry.f.clone();
+        if self.data().find(&f).is_some() {
+            return Ok(false);
+        }
+        if let Some(log) = log {
+            self.put_log(&f, log)?;
+        }
+        let edit = edit
+            .filter(|s| tables::is_score(entry.m, *s, entry.p))
+            .map(|s| tables::canonical(entry.m, s, entry.p))
+            .filter(|s| (s.level, s.shuttle) != (entry.l, entry.s));
+        let added = self.change(|data| {
+            if data.find(&f).is_some() || data.tombstone(&f).is_some() {
+                return false;
+            }
+            let mut rec = Rec::new(entry.clone());
+            rec.edit = edit;
+            rec.note = tidy_note(note);
+            data.results.push(rec);
+            true
+        })?;
+        if !added && log.is_some() && self.data().find(&f).is_none() {
+            let _ = remove_if_there(&self.log_path(&f));
+        }
+        Ok(added)
+    }
+
+    /// Keeps `text` as `f`'s complete log, from the server, unless the
+    /// phone has all of it already: any partial goes. False when it was
+    /// here.
+    pub fn put_log(&self, f: &str, text: &str) -> io::Result<bool> {
+        check_result_name(f)?;
+        if self.log_path(f).is_file() {
+            return Ok(false);
+        }
+        write_atomic(&self.log_path(f), text.as_bytes())?;
+        remove_if_there(&self.part_path(f))?;
+        self.change(|data| {
+            if let Some(i) = data.find(f) {
+                data.results[i].nolog = false;
+            }
+        })?;
+        Ok(true)
+    }
+
+    /// `f`'s complete log as text, `None` until all of it is here.
+    pub fn log_text(&self, f: &str) -> Option<String> {
+        if !link::is_result_name(f) {
+            return None;
+        }
+        std::fs::read_to_string(self.log_path(f)).ok()
+    }
+
     /// Keeps a test the phone ran alone (`crate::run`): its log, `log` in
     /// the watch's CSV format, at `logs/<f>`, then its entry. `entry.f` must
     /// be a phone log's name ([`crate::link::is_phone_log_name`]); one that's
@@ -1732,6 +1825,18 @@ impl Store {
         update_json(&self.app_path(), |o| {
             o.insert("theme".into(), theme.key().into());
         })
+    }
+}
+
+/// As [`check_name`], for a test the phone ran alone too.
+fn check_result_name(f: &str) -> io::Result<()> {
+    if link::is_result_name(f) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("not a result's name: {f:?}"),
+        ))
     }
 }
 

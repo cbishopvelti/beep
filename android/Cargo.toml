@@ -22,6 +22,17 @@ eframe = { version = "0.33", default-features = false, features = ["glow", "defa
 log = "0.4"
 # localtime_r, for times shown in the phone's time zone.
 libc = "0.2"
+# Syncing results with a Beep server (server/ in this repo, `crate::server`):
+# a bdb CRDT client replica and its hub client, as blink's phone app. bdb is a
+# sibling checkout (../bdb from the repo root), as for the server.
+# hub-client-tls adds wss:// (rustls with ring, which builds with the NDK's
+# clang).
+bdb = { path = "../../bdb/rust/crates/bdb", features = ["hub-client", "hub-client-tls"] }
+# Signing in and sync tokens (the server's /api/devices).
+ureq = { version = "3", features = ["json"] }
+uuid = "1"
+# A result's row id (`server::result_id`, as `Beep.Results.id/2`).
+sha2 = "0.10"
 
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }

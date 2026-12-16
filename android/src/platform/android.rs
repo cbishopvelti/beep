@@ -1089,3 +1089,21 @@ pub extern "system" fn Java_com_cbishopvelti_beep_BootReceiver_nativeBoot<'l>(
         Ok(())
     });
 }
+
+/// The phone's model (`Build.MODEL`), which the server's Phones page shows
+/// for it ([`crate::server`]).
+pub fn device_name() -> String {
+    let mut out = None;
+    with_env(
+        |env, _| {
+            let model = env
+                .get_static_field("android/os/Build", "MODEL", "Ljava/lang/String;")?
+                .l()?;
+            out = Some(String::from(env.get_string(&JString::from(model))?));
+            Ok(())
+        },
+        "device name",
+    );
+    out.filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Android phone".into())
+}

@@ -10,6 +10,8 @@
 //! - **Theme** ([`super::settings::theme`]).
 //! - **Watch**: Connect to the watch directly, without Gadgetbridge, with
 //!   the watch it connects to ([`super::settings::watch`]).
+//! - **Server**: signing in to a Beep server to sync results with it
+//!   ([`super::server`]).
 //! - **App**: a box with the app's version and when it was built, in the
 //!   phone's time zone ([`crate::built`]).
 
@@ -27,6 +29,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(12.0);
     section(ui, "Watch");
     super::settings::watch(app, ui);
+
+    ui.add_space(12.0);
+    section(ui, "Server");
+    super::server::show(app, ui);
 
     ui.add_space(12.0);
     section(ui, "App");

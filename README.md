@@ -295,6 +295,7 @@ sync with the watch:
   and **Share TCX** and **Share CSV** (to Strava, Garmin Connect, a mail, ...), with the same
   option to leave out low-confidence readings as the download page.
 * A result's score can be corrected (below).
+* Results can sync with a Beep server of your own, and through it between phones (below).
 
 <p>
 <img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/results.png" width="240" alt="Results on the phone: a progress chart and a card per result">
@@ -505,6 +506,17 @@ straight away if it's connected, or else at the next sync, which is as soon as t
 back in touch (even with the app closed). A result deleted on the watch (its **Results**
 menu, or the App Loader's download page) is deleted on the phone the next time they sync. A result the watch drops to make room
 for newer ones stays on the phone.
+
+### Syncing with a server
+
+The results can also sync with a Beep server of your own ([server/](server/README.md): an
+account, a Results page on the web, and the phone app's versions built and installed over
+adb). Start it, open its **Phones** page and press **Link a phone**, then on the phone open
+**Technical settings → Server**, type the address and the code it shows, and **Sign in**.
+From then on results, their heart rate logs, edited scores, notes and deletes go both ways,
+between the server and every phone signed in to the account: when the app opens, on a pull to
+sync, after a result comes in or changes, and on **Sync now**. Signing out leaves the
+results on the phone.
 
 ## More
 
