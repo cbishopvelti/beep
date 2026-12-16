@@ -204,17 +204,20 @@ one.
 | Level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Shuttles | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 10 | 11 | 11 | 12 | 12 |
-| Seconds a shuttle | 6.9 | 6.4 | 6.1 | 5.6 | 5.5 | 5.13 | 4.97 | 4.78 | 4.59 | 4.39 | 4.16 | 3.92 | 3.85 |
-| km/h | 7.8 | 8.4 | 8.9 | 9.6 | 9.8 | 10.5 | 10.9 | 11.3 | 11.8 | 12.3 | 13.0 | 13.8 | 14.0 |
+| Seconds a shuttle | 6.83 | 6.36 | 6.11 | 5.75 | 5.43 | 5.13 | 4.97 | 4.78 | 4.59 | 4.39 | 4.16 | 3.92 | 3.85 |
+| km/h | 7.9 | 8.5 | 8.8 | 9.4 | 9.9 | 10.5 | 10.9 | 11.3 | 11.8 | 12.3 | 13.0 | 13.8 | 14.0 |
 
 The speed is 15 m over the shuttle's time (15 × 3.6 / seconds, in km/h, to one decimal).
-All 13 levels take 619.5 s (10:19), 125 shuttles, 1875 m.
+All 13 levels take 619.3 s (10:19), 125 shuttles, 1875 m.
 
-Where the numbers come from: levels 1 to 5 are the College of Policing's timings, and
-**5.4** (level 5, shuttle 4: 35 shuttles, 525 m, 3:35, 215.1 s in) is its standard for
-officers. Levels 6 to 13 are the table commonly published beyond that, which the College
-doesn't give and which hasn't been checked against an official source, so a result past
-level 5 is a guide rather than an official one. The table is in one place on each side:
+Where the numbers come from: all 13 levels are the commonly published 15 m table, timed from
+the test's audio. **5.4** (level 5, shuttle 4: 35 shuttles, 525 m, 3:35, 215.29 s in) is the
+College of Policing's standard for officers. The College publishes levels 1 to 5 only, rounded
+to 0.1 s (6.9, 6.4, 6.1, 5.6, 5.5), and its level 4 is 0.15 s a shuttle quicker than the
+audio's, which makes up for the others rounding up so that 5.4 still ends at 3:35. Those
+figures were used before watch app 0.0.21, and left level 4 (9.6 km/h) almost as fast as
+level 5 (9.8). Past level 5 nothing official has been found, so a result there is a guide
+rather than an official one. The table is in one place on each side:
 `POLICE_T` in `lib.js` and `POLICE_TABLE` in `android/src/tables.rs` (and
 `tests/fixtures/tables.json`, which checks they agree).
 

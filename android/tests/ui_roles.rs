@@ -229,7 +229,7 @@ fn role_levels_on_the_rings_with_any_speeds() {
                 "beeptest.{}.csv",
                 1_800_000_000 + 10 * i + usize::from(roles)
             );
-            live_run(&f, "218.10");
+            live_run(&f, "218.29");
             h.run_steps(3);
             assert_eq!(phase(), Phase::Running);
             h.get_by_label_contains("Level 5 of 10, shuttle 5/9, ");

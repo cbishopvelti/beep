@@ -695,6 +695,6 @@ mod tests {
     fn the_beep_times_are_the_tables() {
         let t = Turns::new(15, Prog::POLICE, 2);
         // Level 8 of the police test starts after 7+8+8+8+9+9+10 shuttles.
-        assert!((t.beep_at(59) - 338.47).abs() < 0.01, "{}", t.beep_at(59));
+        assert!((t.beep_at(59) - 338.31).abs() < 0.01, "{}", t.beep_at(59));
     }
 }
