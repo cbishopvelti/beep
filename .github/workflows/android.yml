@@ -5,6 +5,10 @@ name: Android app
 # the APK as the beep-android-apk artifact. On main it's also the asset of
 # the rolling android-latest prerelease, so the newest build is always at
 # https://github.com/cbishopvelti/beep/releases/download/android-latest/beep-android.apk
+#
+# The app syncs with the server through bdb (cbishopvelti/bdb, private),
+# which Cargo.toml has as a sibling checkout: this repo goes in beep/ and
+# bdb beside it, read with the BDB_TOKEN secret (a token that can read it).
 on:
   push:
     branches: [main]
@@ -15,6 +19,8 @@ on:
       # test.yml checks are up to date: a change to either that matters
       # changes them, and so runs this.
       - tests/fixtures/**
+      # The table the phone syncs is the server's (src/server.rs includes it).
+      - server/priv/client_schema/**
       - .github/workflows/android.yml
   pull_request:
     paths:
@@ -24,6 +30,8 @@ on:
       # test.yml checks are up to date: a change to either that matters
       # changes them, and so runs this.
       - tests/fixtures/**
+      # The table the phone syncs is the server's (src/server.rs includes it).
+      - server/priv/client_schema/**
       - .github/workflows/android.yml
 permissions:
   contents: read
@@ -33,15 +41,22 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: android
+        working-directory: beep/android
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: beep
+      - uses: actions/checkout@v4
+        with:
+          repository: cbishopvelti/bdb
+          path: bdb
+          token: ${{ secrets.BDB_TOKEN }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: android
+          workspaces: beep/android
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
@@ -51,9 +66,16 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        working-directory: android
+        working-directory: beep/android
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: beep
+      - uses: actions/checkout@v4
+        with:
+          repository: cbishopvelti/bdb
+          path: bdb
+          token: ${{ secrets.BDB_TOKEN }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -64,7 +86,7 @@ jobs:
           targets: aarch64-linux-android, x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: android
+          workspaces: beep/android
           key: apk
       - name: Install cargo-ndk
         run: cargo ndk --version || cargo install cargo-ndk --locked --version "^4"
@@ -81,7 +103,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: beep-android-apk
-          path: android/beep-android.apk
+          path: beep/android/beep-android.apk
           if-no-files-found: error
   publish:
     # Moves the android-latest tag to this commit and replaces the APK on

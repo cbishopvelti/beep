@@ -116,6 +116,8 @@ pub fn dispatch(input: Input) {
     let Some(store) = store() else {
         return log::error!("input before the store opened: {input:?}");
     };
+    // The app opened or asked to sync: the server too, if signed in to one.
+    let server = matches!(input, Input::Opened | Input::SyncNow);
     let (changed, cues, said, reached, active, motion) = {
         let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
         let engine = engine.get_or_insert_with(Engine::new);
@@ -178,6 +180,11 @@ pub fn dispatch(input: Input) {
     };
     if changed {
         GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+    // Results that changed go to the server too, after a test rather than
+    // during it.
+    if (server || changed) && !active {
+        crate::server::sync_soon(&store);
     }
     if !cues.is_empty() || !said.is_empty() || !reached.is_empty() {
         let settings = store.test_settings();
@@ -410,9 +417,9 @@ pub const HAS_BLUETOOTH: bool = cfg!(target_os = "android");
 
 #[cfg(target_os = "android")]
 pub use android::{
-    beep, density, font_scale, keep_screen_on, keep_watch, keyboard_wanted, leave, light_bars,
-    motion_sensors, nav_bar_px, ready_voice, restart_keyboard, say, send_line, share_file,
-    status_bar_px, system_dark, take_motion,
+    beep, density, device_name, font_scale, keep_screen_on, keep_watch, keyboard_wanted, leave,
+    light_bars, motion_sensors, nav_bar_px, ready_voice, restart_keyboard, say, send_line,
+    share_file, status_bar_px, system_dark, take_motion,
 };
 
 #[cfg(target_os = "android")]
@@ -652,6 +659,13 @@ pub fn location_off() -> bool {
 /// Asks for "Nearby devices" (Android only).
 #[cfg(not(target_os = "android"))]
 pub fn request_bluetooth() {}
+
+/// The name a server's Phones page shows for this device: the phone's
+/// model on Android.
+#[cfg(not(target_os = "android"))]
+pub fn device_name() -> String {
+    "Beep Test on the desktop".into()
+}
 
 /// Whether the system is in dark mode, where the app can ask: on the
 /// desktop egui follows the system itself.

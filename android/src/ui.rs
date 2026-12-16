@@ -97,6 +97,7 @@ mod results;
 mod ring_text;
 mod roles;
 mod say;
+mod server;
 mod settings;
 mod status;
 mod technical;
@@ -301,6 +302,8 @@ pub struct App {
     pub(crate) test_settings: test_settings::State,
     /// Settings' "Heart rate" section's (stepper taps not saved yet).
     pub(crate) heart: heart::State,
+    /// Technical settings' Server card's form.
+    pub(crate) server: server::Form,
     /// What the engine was last told about the Test page showing.
     test_page: bool,
     pub(crate) themer: settings::Themer,
@@ -347,6 +350,7 @@ impl App {
             test: test::State::default(),
             test_settings: test_settings::State::default(),
             heart: heart::State::default(),
+            server: server::Form::default(),
             test_page: false,
             themer,
             error: None,

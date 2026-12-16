@@ -32,6 +32,7 @@ pub mod link;
 pub mod platform;
 pub mod police;
 pub mod run;
+pub mod server;
 pub mod store;
 pub mod sync;
 pub mod tables;
