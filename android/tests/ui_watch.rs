@@ -308,7 +308,8 @@ fn the_menu_the_watch_settings_and_the_theme() {
             .is_none()
     );
 
-    // Technical settings: the theme, kept, and the app's version.
+    // Technical settings: the theme, kept, and the App box with the
+    // version and when it was built.
     harness.state_mut().open(Page::Technical);
     harness.run_steps(3);
     harness.get_by_label("Dark").click();
@@ -318,5 +319,12 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.get_by_label("Light").click();
     harness.run_steps(3);
     assert_eq!(harness.ctx.theme(), egui::Theme::Light);
-    harness.get_by_label(&format!("Beep Test {}", env!("CARGO_PKG_VERSION")));
+    harness.get_by_label("Version");
+    harness.get_by_label(beep_android::VERSION);
+    harness.get_by_label("Built");
+    assert!(
+        beep_android::built() > 1_767_225_600,
+        "built in 2026 or later"
+    );
+    assert!(harness.query_by_label("Unknown").is_none());
 }

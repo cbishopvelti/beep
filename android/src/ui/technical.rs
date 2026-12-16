@@ -12,9 +12,11 @@
 //!   the watch it connects to ([`super::settings::watch`]).
 //! - **Server**: signing in to a Beep server to sync results with it
 //!   ([`super::server`]).
-//! - The app's version.
+//! - **App**: a box with the app's version and when it was built, in the
+//!   phone's time zone ([`crate::built`]).
 
-use super::{App, section};
+use super::{App, card, section};
+use crate::health;
 use egui::RichText;
 
 /// Draws the page.
@@ -33,5 +35,56 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     super::server::show(app, ui);
 
     ui.add_space(12.0);
-    ui.label(RichText::new(format!("Beep Test {}", env!("CARGO_PKG_VERSION"))).weak());
+    section(ui, "App");
+    card(ui, |ui| {
+        // Lines of text, not buttons: no touch-sized rows.
+        ui.spacing_mut().interact_size.y = ui.text_style_height(&egui::TextStyle::Body);
+        row(ui, "Version", crate::VERSION);
+        row(ui, "Built", &built_at(crate::built()));
+    });
+}
+
+/// A line of the App box: the name on the left, the value on the right.
+fn row(ui: &mut egui::Ui, name: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(name).weak());
+        // A line's height, or right to left would take the whole page's.
+        let size = egui::vec2(
+            ui.available_width(),
+            ui.text_style_height(&egui::TextStyle::Body),
+        );
+        ui.allocate_ui_with_layout(
+            size,
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| ui.label(value),
+        );
+    });
+}
+
+/// "16 Dec 2026, 15:48" in the phone's time zone ("Unknown" when the
+/// build didn't say).
+pub(crate) fn built_at(unix_s: i64) -> String {
+    match health::local(unix_s) {
+        Some(t) if unix_s > 0 => format!(
+            "{} {} {}, {:02}:{:02}",
+            t.day,
+            health::MONTHS[(t.month as usize - 1).min(11)],
+            t.year,
+            t.hour,
+            t.minute
+        ),
+        _ => "Unknown".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::built_at;
+
+    #[test]
+    fn build_date() {
+        // Midday UTC, so the date is the same in any time zone.
+        assert!(built_at(1_797_422_400).starts_with("16 Dec 2026, "));
+        assert_eq!(built_at(0), "Unknown");
+    }
 }

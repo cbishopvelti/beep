@@ -44,6 +44,14 @@ pub mod watch_ble;
 
 use std::path::Path;
 
+/// The app's version, Cargo.toml's (the APK's versionName is the same).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// When the app was built, Unix seconds (`build.rs`).
+pub fn built() -> i64 {
+    env!("BEEP_BUILT").parse().unwrap_or(0)
+}
+
 /// Opens the store under `data_dir` (shared with the broadcast receivers,
 /// [`platform::open`]) and builds the app.
 pub fn app(data_dir: &Path) -> std::io::Result<ui::App> {

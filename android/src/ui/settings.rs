@@ -7,7 +7,7 @@
 //! bar's icons) and "Connect to the watch directly, without Gadgetbridge"
 //! ([`watch`]) with the pop-up that picks the watch (`watch_ble::settings` / `save`, `platform::keep_watch`,
 //! `platform::scan_watches`, `watch_ble::found_watches`, the Nearby devices
-//! permission), and the app's version (`CARGO_PKG_VERSION`).
+//! permission), and the App box with the version and build date.
 
 use super::{App, Dialog, card, chip, dialog, section, toggle};
 use crate::platform;
