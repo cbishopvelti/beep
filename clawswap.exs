@@ -12,8 +12,8 @@
     # can sign in and sync (DEV_LOCAL_ONLY=1 keeps it to this machine).
     web: [command: "iex -S mix holo", cwd: "server", port: 2022, match: ~r/mix holo/]
   ],
-  # An empty shell in server/, under the clawswap pane.
-  panes: [shell: [cwd: "server"]],
+  # An empty shell at the repo root, under the clawswap pane.
+  panes: [shell: []],
   prepare: [
     # bdb is a path dependency of the server and the phone app: a checkout next to this repo
     # (or at BDB_PATH). bin/ensure-bdb clones it when it's missing and fast-forwards a clean main.
