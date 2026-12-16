@@ -99,19 +99,21 @@ pub const POLICE: u32 = 3;
 pub const POLICE_COURSE: u32 = 15;
 
 /// The police test, levels 1 to 13: the shuttles in each, and the seconds
-/// each of them takes (`lib.js` `POLICE_T`). Levels 1 to 5 are the College
-/// of Policing's published timings (5.4, 35 shuttles, 525 m in 3:35, is
-/// the standard for officers); it publishes nothing past 5.4, and levels 6
-/// to 13 are the commonly published 15 m table, unconfirmed. The one place
+/// each of them takes (`lib.js` `POLICE_T`): the commonly published 15 m
+/// table, timed from the audio. The College of Policing publishes levels 1
+/// to 5 only, rounded to 0.1 s with the difference taken out of level 4
+/// (5.6 s for 5.75) so that 5.4 (35 shuttles, 525 m, its standard for
+/// officers) still ends at 3:35, which left level 4 almost as fast as
+/// level 5; here 5.4 ends at 215.29 s. Past 5.4 it is unconfirmed. The one place
 /// on the phone they are: a change goes in `lib.js` too, then
 /// `node tests/fixtures/beeplog/make.js` makes the fixtures the tests hold
 /// this to.
 pub const POLICE_TABLE: [(u32, f64); 13] = [
-    (7, 6.9),
-    (8, 6.4),
-    (8, 6.1),
-    (8, 5.6),
-    (9, 5.5),
+    (7, 6.83),
+    (8, 6.36),
+    (8, 6.11),
+    (8, 5.75),
+    (9, 5.43),
     (9, 5.13),
     (10, 4.97),
     (10, 4.78),
@@ -1143,7 +1145,7 @@ mod tests {
             assert!((incline(m, l, p) - grade(kmh, f64::from(m))).abs() < 1e-9);
         }
         // The police test: on 15 m whatever the course.
-        assert!((incline(20, 5, Prog::POLICE) - grade(15.0 * 3.6 / 5.5, 15.0)).abs() < 1e-9);
+        assert!((incline(20, 5, Prog::POLICE) - grade(15.0 * 3.6 / 5.43, 15.0)).abs() < 1e-9);
         let t = |v| incline_text(v);
         assert_eq!(
             [
@@ -1617,18 +1619,18 @@ mod tests {
         }
     }
 
-    /// The UK police 15 m test: its table (the College of Policing's for
-    /// levels 1 to 5, the commonly published one after), worked out here
+    /// The UK police 15 m test: its table (the commonly published one,
+    /// timed from the audio), worked out here
     /// rather than read from the constant, and lib.js's numbers.
     #[test]
     fn the_police_test_is_its_table_on_15_m() {
         let p = Prog::POLICE;
         let table: [(u32, f64); 13] = [
-            (7, 6.9),
-            (8, 6.4),
-            (8, 6.1),
-            (8, 5.6),
-            (9, 5.5),
+            (7, 6.83),
+            (8, 6.36),
+            (8, 6.11),
+            (8, 5.75),
+            (9, 5.43),
             (9, 5.13),
             (10, 4.97),
             (10, 4.78),
@@ -1659,14 +1661,14 @@ mod tests {
             ),
             (18, 20)
         );
-        // 5.4, the standard for officers: 35 shuttles, 525 m, at 215.1 s
-        // (lib.js: 215.09999999999994, the sums a shuttle at a time).
-        let at = position(15, 215.1, p);
+        // 5.4, the standard for officers: 35 shuttles, 525 m, at 215.29 s,
+        // 3:35 (lib.js: 215.29000000000008, the sums a shuttle at a time).
+        let at = position(15, 215.2901, p);
         assert_eq!((at.level, at.shuttle, at.total), (5, 4, 35));
         assert_eq!(at.total * POLICE_COURSE, 525);
-        assert_eq!(at.shuttle_start, 215.09999999999994);
-        assert!((at.shuttle_start - 215.1).abs() < 1e-9);
-        let before = position(15, 215.09, p);
+        assert_eq!(at.shuttle_start, 215.29000000000008);
+        assert!((at.shuttle_start - 215.29).abs() < 1e-9);
+        let before = position(15, 215.28, p);
         assert_eq!(
             result(15, &before, p),
             Score {
@@ -1685,7 +1687,7 @@ mod tests {
         assert_eq!(total_shuttles(15, 5, 4, p), 35);
         // The end, after level 13: 13.12, 125 shuttles, 1875 m, 10:19.
         let end = test_length(15, p);
-        assert_eq!(end, 619.4599999999994);
+        assert_eq!(end, 619.2999999999995);
         let done = position(15, end, p);
         assert!(done.done);
         assert_eq!((done.level, done.shuttle, done.total), (13, 12, 125));
@@ -1709,9 +1711,10 @@ mod tests {
         // As the screens show it.
         assert_eq!(speeds_text(p), "UK police test");
         assert_eq!(p.short(), "Police 15m");
-        assert_eq!(speed_text_for(speed(1, p), p), "7.8");
-        assert_eq!(speed_text_for(speed(2, p), p), "8.4");
-        assert_eq!(speed_text_for(speed(5, p), p), "9.8");
+        assert_eq!(speed_text_for(speed(1, p), p), "7.9");
+        assert_eq!(speed_text_for(speed(2, p), p), "8.5");
+        assert_eq!(speed_text_for(speed(4, p), p), "9.4");
+        assert_eq!(speed_text_for(speed(5, p), p), "9.9");
         assert_eq!(speed_text_for(speed(13, p), p), "14.0");
         assert_eq!(speed_text_for(8.75, Prog::STANDARD), "8.75");
         // Which watch can run it: one that says police (0.0.8).

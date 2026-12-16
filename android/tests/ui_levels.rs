@@ -227,18 +227,18 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
         // what the levels past it are. The back key shuts it.
         harness.get_by_label("UK police (15 m)").click();
         harness.run_steps(3);
-        harness.get_by_label_contains("13 levels, 7.8 to 14.0 kmh, 10 min");
+        harness.get_by_label_contains("13 levels, 7.9 to 14.0 kmh, 10 min");
         harness.get_by_label("Levels").click();
         harness.run_steps(3);
         let rows = table(&harness, POLICE);
         assert_eq!(rows.len(), 14, "{}: {rows:?}", case("13 rows"));
         assert_eq!(
             rows[1],
-            row(&["1", "7.8", "7", "6.9", "0:48", "0:48", "105"])
+            row(&["1", "7.9", "7", "6.8", "0:48", "0:48", "105"])
         );
         assert_eq!(
             rows[5],
-            row(&["5", "9.8", "9", "5.5", "4:03", "0:50", "600"])
+            row(&["5", "9.9", "9", "5.4", "4:02", "0:49", "600"])
         );
         assert_eq!(
             rows[13],
@@ -249,8 +249,8 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
              officers.",
         );
         harness.get_by_label_contains(
-            "Levels 6 and up are the table as it's commonly published, not the College of \
-             Policing's own figures.",
+            "The times are the 15 m test's audio; the College of Policing publishes levels 1 to \
+             5 only, rounded.",
         );
         fits(&harness, POLICE, width, &case("the police test"));
         harness.key_press(egui::Key::BrowserBack);

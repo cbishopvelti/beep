@@ -240,7 +240,7 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
   assert.eq([phist.length, phist[0].f, phist[0].m, phist[0].p, phist[0].l, phist[0].s, phist[0].d], [4, L3, 15, 3, 13, 12, 1875], "the police test, to its end");
   const plog = pol.filter(e => e.f == L3 && e.event == "log").map(e => e.d).join("");
   assert.eq(plog.split("\n")[0].split(",").slice(3), ["15", "3"], "its log's start line");
-  assert(/\nend,619\.5,13,12,1875,/.test(plog), "its end line");
+  assert(/\nend,619\.3,13,12,1875,/.test(plog), "its end line");
   // the custom table: set (state), the page open (live idle), started
   // (live and state), live every second to its end (live idle saved,
   // state with the new history), its history and log

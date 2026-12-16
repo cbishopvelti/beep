@@ -120,7 +120,7 @@ pub struct Row {
     pub speed: String,
     pub shuttles: u32,
     /// The seconds a shuttle takes: "8.47" (the police test's to its
-    /// table's tenth, "6.9").
+    /// table's tenth, "6.8").
     pub each: String,
     /// The time by the end of the level: "1:08".
     pub time: String,
@@ -372,8 +372,8 @@ pub fn police_standard() -> String {
 /// What's said under the police test's table.
 pub fn police_note() -> String {
     format!(
-        "{TAP_NOTE} {} Levels 6 and up are the table as it's commonly published, not the College \
-         of Policing's own figures.",
+        "{TAP_NOTE} {} The times are the 15 m test's audio; the College of Policing publishes \
+         levels 1 to 5 only, rounded.",
         police_standard()
     )
 }
@@ -1402,7 +1402,7 @@ mod tests {
         assert_eq!(r.len(), 13);
         assert_eq!(
             r[0].cells(),
-            ["1", "7.8", "7", "6.9", "0:48", "0:48", "105"].map(String::from)
+            ["1", "7.9", "7", "6.8", "0:48", "0:48", "105"].map(String::from)
         );
         assert_eq!(r[4].cells()[0], "5");
         assert!(r.iter().all(|r| r.targets == 0));
@@ -1584,7 +1584,7 @@ mod tests {
         );
         assert_eq!(
             summary(20, Prog::POLICE),
-            "13 levels, 7.8 to 14.0 kmh, 10 min"
+            "13 levels, 7.9 to 14.0 kmh, 10 min"
         );
         assert!(
             summary(20, Prog::custom(10.0, 0.0).unwrap()).starts_with("21 levels at 10.0 kmh, ")

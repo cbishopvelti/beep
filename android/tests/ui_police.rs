@@ -7,7 +7,7 @@
 //! has it (0.0.8's `police`), and not to one without it (0.0.7), which the
 //! section says, with the update button; another Speeds frees Distance
 //! again. The Test page names it, and a test of it on the watch is shown
-//! by its table: level 5, shuttle 5 of 9, 9.8 km/h, then 5.4 when it's
+//! by its table: level 5, shuttle 5 of 9, 9.9 km/h, then 5.4 when it's
 //! stopped. Every piece of text and every button is inside the screen,
 //! and none is over another. A file of its own: the text size comes from
 //! `BEEP_FONT_SCALE`, which is the process's, and the process has one store
@@ -160,7 +160,7 @@ fn the_police_test_in_settings_and_on_the_test_page() {
         // button, inside the card.
         let right = harness.get_by_label("Treadmill").rect().right();
         for line in [
-            "13 levels, 7.8 to 14.0 kmh, 10 min",
+            "13 levels, 7.9 to 14.0 kmh, 10 min",
             STANDARD,
             "Levels",
             WHY,
@@ -227,8 +227,8 @@ fn the_police_test_in_settings_and_on_the_test_page() {
         harness.get_by_label("15 m · UK police test");
         harness.get_by_label("Start");
         nothing_overlaps(&harness, width, &case("Test page, ready"));
-        // A test of it on the watch, 3 s past 5.4 (215.1 s): level 5, the
-        // fifth of its 9 shuttles, 9.8 km/h, from its table.
+        // A test of it on the watch, 3 s past 5.4 (215.29 s): level 5, the
+        // fifth of its 9 shuttles, 9.9 km/h, from its table.
         let f = format!("beeptest.{}.csv", 1_800_000_000 + i);
         platform::from_watch(&extras(&[
             ("event", "live"),
@@ -237,14 +237,14 @@ fn the_police_test_in_settings_and_on_the_test_page() {
             ("m", "15"),
             ("p", "3"),
             ("gps", "false"),
-            ("t", "218.10"),
+            ("t", "218.29"),
             ("bpm", "176"),
             ("gs", ""),
         ]));
         harness.run_steps(3);
         assert_eq!(phase(), Phase::Running);
         harness.get_by_label_contains("Level 5 of 10, shuttle 5/9, ");
-        harness.get_by_label("9.8 kmh");
+        harness.get_by_label("9.9 kmh");
         harness.get_by_label("♥ 176 bpm");
         nothing_overlaps(&harness, width, &case("Test page, running"));
         // Stopped there: 5.4, the standard.
