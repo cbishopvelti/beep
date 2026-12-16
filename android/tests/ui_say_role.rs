@@ -28,7 +28,7 @@ fn harness(width: f32) -> Harness<'static, App> {
         .with_step_dt(1.0 / 30.0)
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store));
     harness.run_steps(3);
-    harness.state_mut().open(Page::Settings);
+    harness.state_mut().open(Page::Technical);
     harness.run_steps(5);
     harness
 }
@@ -61,8 +61,12 @@ fn say_each_role_reached() {
         assert!(h.query_by_label(SAY).is_none(), "{}", case("standard"));
         // There, on, once the police test is chosen: right under the bell,
         // inside the card.
+        h.state_mut().open(Page::Settings);
+        h.run_steps(3);
         h.get_by_label(POLICE).click();
         h.run_steps(3);
+        h.state_mut().open(Page::Technical);
+        h.run_steps(5);
         assert!(store.test_settings().roles);
         assert!(on(&h, SAY), "{}", case("on at first"));
         let beep = h.get_by_label("Beep on the phone").rect();

@@ -214,7 +214,7 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         type_into(&mut harness, MAXIMUM, "191");
         assert_eq!(heart::load(&store).max, Some(191));
         // Inside the card, and nothing over anything.
-        let right = harness.get_by_label("Beep on the phone").rect().right();
+        let right = harness.get_by_label("Treadmill").rect().right();
         for name in ["Older", "Higher resting", "Higher maximum"] {
             let r = harness.get_by_label(name).rect();
             assert!(r.right() <= right + 0.5, "{}: {name} {r:?}", case("card"));

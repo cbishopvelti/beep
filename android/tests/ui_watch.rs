@@ -81,11 +81,12 @@ fn the_menu_the_watch_settings_and_the_theme() {
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     harness.run_steps(3);
 
-    // The menu: Test, Results, Watch, Settings, in that order.
+    // The menu: Test, Results, Watch, Settings, Technical settings, in that
+    // order.
     harness.get_by_label("Menu").click();
     harness.run_steps(15);
     let row = |h: &Harness<'_, App>, name: &str| h.get_by_label_contains(name).rect().top();
-    let tops: Vec<f32> = ["Test", "Results", "Watch", "Settings"]
+    let tops: Vec<f32> = ["Test", "Results", "Watch", "Settings", "Technical settings"]
         .iter()
         .map(|n| row(&harness, &format!("   {n}")))
         .collect();
@@ -128,7 +129,19 @@ fn the_menu_the_watch_settings_and_the_theme() {
     assert!(chosen(&harness, "20 m") && !chosen(&harness, "15 m"));
     assert_eq!(store.test_settings().m, 20);
 
-    // GPS speed, the same way.
+    // GPS speed, the same way, on Technical settings (from the menu; back
+    // goes to Test, as from the menu's other pages).
+    harness.get_by_label("Menu").click();
+    harness.run_steps(15);
+    harness
+        .get_by_label_contains("   Technical settings")
+        .click();
+    harness.run_steps(15);
+    assert_eq!(harness.state().page(), &Page::Technical);
+    assert!(
+        harness.query_by_label("15 m").is_none(),
+        "the test's are on Settings"
+    );
     harness
         .get_by_label("Record GPS speed on the watch")
         .click();
@@ -139,6 +152,16 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.run_steps(3);
     assert!(harness.query_by_label_contains(NOT_YET).is_none());
     assert!(store.test_settings().gps);
+    assert!(harness.state_mut().back());
+    harness.run_steps(3);
+    assert_eq!(harness.state().page(), &Page::Test);
+    harness.state_mut().open(Page::Settings);
+    harness.run_steps(3);
+    assert!(
+        harness
+            .query_by_label("Record GPS speed on the watch")
+            .is_none()
+    );
 
     // A preset's speeds, with what they give on the course in a line.
     harness.get_by_label("8.5, 9.5").click();
@@ -285,8 +308,8 @@ fn the_menu_the_watch_settings_and_the_theme() {
             .is_none()
     );
 
-    // Settings: the theme, kept.
-    harness.state_mut().open(Page::Settings);
+    // Technical settings: the theme, kept, and the app's version.
+    harness.state_mut().open(Page::Technical);
     harness.run_steps(3);
     harness.get_by_label("Dark").click();
     harness.run_steps(3);

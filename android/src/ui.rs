@@ -99,6 +99,7 @@ mod roles;
 mod say;
 mod settings;
 mod status;
+mod technical;
 mod test;
 mod test_settings;
 mod toggle;
@@ -120,12 +121,20 @@ pub enum Page {
     Test,
     Watch,
     Settings,
+    /// Technical settings, in the menu after Settings.
+    Technical,
 }
 
 impl Page {
     /// The pages the menu offers, in order, Test first: the page the app
     /// opens on (a result opens from Results).
-    pub const MENU: [Page; 4] = [Page::Test, Page::Results, Page::Watch, Page::Settings];
+    pub const MENU: [Page; 5] = [
+        Page::Test,
+        Page::Results,
+        Page::Watch,
+        Page::Settings,
+        Page::Technical,
+    ];
 
     /// What the header and the menu call it.
     pub fn title(&self) -> &'static str {
@@ -136,6 +145,7 @@ impl Page {
             Page::Test => "Test",
             Page::Watch => "Watch",
             Page::Settings => "Settings",
+            Page::Technical => "Technical settings",
         }
     }
 
@@ -146,6 +156,7 @@ impl Page {
             Page::Test => "⏱",
             Page::Watch => "⌚",
             Page::Settings => "⚙",
+            Page::Technical => "🔧",
         }
     }
 }
@@ -399,7 +410,7 @@ impl App {
     /// Opens `page` (and what it shows read again).
     pub fn open(&mut self, page: Page) {
         if page != self.page {
-            if self.page == Page::Settings {
+            if matches!(self.page, Page::Settings | Page::Technical) {
                 // The steppers' last taps go now, not after the page.
                 self.test_settings.flush();
                 self.heart.flush(&mut self.error, &self.store);
@@ -827,6 +838,7 @@ impl App {
                         Page::Test => test::show(self, ui),
                         Page::Watch => watch::show(self, ui),
                         Page::Settings => settings::show(self, ui),
+                        Page::Technical => technical::show(self, ui),
                     }
                     // Clear of the navigation bar at the end.
                     ui.add_space(24.0 + below);
@@ -1358,7 +1370,7 @@ mod tests {
         assert!(app.back());
         assert_eq!(app.page, Page::Results);
 
-        for page in [Page::Results, Page::Watch, Page::Settings] {
+        for page in [Page::Results, Page::Watch, Page::Settings, Page::Technical] {
             app.open(page);
             assert_eq!(app.back_step(), Some(Back::ToTest));
             assert!(app.back());
