@@ -25,6 +25,8 @@ defmodule BeepWeb.MainLayout do
       |> put_state(:items, BeepWeb.Menu.items(admin))
       |> put_state(:current, BeepWeb.Menu.current(address(server)))
       |> put_state(:csrf_token, csrf_token)
+      # clawswap's dev bar (priv/static/dev/clawswap.js), in dev only.
+      |> put_state(:clawswap, clawswap())
 
     {component, server}
   end
@@ -50,6 +52,13 @@ defmodule BeepWeb.MainLayout do
       else: {token, put_session(server, "_csrf_token", new_state)}
   end
 
+  defp clawswap do
+    case Application.get_env(:beep, :clawswap) do
+      url when is_binary(url) and url != "" -> url
+      _ -> nil
+    end
+  end
+
   def column_class(true), do: "mx-auto max-w-6xl"
   def column_class(false), do: "mx-auto max-w-3xl"
 
@@ -65,6 +74,9 @@ defmodule BeepWeb.MainLayout do
         <title>{if(@page_title, do: "#{@page_title} · Beep Test", else: "Beep Test")}</title>
         <link rel="icon" href="/images/logo.png" type="image/png" />
         <link rel="stylesheet" href="/assets/css/app.css" />
+        {%if @clawswap}
+          <script src="/dev/clawswap.js" data-clawswap={@clawswap} defer></script>
+        {/if}
         <Runtime />
         <!--
           A command from a tab whose sign-in has ended is turned away (401, BeepWeb.RequireUser;

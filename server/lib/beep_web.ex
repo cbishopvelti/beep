@@ -17,7 +17,7 @@ defmodule BeepWeb do
   those modules here.
   """
 
-  def static_paths, do: ~w(assets images robots.txt)
+  def static_paths, do: ~w(assets dev images robots.txt)
 
   def router do
     quote do

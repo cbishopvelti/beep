@@ -1,0 +1,29 @@
+#!/bin/sh
+# Makes sure bdb is checked out next to this repo (or at $BDB_PATH), cloning it if missing. A
+# checkout on main with no local changes is fast-forwarded to origin's main; anything else (another
+# branch, local changes, local commits, no network) is left as it is.
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+dir=${BDB_PATH:-"$root/../bdb"}
+
+if [ ! -e "$dir" ]; then
+  echo "bdb isn't at $dir; cloning it there"
+  GIT_TERMINAL_PROMPT=0 git clone https://github.com/cbishopvelti/bdb.git "$dir"
+  exit 0
+fi
+if ! git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "bdb: $dir is not a git checkout; leaving it as it is"
+  exit 0
+fi
+branch=$(git -C "$dir" symbolic-ref --short -q HEAD || true)
+if [ "$branch" != main ]; then
+  echo "bdb: on ${branch:-a detached HEAD}, not main; leaving it as it is"
+elif [ -n "$(git -C "$dir" status --porcelain --untracked-files=no)" ]; then
+  echo "bdb: main has changes; leaving it as it is"
+elif ! GIT_TERMINAL_PROMPT=0 git -C "$dir" fetch -q origin main; then
+  echo "bdb: couldn't fetch; staying at $(git -C "$dir" log -1 --format=%h)"
+elif git -C "$dir" merge -q --ff-only FETCH_HEAD 2>/dev/null; then
+  echo "bdb: main at $(git -C "$dir" log -1 --format='%h %s')"
+else
+  echo "bdb: main has diverged from origin; leaving it as it is"
+fi

@@ -35,6 +35,14 @@ config :beep, Beep.Apks.Builder, repo: Path.expand("../..", __DIR__)
 # The phone addresses that last paired and connected over Wi-Fi, filled in next time.
 config :beep, Beep.Apps, adb_addresses_path: Path.expand("../tmp/adb-addresses.json", __DIR__)
 
+# clawswap's page for this project (its session's name, from clawswap.exs at the repo root). The
+# layouts load priv/static/dev/clawswap.js with it: a footer bar with the branch, Branches and
+# Pull, shown only while clawswap runs this project. Use localhost, not 127.0.0.1: the framed page
+# needs its SameSite=Lax cookie. Opened at this machine's network address, the bar asks clawswap at
+# that address instead; another device signs in to clawswap with the code "Sign in a device"
+# shows on clawswap's front page. CLAWSWAP_URL= (empty) turns the bar off.
+config :beep, :clawswap, System.get_env("CLAWSWAP_URL", "http://localhost:27390/p/beep")
+
 # Enable dev routes for the mailbox
 config :beep, dev_routes: true
 
