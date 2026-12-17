@@ -17,9 +17,9 @@
 //! `resumed` and `suspended` also tells the direct link
 //! ([`super::ble::in_front`], [`super::ble::to_back`]), which starts a
 //! scan for the watch again when one started in the background.
-//! `suspended` also hushes the phone's test ([`super::hush`]): a level's
-//! line still waiting for its beeps to end isn't said once the app is
-//! away.
+//! A test counting down or running goes on while it's away (the screen
+//! off, or another app in front): [`crate::platform`]'s test clock gives it
+//! the frames the UI no longer does, so it beeps and speaks on.
 
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
@@ -80,7 +80,6 @@ impl<T: 'static, A: ApplicationHandler<T>> ApplicationHandler<T> for Sleepy<A> {
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
         self.away = true;
         super::ble::to_back();
-        super::hush();
         self.app.suspended(event_loop);
         event_loop.set_control_flow(ControlFlow::Wait);
     }

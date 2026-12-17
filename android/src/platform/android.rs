@@ -23,10 +23,11 @@
 //!   once and kept, on the media volume), [`say`] says a new level
 //!   (`Beeper.say`, text to speech on the media volume once the cues just
 //!   played are over; [`ready_voice`], `Beeper.voice`, starts the engine as
-//!   the test starts; [`hush`], `Beeper.hush`, as the app leaves the
-//!   screen) and [`keep_screen_on`] sets the window's
+//!   the test starts) and [`keep_screen_on`] sets the window's
 //!   `FLAG_KEEP_SCREEN_ON` (`Beeper.screen`, on the UI thread; it also
-//!   points the volume keys at the media volume while it's on).
+//!   points the volume keys at the media volume while it's on, and runs
+//!   `TestService`, which keeps the process and the CPU going with the
+//!   screen off, for the test clock in `platform/mod.rs`).
 //! - `WatchReceiver`'s broadcast:
 //!   [`Java_com_cbishopvelti_beep_WatchReceiver_nativeWatch`] reads the
 //!   extras named in [`crate::link::EXTRAS`] and passes them to
@@ -768,19 +769,6 @@ pub fn ready_voice() {
             Ok(())
         },
         "ready the voice",
-    );
-}
-
-/// The app has left the screen: what the test was about to say, or is
-/// saying, isn't said (`Beeper.hush`), as its cues stop with the frames.
-pub fn hush() {
-    with_env(
-        |env, ctx| {
-            let beeper = app_class(env, ctx, &format!("{PKG}.Beeper"))?;
-            env.call_static_method(&beeper, "hush", "()V", &[])?;
-            Ok(())
-        },
-        "hush the voice",
     );
 }
 

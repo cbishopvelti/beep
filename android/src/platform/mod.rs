@@ -46,11 +46,13 @@
 //! `run::NewLevel::words`), and keeps the screen on while a test counts
 //! down or runs ([`keep_screen_on`]), getting the voice ready as it starts
 //! when any of those is on ([`ready_voice`], `TestSettings::speaks`: it goes with the
-//! tones once the test is over). The cues and what's said come only from
-//! the UI's frames, so only while the app is on screen; a line still
-//! waiting for its cues to end, or being said, is dropped as the test ends
-//! (`Beeper.screen` off) or the app leaves the screen (on Android,
-//! `android/ui_loop.rs`'s `suspended`, `Beeper.hush`). The test's lines (`beeptest-live`, `-start`,
+//! tones once the test is over). The cues and what's said come from the
+//! frames: the UI's while it draws, and on Android the test clock's
+//! ([`start_test_clock`]) once those stop, with the screen off or the app
+//! in the background, so the test beeps on (`TestService`, started with
+//! the screen kept on, keeps the process and the CPU going meanwhile). A
+//! line still waiting for its cues to end, or being said, is dropped as
+//! the test ends (`Beeper.screen` off). The test's lines (`beeptest-live`, `-start`,
 //! `-stop`) are held back during an update like the sync's: the test goes
 //! on, by the phone's clock.
 //!
@@ -86,6 +88,9 @@ static REPAINT: Mutex<Option<egui::Context>> = Mutex::new(None);
 static SCREEN_ON: AtomicBool = AtomicBool::new(false);
 /// What [`motion_sensors`] was last told.
 static MOTION_ON: AtomicBool = AtomicBool::new(false);
+/// When the last test frame was dispatched, from the UI or the test clock
+/// ([`mono_s`], as `f64` bits).
+static LAST_FRAME: AtomicU64 = AtomicU64::new(0);
 
 /// The process's one store, opened on `files_dir` the first time (the
 /// activity and the broadcast receivers run in the same process and share
@@ -118,6 +123,9 @@ pub fn dispatch(input: Input) {
     };
     // The app opened or asked to sync: the server too, if signed in to one.
     let server = matches!(input, Input::Opened | Input::SyncNow);
+    if matches!(input, Input::Test(run::Input::Frame)) {
+        LAST_FRAME.store(mono_s().to_bits(), Ordering::Relaxed);
+    }
     let (changed, cues, said, reached, active, motion) = {
         let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
         let engine = engine.get_or_insert_with(Engine::new);
@@ -201,6 +209,10 @@ pub fn dispatch(input: Input) {
             ready_voice();
         }
         keep_screen_on(active);
+        #[cfg(target_os = "android")]
+        if active {
+            start_test_clock();
+        }
     }
     if MOTION_ON.swap(motion, Ordering::Relaxed) != motion {
         motion_sensors(motion);
@@ -226,6 +238,63 @@ pub fn test_active() -> bool {
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .is_some_and(Engine::test_active)
+}
+
+/// How long the test clock sleeps between looks.
+#[cfg(target_os = "android")]
+const CLOCK_EVERY: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// The UI's frames count as stopped after this long without one, s (it
+/// draws one every 16 ms or so while a test runs on screen).
+#[cfg(target_os = "android")]
+const FRAMES_GONE_S: f64 = 0.05;
+
+/// The test clock is running.
+#[cfg(target_os = "android")]
+static CLOCK_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Starts the test clock, unless it's running: a thread that, while a
+/// test counts down or runs, gives it the frames (and the motion sensors'
+/// readings) the UI stops giving when the screen goes off or the app goes
+/// to the background, so its cues still play and its levels are still
+/// said. While the UI draws, it leaves the frames to it.
+#[cfg(target_os = "android")]
+fn start_test_clock() {
+    if CLOCK_RUNNING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("test clock".into())
+        .spawn(test_clock);
+    if let Err(e) = spawned {
+        CLOCK_RUNNING.store(false, Ordering::Release);
+        log::error!("can't start the test clock: {e}");
+    }
+}
+
+#[cfg(target_os = "android")]
+fn test_clock() {
+    loop {
+        std::thread::sleep(CLOCK_EVERY);
+        if !test_active() {
+            CLOCK_RUNNING.store(false, Ordering::Release);
+            // A test that started meanwhile found this one still running
+            // and left the frames to it.
+            if test_active() && !CLOCK_RUNNING.swap(true, Ordering::AcqRel) {
+                continue;
+            }
+            return;
+        }
+        let last = f64::from_bits(LAST_FRAME.load(Ordering::Relaxed));
+        // The last frame, the UI's or this one's.
+        if mono_s() - last >= FRAMES_GONE_S {
+            let readings = take_motion();
+            if !readings.is_empty() {
+                dispatch(Input::Test(run::Input::Motion(readings)));
+            }
+            dispatch(Input::Test(run::Input::Frame));
+        }
+    }
 }
 
 /// Sends the engine's lines, unless an update is on its way (then they're
