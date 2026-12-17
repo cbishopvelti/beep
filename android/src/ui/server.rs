@@ -107,7 +107,15 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let list = server::servers(&app.store);
     let (dot, _) = super::status_page::server_summary(&list, server::syncing(), platform::now_ms());
     let words = head_words(&list);
+    let now_ms = platform::now_ms();
+    let (_, row_words) = super::status_page::server_summary(&list, server::syncing(), now_ms);
     status::boxed(ui, "Servers", dot, &words, dot == Dot::Red, |ui| {
+        // How the server in use is doing, as a row; shut until tapped, as
+        // its entry under it says the same at length.
+        status::row(ui, "Server", Some(dot), &row_words, false, |ui| {
+            super::status_page::server_detail(ui, &list, now_ms);
+        });
+        status::line(ui);
         list_body(app, ui, &list);
     });
 }

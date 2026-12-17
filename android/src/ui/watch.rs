@@ -4,11 +4,8 @@
 //! link's state), when it was last heard from and last synced
 //! (`health::last_seen` with `Link::Watch` and `Link::Synced`,
 //! `health::ago`), the watch app's version (`WatchState::version`), Sync
-//! now (`Input::SyncNow`) with what the sync is doing, and the watch's
-//! settings in a line: the test settings, which are the watch's too
-//! (course, speeds, GPS speed), saying what isn't on the watch yet, with a
-//! link to Settings' "Beep test", the one place they're set
-//! (`ui/test_settings.rs`).
+//! now (`Input::SyncNow`) with what the sync is doing. (The watch's
+//! settings are Settings', not here.)
 //!
 //! The Watch app row says which Beep Test the watch has (`state`'s `v`)
 //! and which this app carries (`crate::watch_app::carried`), with the
@@ -22,13 +19,12 @@
 //! now waits (`crate::platform::dispatch` holds the sync's lines back), and
 //! Stop the update stops it.
 
+use super::App;
 use super::status::{self, Dot};
-use super::{App, Page, chip, section, test_settings};
 use crate::health::{self, Link};
 use crate::platform;
-use crate::store::{TestSettings, WatchState};
+use crate::store::WatchState;
 use crate::sync::{Input, Progress};
-use crate::tables;
 use crate::watch_app::{self, Update};
 use crate::watch_ble::{self, Status};
 use egui::RichText;
@@ -243,8 +239,7 @@ pub(crate) fn summary(
     }
 }
 
-/// Draws the Status page's Watch box: its rows, Sync watch, and the
-/// watch's settings.
+/// Draws the Status page's Watch box: its rows and Sync watch.
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let now = health::now_s();
     let dir = app.store.dir().to_path_buf();
@@ -349,11 +344,6 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         {
             platform::dispatch(Input::SyncNow);
         }
-
-        ui.add_space(8.0);
-        status::line(ui);
-        section(ui, "The watch's settings");
-        settings_summary(app, ui, &watch);
     });
 }
 
@@ -415,62 +405,6 @@ fn watch_app_row(ui: &mut egui::Ui, watch: &WatchState, offered: bool) {
     });
 }
 
-/// The test settings, which are the watch's too, in a line: "20 m · 8.0,
-/// 9.0, 9.5... km/h · GPS speed off", then on a treadmill its
-/// [`treadmill_label`](super::results::treadmill_label), else Auto stop
-/// when it's on ("Auto stop 2 late", "Auto stop, warnings only").
-pub(crate) fn settings_words(set: &TestSettings) -> String {
-    let more = if let Some(t) = super::results::treadmill_label(set.tm) {
-        format!(" · {t}")
-    } else if set.miss == 0 {
-        String::new()
-    } else if set.mw {
-        " · Auto stop, warnings only".to_string()
-    } else {
-        format!(" · Auto stop {} late", set.miss)
-    };
-    format!(
-        "{} m · {} · GPS speed {}{more}",
-        set.m,
-        tables::speeds_text(set.p),
-        if set.gps { "on" } else { "off" }
-    )
-}
-
-/// The watch's settings in a line, what isn't on it yet, and the link to
-/// Settings, where they're changed.
-fn settings_summary(app: &mut App, ui: &mut egui::Ui, watch: &WatchState) {
-    let set = app.view.settings.clone();
-    let pending = app.view.pending;
-    ui.add(egui::Label::new(settings_words(&set)).wrap());
-    if test_settings::too_old(watch, &set) {
-        ui.label(
-            RichText::new(
-                "The watch's Beep Test is too old for this distance or these speeds: \
-                 update it to run them there.",
-            )
-            .small()
-            .color(status::amber_text(ui)),
-        );
-    } else if let Some(what) = test_settings::pending_words(pending) {
-        ui.label(
-            RichText::new(format!("{what}: not on the watch yet."))
-                .small()
-                .color(status::amber_text(ui)),
-        );
-    } else if watch.m.is_none() {
-        ui.label(
-            RichText::new("Not heard from the watch yet: they go to it when it syncs.")
-                .small()
-                .weak(),
-        );
-    }
-    let change = chip::button(ui, "Change in Settings", 40.0).clicked();
-    if change {
-        app.open(Page::Settings);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -516,50 +450,6 @@ mod tests {
         assert_eq!(
             summary(&bad, None, Some(now), now),
             row(Dot::Red, "No answer")
-        );
-    }
-
-    #[test]
-    fn the_watchs_settings_read_as_a_line() {
-        let set = TestSettings::default();
-        assert_eq!(
-            settings_words(&set),
-            "20 m · 8.0, 9.0, 9.5... kmh · GPS speed off · Auto stop 2 late"
-        );
-        let set = TestSettings {
-            m: 18,
-            p: crate::tables::Prog::custom(8.5, 0.25).unwrap(),
-            gps: true,
-            miss: 0,
-            ..set
-        };
-        assert_eq!(
-            settings_words(&set),
-            "18 m · 8.5, 8.75, 9.0... kmh · GPS speed on"
-        );
-        // Auto stop when it's on, and the treadmill in its place.
-        let stop = TestSettings { miss: 2, ..set };
-        assert_eq!(
-            settings_words(&stop),
-            "18 m · 8.5, 8.75, 9.0... kmh · GPS speed on · Auto stop 2 late"
-        );
-        let warn = TestSettings {
-            mw: true,
-            ..stop.clone()
-        };
-        assert!(settings_words(&warn).ends_with(" · Auto stop, warnings only"));
-        let tm = TestSettings {
-            tm: crate::link::TM_ON | crate::link::TM_BRAKE | crate::link::TM_AIR,
-            ..stop
-        };
-        assert!(settings_words(&tm).ends_with(" · Treadmill (braking, air)"));
-        // The presets as the watch's Speeds menu says them (Settings'
-        // chips).
-        assert_eq!(
-            (0..3)
-                .map(|i| crate::tables::Prog::Preset(i).short())
-                .collect::<Vec<_>>(),
-            ["8, 9", "8, 8.5", "8.5, 9.5"]
         );
     }
 

@@ -2,21 +2,25 @@
 //! are doing, each in a box that opens and shuts ([`status::boxed`]), with
 //! a dot for how it's doing in its head.
 //!
-//! - **Watch**: [`super::watch::show`], the rows the Watch page had, Sync
-//!   watch and the watch's settings.
+//! - **Watch**: [`super::watch::show`], the rows the Watch page had and
+//!   Sync watch.
 //! - **Phone app**: this app's version and when it was built (and the
 //!   Beep Test it carries for the watch); the build the server in use
 //!   offers (its Apps page's, which it says with each sync token), its
-//!   version and date, amber when it's newer; and the Beep server it syncs
-//!   with: which, whether it's signed in, how the last sync went.
+//!   version and date, amber when it's newer, with **Update to 0.1.N**,
+//!   which downloads it from the server and hands it to Android's
+//!   installer ([`server::update_app`]).
 //! - **Servers**, a box under it (`ui/server.rs`, a page of its own
-//!   before): the list, with Use, Edit, Delete, Add a server and Scan QR code.
+//!   before): a Server row for the one in use (signed in, how the last
+//!   sync went: [`server_summary`]), then the list, with Use, Edit,
+//!   Delete, Add a server and Scan QR code.
+//!
+//! The watch's settings are Settings', not here.
 
 use super::App;
 use super::status::{self, Dot};
 use crate::health;
-use crate::platform;
-use crate::server::{self, Saved, ServerApp};
+use crate::server::{self, AppUpdate, Saved, ServerApp};
 use crate::watch_app;
 use egui::RichText;
 
@@ -101,24 +105,30 @@ pub(crate) fn server_build_summary(app: Option<&ServerApp>, ours: &str) -> (Dot,
     (dot, words)
 }
 
-/// The Phone app box: its dot is the worst of its rows' (the server's, and
-/// a newer build on it), its words theirs when something's wrong or under
-/// way, else this app's version and when it was built.
+/// The Phone app box's dot and words: an update on its way or failed, or
+/// one on the server (`build`, the "On the server" row's dot); else green
+/// with this app's version and when it was built (`ours`).
+pub(crate) fn phone_summary(build: Option<Dot>, update: &AppUpdate, ours: &str) -> (Dot, String) {
+    match update {
+        AppUpdate::Failed(_) => return (Dot::Red, "Update failed".into()),
+        AppUpdate::Downloading { .. } => return (Dot::Amber, "Downloading...".into()),
+        _ => {}
+    }
+    if build == Some(Dot::Amber) {
+        return (Dot::Amber, "Update available".into());
+    }
+    (Dot::Green, ours.to_string())
+}
+
+/// The Phone app box: this app's version and build date, the build the
+/// server in use offers, and Update when that's newer.
 fn phone(app: &mut App, ui: &mut egui::Ui) {
     let list = server::servers(&app.store);
-    let syncing = server::syncing();
-    let now_ms = platform::now_ms();
     let ours = version_words(crate::VERSION, crate::built());
-    let server_row = server_summary(&list, syncing, now_ms);
     let in_use = list.iter().find(|s| s.in_use && s.email.is_some());
     let build_row = in_use.map(|s| server_build_summary(s.app.as_ref(), crate::VERSION));
-    let rows: Vec<(Dot, String)> = std::iter::once(server_row.clone())
-        .chain(build_row.clone())
-        .collect();
-    let (dot, head) = match status::worst(&rows) {
-        Some(w) => w.clone(),
-        None => (server_row.0, ours.clone()),
-    };
+    let update = server::app_update();
+    let (dot, head) = phone_summary(build_row.as_ref().map(|r| r.0), &update, &ours);
     status::boxed(ui, "Phone app", dot, &head, dot == Dot::Red, |ui| {
         status::row(ui, "This app", None, &ours, false, |ui| {
             status::fact(ui, "Version", crate::VERSION);
@@ -131,20 +141,59 @@ fn phone(app: &mut App, ui: &mut egui::Ui) {
                 );
             }
         });
-        if let (Some(s), Some((dot, words))) = (in_use, &build_row) {
-            status::line(ui);
-            status::row(ui, "On the server", Some(*dot), words, false, |ui| {
-                server_build_detail(ui, s.app.as_ref(), *dot);
-            });
-        }
+        let (Some(s), Some((dot, words))) = (in_use, &build_row) else {
+            return;
+        };
         status::line(ui);
-        let (dot, words) = &server_row;
-        // Shut until tapped, even red: the Servers box is right under this
-        // one, with the error and Sync now.
-        status::row(ui, "Server", Some(*dot), words, false, |ui| {
-            server_detail(ui, &list, now_ms);
+        status::row(ui, "On the server", Some(*dot), words, false, |ui| {
+            server_build_detail(ui, s.app.as_ref(), *dot);
         });
+        let newer = s.app.as_ref().filter(|_| *dot == Dot::Amber);
+        update_button(app, ui, newer, &update);
     });
+}
+
+/// Update, when the server has a newer build (`newer`): it downloads it
+/// and hands it to Android's installer ([`server::update_app`]), with how
+/// that's going under it.
+fn update_button(app: &App, ui: &mut egui::Ui, newer: Option<&ServerApp>, update: &AppUpdate) {
+    match update {
+        AppUpdate::Downloading { version } => {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                super::spinner(ui);
+                ui.label(RichText::new(format!("Downloading {version}...")).weak());
+            });
+            return;
+        }
+        AppUpdate::Installing { version } => {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!(
+                    "{version} is downloaded: Android asks before installing it. If it doesn't \
+                     ask, allow Beep Test to install apps in Android's settings and tap Update \
+                     again."
+                ))
+                .small()
+                .weak(),
+            );
+        }
+        AppUpdate::Failed(e) => {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!("The update didn't work: {e}"))
+                    .small()
+                    .color(Dot::Red.color()),
+            );
+        }
+        AppUpdate::Idle => {}
+    }
+    if let Some(a) = newer {
+        ui.add_space(4.0);
+        if super::primary(ui, &format!("Update to {}", a.version)) {
+            server::update_app(&app.store, &a.version);
+        }
+    }
 }
 
 /// The "On the server" row, open: the build the server offers, when it
@@ -183,14 +232,14 @@ fn server_build_detail(ui: &mut egui::Ui, app: Option<&ServerApp>, dot: Dot) {
     });
 }
 
-/// The Server row, open: the server in use, whom the phone is signed in to
+/// The Servers box's Server row, open: the server in use, whom the phone is signed in to
 /// it as, and the last sync (Sync now is on its card, under Servers).
-fn server_detail(ui: &mut egui::Ui, list: &[Saved], now_ms: i64) {
+pub(crate) fn server_detail(ui: &mut egui::Ui, list: &[Saved], now_ms: i64) {
     let Some(s) = list.iter().find(|s| s.in_use) else {
         let words = if list.is_empty() {
-            "Sync results with a Beep server: add one under Servers below."
+            "Sync results with a Beep server: add one below."
         } else {
-            "No server is in use: pick one under Servers below."
+            "No server is in use: pick one below."
         };
         ui.label(RichText::new(words).small().weak());
         return;
@@ -207,7 +256,7 @@ fn server_detail(ui: &mut egui::Ui, list: &[Saved], now_ms: i64) {
             }
             None => {
                 ui.label(
-                    RichText::new("Not signed in: sign in under Servers below.")
+                    RichText::new("Not signed in: sign in below.")
                         .small()
                         .weak(),
                 );
@@ -278,6 +327,32 @@ mod tests {
         assert_eq!(
             server_build_summary(Some(&at("0.1.218", 0)), "0.1.218").1,
             "0.1.218"
+        );
+    }
+
+    #[test]
+    fn the_phone_app_box_says_an_update_or_this_apps_version() {
+        let idle = AppUpdate::Idle;
+        assert_eq!(
+            phone_summary(None, &idle, "0.1.218 · 17 Dec 17:25"),
+            (Dot::Green, "0.1.218 · 17 Dec 17:25".into())
+        );
+        assert_eq!(
+            phone_summary(Some(Dot::Off), &idle, "v").0,
+            Dot::Green,
+            "an older build on the server is nothing to do"
+        );
+        assert_eq!(
+            phone_summary(Some(Dot::Amber), &idle, "v"),
+            (Dot::Amber, "Update available".into())
+        );
+        let down = AppUpdate::Downloading {
+            version: "0.1.230".into(),
+        };
+        assert_eq!(phone_summary(Some(Dot::Amber), &down, "v").0, Dot::Amber);
+        assert_eq!(
+            phone_summary(Some(Dot::Amber), &AppUpdate::Failed("x".into()), "v"),
+            (Dot::Red, "Update failed".into())
         );
     }
 

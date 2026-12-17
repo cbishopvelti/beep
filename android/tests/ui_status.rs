@@ -1,9 +1,10 @@
 //! The Status page (the Watch page before it), headlessly (`egui_kittest`,
 //! no pixels): Status in the menu, the watch in a box whose head (a dot,
-//! "Watch", a few words, a chevron) opens and shuts it, and a Phone app box
-//! with the app's version and build date, the Beep server it syncs with
-//! (none, one not signed in, one signed in), the build that server offers
-//! (newer than this one), and the way to the Servers page. A file of its own: the
+//! "Watch", a few words, a chevron) opens and shuts it (without the
+//! watch's settings), a Phone app box with the app's version and build
+//! date, the build the server offers (newer than this one) and Update, and
+//! a Servers box with the server in use's row (none, one not signed in,
+//! one signed in) and the list. A file of its own: the
 //! store is the process's.
 
 use beep_android::ui::{App, Page};
@@ -32,16 +33,18 @@ fn status_page_boxes() {
     h.run_steps(15);
     assert_eq!(h.state().page(), &Page::Status);
 
-    // Both boxes, open: the watch's rows and Sync watch, and the app's
-    // version and server.
+    // The boxes, open: the watch's rows and Sync watch (not its settings:
+    // they're Settings'), the app's version, and the servers.
     h.get_by_role_and_label(Role::Button, "Watch");
     h.get_by_role_and_label(Role::Button, "Phone app");
+    h.get_by_role_and_label(Role::Button, "Servers");
     h.get_by_role_and_label(Role::Button, "Connection");
     h.get_by_label("Sync watch");
+    assert!(h.query_by_label("Change in Settings").is_none());
     h.get_by_role_and_label(Role::Button, "This app");
     h.get_by_role_and_label(Role::Button, "Server");
-    // No server: the head says the version and when it was built, the row
-    // None, and there's no build on a server to say.
+    // No server: the Phone app head says the version and when it was
+    // built, the Server row None, and there's no build on a server to say.
     let ours = h
         .query_all_by_label_contains(&format!("{} · ", beep_android::VERSION))
         .count();
@@ -52,8 +55,9 @@ fn status_page_boxes() {
         h.query_by_role_and_label(Role::Button, "On the server")
             .is_none()
     );
+    assert!(h.query_by_label_contains("Update to").is_none());
 
-    // The Watch box shuts and opens again; the Phone app box stays open.
+    // The Watch box shuts and opens again; the others stay open.
     h.get_by_role_and_label(Role::Button, "Watch").click();
     h.run_steps(3);
     assert!(h.query_by_label("Sync watch").is_none());
@@ -66,33 +70,35 @@ fn status_page_boxes() {
     h.run_steps(3);
     h.get_by_label("Sync watch");
 
-    // The Server row opens: how to get one.
+    // The Server row (in the Servers box) opens: how to get one.
     h.get_by_role_and_label(Role::Button, "Server").click();
     h.run_steps(3);
-    h.get_by_label_contains("add one under Servers below");
+    h.get_by_label_contains("add one below");
 
-    // A server, not signed in: amber, in the head as well as the row (and
-    // its card under Servers).
-    server::add(&store, "Home", "192.168.1.2:2022");
+    // A server, not signed in: amber, in the row and its entry.
+    server::add(&store, "Home", "127.0.0.1:9");
     h.run_steps(3);
-    assert_eq!(h.query_all_by_label("Not signed in").count(), 3);
+    assert_eq!(h.query_all_by_label("Not signed in").count(), 2);
     assert_eq!(
         h.query_all_by_label("Home").count(),
         2,
-        "the row and the card"
+        "the row and the entry"
     );
-    h.get_by_label_contains("sign in under Servers below");
+    h.get_by_label_contains("sign in below");
 
     // The Phone app box shut: its rows go, its head stays.
     h.get_by_role_and_label(Role::Button, "Phone app").click();
     h.run_steps(3);
-    assert!(h.query_by_role_and_label(Role::Button, "Server").is_none());
-    assert_eq!(h.query_all_by_label("Not signed in").count(), 2);
+    assert!(
+        h.query_by_role_and_label(Role::Button, "This app")
+            .is_none()
+    );
+    h.get_by_role_and_label(Role::Button, "Server");
     h.get_by_role_and_label(Role::Button, "Phone app").click();
     h.run_steps(3);
 
     // Signed in, with a newer build on the server than this one: its
-    // version and date, amber, and what to do.
+    // version and date, amber, and Update.
     let path = dir_path.join("server.json");
     let mut state: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -106,13 +112,24 @@ fn status_page_boxes() {
     std::fs::write(&path, state.to_string()).unwrap();
     h.run_steps(3);
     h.get_by_label("Synced 2 min ago");
-    // The head and the row both say the server's build.
-    assert_eq!(h.query_all_by_label_contains("0.1.99999 · ").count(), 2);
+    h.get_by_label("Update available");
+    h.get_by_label_contains("0.1.99999 · ");
     h.get_by_role_and_label(Role::Button, "On the server")
         .click();
     h.run_steps(3);
     h.get_by_label_contains("Newer than this one");
     h.get_by_label("Beep Test 0.0.30");
+    // Update: the server doesn't answer, which it says, and it can go
+    // again.
+    h.get_by_label("Update to 0.1.99999").click();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while h.query_by_label("Update failed").is_none() {
+        assert!(std::time::Instant::now() < deadline, "the update fails");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.run_steps(1);
+    }
+    h.get_by_label_contains("The update didn't work: Can't reach 127.0.0.1:9");
+    h.get_by_label("Update to 0.1.99999");
 
     // The servers themselves are in a box of their own under the others,
     // where their page was: its head says which is in use, and it shuts.

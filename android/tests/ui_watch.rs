@@ -1,7 +1,7 @@
 //! Clicks through the menu, Watch and Settings headlessly (`egui_kittest`,
 //! no pixels), on the demo data: the menu has the Test page first, then Results;
-//! the Watch page says the watch's settings in a line, with the way to
-//! Settings' "Beep test", where they're changed: a change is the phone's at
+//! Status doesn't have the watch's settings (Settings' "Beep test" is
+//! where they're changed): a change is the phone's at
 //! once and goes to the watch, saying it isn't there yet until the watch's
 //! `state` has it; a change made on the watch becomes the phone's; custom
 //! speeds and another distance go as one `beeptest-set` after the
@@ -104,11 +104,15 @@ fn the_menu_the_watch_settings_and_the_theme() {
     let v = &watch_app::carried().unwrap().version;
     harness.get_by_label(&format!("Beep Test {v}, up to date"));
 
-    // Its settings in a line, and the way to change them.
-    harness.get_by_label("20 m · 8.0, 9.0, 9.5... kmh · GPS speed off · Auto stop 2 late");
-    assert!(harness.query_by_label("Course").is_none(), "no chips here");
-    harness.get_by_label("Change in Settings").click();
-    harness.run_steps(3);
+    // The watch's settings aren't here: they're Settings'.
+    assert!(harness.query_by_label("Change in Settings").is_none());
+    assert!(harness.query_by_label_contains(" m · ").is_none());
+    // (The menu slides shut first.)
+    harness.run_steps(30);
+    harness.get_by_label("Menu").click();
+    harness.run_steps(15);
+    harness.get_by_label_contains("   Settings").click();
+    harness.run_steps(15);
     assert_eq!(harness.state().page(), &Page::Settings);
     platform::take_sent();
 
@@ -210,7 +214,6 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.state_mut().open(Page::Status);
     harness.run_steps(3);
     assert_eq!(store.test_settings().m, 24);
-    harness.get_by_label("24 m · 9.5, 9.75, 10.0... kmh · GPS speed on · Auto stop 2 late");
     watch_says(&[("gps", "true"), ("m", "24"), ("p", "9.5+0.25")]);
     harness.run_steps(3);
     assert!(

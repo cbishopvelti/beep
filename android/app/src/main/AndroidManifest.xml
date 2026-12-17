@@ -23,6 +23,9 @@
     <!-- Syncing results with a Beep server (the Servers page), when
          the phone is signed in to one. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The Status page's Update: the server's build, through Android's
+         installer (which asks first). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Gadgetbridge sends the watch's lines; let the app see it on Android 11+.
          And the text to speech engine that says each new level of a test

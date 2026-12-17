@@ -74,9 +74,8 @@ fn servers_page() {
     h.get_by_label("Home");
     h.get_by_label("In use");
     h.get_by_label("127.0.0.1:9");
-    // The card says so, and the Phone app box above (its head and its
-    // Server row) with it.
-    assert_eq!(h.query_all_by_label("Not signed in").count(), 3);
+    // Its entry says so, and the Server row above it.
+    assert_eq!(h.query_all_by_label("Not signed in").count(), 2);
     h.get_by_role_and_label(Role::TextInput, "Code");
     assert!(
         h.query_by_role_and_label(Role::TextInput, "Password")

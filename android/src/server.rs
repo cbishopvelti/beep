@@ -375,6 +375,108 @@ pub fn token(a: &Account) -> Outcome<Token> {
     })
 }
 
+// --- Updating the app from the server ------------------------------------
+
+/// How the Status page's Update (the server's build, installed over this
+/// one) is going.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AppUpdate {
+    Idle,
+    /// Fetching the server's build, `version`.
+    Downloading {
+        version: String,
+    },
+    /// Downloaded and handed to Android's installer, which asks the user.
+    Installing {
+        version: String,
+    },
+    Failed(String),
+}
+
+static APP_UPDATE: Mutex<AppUpdate> = Mutex::new(AppUpdate::Idle);
+
+/// How the Update is going.
+pub fn app_update() -> AppUpdate {
+    APP_UPDATE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn set_app_update(u: AppUpdate) {
+    *APP_UPDATE.lock().unwrap_or_else(|e| e.into_inner()) = u;
+    crate::platform::changed();
+}
+
+/// Fetches the server in use's build of this app (`version`, as its token
+/// said) on a thread of its own, into `updates/` in the store, and hands it
+/// to Android's installer ([`crate::platform::install_apk`]). Nothing while
+/// one is on its way.
+pub fn update_app(store: &Arc<Store>, version: &str) {
+    if matches!(app_update(), AppUpdate::Downloading { .. }) {
+        return;
+    }
+    let Some(acct) = load(store) else {
+        set_app_update(AppUpdate::Failed("Sign in to the server first.".into()));
+        return;
+    };
+    let version = version.to_string();
+    set_app_update(AppUpdate::Downloading {
+        version: version.clone(),
+    });
+    let dir = store.dir().join("updates");
+    let spawned = std::thread::Builder::new()
+        .name("beep-update".into())
+        .spawn(move || {
+            let out = download_apk(&acct, &dir)
+                .and_then(|path| crate::platform::install_apk(&path).map(|()| path));
+            set_app_update(match out {
+                Ok(_) => AppUpdate::Installing { version },
+                Err(e) => {
+                    log::info!("server: update failed: {e}");
+                    AppUpdate::Failed(e)
+                }
+            });
+        });
+    if let Err(e) = spawned {
+        set_app_update(AppUpdate::Failed(format!(
+            "Couldn't start the download ({e})."
+        )));
+    }
+}
+
+/// Downloads the server's build to `dir/beep.apk` (what was there before
+/// goes), for a signed-in phone (`POST /api/devices/apk`).
+pub fn download_apk(a: &Account, dir: &Path) -> Result<PathBuf, String> {
+    let base = normalize_server(&a.server);
+    let host = host_of(&base);
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(300)))
+        .build()
+        .into();
+    let mut resp = agent
+        .post(&format!("{base}/api/devices/apk"))
+        .send_json(json!({"device_id": a.device_id, "device_key": a.device_key}))
+        .map_err(|e| unreachable(&host, &e))?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        let text = resp.body_mut().read_to_string().unwrap_or_default();
+        let said = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| v["error"].as_str().map(str::to_string));
+        return Err(match said {
+            Some(e) => format!("{host} said: {e}"),
+            None => format!("{host} had a problem (HTTP {status})."),
+        });
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't save it ({e})."))?;
+    let path = dir.join("beep.apk");
+    let part = dir.join("beep.apk.part");
+    let mut file = std::fs::File::create(&part).map_err(|e| format!("Couldn't save it ({e})."))?;
+    std::io::copy(&mut resp.body_mut().as_reader(), &mut file)
+        .map_err(|e| format!("The download from {host} broke off ({e})."))?;
+    std::fs::rename(&part, &path).map_err(|e| format!("Couldn't save it ({e})."))?;
+    Ok(path)
+}
+
 // --- server.json ---------------------------------------------------------
 //
 // ```json

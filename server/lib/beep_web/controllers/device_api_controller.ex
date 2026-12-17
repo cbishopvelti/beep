@@ -57,6 +57,31 @@ defmodule BeepWeb.DeviceApiController do
     json(conn, %{ok: true})
   end
 
+  @doc """
+  The phone app build this server offers (`Beep.Apps.android_build/0`, what the token's `"app"`
+  describes), for a signed-in phone to install: its Status page's Update button. 401 for a wrong
+  key, 404 with `{"error"}` when there's no build.
+  """
+  def apk(conn, %{"device_id" => id, "device_key" => key}) do
+    cond do
+      is_nil(Devices.authenticate(id, key)) ->
+        unauthorized(conn, "This phone was signed out.")
+
+      build = Beep.Apps.android_build() ->
+        name = if build.name, do: "beep-#{build.name}.apk", else: "beep.apk"
+
+        conn
+        |> put_resp_content_type("application/vnd.android.package-archive")
+        |> put_resp_header("content-disposition", ~s(attachment; filename="#{name}"))
+        |> send_file(200, build.path)
+
+      true ->
+        conn |> put_status(404) |> json(%{error: "This server has no build of the app."})
+    end
+  end
+
+  def apk(conn, _params), do: unauthorized(conn, "This phone was signed out.")
+
   defp signed_in(conn, {:ok, %{device: device, key: key}}) do
     user = Beep.Accounts.get_user!(device.user_id)
     json(conn, %{device_id: device.id, device_key: key, user_id: user.id, email: user.email})
