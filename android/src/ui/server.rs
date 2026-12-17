@@ -1,11 +1,14 @@
 //! Technical settings' Server card: signing in to a Beep server (`server/`
 //! in this repo) and how its sync is going ([`crate::server`]).
 //!
-//! Signed out it asks for the server's address and the code its Phones page
-//! shows (or the account's email and password). Signed in it says where,
+//! Signed out it scans the QR code the server's Phones page shows, or asks
+//! for the server's address and the code beside it (or the account's email
+//! and password). A QR code read by the phone's camera opens the app with
+//! the same ([`take_link`]). Signed in it says where,
 //! as whom, when the results last synced, and has Sync now and Sign out.
 
-use super::{App, card, primary, secondary, spinner};
+use super::{App, Page, card, primary, secondary, spinner};
+use crate::platform;
 use crate::server::{self, Credentials, SignIn};
 use egui::RichText;
 
@@ -19,6 +22,52 @@ pub(crate) struct Form {
     password: String,
     /// Email and password rather than a code.
     with_password: bool,
+    /// What became of the last QR code, when it wasn't a sign-in.
+    notice: Option<String>,
+}
+
+/// A QR code read by the scanner, or one whose page opened the app: shows
+/// Technical settings and signs in with it, or says why it can't.
+pub(super) fn take_link(app: &mut App) {
+    let Some(link) = server::take_link() else {
+        return;
+    };
+    app.open(Page::Technical);
+    app.server.notice = None;
+    match (link, server::load(&app.store)) {
+        (None, _) => {
+            app.server.notice = Some(
+                "That QR code isn't a Beep sign-in code. Scan the one on the server's \
+                 Phones page."
+                    .into(),
+            );
+        }
+        (Some((address, _)), Some(a)) => {
+            app.server.notice = Some(if server::normalize_server(&address) == a.server {
+                format!("Already signed in to {}.", server::host_of(&a.server))
+            } else {
+                format!(
+                    "Signed in to {} already. Sign out, then scan the code again.",
+                    server::host_of(&a.server)
+                )
+            });
+        }
+        (Some((address, code)), None) => {
+            let form = &mut app.server;
+            form.with_password = false;
+            form.address = Some(address.clone());
+            form.code = code.clone();
+            server::start_sign_in(&app.store, &address, Credentials::Code(code));
+        }
+    }
+}
+
+/// The QR code's outcome, when it said something.
+fn notice(ui: &mut egui::Ui, notice: Option<&String>) {
+    if let Some(n) = notice {
+        ui.label(RichText::new(n).color(super::RED));
+        ui.add_space(4.0);
+    }
 }
 
 /// Draws the card.
@@ -32,6 +81,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
 fn signed_in(app: &mut App, ui: &mut egui::Ui, a: &server::Account) {
     let last = server::last_sync(&app.store);
     card(ui, |ui| {
+        notice(ui, app.server.notice.as_ref());
         ui.label(format!(
             "Signed in to {} as {}",
             server::host_of(&a.server),
@@ -59,6 +109,7 @@ fn signed_in(app: &mut App, ui: &mut egui::Ui, a: &server::Account) {
         }
         ui.add_space(4.0);
         if secondary(ui, "Sign out", None) {
+            app.server.notice = None;
             let store = app.store.clone();
             std::thread::spawn(move || server::sign_out(&store));
         }
@@ -87,14 +138,24 @@ fn signed_out(app: &mut App, ui: &mut egui::Ui) {
             ui.label(RichText::new(format!("Signed out: {why}")).color(super::RED));
             ui.add_space(4.0);
         }
+        notice(ui, form.notice.as_ref());
         ui.label(
             RichText::new(
                 "Sync your results with a Beep server: open its Phones page and \
-                 Link a phone to get a code.",
+                 Link a phone to get a QR code.",
             )
             .weak(),
         );
         ui.add_space(8.0);
+        if platform::CAN_SCAN && !form.with_password {
+            if state != SignIn::Busy && primary(ui, "Scan QR code") {
+                form.notice = None;
+                platform::scan_qr();
+            }
+            ui.add_space(8.0);
+            ui.label(RichText::new("Or type in its address and code:").weak());
+            ui.add_space(4.0);
+        }
         field(ui, "Server address", address, "192.168.1.20:2022", false);
         if form.with_password {
             field(ui, "Email", &mut form.email, "you@example.com", false);
@@ -116,7 +177,15 @@ fn signed_out(app: &mut App, ui: &mut egui::Ui) {
             }
             SignIn::Idle => {}
         }
-        if state != SignIn::Busy && primary(ui, "Sign in") {
+        // Under Scan QR code, the typed code's Sign in is the lesser button.
+        let sign_in = state != SignIn::Busy
+            && if platform::CAN_SCAN && !form.with_password {
+                secondary(ui, "Sign in", None)
+            } else {
+                primary(ui, "Sign in")
+            };
+        if sign_in {
+            form.notice = None;
             go = Some(if form.with_password {
                 Credentials::Password {
                     email: form.email.clone(),

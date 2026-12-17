@@ -68,6 +68,9 @@ dependencies {
     // FileProvider, which hands the share sheet a content:// uri for an export (Share TCX, Share
     // CSV), called from Rust over JNI.
     implementation("androidx.core:core:1.13.1")
+    // Google's QR code scanner (its own camera screen, no camera permission), for signing in to a
+    // Beep server from its Phones page's QR code (Technical settings' Server).
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }
 
 // Rust ABIs to build; override with -PrustTargets=arm64-v8a for a faster loop.

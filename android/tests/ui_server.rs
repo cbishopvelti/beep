@@ -1,7 +1,8 @@
 //! Technical settings' Server card (`egui_kittest`, no pixels): signed out
 //! it asks for the address and a code, or an email and password; a server
 //! that doesn't answer says so; signed in it says where and as whom, with
-//! Sync now and Sign out. A file of its own: the store is the process's.
+//! Sync now and Sign out. A QR code (scanned, or its page opened the app)
+//! signs in with its server and code. A file of its own: the store is the process's.
 
 use beep_android::ui::{App, Page};
 use beep_android::{platform, server};
@@ -64,6 +65,33 @@ fn server_card() {
     assert!(server::load(&store).is_none());
     assert_eq!(server::last_server(&store), "http://127.0.0.1:9");
 
+    // A QR code that isn't a sign-in (scanned, or its page opened the app)
+    // opens Technical settings and says so.
+    h.state_mut().open(Page::Results);
+    h.run_steps(3);
+    server::set_pending_link("WIFI:S:home;T:WPA;P:secret;;");
+    h.run_steps(3);
+    assert_eq!(h.state().page(), &Page::Technical);
+    h.get_by_label_contains("isn't a Beep sign-in code");
+    // A Phones page QR code signs in with its server and code.
+    server::set_pending_link("http://127.0.0.1:9/link/WXYZ2345");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        h.run_steps(1);
+        if h.query_by_label_contains("Can't reach 127.0.0.1:9")
+            .is_some()
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the QR code didn't sign in");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        h.query_by_label_contains("isn't a Beep sign-in code")
+            .is_none()
+    );
+    h.get_by_role_and_label(Role::TextInput, "Code");
+
     // Signed in (as a sign-in would have kept it).
     std::fs::write(
         store.dir().join("server.json"),
@@ -77,4 +105,10 @@ fn server_card() {
     h.get_by_label("Sync now");
     h.get_by_label("Sign out");
     assert!(h.query_by_role_and_label(Role::TextInput, "Code").is_none());
+
+    // Signed in, a QR code doesn't sign in elsewhere.
+    server::set_pending_link("http://192.168.1.20:2022/link/WXYZ2345");
+    h.run_steps(3);
+    h.get_by_label("Signed in to 127.0.0.1:9 already. Sign out, then scan the code again.");
+    assert_eq!(server::load(&store).unwrap().server, "http://127.0.0.1:9");
 }

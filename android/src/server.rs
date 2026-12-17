@@ -20,8 +20,8 @@
 //! If the app stops between 2 and 3, the next sync does 3 first (`dirty`
 //! in `server.json`), so nothing that came down reads as deleted here.
 //!
-//! Signing in takes a code from the server's Phones page (or the account's
-//! email and password) and keeps a device key in `server.json`; each sync
+//! Signing in takes a code from the server's Phones page, typed in or read
+//! from its QR code ([`parse_link`]), (or the account's email and password) and keeps a device key in `server.json`; each sync
 //! trades it for a 15-minute token ([`token`]). A refused key means the
 //! phone was unlinked on the website: it signs out. Signing out leaves the
 //! phone's results as they are.
@@ -150,6 +150,84 @@ fn on_this_network(address: &str) -> bool {
         return ip.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80;
     }
     host == "localhost" || host.ends_with(".local") || (!host.is_empty() && !host.contains('.'))
+}
+
+/// A Phones page QR code's server and code: the QR code's own
+/// `<server>/link/<code>` (read by the app's scanner), or the
+/// `beep://link?code=..&server=..` that its page opens the app with when
+/// the phone's camera read it. `None` for anything else.
+pub fn parse_link(url: &str) -> Option<(String, String)> {
+    let url = url.trim();
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let (server, code) = url.rsplit_once("/link/")?;
+        let code = code.trim_end_matches('/');
+        let ok = !code.is_empty()
+            && !server.ends_with(':')
+            && !server.ends_with('/')
+            && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        return ok.then(|| (server.to_string(), code.to_string()));
+    }
+    let query = url.strip_prefix("beep://link?")?;
+    let (mut code, mut server) = (None, None);
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=')?;
+        match k {
+            "code" => code = Some(percent_decode(v)),
+            "server" => server = Some(percent_decode(v)),
+            _ => {}
+        }
+    }
+    let (server, code) = (server?, code?);
+    let ok = (server.starts_with("http://") || server.starts_with("https://")) && !code.is_empty();
+    ok.then_some((server, code))
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' if i + 2 < b.len() => {
+                match std::str::from_utf8(&b[i + 1..i + 3])
+                    .ok()
+                    .and_then(|h| u8::from_str_radix(h, 16).ok())
+                {
+                    Some(v) => {
+                        out.push(v);
+                        i += 3;
+                        continue;
+                    }
+                    None => out.push(b'%'),
+                }
+            }
+            b'+' => out.push(b' '),
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A QR code read by the app's scanner, or the link its page opened the
+/// app with, waiting for the UI to take it ([`take_link`]).
+static PENDING_LINK: Mutex<Option<String>> = Mutex::new(None);
+
+/// Keeps what a QR code held for the UI, which signs in with it when it
+/// next draws.
+pub fn set_pending_link(url: &str) {
+    *PENDING_LINK.lock().unwrap_or_else(|e| e.into_inner()) = Some(url.to_string());
+    crate::platform::changed();
+}
+
+/// The QR code waiting to be used, taken (so it's used once):
+/// `Some(None)` when it wasn't a Beep sign-in code.
+pub fn take_link() -> Option<Option<(String, String)>> {
+    let url = PENDING_LINK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()?;
+    Some(parse_link(&url))
 }
 
 /// The host (and port) of a normalized address, for messages.
@@ -926,5 +1004,39 @@ mod tests {
         );
         assert_eq!(normalize_server("http://x.y"), "http://x.y");
         assert_eq!(host_of("ws://10.0.2.2:2022/v1/ws"), "10.0.2.2:2022");
+    }
+
+    #[test]
+    fn qr_code_links() {
+        let want = Some(("http://192.168.1.20:2022".into(), "ABCDEFGH".into()));
+        // What the QR code holds, read by the app's scanner.
+        assert_eq!(parse_link("http://192.168.1.20:2022/link/ABCDEFGH"), want);
+        assert_eq!(
+            parse_link(" http://192.168.1.20:2022/link/ABCDEFGH/ "),
+            want
+        );
+        // What its page opens the app with, read by the phone's camera.
+        assert_eq!(
+            parse_link("beep://link?code=ABCDEFGH&server=http%3A%2F%2F192.168.1.20%3A2022"),
+            want
+        );
+        assert_eq!(
+            parse_link("https://beep.example.com/link/ABCD-EFGH"),
+            Some(("https://beep.example.com".into(), "ABCD-EFGH".into()))
+        );
+        // Anything else.
+        for other in [
+            "https://shop.example.com/",
+            "https://shop.example.com/link/",
+            "https://shop.example.com/link/<script>",
+            "beep://link?code=ABCDEFGH",
+            "beep://link?code=ABCDEFGH&server=javascript%3Ax",
+            "WIFI:S:home;T:WPA;P:secret;;",
+            "%",
+        ] {
+            assert_eq!(parse_link(other), None, "{other}");
+        }
+        assert_eq!(percent_decode("a%2"), "a%2");
+        assert_eq!(percent_decode("a%zz"), "a%zz");
     }
 }

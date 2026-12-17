@@ -418,9 +418,18 @@ pub const HAS_BLUETOOTH: bool = cfg!(target_os = "android");
 #[cfg(target_os = "android")]
 pub use android::{
     beep, density, device_name, font_scale, keep_screen_on, keep_watch, keyboard_wanted, leave,
-    light_bars, motion_sensors, nav_bar_px, ready_voice, restart_keyboard, say, send_line,
+    light_bars, motion_sensors, nav_bar_px, ready_voice, restart_keyboard, say, scan_qr, send_line,
     share_file, status_bar_px, system_dark, take_motion,
 };
+
+/// Whether [`scan_qr`] does anything here: the phone has Google's code
+/// scanner, the desktop has no camera to scan with.
+pub const CAN_SCAN: bool = cfg!(target_os = "android");
+
+/// Opens the camera to scan a server's QR code (Android only): what it
+/// reads goes to [`crate::server::set_pending_link`].
+#[cfg(not(target_os = "android"))]
+pub fn scan_qr() {}
 
 #[cfg(target_os = "android")]
 pub use android::ble::{

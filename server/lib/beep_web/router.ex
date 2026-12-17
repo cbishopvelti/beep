@@ -27,6 +27,13 @@ defmodule BeepWeb.Router do
     post "/sign-out", DeviceApiController, :sign_out
   end
 
+  # What a Phones page QR code opens when the phone's camera reads it, signed in or not.
+  scope "/", BeepWeb do
+    pipe_through :browser
+
+    get "/link/:code", DeviceLinkController, :show
+  end
+
   # A phone app version to download (Beep.Apks), for the signed-in first account.
   scope "/", BeepWeb do
     pipe_through [:browser, :require_authenticated_user]

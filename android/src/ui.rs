@@ -690,6 +690,8 @@ impl App {
                 set_text_sizes(ctx, scale);
             }
         }
+        // A QR code from the scanner, or one whose page opened the app.
+        server::take_link(self);
         if !self.opened {
             self.opened = true;
             platform::dispatch(Input::Opened);
