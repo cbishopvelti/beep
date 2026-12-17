@@ -1090,6 +1090,83 @@ pub extern "system" fn Java_com_cbishopvelti_beep_BootReceiver_nativeBoot<'l>(
     });
 }
 
+/// Opens Google's code scanner (Play services: its own camera screen, with
+/// no camera permission for the app). A QR code it reads comes back through
+/// `ScanStub.onSuccess` to [`Java_com_cbishopvelti_beep_ScanStub_nativeScanned`].
+pub fn scan_qr() {
+    let Some(activity) = activity() else {
+        return;
+    };
+    with_env(
+        |env, ctx| {
+            let scanning = app_class(
+                env,
+                ctx,
+                "com.google.mlkit.vision.codescanner.GmsBarcodeScanning",
+            )?;
+            let client = env
+                .call_static_method(
+                    &scanning,
+                    "getClient",
+                    "(Landroid/content/Context;)Lcom/google/mlkit/vision/codescanner/GmsBarcodeScanner;",
+                    &[JValue::Object(activity.as_obj())],
+                )?
+                .l()?;
+            let task = env
+                .call_method(
+                    &client,
+                    "startScan",
+                    "()Lcom/google/android/gms/tasks/Task;",
+                    &[],
+                )?
+                .l()?;
+            let stub_class = app_class(env, ctx, &format!("{PKG}.ScanStub"))?;
+            let stub = env.new_object(&stub_class, "()V", &[])?;
+            env.call_method(
+                &task,
+                "addOnSuccessListener",
+                "(Lcom/google/android/gms/tasks/OnSuccessListener;)Lcom/google/android/gms/tasks/Task;",
+                &[JValue::Object(&stub)],
+            )?;
+            Ok(())
+        },
+        "scan a QR code",
+    );
+}
+
+/// A QR code read by the scanner: kept for the UI, which signs in with it
+/// when it next draws ([`crate::server::take_link`]).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_ScanStub_nativeScanned<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    raw: JString<'l>,
+) {
+    match env.get_string(&raw) {
+        Ok(raw) => crate::server::set_pending_link(&String::from(raw)),
+        Err(e) => log::error!("scan: {e}"),
+    }
+}
+
+/// A Phones page QR code read by the phone's camera opened its page, which
+/// opened `beep://link?...` (`LinkActivity`): kept for the UI, as a scanned
+/// one is. `LinkActivity` then brings `MainActivity` up, in this process.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_LinkActivity_nativeLink<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    context: JObject<'l>,
+    url: JString<'l>,
+) {
+    init_logging();
+    let r = init(&mut env, &context);
+    check(&mut env, "init", r);
+    match env.get_string(&url) {
+        Ok(url) => crate::server::set_pending_link(&String::from(url)),
+        Err(e) => log::error!("link: {e}"),
+    }
+}
+
 /// The phone's model (`Build.MODEL`), which the server's Phones page shows
 /// for it ([`crate::server`]).
 pub fn device_name() -> String {

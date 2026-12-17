@@ -331,7 +331,7 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         );
         harness.run_steps(4);
         harness.get_by_label("♥ 151 bpm");
-        harness.get_by_label("84%  Zone 4 · Hard");
+        harness.get_by_label("84%  Zone 4");
         assert!(
             harness.query_by_label(MAX_TITLE).is_none(),
             "{}",
@@ -340,7 +340,7 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         nothing_overlaps(&harness, width, &case("the Test page"));
         live_run(&f, 90.0, 176);
         harness.run_steps(4);
-        harness.get_by_label("98%  Zone 5 · Maximum");
+        harness.get_by_label("98%  Zone 5");
         // (More than run::SLEW_MAX_S on, so the page's clock moves there
         // at once and the reading is a new sample.)
         live_run(&f, 93.0, 80);
