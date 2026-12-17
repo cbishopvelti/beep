@@ -2595,7 +2595,7 @@ mod tests {
     /// The UK police test on the phone alone (a 0.0.7 watch hasn't got it:
     /// it isn't asked, and the page says it needs updating): its table's
     /// levels, shuttles and speeds, every cue on the table's times, the end
-    /// by itself after level 13, and the result kept as 13.12 on 15 m.
+    /// by itself after level 17, and the result kept as 17.14 on 15 m.
     #[test]
     fn the_police_test_runs_alone_by_its_table_to_its_end() {
         let mut t = T::new(true);
@@ -2606,7 +2606,7 @@ mod tests {
         let ready = t.snap();
         assert_eq!(
             (ready.m, ready.p, ready.level, ready.shuttles, ready.dur),
-            (15, Prog::POLICE, 1, 7, 6.9)
+            (15, Prog::POLICE, 1, 7, 6.826)
         );
         let out = t.go(Input::Start);
         assert!(
@@ -2627,31 +2627,31 @@ mod tests {
             w.go(Input::Start).lines,
             [link::start_line(15, Prog::POLICE, false, 3)]
         );
-        // Level 5, shuttle 5 of 9: 3 s past 5.4 (215.1 s).
+        // Level 5, shuttle 5 of 9: 3 s past 5.4 (215.71 s).
         let start = 1003.0;
-        let mut cues = t.frames(start + 218.1, 0.05);
+        let mut cues = t.frames(start + 218.71, 0.05);
         let s = t.snap();
         assert_eq!(
             (s.phase, s.level, s.shuttle, s.shuttles, s.total, s.dist),
             (Phase::Running, 5, 4, 9, 35, 525)
         );
-        assert_eq!(tables::speed_text_for(s.speed, s.p), "9.8");
+        assert_eq!(tables::speed_text_for(s.speed, s.p), "9.9");
         assert!(
-            (s.dur - 5.5).abs() < 1e-9 && (s.left - 2.5).abs() < 1e-6,
+            (s.dur - 5.47).abs() < 1e-9 && (s.left - 2.47).abs() < 1e-6,
             "{}",
             s.left
         );
-        // To the end, by itself: 619.46 s.
-        cues.extend(t.frames(start + 625.0, 0.05));
+        // To the end, by itself: 813.19 s.
+        cues.extend(t.frames(start + 820.0, 0.05));
         let s = t.snap();
         assert_eq!(s.phase, Phase::Done);
         let done = s.result.unwrap();
         assert!(done.on_phone && done.completed);
-        assert_eq!((done.score.text(), done.dist), ("13.12".to_string(), 1875));
-        // Every cue once, on the table's times: 13 levels, 125 shuttles.
+        assert_eq!((done.score.text(), done.dist), ("17.14".to_string(), 2670));
+        // Every cue once, on the table's times: 17 levels, 178 shuttles.
         let count = |c: Cue| cues.iter().filter(|(_, x)| *x == c).count();
-        assert_eq!(count(Cue::Level), 13);
-        assert_eq!(count(Cue::Shuttle), 125 - 13);
+        assert_eq!(count(Cue::Level), 17);
+        assert_eq!(count(Cue::Shuttle), 178 - 17);
         assert_eq!(count(Cue::End), 1);
         let levels: Vec<f64> = cues
             .iter()
@@ -2663,14 +2663,14 @@ mod tests {
             assert!((at - want).abs() < 0.06, "level {l} at {at}, not {want}");
         }
         let (end_at, _) = cues.iter().find(|(_, c)| *c == Cue::End).unwrap();
-        assert!((end_at - start - 619.46).abs() < 0.06, "{end_at}");
+        assert!((end_at - start - 813.193).abs() < 0.06, "{end_at}");
         // Kept, as a police test on 15 m, with a log the watch's format.
         let f = done.f.unwrap();
         let r = t.store.result(&f).unwrap();
         let e = &r.entry;
         assert_eq!(
             (e.m, e.p, e.l, e.s, e.d, e.dur),
-            (15, Prog::POLICE, 13, 12, 1875, 619)
+            (15, Prog::POLICE, 17, 14, 2670, 813)
         );
         let log = t.store.log(&f).unwrap();
         assert_eq!((log.course, log.progression), (15.0, Prog::POLICE));
@@ -2678,8 +2678,8 @@ mod tests {
         assert!(text.starts_with("start,") && text.lines().next().unwrap().ends_with(",15,3"));
         let levels_logged: std::collections::BTreeSet<u32> =
             log.samples.iter().map(|x| x.level as u32).collect();
-        assert_eq!(levels_logged, (1..=13).collect());
-        assert_eq!(e.total_shuttles(), 125);
+        assert_eq!(levels_logged, (1..=17).collect());
+        assert_eq!(e.total_shuttles(), 178);
     }
 
     /// A police test's live for the watch's test `f`, `t` s in.
@@ -2722,11 +2722,11 @@ mod tests {
         t.settings.p = Prog::POLICE;
         t.go(Input::Start);
         let start = 1003.0;
-        // 5.4 is completed at 215.1 s: nothing up to just before it.
-        let before = t.frames(start + 215.05, 0.05);
+        // 5.4 is completed at 215.71 s: nothing up to just before it.
+        let before = t.frames(start + 215.66, 0.05);
         assert!(before.iter().all(|c| c.1 != Cue::Role), "{before:?}");
         let mut cues = before;
-        cues.extend(t.frames(start + 625.0, 0.05));
+        cues.extend(t.frames(start + 820.0, 0.05));
         let at: Vec<f64> = cues
             .iter()
             .filter(|c| c.1 == Cue::Role)
@@ -2734,7 +2734,7 @@ mod tests {
             .collect();
         let want = standards();
         assert_eq!(want.len(), 10);
-        assert!((want[0] - 215.1).abs() < 1e-9, "{}", want[0]);
+        assert!((want[0] - 215.71).abs() < 1e-9, "{}", want[0]);
         assert_eq!(at.len(), want.len(), "{at:?}");
         for (got, want) in at.iter().zip(&want) {
             assert!(got >= want && got - want < 0.06, "{got} for {want}");
@@ -2746,7 +2746,7 @@ mod tests {
         }
         // The shuttles' and levels' beeps are as they were.
         let count = |c: Cue| cues.iter().filter(|(_, x)| *x == c).count();
-        assert_eq!((count(Cue::Level), count(Cue::Shuttle)), (13, 125 - 13));
+        assert_eq!((count(Cue::Level), count(Cue::Shuttle)), (17, 178 - 17));
     }
 
     /// The roles said with each bell, run on the phone alone: one
@@ -2759,7 +2759,7 @@ mod tests {
         t.settings.p = Prog::POLICE;
         t.go(Input::Start);
         let mut reached = Vec::new();
-        while t.now < 1003.0 + 625.0 {
+        while t.now < 1003.0 + 820.0 {
             t.now += 0.05;
             let out = t.go(Input::Frame);
             let bells = out.cues.iter().filter(|c| **c == Cue::Role).count();
@@ -2977,7 +2977,7 @@ mod tests {
             t.settings.p = Prog::POLICE;
             t.go(Input::Start);
             t.frames(1003.0 + 214.0, 0.05);
-            t.now = 1003.0 + 215.1 + late;
+            t.now = 1003.0 + 215.71 + late;
             let cues = t.go(Input::Frame).cues;
             let want: &[Cue] = if played {
                 &[Cue::Shuttle, Cue::Role]
@@ -3008,7 +3008,7 @@ mod tests {
                 t.frames(until, 1.0 / 60.0);
                 t.go(police_live(F, t.now - origin - 0.1));
             }
-            t.now = origin + 215.1 + late;
+            t.now = origin + 215.71 + late;
             let cues = t.go(Input::Frame).cues;
             let want: &[Cue] = if played {
                 &[Cue::Shuttle, Cue::Role]
@@ -3094,7 +3094,7 @@ mod tests {
             .map(|c| c.0)
             .collect();
         assert_eq!(roles.len(), 1, "{roles:?}");
-        assert!((roles[0] - 1003.1 - 215.1).abs() < 0.06, "{roles:?}");
+        assert!((roles[0] - 1003.1 - 215.71).abs() < 0.06, "{roles:?}");
     }
 
     #[test]
@@ -3735,8 +3735,8 @@ mod tests {
         let mut t = T::new(false);
         (t.settings.m, t.settings.p) = (15, Prog::POLICE);
         t.go(Input::Start);
-        let said = frames_said(&mut t, 1003.0 + 625.0, 0.05);
-        assert_eq!(said.len(), 12);
+        let said = frames_said(&mut t, 1003.0 + 820.0, 0.05);
+        assert_eq!(said.len(), 16);
         for (l, (_, n)) in (2..).zip(&said) {
             let speed = tables::speed_text_for(tables::speed(l, Prog::POLICE), Prog::POLICE);
             assert_eq!((n.level, &n.speed, n.bpm), (l, &speed, None));

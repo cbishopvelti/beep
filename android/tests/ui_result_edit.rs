@@ -2,7 +2,7 @@
 //! the demo data, on a small phone with large text (320 dp wide, the
 //! phone's font at 1.5) and at 411 dp and 1.0: Edit by the score opens the
 //! score editor, whose Level and Shuttle steppers stay within the result's
-//! own test (the standard test to 21.16, the UK police test to 13.12, a
+//! own test (the standard test to 21.16, the UK police test to 17.14, a
 //! custom table to its last level's last shuttle, 0.0 at the bottom of
 //! each) and bring the shuttle into a new level's; it says what the score
 //! gives and the recorded score. Cancel, the back key and a tap outside
@@ -321,7 +321,7 @@ fn a_results_score_is_edited_within_its_own_test() {
         assert_eq!(store.result(&f).unwrap().edited, None);
         assert!(store.pending_edits().contains(&(f.clone(), None)));
 
-        // The police test's bounds: 13.12, on 15 m; Done on a test the
+        // The police test's bounds: 17.14, on 15 m; Done on a test the
         // phone ran alone is done (nothing for the watch).
         harness.state_mut().open(Page::Result(police.clone()));
         harness.run_steps(4);
@@ -329,13 +329,13 @@ fn a_results_score_is_edited_within_its_own_test() {
         harness.get_by_label(&gives(15, Prog::POLICE, at(9, 2)));
         all_the_way(&mut harness, "Level up", 15);
         all_the_way(&mut harness, "Shuttle up", 15);
-        harness.get_by_label("13.12: 1875 m");
+        harness.get_by_label("17.14: 2670 m");
         harness.get_by_label("Recorded: 9.2");
         fits(&harness, width, &case("the police test"));
         click(&mut harness, "Done");
         harness.run_steps(3);
         let r = store.result(&police).unwrap();
-        assert_eq!((r.score(), r.entry.d), (at(13, 12), 1875));
+        assert_eq!((r.score(), r.entry.d), (at(17, 14), 2670));
         assert!(!r.edited.unwrap().pending);
         assert!(store.pending_edits().iter().all(|(g, _)| g != &police));
         harness.get_by_label("Edited. Recorded: 9.2");

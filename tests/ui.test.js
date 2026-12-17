@@ -649,17 +649,17 @@ test("the police test: the start screen, countdown, running screen and result sa
   assert.eq(h.eval(`[${BT}.status().m,${BT}.status().p]`), [15, 3]);
   h.tx("DRAWN=[];drawRun()");
   drawn = h.eval("DRAWN");
-  for (const s of ["1", "2/7", "7.8", "km/h", "15m"]) assert(drawn.includes(s), `running, level 1: ${s}: ${drawn}`);
+  for (const s of ["1", "2/7", "7.9", "km/h", "15m"]) assert(drawn.includes(s), `running, level 1: ${s}: ${drawn}`);
   h.tx(`${BT}.cancel()`);
-  // level 5 (9 shuttles of 5.5 s, 9.8 km/h): 5.4 is the standard for officers
+  // level 5 (9 shuttles of 5.47 s, 9.9 km/h): 5.4 is the standard for officers
   startAgo(h, 15, timeAt(h, 15, 5, 3, 3) + 1, { p: 3 });
   await open(h);
   spyDraw(h);
   h.tx("drawRun()");
   drawn = h.eval("DRAWN");
-  for (const s of ["5", "4/9", "9.8", "510m"]) assert(drawn.includes(s), `running, level 5: ${s}: ${drawn}`);
+  for (const s of ["5", "4/9", "9.9", "510m"]) assert(drawn.includes(s), `running, level 5: ${s}: ${drawn}`);
   h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([b,c])};drawRun()");
-  assert.near(h.eval("BARS")[1][0], (3 + 1 / 5.5) / 9, 0.02, "the level bar: shuttle 4 of 9");
+  assert.near(h.eval("BARS")[1][0], (3 + 1 / 5.47) / 9, 0.02, "the level bar: shuttle 4 of 9");
   await h.wait(5000);
   press(h, 150);
   h.tx('DRAWN=[];MENU["Stop & save"]()');

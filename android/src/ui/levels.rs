@@ -120,7 +120,7 @@ pub struct Row {
     pub speed: String,
     pub shuttles: u32,
     /// The seconds a shuttle takes: "8.47" (the police test's to its
-    /// table's tenth, "6.9").
+    /// table's tenth, "6.8").
     pub each: String,
     /// The time by the end of the level: "1:08".
     pub time: String,
@@ -355,7 +355,7 @@ pub fn summary(m: u32, p: Prog) -> String {
 }
 
 /// The police test's standard for officers, in a line: "5.4 (35 shuttles,
-/// 525 m, 3:35) is the standard for officers."
+/// 525 m, 3:36) is the standard for officers."
 pub fn police_standard() -> String {
     let p = Prog::POLICE;
     let m = tables::POLICE_COURSE;
@@ -372,8 +372,7 @@ pub fn police_standard() -> String {
 /// What's said under the police test's table.
 pub fn police_note() -> String {
     format!(
-        "{TAP_NOTE} {} Levels 6 and up are the table as it's commonly published, not the College \
-         of Policing's own figures.",
+        "{TAP_NOTE} {} The times are the College of Policing's own recording, to level 17.",
         police_standard()
     )
 }
@@ -1399,14 +1398,14 @@ mod tests {
         assert_eq!(r[20].cells()[..3], ["21", "18.5", "16"].map(String::from));
         // The police test, on 15 m whatever was asked.
         let r = rows(20, Prog::POLICE);
-        assert_eq!(r.len(), 13);
+        assert_eq!(r.len(), 17);
         assert_eq!(
             r[0].cells(),
-            ["1", "7.8", "7", "6.9", "0:48", "0:48", "105"].map(String::from)
+            ["1", "7.9", "7", "6.8", "0:48", "0:48", "105"].map(String::from)
         );
         assert_eq!(r[4].cells()[0], "5");
         assert!(r.iter().all(|r| r.targets == 0));
-        assert_eq!(r[12].cells()[..2], ["13", "14.0"].map(String::from));
+        assert_eq!(r[16].cells()[..2], ["17", "15.8"].map(String::from));
         // Every level's Lasts is its own time, and they add up to the test.
         for p in [Prog::STANDARD, Prog::POLICE, Prog::Preset(4)] {
             let mut sum = 0.0;
@@ -1584,14 +1583,14 @@ mod tests {
         );
         assert_eq!(
             summary(20, Prog::POLICE),
-            "13 levels, 7.8 to 14.0 kmh, 10 min"
+            "17 levels, 7.9 to 15.8 kmh, 14 min"
         );
         assert!(
             summary(20, Prog::custom(10.0, 0.0).unwrap()).starts_with("21 levels at 10.0 kmh, ")
         );
         assert_eq!(
             police_standard(),
-            "5.4 (35 shuttles, 525 m, 3:35) is the standard for officers."
+            "5.4 (35 shuttles, 525 m, 3:36) is the standard for officers."
         );
     }
 

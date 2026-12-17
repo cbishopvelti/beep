@@ -98,28 +98,33 @@ pub const POLICE: u32 = 3;
 /// The police test's course, metres: it's always run on 15 m.
 pub const POLICE_COURSE: u32 = 15;
 
-/// The police test, levels 1 to 13: the shuttles in each, and the seconds
-/// each of them takes (`lib.js` `POLICE_T`). Levels 1 to 5 are the College
-/// of Policing's published timings (5.4, 35 shuttles, 525 m in 3:35, is
-/// the standard for officers); it publishes nothing past 5.4, and levels 6
-/// to 13 are the commonly published 15 m table, unconfirmed. The one place
-/// on the phone they are: a change goes in `lib.js` too, then
-/// `node tests/fixtures/beeplog/make.js` makes the fixtures the tests hold
-/// this to.
-pub const POLICE_TABLE: [(u32, f64); 13] = [
-    (7, 6.9),
-    (8, 6.4),
-    (8, 6.1),
-    (8, 5.6),
-    (9, 5.5),
-    (9, 5.13),
-    (10, 4.97),
-    (10, 4.78),
-    (10, 4.59),
-    (11, 4.39),
-    (11, 4.16),
-    (12, 3.92),
-    (12, 3.85),
+/// The police test, levels 1 to 17: the shuttles in each, and the seconds
+/// each of them takes (`lib.js` `POLICE_T`), timed from the College of
+/// Policing's own recording ("JRFT MSSR test_01.mp3"): each level's time
+/// between the double beeps around it, over its shuttles. 5.4 (35 shuttles,
+/// 525 m, 3:36) is the standard for officers. The College's printed
+/// table (levels 1 to 5 only) rounds these, and its 5.6 for level 4 is the
+/// recording's 5.75. The one place on the phone they are: a change goes in
+/// `lib.js` too, then `node tests/fixtures/beeplog/make.js` makes the
+/// fixtures the tests hold this to.
+pub const POLICE_TABLE: [(u32, f64); 17] = [
+    (7, 6.826),
+    (8, 6.429),
+    (8, 6.075),
+    (8, 5.752),
+    (9, 5.47),
+    (9, 5.213),
+    (10, 4.976),
+    (10, 4.757),
+    (10, 4.561),
+    (11, 4.377),
+    (11, 4.21),
+    (12, 4.049),
+    (12, 3.907),
+    (13, 3.777),
+    (13, 3.648),
+    (13, 3.534),
+    (14, 3.42),
 ];
 
 /// The police test's standard for officers: 5.4.
@@ -1143,7 +1148,7 @@ mod tests {
             assert!((incline(m, l, p) - grade(kmh, f64::from(m))).abs() < 1e-9);
         }
         // The police test: on 15 m whatever the course.
-        assert!((incline(20, 5, Prog::POLICE) - grade(15.0 * 3.6 / 5.5, 15.0)).abs() < 1e-9);
+        assert!((incline(20, 5, Prog::POLICE) - grade(15.0 * 3.6 / 5.47, 15.0)).abs() < 1e-9);
         let t = |v| incline_text(v);
         assert_eq!(
             [
@@ -1617,29 +1622,33 @@ mod tests {
         }
     }
 
-    /// The UK police 15 m test: its table (the College of Policing's for
-    /// levels 1 to 5, the commonly published one after), worked out here
-    /// rather than read from the constant, and lib.js's numbers.
+    /// The UK police 15 m test: its table (timed from the College of
+    /// Policing's own recording), worked out here rather than read from the
+    /// constant, and lib.js's numbers.
     #[test]
     fn the_police_test_is_its_table_on_15_m() {
         let p = Prog::POLICE;
-        let table: [(u32, f64); 13] = [
-            (7, 6.9),
-            (8, 6.4),
-            (8, 6.1),
-            (8, 5.6),
-            (9, 5.5),
-            (9, 5.13),
-            (10, 4.97),
-            (10, 4.78),
-            (10, 4.59),
-            (11, 4.39),
-            (11, 4.16),
-            (12, 3.92),
-            (12, 3.85),
+        let table: [(u32, f64); 17] = [
+            (7, 6.826),
+            (8, 6.429),
+            (8, 6.075),
+            (8, 5.752),
+            (9, 5.47),
+            (9, 5.213),
+            (10, 4.976),
+            (10, 4.757),
+            (10, 4.561),
+            (11, 4.377),
+            (11, 4.21),
+            (12, 4.049),
+            (12, 3.907),
+            (13, 3.777),
+            (13, 3.648),
+            (13, 3.534),
+            (14, 3.42),
         ];
         assert_eq!(POLICE_TABLE, table);
-        assert_eq!(levels(p), 13);
+        assert_eq!(levels(p), 17);
         assert_eq!(levels(Prog::STANDARD), 21);
         assert_eq!(shuttles(15, p), table.map(|(n, _)| n));
         for (l, (_, secs)) in (1..).zip(table) {
@@ -1659,14 +1668,14 @@ mod tests {
             ),
             (18, 20)
         );
-        // 5.4, the standard for officers: 35 shuttles, 525 m, at 215.1 s
-        // (lib.js: 215.09999999999994, the sums a shuttle at a time).
-        let at = position(15, 215.1, p);
+        // 5.4, the standard for officers: 35 shuttles, 525 m, at 215.71 s
+        // (lib.js: 215.71000000000006, the sums a shuttle at a time).
+        let at = position(15, 215.7101, p);
         assert_eq!((at.level, at.shuttle, at.total), (5, 4, 35));
         assert_eq!(at.total * POLICE_COURSE, 525);
-        assert_eq!(at.shuttle_start, 215.09999999999994);
-        assert!((at.shuttle_start - 215.1).abs() < 1e-9);
-        let before = position(15, 215.09, p);
+        assert_eq!(at.shuttle_start, 215.71000000000006);
+        assert!((at.shuttle_start - 215.71).abs() < 1e-9);
+        let before = position(15, 215.7, p);
         assert_eq!(
             result(15, &before, p),
             Score {
@@ -1683,36 +1692,37 @@ mod tests {
         );
         assert_eq!(POLICE_STANDARD, (5, 4));
         assert_eq!(total_shuttles(15, 5, 4, p), 35);
-        // The end, after level 13: 13.12, 125 shuttles, 1875 m, 10:19.
+        // The end, after level 17: 17.14, 178 shuttles, 2670 m, 13:33.
         let end = test_length(15, p);
-        assert_eq!(end, 619.4599999999994);
+        assert_eq!(end, 813.1930000000006);
         let done = position(15, end, p);
         assert!(done.done);
-        assert_eq!((done.level, done.shuttle, done.total), (13, 12, 125));
+        assert_eq!((done.level, done.shuttle, done.total), (17, 14, 178));
         assert_eq!(
             result(15, &done, p),
             Score {
-                level: 13,
-                shuttle: 12
+                level: 17,
+                shuttle: 14
             }
         );
         let last = position(15, end - 0.01, p);
-        assert_eq!((last.level, last.shuttle, last.done), (13, 11, false));
-        assert_eq!(total_shuttles(15, 13, 12, p), 125);
-        assert_eq!(boundaries(15, p).len(), 126);
-        // The levels start where position says, and nothing past 13.
-        for l in 1..=13 {
+        assert_eq!((last.level, last.shuttle, last.done), (17, 13, false));
+        assert_eq!(total_shuttles(15, 17, 14, p), 178);
+        assert_eq!(boundaries(15, p).len(), 179);
+        // The levels start where position says, and nothing past 17.
+        for l in 1..=17 {
             let at = position(15, level_start(15, l, p) + 1e-9, p);
             assert_eq!((at.level, at.shuttle), (l, 0), "level {l}");
         }
-        assert!(speed(14, p).is_nan() && shuttle_time(15, 0, p).is_nan());
+        assert!(speed(18, p).is_nan() && shuttle_time(15, 0, p).is_nan());
         // As the screens show it.
         assert_eq!(speeds_text(p), "UK police test");
         assert_eq!(p.short(), "Police 15m");
-        assert_eq!(speed_text_for(speed(1, p), p), "7.8");
+        assert_eq!(speed_text_for(speed(1, p), p), "7.9");
         assert_eq!(speed_text_for(speed(2, p), p), "8.4");
-        assert_eq!(speed_text_for(speed(5, p), p), "9.8");
-        assert_eq!(speed_text_for(speed(13, p), p), "14.0");
+        assert_eq!(speed_text_for(speed(4, p), p), "9.4");
+        assert_eq!(speed_text_for(speed(5, p), p), "9.9");
+        assert_eq!(speed_text_for(speed(17, p), p), "15.8");
         assert_eq!(speed_text_for(8.75, Prog::STANDARD), "8.75");
         // Which watch can run it: one that says police (0.0.8).
         assert!(p.is_police() && !p.is_custom() && !Prog::STANDARD.is_police());
@@ -2171,8 +2181,8 @@ mod tests {
             }
             assert_eq!(clamp_score(m, at(last + 3, 1), p), at(last, 1));
         }
-        // The police test's top is 13.12 on any course it's asked for on.
-        assert_eq!(top_score(20, Prog::POLICE).text(), "13.12");
+        // The police test's top is 17.14 on any course it's asked for on.
+        assert_eq!(top_score(20, Prog::POLICE).text(), "17.14");
         assert_eq!(top_score(20, pr(0)).text(), "21.16");
         assert_eq!(top_score(10, table).text(), "3.2");
     }

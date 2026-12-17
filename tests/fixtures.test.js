@@ -56,7 +56,7 @@ const L1 = "beeptest.1781517603.csv", L2 = "beeptest.1781517608.csv";
 const L3 = "beeptest.1781517622.csv";
 /* The table part's test, on TABLES.SHORT (10 m: 2 shuttles of 3 s, 1 of
    2.5 s, 2 of 2 s), run to its end with the Test page open */
-const L4 = "beeptest.1781518253.csv";
+const L4 = "beeptest.1781518443.csv";
 
 /* The exchange: the phone connects (state, unasked); a sync deleting C,
    with the n the phone gives it (state, echoing it); the history fetched; A fetched whole; B from 0, then, after two
@@ -149,7 +149,7 @@ async function exchange(h) {
   await h.gb({ t: "beeptest-set", m: 15, gps: false, p: 3 });
   await h.gb({ t: "beeptest-start", m: 15, p: 3, gps: false, cd: 3 });
   await h.gb({ t: "beeptest-live", on: false });
-  for (let i = 0; i < 70 && h.eval(`${BT}.active()`); i++) await h.wait(10000);
+  for (let i = 0; i < 90 && h.eval(`${BT}.active()`); i++) await h.wait(10000);
   from = ours(h).length;
   await h.gb({ t: "beeptest-get", f: "beeptest.json", at: 0 });
   await untilEnd(h, "beeptest.json", from);
@@ -237,10 +237,10 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
   assert.eq(pol.filter(e => e.event == "live"), [{ event: "live", st: "run", f: L3, m: "15", p: "3", gps: "false", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", mt: "", mw: "" }]);
   assert.eq(pol.filter(e => e.event == "logend").map(e => e.f), ["beeptest.json", L3]);
   const phist = JSON.parse(pol.filter(e => e.f == "beeptest.json" && e.event == "log").map(e => e.d).join(""));
-  assert.eq([phist.length, phist[0].f, phist[0].m, phist[0].p, phist[0].l, phist[0].s, phist[0].d], [4, L3, 15, 3, 13, 12, 1875], "the police test, to its end");
+  assert.eq([phist.length, phist[0].f, phist[0].m, phist[0].p, phist[0].l, phist[0].s, phist[0].d], [4, L3, 15, 3, 17, 14, 2670], "the police test, to its end");
   const plog = pol.filter(e => e.f == L3 && e.event == "log").map(e => e.d).join("");
   assert.eq(plog.split("\n")[0].split(",").slice(3), ["15", "3"], "its log's start line");
-  assert(/\nend,619\.5,13,12,1875,/.test(plog), "its end line");
+  assert(/\nend,813\.2,17,14,2670,/.test(plog), "its end line");
   // the custom table: set (state), the page open (live idle), started
   // (live and state), live every second to its end (live idle saved,
   // state with the new history), its history and log

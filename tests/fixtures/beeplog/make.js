@@ -120,9 +120,9 @@ const LOGS = {
   // the samples are on that course and those speeds' tables.
   custom: test({ start: 1781517600000, tz: -60, m: 18, prog: [8.5, 0.25], dur: 150, gps: true, seed: 9 }),
   // A whole UK police 15 m test (progression 3, as from 0.0.8: the start
-  // line's fifth field is "3"), to its end after level 13 (13.12), on its
+  // line's fifth field is "3"), to its end after level 17 (17.14), on its
   // own table.
-  police: test({ start: 1781604000000, tz: -60, m: 15, prog: 3, dur: 620, seed: 10 }),
+  police: test({ start: 1781604000000, tz: -60, m: 15, prog: 3, dur: 814, seed: 10 }),
   // A 20 m test on 8.5, 9.0, 9.5... (progression 4, as from 0.0.9: the
   // start line's fifth field is "4"), on its tables (8 shuttles in level 1).
   speeds4: test({ start: 1781690400000, tz: 0, m: 20, prog: 4, dur: 130, seed: 11 }),
@@ -169,7 +169,7 @@ const LOGS = {
 
 /* Scores corrected on the phone for some of the logs: a finished test
    (nogps, recorded 4.1, edited up to 5.2), the police test (recorded
-   13.12, its top, edited down to 11.4) and one with no end line
+   17.14, its top, edited down to 11.4) and one with no end line
    (unfinished, edited to 2.3, 12 shuttles of 15 m). */
 const EDITED = {
   nogps: { l: 5, s: 2, d: 680 },

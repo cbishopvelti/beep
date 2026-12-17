@@ -172,52 +172,24 @@ level 2 every level adds 0.5 km/h:
 With the default speeds, both courses use the standard tables below. Each level lasts
 about a minute, so the 15 m course has more shuttles per level:
 
-| Level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 20 m | 7 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 16 |
-| 15 m | 9 | 10 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 20 | 21 |
-
-* **20 m** is the standard multistage fitness test (Léger / UK beep test).
-* **15 m** follows the FitnessGram 15 m PACER lap counts.
-
-With the other speeds, each level has the fewest shuttles that take over a minute, which
-is the rule the standard 20 m table follows:
-
-| Level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 20 m, 8, 8.5 | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 |
-| 15 m, 8, 8.5 | 9 | 10 | 11 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 |
-| 20 m, 8.5, 9 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 16 |
-| 15 m, 8.5, 9 | 10 | 11 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 | 21 |
-| 20 m, 8.5, 9.5 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 16 | 16 |
-| 15 m, 8.5, 9.5 | 10 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 | 21 | 22 |
-
-### The UK police 15 m test
-
-**Speeds** also offers **Police 15m**: the 15 m bleep test UK police forces use for fitness
-(the job-related fitness test). It has its own table, not a progression: 13 levels, each with
-its own number of shuttles and its own time for a shuttle, and it is always run on 15 m.
-Choosing it sets **Course** to 15m; stepping **Course** to another length puts **Speeds** back
-to 8, 9. The start screen says "UK police test", and a result is shown and listed as a police
-one.
-
-| Level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Shuttles | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 10 | 11 | 11 | 12 | 12 |
-| Seconds a shuttle | 6.9 | 6.4 | 6.1 | 5.6 | 5.5 | 5.13 | 4.97 | 4.78 | 4.59 | 4.39 | 4.16 | 3.92 | 3.85 |
-| km/h | 7.8 | 8.4 | 8.9 | 9.6 | 9.8 | 10.5 | 10.9 | 11.3 | 11.8 | 12.3 | 13.0 | 13.8 | 14.0 |
+| Level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Shuttles | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 10 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 |
+| Seconds a shuttle | 6.826 | 6.429 | 6.075 | 5.752 | 5.47 | 5.213 | 4.976 | 4.757 | 4.561 | 4.377 | 4.21 | 4.049 | 3.907 | 3.777 | 3.648 | 3.534 | 3.42 |
+| km/h | 7.9 | 8.4 | 8.9 | 9.4 | 9.9 | 10.4 | 10.9 | 11.4 | 11.8 | 12.3 | 12.8 | 13.3 | 13.8 | 14.3 | 14.8 | 15.3 | 15.8 |
 
 The speed is 15 m over the shuttle's time (15 × 3.6 / seconds, in km/h, to one decimal).
-All 13 levels take 619.5 s (10:19), 125 shuttles, 1875 m.
+All 17 levels take 813.2 s (13:33), 178 shuttles, 2670 m.
 
-Where the numbers come from: levels 1 to 5 are the College of Policing's timings, as its
-*Implementation guidance for fitness testing* (August 2021, page 9) gives them, and **5.4**
-(level 5, shuttle 4: 35 shuttles, 525 m, 3:35, 215.1 s in) is its standard for officers. Its
-level 4 (5.6 s, 9.6 km/h) is close to level 5 (5.5 s, 9.8 km/h); watch app 0.0.21 tried the
-commonly published 15 m table's 6.83, 6.36, 6.11, 5.75, 5.43 s instead, and 0.0.22 went back
-to the College's. Levels 6 to 13 are the table commonly published beyond that, which the College
-doesn't give and which hasn't been checked against an official source, so a result past
-level 5 is a guide rather than an official one. The table is in one place on each side:
+Where the numbers come from: the College of Policing's own recording of the test (its
+practice MP3, `JRFT MSSR test_01.mp3`, linked from its job-related fitness standards page),
+timed beep by beep: a level's time is the time between the double beeps around it, over its
+shuttles. **5.4** (level 5, shuttle 4: 35 shuttles, 525 m, 215.71 s in, 3:36) is the College's
+standard for officers. The College's printed table (levels 1 to 5 only: 6.9, 6.4, 6.1, 5.6,
+5.5 s) rounds these, and its 5.6 s for level 4 is 5.75 s in the recording, which made level
+4 look almost as fast as level 5. Watch apps 0.0.8 to 0.0.20 and 0.0.22 used that printed
+table for levels 1 to 5 and a third-party 15 m table for 6 to 13; 0.0.21 used the third-party
+table throughout. The table is in one place on each side:
 `POLICE_T` in `lib.js` and `POLICE_TABLE` in `android/src/tables.rs` (and
 `tests/fixtures/tables.json`, which checks they agree).
 

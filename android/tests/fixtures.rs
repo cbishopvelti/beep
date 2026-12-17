@@ -78,7 +78,7 @@ const T21: &str = "t8.05x7;8.6x1;9.15x8;9.7x12;10.25x9;10.8x9;11.35x10;11.9x3;12
                    18.5x16;19.05x99";
 const SHORT: &str = "t12x2;14.4x1;18x2";
 /// The table part's test, on [`SHORT`], run to its end.
-const L4: &str = "beeptest.1781518253.csv";
+const L4: &str = "beeptest.1781518443.csv";
 /// When the edit part's edit is made on the phone (Unix ms), after
 /// everything before it: the `n` of the sync that goes with it is this
 /// time ([`EDIT_N`]), which the watch's script sends.
@@ -441,7 +441,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run, w.miss, w.tm),
         (
-            Some("0.0.22"),
+            Some("0.0.23"),
             Some(15),
             Some(true),
             None,
@@ -934,8 +934,8 @@ fn update_watch_txt_asks_for_the_lost_lines_then_says_installed() {
 /// The police part of the watch's lines (after the exchange and the live
 /// part, which the phone's sync engine takes as they come): the UK police
 /// 15 m test set from the phone, started from it, run on the watch to its
-/// end after level 13, its history and log fetched. Every event reads back
-/// as the watch meant it, and the phone keeps the result (13.12, 1875 m, on
+/// end after level 17, its history and log fetched. Every event reads back
+/// as the watch meant it, and the phone keeps the result (17.14, 2670 m, on
 /// 15 m and progression 3) and its log, and that the watch has the police
 /// test.
 #[test]
@@ -1020,14 +1020,14 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
     let e = &r.entry;
     assert_eq!(
         (e.m, e.p, e.l, e.s, e.d, e.dur),
-        (15, Prog::POLICE, 13, 12, 1875, 619)
+        (15, Prog::POLICE, 17, 14, 2670, 813)
     );
-    assert_eq!(e.total_shuttles(), 125);
+    assert_eq!(e.total_shuttles(), 178);
     assert_eq!(store.log_state(L3), LogState::Complete);
     let log = store.log(L3).unwrap();
     assert_eq!((log.course, log.progression), (15.0, Prog::POLICE));
     let end = log.end.unwrap();
-    assert_eq!((end.level, end.shuttle, end.dist), (13.0, 12.0, 1875.0));
+    assert_eq!((end.level, end.shuttle, end.dist), (17.0, 14.0, 2670.0));
     // Its own best: it compares only with police tests.
     assert_eq!(
         store
@@ -1257,7 +1257,7 @@ fn watch_lines_txt_has_a_table_test() {
     let e = &res.entry;
     assert_eq!(
         (e.t, e.m, e.p, e.l, e.s, e.d, e.dur, e.max),
-        (1_781_518_253_600, 10, short, 3, 2, 50, 13, 165)
+        (1_781_518_443_800, 10, short, 3, 2, 50, 13, 165)
     );
     assert_eq!(e.total_shuttles(), 5);
     assert_eq!(store.log_state(L4), LogState::Complete);

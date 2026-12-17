@@ -28,15 +28,17 @@ var TESTS = {
   // 15m version, FitnessGram 15m PACER lap counts
   15: [9,10,11,12,12,13,13,14,14,15,15,16,17,17,18,18,19,19,20,20,21]
 };
-// The UK police 15m test, levels 1 to 13: shuttles (n) and seconds a
-// shuttle (s). 1 to 5 are the College of Policing's timings (its 2021
-// implementation guidance for fitness testing, page 9; 5.4, 35
-// shuttles, 525m in 3:35, is the standard for officers); 6 to 13, past what
-// it publishes, are the commonly published 15m table. The one place on the
-// watch: make the fixtures again after a change (tests/fixtures/beeplog/make.js).
+// The UK police 15m test, levels 1 to 17: shuttles (n) and seconds a
+// shuttle (s), timed from the College of Policing's own recording
+// (assets.college.police.uk, "JRFT MSSR test_01.mp3"): each level's time
+// between the double beeps around it, over its shuttles. 5.4 (35 shuttles,
+// 525m, 3:36) is the standard for officers. The College's printed
+// table (levels 1 to 5: 6.9, 6.4, 6.1, 5.6, 5.5) rounds these, and its 5.6
+// for level 4 is the recording's 5.75. The one place on the watch: make the
+// fixtures again after a change (tests/fixtures/beeplog/make.js).
 var POLICE_T = {
-  n: [7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 12, 12],
-  s: [6.9, 6.4, 6.1, 5.6, 5.5, 5.13, 4.97, 4.78, 4.59, 4.39, 4.16, 3.92, 3.85]
+  n: [7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 12, 12, 13, 13, 13, 14],
+  s: [6.826, 6.429, 6.075, 5.752, 5.47, 5.213, 4.976, 4.757, 4.561, 4.377, 4.21, 4.049, 3.907, 3.777, 3.648, 3.534, 3.42]
 };
 // A custom table (made on the phone): "t", then 1 to 21 levels joined
 // with ";", each <km/h>x<shuttles>, km/h 3 to 25 with at most 2 decimals

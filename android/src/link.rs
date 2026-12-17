@@ -2248,8 +2248,8 @@ mod tests {
             {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.5.csv","el":21,"es":17},
             {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.6.csv","el":5},
             {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.7.csv","el":5.5,"es":2},
-            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.8.csv","el":13,"es":12},
-            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.9.csv","el":14,"es":1}]"#;
+            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.8.csv","el":17,"es":14},
+            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.9.csv","el":18,"es":1}]"#;
         let edited = parse_history_edited(h).unwrap();
         let old = parse_history(h).unwrap();
         assert_eq!(
@@ -2278,8 +2278,8 @@ mod tests {
                 None,
                 None,
                 None,
-                // The police test's own table: 13.12 is its top.
-                at(13, 12),
+                // The police test's own table: 17.14 is its top.
+                at(17, 14),
                 None,
             ]
         );

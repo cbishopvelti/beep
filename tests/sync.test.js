@@ -837,7 +837,7 @@ test("set and start: p 4 from the phone on 20, 15 and 18 m, its speeds and the r
   assert.eq(h.errors, []);
 });
 
-test("start: the police test from the phone with m 18 runs on 15 m by its table, to 13.12, and its log comes through get", async h => {
+test("start: the police test from the phone with m 18 runs on 15 m by its table, to 17.14, and its log comes through get", async h => {
   await h.connect();
   await h.gb({ t: "beeptest-sync", police: 1 });
   await h.load("beeptest.app.js");
@@ -851,32 +851,32 @@ test("start: the police test from the phone with m 18 runs on 15 m by its table,
   const state = ours(h).filter(e => e.event == "state").pop();
   assert.eq([state.run, state.m, state.p, state.police], [st.file, "15", "3", "1"]);
   // the whole test, the phone's Test page saying so every 5 s
-  for (let t = 0; t < 630 && h.eval(`${BT}.active()`); t += 5) {
+  for (let t = 0; t < 830 && h.eval(`${BT}.active()`); t += 5) {
     await h.wait(5000);
     await h.gb({ t: "beeptest-live", on: true });
     ours(h); // (takes them off the watch, whose RAM they'd fill)
   }
-  assert(!h.eval(`${BT}.active()`), "ended by itself after level 13");
+  assert(!h.eval(`${BT}.active()`), "ended by itself after level 17");
   const run = lives(h).filter(e => e.st == "run" && e.f == st.file);
   assert(run.length > 600, "live every second: " + run.length);
   assert(run.every(e => e.m == "15" && e.p == "3"), "15 m, the police test");
   assert.eq(lives(h).filter(e => e.st == "idle" && e.f), [{ event: "live", st: "idle", f: st.file, end: "saved" }]);
   assert.eq(ours(h).filter(e => e.event == "state").pop().run, "");
   const res = history(h)[0];
-  assert.eq([res.f, res.m, res.p, res.l, res.s, res.d], [st.file, 15, 3, 13, 12, 1875]);
+  assert.eq([res.f, res.m, res.p, res.l, res.s, res.d], [st.file, 15, 3, 17, 14, 2670]);
   // the result screen says it (the app was open)
   assert.eq(h.eval("view"), "result");
   // then the phone fetches the history and the log
   let from = ours(h).length;
   await h.gb({ t: "beeptest-get", f: "beeptest.json", at: 0 });
   const hist = JSON.parse(joined(await untilEnd(h, "beeptest.json", from)));
-  assert.eq([hist[0].m, hist[0].p, hist[0].l, hist[0].s], [15, 3, 13, 12]);
+  assert.eq([hist[0].m, hist[0].p, hist[0].l, hist[0].s], [15, 3, 17, 14]);
   from = ours(h).length;
   await h.gb({ t: "beeptest-get", f: st.file, at: 0 });
   const log = joined(await untilEnd(h, st.file, from, 120000));
   assert.eq(log, readFile(h, st.file), "the log, byte for byte");
   assert.eq(log.split("\n")[0].split(",").slice(3), ["15", "3"], "the start line: 15 m, the police test");
-  assert(/^end,619\.5,13,12,1875,/m.test(log), "the end line: " + log.split("\n").slice(-2)[0]);
+  assert(/^end,813\.2,17,14,2670,/m.test(log), "the end line: " + log.split("\n").slice(-2)[0]);
 });
 
 test("set: numbers as any JSON writes them (8.0, 0.50, 1e1) read the same", async h => {
@@ -1526,7 +1526,7 @@ test("edit: a score the result's own test can't have is refused, one by one", as
     [std, [[21, 17], [22, 1], [7, 0], [0, 1], [1, 0], [-1, 1], [7.5, 2], [7, 2.5], ["7", 2], [7, "2"], [7, null], [null, null],
       [NaN, 1], [Infinity, 1], [1e300, 1], [[7], 2]], [[21, 16, 20 * shuttles(20, 0).reduce((a, b) => a + b)], [1, 1, 20], [0, 0, 0]]],
     // the police test: its own table, on 15 m whatever m says
-    [police, [[13, 13], [14, 1], [21, 1]], [[13, 12, 1875], [1, 1, 15], [5, 4, 15 * (shuttles(15, 3).slice(0, 4).reduce((a, b) => a + b) + 4)]]],
+    [police, [[17, 15], [18, 1], [21, 1]], [[17, 14, 2670], [1, 1, 15], [5, 4, 15 * (shuttles(15, 3).slice(0, 4).reduce((a, b) => a + b) + 4)]]],
     // a custom table: level 2 is one shuttle, level 3 the last
     [table, [[2, 2], [4, 1], [3, 3], [1, 3]], [[3, 2, 50], [3, 1, 40], [1, 2, 20]]],
     // custom speeds and 8.5, 9.0, 9.5... (p 4): their own shuttles
