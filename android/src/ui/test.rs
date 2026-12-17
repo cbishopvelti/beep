@@ -551,12 +551,12 @@ fn watch_line(ui: &mut egui::Ui, s: &Snapshot) {
     });
 }
 
-/// A zone beside the percentage: "Zone 4 · Hard" ("Below zone 1" under it).
+/// A zone beside the percentage: "Zone 4" ("Below zone 1" under it).
 pub(crate) fn zone_words(zone: u8) -> String {
     if zone == 0 {
         "Below zone 1".into()
     } else {
-        format!("Zone {zone} · {}", crate::heart::zone_name(zone))
+        format!("Zone {zone}")
     }
 }
 

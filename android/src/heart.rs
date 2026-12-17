@@ -116,18 +116,6 @@ pub fn zone(percent: u32) -> u8 {
     ZONE_FROM.iter().filter(|&&from| percent >= from).count() as u8
 }
 
-/// What a zone is called.
-pub fn zone_name(zone: u8) -> &'static str {
-    match zone {
-        0 => "Resting",
-        1 => "Very light",
-        2 => "Light",
-        3 => "Moderate",
-        4 => "Hard",
-        _ => "Maximum",
-    }
-}
-
 /// The lowest and highest heart rate a log shows, bpm: among its readings
 /// during the test with confidence of at least [`CONFIDENCE`] and a rate a
 /// heart has ([`MIN`]'s bottom to [`MAX`]'s top), the lowest and highest
@@ -417,7 +405,6 @@ mod tests {
             [0, 49, 50, 59, 60, 70, 80, 89, 90, 100, 130].map(zone),
             [0, 0, 1, 1, 2, 3, 4, 4, 5, 5, 5]
         );
-        assert_eq!(zone_name(4), "Hard");
     }
 
     fn log_of(rates: &[(u32, u32)]) -> beeplog::Log {
