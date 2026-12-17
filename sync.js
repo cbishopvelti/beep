@@ -111,7 +111,7 @@ function tombstones() {
    so the phone can tell its answer from a state sent unasked, live "1":
    this watch app has the live link (beeptest-live and the rest), police
    "1": it has the UK police 15m test (p 3), and presets: how many presets
-   it has (p 0 to presets - 1; "5" from 0.0.9, "6" from 0.0.23), and table "1": it takes a
+   it has (p 0 to presets - 1; "5" from 0.0.9, "6" from 0.0.24), and table "1": it takes a
    custom table, "t8.5x7;9x8" (from 0.0.10), and edit "1": it keeps a
    score edited on the phone (beeptest-edit, from 0.0.11), and shift "1":
    it takes beeptest-shift (from 0.0.14), and miss: the auto stop

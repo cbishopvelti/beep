@@ -48,7 +48,7 @@ fn watch_says(v: &str, m: &str, p: &str, police: bool) {
     ]);
     if police {
         e.insert("police".into(), "1".into());
-        // 0.0.23 on: six presets, the printed times being the sixth.
+        // 0.0.24 on: six presets, the printed times being the sixth.
         if v != "0.0.8" {
             e.insert("presets".into(), "6".into());
         }

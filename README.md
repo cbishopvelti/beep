@@ -187,7 +187,7 @@ timed beep by beep: a level's time is the time between the double beeps around i
 shuttles. **5.4** (level 5, shuttle 4: 35 shuttles, 525 m, 215.71 s in, 3:36) is the College's
 standard for officers. The College's printed table (levels 1 to 5 only: 6.9, 6.4, 6.1, 5.6,
 5.5 s) rounds these, and its 5.6 s for level 4 is 5.75 s in the recording, which made level
-4 look almost as fast as level 5. Watch apps 0.0.8 to 0.0.20 and 0.0.22 used that printed
+4 look almost as fast as level 5. Watch apps 0.0.8 to 0.0.20, 0.0.22 and 0.0.23 used that printed
 table for levels 1 to 5 and a third-party 15 m table for 6 to 13; 0.0.21 used the third-party
 table throughout. The table is in one place on each side:
 `POLICE_T` in `lib.js` and `POLICE_TABLE` in `android/src/tables.rs` (and
@@ -198,7 +198,7 @@ police**), or the switch **Printed times for levels 1 to 5, not the recording's*
 phone's Speeds when the police test is chosen. It runs levels 1 to 5 on 6.9, 6.4, 6.1, 5.6 and
 5.5 s and the rest on the recording's times, with the same shuttles (`p` 5, `POLICE_DOC`; 5.4
 comes at 215.1 s, 3:35). Results on it are kept apart from the recording's, as "UK police
-(printed)". A watch app before 0.0.23 doesn't know it: the phone keeps the choice and says so.
+(printed)". A watch app before 0.0.24 doesn't know it: the phone keeps the choice and says so.
 
 **Other courses and custom speeds** are set in the phone app's Settings: any course from
 5 to 50 m, and speeds that start at a given km/h and go up by the same amount every level

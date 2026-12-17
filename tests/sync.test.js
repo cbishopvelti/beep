@@ -812,7 +812,7 @@ test("state: p 4 only once a phone has said it knows 5 presets; police 1 alone i
   assert.eq(h.errors, []);
 });
 
-/* The police test on its printed times (p 5, from 0.0.23) the same way: a
+/* The police test on its printed times (p 5, from 0.0.24) the same way: a
    phone that knows 5 presets doesn't see it, one that knows 6 does; set
    puts the course to 15 m, as for p 3. */
 test("state and set: p 5, the police test on its printed times, once a phone knows 6 presets", async h => {

@@ -55,7 +55,7 @@ pub fn is_course(m: u32) -> bool {
 /// - 3: the UK police test;
 /// - 4: 8.5, 9.0, 9.5... (a watch app has it from 0.0.9);
 /// - 5: the UK police test on the College's printed times
-///   ([`POLICE_DOC`], a watch app has it from 0.0.23).
+///   ([`POLICE_DOC`], a watch app has it from 0.0.24).
 ///
 /// A preset keeps its index for good (results, logs and the watch's
 /// settings have it): a new one goes on the end, and the phone says how
@@ -102,7 +102,7 @@ pub const POLICE: u32 = 3;
 
 /// The same test on the College of Policing's printed times
 /// ([`POLICE_DOC_TABLE`]): preset 5 (`lib.js` `POLICE_DOC`). A watch app
-/// has it from 0.0.23 (its `state` says `presets` `"6"`).
+/// has it from 0.0.24 (its `state` says `presets` `"6"`).
 pub const POLICE_DOC: u32 = 5;
 
 /// The police test's course, metres: it's always run on 15 m.
@@ -321,7 +321,7 @@ impl Prog {
     }
 
     /// Whether it is the UK police test, on either timing (a watch app
-    /// has it from 0.0.8, on the printed times from 0.0.23).
+    /// has it from 0.0.8, on the printed times from 0.0.24).
     pub fn is_police(self) -> bool {
         self == Prog::POLICE || self == Prog::POLICE_DOC
     }
@@ -1623,7 +1623,7 @@ mod tests {
         assert!(watch_takes(20, p, can(true, 5)) && watch_takes(18, p, can(true, 9)));
         assert!(!watch_takes(20, p, can(true, 4)) && !watch_takes(20, p, can(false, 3)));
         assert!(watch_takes(15, Prog::POLICE, can(true, 5)));
-        // The printed times only on a watch that has 6 (0.0.23).
+        // The printed times only on a watch that has 6 (0.0.24).
         assert!(!watch_takes(15, Prog::POLICE_DOC, can(true, 5)));
         assert!(watch_takes(15, Prog::POLICE_DOC, can(true, 6)));
         // Shown in order of speed, every preset once.
