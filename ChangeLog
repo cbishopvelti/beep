@@ -21,3 +21,4 @@
 0.0.21: UK police test: levels 1 to 5 now use the audio's shuttle times (6.83, 6.36, 6.11, 5.75, 5.43 s), so level 4 is no longer almost as fast as level 5; 5.4 still ends at 3:35
 0.0.22: UK police test: levels 1 to 5 back on the College of Policing's shuttle times (6.9, 6.4, 6.1, 5.6, 5.5 s), as its 2021 guidance gives them
 0.0.23: Treadmill: the next level's speed and incline show from the start of each level, not only near its end
+0.0.24: UK police test: every level timed from the College of Policing's own recording, which goes on to level 17 (178 shuttles); its level 4 is 5.75 s a shuttle (9.4 km/h), not the printed 5.6; Speeds has Police doc too, the College's printed times for levels 1 to 5 (6.9, 6.4, 6.1, 5.6, 5.5 s)

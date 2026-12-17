@@ -1024,7 +1024,7 @@ mod tests {
         assert_eq!(to_tcx(&log, 0.0), to_tcx(&parse(LOG), 0.0));
         assert_eq!(to_csv(&log), to_csv(&parse(LOG)));
         for odd in [
-            "5", "1.5", "x", "", "-1", "0x1", "2+1", "8.5+", "0x3", "4", "0x4",
+            "6", "1.5", "x", "", "-1", "0x1", "2+1", "8.5+", "0x3", "4", "0x4",
         ] {
             let p = parse(&format!("start,0,0,20,{odd}\n")).progression;
             let want = match odd {

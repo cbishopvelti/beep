@@ -330,11 +330,13 @@ pub(crate) fn test_types(results: &[TestResult]) -> Vec<Kind> {
 /// What the filter calls a test type, short enough for a chip: "20 m";
 /// on other speeds, how the watch's Speeds menu says them after the
 /// course, "20 m · 8.5, 9.5", "20 m · 8.5 +0.25" or "20 m · Table"; the
-/// police test (always on 15 m), "UK police"; then on a treadmill
+/// police test (always on 15 m), "UK police" ("UK police (printed)" on its printed times); then on a treadmill
 /// [`treadmill_short`], "20 m · Treadmill" (as it's set at first),
 /// "20 m · Treadmill (air)", "20 m · Treadmill 2.0%".
 pub(crate) fn type_label((m, p, tm): Kind) -> String {
-    let course = if p.is_police() {
+    let course = if p == Prog::POLICE_DOC {
+        "UK police (printed)".into()
+    } else if p.is_police() {
         "UK police".into()
     } else if p == Prog::STANDARD {
         format!("{m} m")

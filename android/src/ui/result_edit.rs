@@ -224,11 +224,11 @@ mod tests {
         assert_eq!(step_shuttle(&r, at(21, 16), 1), at(21, 16));
         assert_eq!(step_shuttle(&r, at(21, 15), 1), at(21, 16));
         assert_eq!(step_shuttle(&r, at(0, 0), 1), at(0, 0));
-        // The police test: 13 levels, its last 12 shuttles.
+        // The police test: 17 levels, its last 14 shuttles.
         let r = result(15, Prog::POLICE, at(9, 2));
-        assert_eq!(step_level(&r, at(13, 12), 1), at(13, 12));
-        assert_eq!(step_shuttle(&r, at(13, 12), 1), at(13, 12));
-        assert_eq!(step_level(&r, at(12, 11), 1), at(13, 11));
+        assert_eq!(step_level(&r, at(17, 14), 1), at(17, 14));
+        assert_eq!(step_shuttle(&r, at(17, 14), 1), at(17, 14));
+        assert_eq!(step_level(&r, at(16, 12), 1), at(17, 12));
         // A custom table: level 2 is one shuttle, so only 2.0 (2.1 is 3.0).
         let t = Prog::parse_text("t12x2;14.4x1;18x2").unwrap();
         let r = result(10, t, at(2, 0));

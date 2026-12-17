@@ -2198,7 +2198,7 @@ mod tests {
         // (from before the speeds) on the standard ones.
         std::fs::write(
             dir.path().join("results.json"),
-            r#"{"results":[{"f":"x"},{"f":"beeptest.1.csv","t":1,"m":20,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0,"nolog":true},{"f":"beeptest.4.csv","t":1,"m":20,"p":5,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0},{"f":"beeptest.5.csv","t":1,"m":20,"p":"1","l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0}],"tombstones":[{"f":"beeptest.2.csv","state":"pending"},{"f":"y","state":"done"},{"f":"beeptest.3.csv","state":"maybe"}],"hist":"5:6","listed":["beeptest.1.csv",7,"../z"]}"#,
+            r#"{"results":[{"f":"x"},{"f":"beeptest.1.csv","t":1,"m":20,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0,"nolog":true},{"f":"beeptest.4.csv","t":1,"m":20,"p":6,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0},{"f":"beeptest.5.csv","t":1,"m":20,"p":"1","l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0}],"tombstones":[{"f":"beeptest.2.csv","state":"pending"},{"f":"y","state":"done"},{"f":"beeptest.3.csv","state":"maybe"}],"hist":"5:6","listed":["beeptest.1.csv",7,"../z"]}"#,
         )
         .unwrap();
         assert_eq!(names(&store), vec!["beeptest.1.csv"]);
@@ -2333,7 +2333,7 @@ mod tests {
                 ..WatchState::default()
             }
         );
-        std::fs::write(dir.path().join("watch.json"), r#"{"p":5}"#).unwrap();
+        std::fs::write(dir.path().join("watch.json"), r#"{"p":6}"#).unwrap();
         assert_eq!(store.watch_state().p, None);
 
         store.set_theme(Theme::Dark).unwrap();

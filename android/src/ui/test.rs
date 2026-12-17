@@ -2149,14 +2149,14 @@ mod tests {
         assert_eq!(at(11, 10), 11);
         assert_eq!(at(15, 10), 15);
         assert_eq!(at(3, 1), 3);
-        // Never more than the test has: 21, the police test's 13.
+        // Never more than the test has: 21, the police test's 17.
         assert_eq!(at(5, 25), 21);
         let police = Snapshot {
             p: Prog::POLICE,
             m: 15,
             ..snap(Phase::Running)
         };
-        assert_eq!(level_segments(&police, 21).0, 13);
+        assert_eq!(level_segments(&police, 21).0, 17);
         assert_eq!(level_segments(&police, 10).0, 10);
         // Custom speeds: their table's count.
         let custom = Prog::custom(8.5, 0.25).unwrap();
@@ -2201,7 +2201,7 @@ mod tests {
                 },
                 21
             ),
-            (13, 0, 0.0)
+            (17, 0, 0.0)
         );
         // Done: what was reached. 12.4 with 10 set: 12 levels, 11 run,
         // 4 of the 12th's 11 shuttles.

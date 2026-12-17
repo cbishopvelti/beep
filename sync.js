@@ -111,7 +111,7 @@ function tombstones() {
    so the phone can tell its answer from a state sent unasked, live "1":
    this watch app has the live link (beeptest-live and the rest), police
    "1": it has the UK police 15m test (p 3), and presets: how many presets
-   it has (p 0 to presets - 1; "5" from 0.0.9), and table "1": it takes a
+   it has (p 0 to presets - 1; "5" from 0.0.9, "6" from 0.0.24), and table "1": it takes a
    custom table, "t8.5x7;9x8" (from 0.0.10), and edit "1": it keeps a
    score edited on the phone (beeptest-edit, from 0.0.11), and shift "1":
    it takes beeptest-shift (from 0.0.14), and miss: the auto stop
@@ -322,7 +322,7 @@ function save(e) {
   var m = b.course(e.m), p = b.prog(e.p);
   if (m) {
     s.m = m;
-    if (m != 15 && m != 20 && p !== b.POLICE) s.cm = m;
+    if (m != 15 && m != 20 && !b.isPolice(p)) s.cm = m;
   }
   if (typeof e.gps == "boolean") s.gps = e.gps;
   if (e.miss !== undefined && b.misses(e.miss) === e.miss) s.miss = e.miss;
@@ -332,8 +332,8 @@ function save(e) {
   if (p !== undefined) {
     s.p = p;
     if (typeof p != "number") s.cp = p;
-  } else if (m && m != 15 && s.p === b.POLICE) s.p = 0;
-  if (s.p === b.POLICE) s.m = 15;
+  } else if (m && m != 15 && b.isPolice(s.p)) s.p = 0;
+  if (b.isPolice(s.p)) s.m = 15;
   S.writeJSON(SETTINGS, s);
   Bangle.emit("beeptest", { type: "settings" });
 }

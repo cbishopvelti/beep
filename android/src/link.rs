@@ -367,7 +367,7 @@ pub fn json_str(s: &str) -> String {
     out
 }
 
-/// `\x10GB({"t":"beeptest-sync","police":1,"presets":5,"table":1,"edit":1,"del":[...],"n":"..."})\n`:
+/// `\x10GB({"t":"beeptest-sync","police":1,"presets":6,"table":1,"edit":1,"del":[...],"n":"..."})\n`:
 /// asks the watch to delete the results named in `del` (log file names)
 /// and answer `state`, which echoes `n` (a string of digits that tells this
 /// sync's answer from any other `state`). `del` is left out when there are
@@ -1280,15 +1280,15 @@ mod tests {
     fn the_lines_are_exactly_these() {
         assert_eq!(
             sync_line(&[], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"edit\":1})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":6,\"table\":1,\"edit\":1})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into(), "beeptest.22.csv".into()], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"edit\":1,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":6,\"table\":1,\"edit\":1,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into()], Some("1781400000050")),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"edit\":1,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":6,\"table\":1,\"edit\":1,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
         );
         assert_eq!(
             get_line(HISTORY, 0),
@@ -1547,7 +1547,7 @@ mod tests {
             live.insert("presets".into(), bad.into());
             assert_eq!(presets(&live), 4, "{bad:?}");
         }
-        live.insert("p".into(), "5".into());
+        live.insert("p".into(), "6".into());
         assert!(parse_event(&live).is_err(), "a preset the phone hasn't got");
         // 0.0.10 says table, and its p can be one; a table that isn't
         // canonical is refused, as any bad p.
@@ -1688,7 +1688,7 @@ mod tests {
             with("v", &"9".repeat(33)),
             with("v", "0.0.6\n"),
             with("v", "\u{e9}"),
-            with("p", "5"),
+            with("p", "6"),
             with("p", "-1"),
             with("p", "1.0"),
             with("p", " 1"),
@@ -1879,7 +1879,7 @@ mod tests {
             {"t":2,"m":20,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0,"f":"beeptest.1781344800.csv"},
             {"t":3,"m":20,"p":2,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.7.csv"},
             {"t":3,"m":15,"p":0,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.8.csv"},
-            {"t":3,"m":20,"p":5,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.9.csv"},
+            {"t":3,"m":20,"p":6,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.9.csv"},
             {"t":3,"m":20,"p":1.4,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.10.csv"},
             {"t":3,"m":20,"p":"1","l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.11.csv"},
             {"t":3,"m":20,"p":-1,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.12.csv"},
@@ -2067,7 +2067,7 @@ mod tests {
             live(&[("f", "../x")]),
             live(&[("f", "beepphone.1.csv")]),
             live(&[("m", "4")]),
-            live(&[("p", "5")]),
+            live(&[("p", "6")]),
             live(&[("gps", "")]),
             live(&[("t", "")]),
             live(&[("t", "1e3")]),
@@ -2248,8 +2248,8 @@ mod tests {
             {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.5.csv","el":21,"es":17},
             {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.6.csv","el":5},
             {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.7.csv","el":5.5,"es":2},
-            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.8.csv","el":13,"es":12},
-            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.9.csv","el":14,"es":1}]"#;
+            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.8.csv","el":17,"es":14},
+            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.9.csv","el":18,"es":1}]"#;
         let edited = parse_history_edited(h).unwrap();
         let old = parse_history(h).unwrap();
         assert_eq!(
@@ -2278,8 +2278,8 @@ mod tests {
                 None,
                 None,
                 None,
-                // The police test's own table: 13.12 is its top.
-                at(13, 12),
+                // The police test's own table: 17.14 is its top.
+                at(17, 14),
                 None,
             ]
         );

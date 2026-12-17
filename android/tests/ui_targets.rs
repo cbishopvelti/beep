@@ -146,7 +146,7 @@ fn targets_are_added_changed_and_deleted_in_the_levels() {
             click(&mut harness, "Earlier shuttle");
         }
         harness.get_by_label("6 of 9");
-        harness.get_by_label("37 shuttles, 555 m, 3:46 in.");
+        harness.get_by_label("37 shuttles, 555 m, 3:47 in.");
         fits(
             &harness,
             "New target",

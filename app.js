@@ -42,7 +42,7 @@ function readSettings() {
   else s.cp = c;
   courses = [20, 15];
   if (s.cm) courses.push(s.cm);
-  speeds = [0, 1, 4, 2, bt.POLICE];
+  speeds = [0, 1, 4, 2, bt.POLICE, bt.POLICE_DOC];
   if (s.cp) speeds.push(s.cp);
 }
 readSettings();
@@ -65,7 +65,7 @@ function kmh(v) {
 // table's times) with one decimal, 7.8
 function levelKmh(l, p) {
   var v = bt.speed(l, p);
-  return p === bt.POLICE ? v.toFixed(1) : kmh(v);
+  return bt.isPolice(p) ? v.toFixed(1) : kmh(v);
 }
 
 // Treadmill mode: level l's incline with the setting's options f, "1.3%"
@@ -84,6 +84,7 @@ function fmtSpeeds(p) {
   if (typeof p == "string") return "Custom table";
   p = bt.prog(p) || 0;
   if (p === bt.POLICE) return "UK police test";
+  if (p === bt.POLICE_DOC) return "UK police, printed";
   return [1, 2, 3].map(function (l) { return levelKmh(l, p); }).join(", ") + "... km/h";
 }
 
@@ -91,6 +92,7 @@ function fmtSpeeds(p) {
 // "8.5 +0.25", "Police 15m", or a custom table, "Table"
 function fmtProg(p) {
   if (p === bt.POLICE) return "Police 15m";
+  if (p === bt.POLICE_DOC) return "Police doc";
   if (typeof p == "string") return "Table";
   return typeof p == "object" ? p[0] + " +" + p[1] : bt.PROGS[p].join(", ");
 }
@@ -98,7 +100,7 @@ function fmtProg(p) {
 // A result's course, "15m", "police" for the police test, or "table" for
 // a custom table (as short: the Results list has little room)
 function fmtCourse(res) {
-  return (res.p === bt.POLICE ? "police" : typeof res.p == "string" ? "table" : (res.m || 20) + "m") + (res.tm ? " tm" : "");
+  return (bt.isPolice(res.p) ? "police" : typeof res.p == "string" ? "table" : (res.m || 20) + "m") + (res.tm ? " tm" : "");
 }
 
 /* A result's score, "8.1", the one the phone edited when it has one
@@ -319,7 +321,7 @@ function showMenu(stopAt, sel) {
         // the police test is on 15m only: another course, the standard speeds
         onchange: function (v) {
           settings.m = courses[v];
-          if (settings.p === bt.POLICE && settings.m != 15) m.Speeds.value = settings.p = 0;
+          if (bt.isPolice(settings.p) && settings.m != 15) m.Speeds.value = settings.p = 0;
           storage.writeJSON(SETTINGS, settings);
           require("beeptest.sync").state();
         }
@@ -331,7 +333,7 @@ function showMenu(stopAt, sel) {
         // (and the police test sets the course to 15m)
         onchange: function (v) {
           settings.p = speeds[v];
-          if (settings.p === bt.POLICE) m.Course.value = courses.indexOf(settings.m = 15);
+          if (bt.isPolice(settings.p)) m.Course.value = courses.indexOf(settings.m = 15);
           storage.writeJSON(SETTINGS, settings);
           require("beeptest.sync").state();
         }

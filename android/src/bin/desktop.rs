@@ -36,9 +36,10 @@
 //!   just saved; with `BEEP_HEART`, its heart rate heard on the way), `settings`, `technical` (Technical settings), `servers` (the Servers page; `servers-edit`, `servers-add` and `servers-delete` with a form or Delete's question open), `settings-custom` (an 18 m course and
 //!   custom speeds, 8.5 km/h and 0.25 more a level), `settings-preset4`
 //!   (8.5, 9.0, 9.5...), `settings-police` (the UK police test, which
-//!   fixes the distance at 15 m), `levels` (Settings with every level of
+//!   fixes the distance at 15 m; `settings-police-printed` on its printed
+//!   times), `levels` (Settings with every level of
 //!   the standard test on 20 m open), `levels-police` (the police
-//!   test's), `settings-table` (Settings with a table of the user's own: 8.5
+//!   test's; `levels-police-printed` on its printed times), `settings-table` (Settings with a table of the user's own: 8.5
 //!   km/h and 0.5 more a level on 20 m, level 2 given 4 more shuttles, on
 //!   a watch with tables, 0.0.10), `levels-table` (that, with its levels
 //!   open to edit), `level-edit` (custom speeds 8.5 +0.5 with their
@@ -310,10 +311,15 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             });
             app.open(Page::Settings);
         }
-        "settings-police" => {
+        "settings-police" | "settings-police-printed" => {
+            let p = if page == "settings-police" {
+                Prog::POLICE
+            } else {
+                Prog::POLICE_DOC
+            };
             platform::dispatch(Input::SetTest {
                 m: None,
-                p: Some(Prog::POLICE),
+                p: Some(p),
                 gps: None,
                 beep: None,
             });
@@ -321,11 +327,11 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         }
         // Settings with every level open: the standard test on 20 m, or the
         // UK police test.
-        "levels" | "levels-police" => {
-            let p = if page == "levels" {
-                Prog::STANDARD
-            } else {
-                Prog::POLICE
+        "levels" | "levels-police" | "levels-police-printed" => {
+            let p = match page {
+                "levels" => Prog::STANDARD,
+                "levels-police" => Prog::POLICE,
+                _ => Prog::POLICE_DOC,
             };
             platform::dispatch(Input::SetTest {
                 m: Some(20),

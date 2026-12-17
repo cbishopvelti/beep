@@ -121,8 +121,8 @@ test("course, speeds and GPS choices are remembered and used", async h => {
   press(h, 150);
   assert.eq(h.eval("MENU.Speeds.value"), 0, "standard speeds by default");
   // in order of speed, not of p: 8.5, 9 (p 4) before 8.5, 9.5 (p 2)
-  assert.eq(h.eval("[0,1,2,3,4].map(MENU.Speeds.format)"), ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", "Police 15m"]);
-  assert.eq(h.eval("MENU.Speeds.max"), 4);
+  assert.eq(h.eval("[0,1,2,3,4,5].map(MENU.Speeds.format)"), ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", "Police 15m", "Police doc"]);
+  assert.eq(h.eval("MENU.Speeds.max"), 5);
   h.tx('MENU.Course.onchange(1);MENU.Speeds.onchange(3);MENU["GPS speed"].onchange(true)');
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, p: 2, gps: true });
   await h.load("beeptest.app.js");
@@ -495,15 +495,15 @@ test("menu: Course offers the custom course after 20m and 15m, Speeds the custom
   press(h, 150);
   assert.eq(h.eval("[MENU.Course.max,MENU.Course.value,MENU.Course.format(MENU.Course.value)]"), [2, 2, "18m"]);
   assert.eq(h.eval("[0,1,2].map(MENU.Course.format)"), ["20m", "15m", "18m"]);
-  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value]"), [5, 5]);
-  assert.eq(h.eval("[0,1,2,3,4,5].map(MENU.Speeds.format)"), ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", "Police 15m", "8.5 +0.25"]);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value]"), [6, 6]);
+  assert.eq(h.eval("[0,1,2,3,4,5,6].map(MENU.Speeds.format)"), ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", "Police 15m", "Police doc", "8.5 +0.25"]);
   // a standard course and speeds chosen: the custom ones stay on offer
   h.tx("MENU.Course.onchange(0);MENU.Speeds.onchange(1)");
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, cm: 18, p: 1, cp: [8.5, 0.25] });
   await open(h);
   press(h, 150);
-  assert.eq(h.eval("[MENU.Course.max,MENU.Course.value,MENU.Speeds.max,MENU.Speeds.value]"), [2, 0, 5, 1]);
-  h.tx("MENU.Course.onchange(2);MENU.Speeds.onchange(5)");
+  assert.eq(h.eval("[MENU.Course.max,MENU.Course.value,MENU.Speeds.max,MENU.Speeds.value]"), [2, 0, 6, 1]);
+  h.tx("MENU.Course.onchange(2);MENU.Speeds.onchange(6)");
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), CUSTOM);
 });
 
@@ -511,7 +511,7 @@ test("menu: no custom course or speeds until the phone sets them", async h => {
   h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:15,p:2,cm:20,cp:[99,0]})');
   await open(h);
   press(h, 150);
-  assert.eq(h.eval("[MENU.Course.max,MENU.Speeds.max]"), [1, 4]);
+  assert.eq(h.eval("[MENU.Course.max,MENU.Speeds.max]"), [1, 5]);
 });
 
 test("a custom course and speeds: the start screen, countdown, running screen and result say them", async h => {
@@ -560,7 +560,7 @@ test("menu: 8.5, 9 is third in Speeds, between 8, 8.5 and 8.5, 9.5, and any cour
   await open(h);
   press(h, 150);
   assert.eq(h.eval("[MENU.Course.format(MENU.Course.value),MENU.Speeds.value,MENU.Speeds.format(MENU.Speeds.value),MENU.Speeds.max]"),
-    ["18m", 2, "8.5, 9", 5]);
+    ["18m", 2, "8.5, 9", 6]);
   h.tx("MENU.Speeds.value=1;MENU.Speeds.onchange(1);MENU.Speeds.value=2;MENU.Speeds.onchange(2)");
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 18, cm: 18, p: 4, cp: [8.5, 0.25] });
 });
@@ -634,6 +634,17 @@ test("menu: Speeds offers the police test, which sets Course to 15m; another cou
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 18, cm: 18, p: 0, cp: [8.5, 0.25] });
 });
 
+test("menu: Speeds offers the police test on its printed times next, also on 15m only", async h => {
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("MENU.Speeds.format(5)"), "Police doc");
+  assert(h.eval('g.setFont("12x20").stringWidth("Speeds")+g.stringWidth("Police doc")') <= 176 - 12, "fits the menu's row");
+  h.tx("MENU.Speeds.value=5;MENU.Speeds.onchange(5)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, p: 5 });
+  h.tx("MENU.Course.value=0;MENU.Course.onchange(0)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, p: 0 });
+});
+
 test("the police test: the start screen, countdown, running screen and result say it", async h => {
   // a settings file with it on another course is on 15m
   h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:20,p:3})');
@@ -649,17 +660,17 @@ test("the police test: the start screen, countdown, running screen and result sa
   assert.eq(h.eval(`[${BT}.status().m,${BT}.status().p]`), [15, 3]);
   h.tx("DRAWN=[];drawRun()");
   drawn = h.eval("DRAWN");
-  for (const s of ["1", "2/7", "7.8", "km/h", "15m"]) assert(drawn.includes(s), `running, level 1: ${s}: ${drawn}`);
+  for (const s of ["1", "2/7", "7.9", "km/h", "15m"]) assert(drawn.includes(s), `running, level 1: ${s}: ${drawn}`);
   h.tx(`${BT}.cancel()`);
-  // level 5 (9 shuttles of 5.5 s, 9.8 km/h): 5.4 is the standard for officers
+  // level 5 (9 shuttles of 5.47 s, 9.9 km/h): 5.4 is the standard for officers
   startAgo(h, 15, timeAt(h, 15, 5, 3, 3) + 1, { p: 3 });
   await open(h);
   spyDraw(h);
   h.tx("drawRun()");
   drawn = h.eval("DRAWN");
-  for (const s of ["5", "4/9", "9.8", "510m"]) assert(drawn.includes(s), `running, level 5: ${s}: ${drawn}`);
+  for (const s of ["5", "4/9", "9.9", "510m"]) assert(drawn.includes(s), `running, level 5: ${s}: ${drawn}`);
   h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([b,c])};drawRun()");
-  assert.near(h.eval("BARS")[1][0], (3 + 1 / 5.5) / 9, 0.02, "the level bar: shuttle 4 of 9");
+  assert.near(h.eval("BARS")[1][0], (3 + 1 / 5.47) / 9, 0.02, "the level bar: shuttle 4 of 9");
   await h.wait(5000);
   press(h, 150);
   h.tx('DRAWN=[];MENU["Stop & save"]()');
@@ -684,7 +695,7 @@ test("menu: Speeds offers a custom table the phone set as Table, after the prese
   h.tx(`require("Storage").writeJSON("beeptest.settings.json",${JSON.stringify(TABLE)})`);
   await open(h);
   press(h, 150);
-  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value,MENU.Speeds.format(MENU.Speeds.value)]"), [5, 5, "Table"]);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value,MENU.Speeds.format(MENU.Speeds.value)]"), [6, 6, "Table"]);
   assert(h.eval('g.setFont("12x20").stringWidth("Speeds")+g.stringWidth("Table")') <= 176 - 12, "fits the menu's row");
   // a preset and the police test chosen: the table stays on offer, as it was
   h.tx("MENU.Speeds.value=1;MENU.Speeds.onchange(1)");
@@ -693,9 +704,9 @@ test("menu: Speeds offers a custom table the phone set as Table, after the prese
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, cm: 18, p: 3, cp: TABLES.T21 });
   await open(h);
   press(h, 150);
-  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.format(5)]"), [5, "Table"]);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.format(6)]"), [6, "Table"]);
   // back to it, and any course keeps it (a table runs on any course)
-  h.tx("MENU.Speeds.value=5;MENU.Speeds.onchange(5);MENU.Course.value=2;MENU.Course.onchange(2)");
+  h.tx("MENU.Speeds.value=6;MENU.Speeds.onchange(6);MENU.Course.value=2;MENU.Course.onchange(2)");
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), TABLE);
   h.tx("MENU.Course.value=0;MENU.Course.onchange(0)");
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, cm: 18, p: TABLES.T21, cp: TABLES.T21 });
@@ -703,7 +714,7 @@ test("menu: Speeds offers a custom table the phone set as Table, after the prese
   h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:20,p:"t8.50x7",cp:"t8.5x7;"})');
   await open(h);
   press(h, 150);
-  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value]"), [4, 0]);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value]"), [5, 0]);
 });
 
 test("a custom table: the start screen, countdown, running screen, result and Results say it", async h => {
