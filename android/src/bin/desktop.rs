@@ -71,6 +71,8 @@
 //! - `BEEP_LATE`: the pretend watch's turn detection says this many beeps
 //!   late (in a row, or with `BEEP_AUTO_STOP` as it says; `0`: turning in
 //!   time; unset: it can't tell yet).
+//! - `BEEP_STATUS_OPEN`: the Status page's boxes to start open, by name
+//!   (`Watch,Servers`), or `all`; they start shut otherwise.
 //! - `BEEP_SHOT`: a PNG to write a second after it opens (`BEEP_SHOT_AFTER`
 //!   s), then it quits.
 //! - `BEEP_PAGE=test-phone`: a test started on the phone alone, with no

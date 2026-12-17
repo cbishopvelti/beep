@@ -11,9 +11,9 @@
 //!   which downloads it from the server and hands it to Android's
 //!   installer ([`server::update_app`]).
 //! - **Servers**, a box under it (`ui/server.rs`, a page of its own
-//!   before): a Server row for the one in use (signed in, how the last
-//!   sync went: [`server_summary`]), then the list, with Use, Edit,
-//!   Delete, Add a server and Scan QR code.
+//!   before): the list, with Use, Edit, Delete, Add a server and Scan QR
+//!   code; the one in use has a dot for how it's doing (signed in, how the
+//!   last sync went: [`server_summary`]).
 //!
 //! The watch's settings are Settings', not here.
 
@@ -129,7 +129,7 @@ fn phone(app: &mut App, ui: &mut egui::Ui) {
     let build_row = in_use.map(|s| server_build_summary(s.app.as_ref(), crate::VERSION));
     let update = server::app_update();
     let (dot, head) = phone_summary(build_row.as_ref().map(|r| r.0), &update, &ours);
-    status::boxed(ui, "Phone app", dot, &head, dot == Dot::Red, |ui| {
+    status::boxed(ui, "Phone app", dot, &head, |ui| {
         status::row(ui, "This app", None, &ours, false, |ui| {
             status::fact(ui, "Version", crate::VERSION);
             status::fact(ui, "Built", &super::technical::built_at(crate::built()));
@@ -230,49 +230,6 @@ fn server_build_detail(ui: &mut egui::Ui, app: Option<&ServerApp>, dot: Dot) {
     } else {
         text.weak()
     });
-}
-
-/// The Servers box's Server row, open: the server in use, whom the phone is signed in to
-/// it as, and the last sync (Sync now is on its card, under Servers).
-pub(crate) fn server_detail(ui: &mut egui::Ui, list: &[Saved], now_ms: i64) {
-    let Some(s) = list.iter().find(|s| s.in_use) else {
-        let words = if list.is_empty() {
-            "Sync results with a Beep server: add one below."
-        } else {
-            "No server is in use: pick one below."
-        };
-        ui.label(RichText::new(words).small().weak());
-        return;
-    };
-    status::fact(ui, "Server", &s.title());
-    let host = server::host_of(&s.server);
-    if host != s.title() {
-        status::fact(ui, "Address", &host);
-    }
-    let Some(email) = &s.email else {
-        match &s.last.signed_out {
-            Some(why) => {
-                ui.label(RichText::new(format!("Signed out: {why}")).color(Dot::Red.color()));
-            }
-            None => {
-                ui.label(
-                    RichText::new("Not signed in: sign in below.")
-                        .small()
-                        .weak(),
-                );
-            }
-        }
-        return;
-    };
-    status::fact(ui, "Signed in as", email);
-    let last = s.last.at.map_or_else(
-        || "never".into(),
-        |at| status::when(at / 1000, now_ms / 1000),
-    );
-    status::fact(ui, "Last sync", &last);
-    if let Some(e) = &s.last.error {
-        ui.label(RichText::new(format!("The last sync didn't work: {e}")).color(Dot::Red.color()));
-    }
 }
 
 #[cfg(test)]

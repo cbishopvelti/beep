@@ -81,7 +81,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     harness.run_steps(3);
 
-    // The menu: Test, Results, Status, Settings, Technical settings, in that
+    // The menu: Test, Results, Settings, Status, Technical settings, in that
     // order.
     harness.get_by_label("Menu").click();
     harness.run_steps(15);
@@ -89,8 +89,8 @@ fn the_menu_the_watch_settings_and_the_theme() {
     let tops: Vec<f32> = [
         "Test",
         "Results",
-        "Status",
         "Settings",
+        "Status",
         "Technical settings",
     ]
     .iter()
@@ -100,6 +100,11 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.get_by_label_contains("   Status").click();
     harness.run_steps(15);
     assert_eq!(harness.state().page(), &Page::Status);
+    // The Watch box starts shut: open it.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Watch")
+        .click();
+    harness.run_steps(3);
     // The watch has the Beep Test this app carries: the row is shut.
     let v = &watch_app::carried().unwrap().version;
     harness.get_by_label(&format!("Beep Test {v}, up to date"));

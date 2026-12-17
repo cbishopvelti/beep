@@ -107,21 +107,13 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let list = server::servers(&app.store);
     let (dot, _) = super::status_page::server_summary(&list, server::syncing(), platform::now_ms());
     let words = head_words(&list);
-    let now_ms = platform::now_ms();
-    let (_, row_words) = super::status_page::server_summary(&list, server::syncing(), now_ms);
-    status::boxed(ui, "Servers", dot, &words, dot == Dot::Red, |ui| {
-        // How the server in use is doing, as a row; shut until tapped, as
-        // its entry under it says the same at length.
-        status::row(ui, "Server", Some(dot), &row_words, false, |ui| {
-            super::status_page::server_detail(ui, &list, now_ms);
-        });
-        status::line(ui);
-        list_body(app, ui, &list);
+    status::boxed(ui, "Servers", dot, &words, |ui| {
+        list_body(app, ui, &list, dot);
     });
 }
 
 /// What's in the box: each server, a hairline between, then Add a server.
-fn list_body(app: &mut App, ui: &mut egui::Ui, list: &[Saved]) {
+fn list_body(app: &mut App, ui: &mut egui::Ui, list: &[Saved], dot: Dot) {
     if let Some(n) = &app.server.notice {
         ui.label(RichText::new(n).color(super::RED));
         status::line(ui);
@@ -147,7 +139,7 @@ fn list_body(app: &mut App, ui: &mut egui::Ui, list: &[Saved]) {
         if editing {
             edit_card(app, ui);
         } else {
-            server_card(app, ui, s);
+            server_card(app, ui, s, dot);
         }
         status::line(ui);
     }
@@ -178,12 +170,18 @@ fn list_body(app: &mut App, ui: &mut egui::Ui, list: &[Saved]) {
     );
 }
 
-/// A saved server, in the box.
-fn server_card(app: &mut App, ui: &mut egui::Ui, s: &Saved) {
+/// A saved server, in the box. The one in use has `dot` before its name:
+/// how it's doing (signed in, how its last sync went), as the box's head.
+fn server_card(app: &mut App, ui: &mut egui::Ui, s: &Saved, dot: Dot) {
     let (signing, state) = server::sign_in_state();
     let signing_here = signing == Some(s.id) && state != SignIn::Idle;
     ui.vertical(|ui| {
         ui.horizontal(|ui| {
+            if s.in_use {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter().circle_filled(rect.center(), 5.0, dot.color());
+            }
             ui.label(RichText::new(s.title()).font(medium(17.0)).strong());
             if s.in_use {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

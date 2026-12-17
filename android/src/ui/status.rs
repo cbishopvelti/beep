@@ -49,7 +49,9 @@ pub fn row(
     // A tap is remembered for the state it was made in: a row shut while
     // green opens again when it turns red.
     let id = ui.id().with(("status-row", name, fine));
-    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(!fine);
+    let mut open = ui
+        .data(|d| d.get_temp::<bool>(id))
+        .unwrap_or(!fine || starts_open(name));
     let head = ui.horizontal(|ui| {
         ui.set_min_height(28.0);
         let (rect, _) =
@@ -87,18 +89,19 @@ pub fn row(
 }
 
 /// A box of rows: its head has a dot, a name, a few words and a chevron,
-/// and tapping the head opens and shuts it. It's open until it's shut; one
-/// shut while fine opens again when something goes `wrong` (as a [`row`]).
+/// and tapping the head opens and shuts it. It starts shut, red or not:
+/// the head's dot and words say how it's doing (Chris's choice).
 pub fn boxed(
     ui: &mut egui::Ui,
     name: &str,
     dot: Dot,
     summary: &str,
-    wrong: bool,
     body: impl FnOnce(&mut egui::Ui),
 ) {
-    let id = ui.id().with(("status-box", name, !wrong));
-    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
+    let id = ui.id().with(("status-box", name));
+    let mut open = ui
+        .data(|d| d.get_temp::<bool>(id))
+        .unwrap_or_else(|| starts_open(name));
     super::card(ui, |ui| {
         let head = ui.horizontal(|ui| {
             ui.set_min_height(36.0);
@@ -134,6 +137,17 @@ pub fn boxed(
             body(ui);
         }
     });
+}
+
+/// Whether the box or row called `name` starts open: never on the phone; on
+/// the desktop, when `BEEP_STATUS_OPEN` names it (`Watch,Connection`, or
+/// `all` for every one), for screenshots.
+fn starts_open(name: &str) -> bool {
+    if cfg!(target_os = "android") {
+        return false;
+    }
+    std::env::var("BEEP_STATUS_OPEN")
+        .is_ok_and(|v| v == "all" || v.split(',').any(|n| n.trim() == name))
 }
 
 /// A row's or a box's few words: amber or red with its dot, else weak.

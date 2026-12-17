@@ -72,17 +72,24 @@ fn installing_beep_test_from_the_watch_page() {
         .unwrap();
     let payload = watch_app::carried().unwrap();
     let ours = payload.version.clone();
+    let again = format!("Reinstall Beep Test {}", watch_app::shown(&ours));
     let mut harness = Harness::builder()
         .with_size([411.0, 1600.0])
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     harness.run_steps(3);
     harness.state_mut().open(Page::Status);
     harness.run_steps(5);
+    // The Watch box starts shut: open it.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Watch")
+        .click();
+    harness.run_steps(3);
     platform::take_sent();
 
     // Not known: the row is open, with the button that installs it.
     harness.get_by_label("Not known yet");
-    harness.get_by_label(&format!("Beep Test {ours}"));
+    // This app's, with when it was made.
+    harness.get_by_label_contains(&format!("Beep Test {ours} · "));
     harness
         .get_by_label(&format!("Install Beep Test {ours}"))
         .click();
@@ -149,10 +156,10 @@ fn installing_beep_test_from_the_watch_page() {
 
     // The same version: it offers to send it again, but not while a test
     // runs on the watch.
-    assert!(!disabled(&harness, "Send it again"));
+    assert!(!disabled(&harness, &again));
     watch_says(&ours, None, &format!("beeptest.{}.csv", health::now_s()));
     harness.run_steps(3);
-    assert!(disabled(&harness, "Send it again"));
+    assert!(disabled(&harness, &again));
     harness.get_by_label("A test is running on the watch: update it once the test ends.");
 
     // It ends; sent again, the watch has no room: it says why, and the sync
@@ -160,7 +167,7 @@ fn installing_beep_test_from_the_watch_page() {
     watch_says(&ours, None, "");
     platform::take_sent();
     harness.run_steps(3);
-    harness.get_by_label("Send it again").click();
+    harness.get_by_label(&again).click();
     harness.run_steps(3);
     assert_eq!(platform::take_sent(), [CLEAR]);
     updated(false, "", "storage");
@@ -170,7 +177,7 @@ fn installing_beep_test_from_the_watch_page() {
     assert_eq!(harness.query_all_by_label("Update failed").count(), 2);
     harness.get_by_label_contains("the watch hasn't the room for it");
     // It can go again.
-    harness.get_by_label("Send it again");
+    harness.get_by_label(&again);
 
     // A watch with an older one: an update that's stopped from the page
     // sends nothing more, and the sync goes again at once.

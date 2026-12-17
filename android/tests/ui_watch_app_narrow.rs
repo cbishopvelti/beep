@@ -46,6 +46,11 @@ fn watch_page(width: f32, scale: f32) -> Harness<'static, App> {
     harness.run_steps(3);
     harness.state_mut().open(Page::Status);
     harness.run_steps(5);
+    // The Watch box starts shut: open it.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Watch")
+        .click();
+    harness.run_steps(3);
     harness
 }
 
@@ -113,7 +118,8 @@ fn the_watch_app_row_fits_on_small_phones_with_large_text() {
     let facts = [
         "On the watch".to_string(),
         "In this app".to_string(),
-        format!("Beep Test {ours}"),
+        // This app's, with when it was made.
+        format!("Beep Test {ours} · "),
     ];
     for (width, scale) in CASES {
         let harness = watch_page(width, scale);

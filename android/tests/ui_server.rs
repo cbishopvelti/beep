@@ -60,6 +60,9 @@ fn servers_page() {
     h.run_steps(3);
     h.state_mut().open(Page::Status);
     h.run_steps(5);
+    // The Servers box starts shut: open it.
+    h.get_by_role_and_label(Role::Button, "Servers").click();
+    h.run_steps(3);
 
     // None yet: Add a server asks for a name and an address.
     h.get_by_label("No servers yet.");
@@ -74,8 +77,7 @@ fn servers_page() {
     h.get_by_label("Home");
     h.get_by_label("In use");
     h.get_by_label("127.0.0.1:9");
-    // Its entry says so, and the Server row above it.
-    assert_eq!(h.query_all_by_label("Not signed in").count(), 2);
+    h.get_by_label("Not signed in");
     h.get_by_role_and_label(Role::TextInput, "Code");
     assert!(
         h.query_by_role_and_label(Role::TextInput, "Password")

@@ -130,12 +130,13 @@ pub enum Page {
 
 impl Page {
     /// The pages the menu offers, in order, Test first: the page the app
-    /// opens on (a result opens from Results).
+    /// opens on (a result opens from Results); Status under Settings,
+    /// above Technical settings (Chris, 2026-12-17).
     pub const MENU: [Page; 5] = [
         Page::Test,
         Page::Results,
-        Page::Status,
         Page::Settings,
+        Page::Status,
         Page::Technical,
     ];
 
@@ -158,7 +159,7 @@ impl Page {
             Page::Results | Page::Result(_) | Page::Progress => "🏆",
             Page::Test => "⏱",
             Page::Status => "🚦",
-            Page::Settings => "⚙",
+            Page::Settings => "🏃",
             Page::Technical => "🔧",
         }
     }
