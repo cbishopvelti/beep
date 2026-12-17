@@ -67,6 +67,8 @@
 //! - `BEEP_AUTO_STOP`: how Settings' Auto stop counts, as Settings would:
 //!   `test` (late beeps in the whole test) or `warn` (warnings only).
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
+//! - `BEEP_NOTICE=off`: Android hides the test's notification (Technical
+//!   settings says Hidden, with Allow).
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
 //! - `BEEP_LATE`: the pretend watch's turn detection says this many beeps
 //!   late (in a row, or with `BEEP_AUTO_STOP` as it says; `0`: turning in

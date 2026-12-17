@@ -3,7 +3,8 @@
 //! itself, so Settings keeps to what sets the test (the treadmill's
 //! incline, braking and weight included: Chris counts them as the test's).
 //!
-//! - **Sounds** (Beep on the phone, Say at each new level), **Rings** (Test
+//! - **Sounds** (Beep on the phone, Say at each new level, and whether the
+//!   "Beep test running" notification shows, with Allow), **Rings** (Test
 //!   ring levels, Police role levels with the bell and the voice) and
 //!   **Recording** (Record GPS speed on the watch): `ui/test_settings.rs`'s
 //!   [`technical`](super::test_settings::technical).

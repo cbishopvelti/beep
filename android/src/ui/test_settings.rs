@@ -529,6 +529,43 @@ pub(crate) fn too_old(watch: &WatchState, set: &TestSettings) -> bool {
 /// level), **Rings** (Test ring levels, Police role levels on the rings
 /// with the bell and the voice at each target), and **Recording** (Record
 /// GPS speed on the watch, and whether that isn't on the watch yet).
+/// The Sounds row about the notification a test shows while it runs.
+pub(crate) const NOTICE: &str = "Notification while a test runs";
+
+/// The "Beep test running" notification (`TestService`, which keeps a test
+/// beeping with the screen off): Shown or Hidden, as Android has it (from
+/// Android 13 it's hidden until the app may post notifications), and a
+/// button: Allow (Android's question the first time, else the app's
+/// notification settings) or, shown, Change (those settings).
+fn notice_row(ui: &mut egui::Ui) {
+    let shown = platform::notice_shown();
+    ui.add_space(4.0);
+    ui.add(egui::Label::new(NOTICE).wrap());
+    chip::row(ui, |ui| {
+        let (word, color) = if shown {
+            ("Shown", status::green_text(ui))
+        } else {
+            ("Hidden", status::amber_text(ui))
+        };
+        ui.label(RichText::new(word).small().color(color));
+        let label = if shown { "Change" } else { "Allow" };
+        if chip::show(ui, label, chip::Kind::Button).clicked() {
+            platform::allow_notice();
+        }
+    });
+    ui.add(
+        egui::Label::new(
+            RichText::new(
+                "A test keeps beeping with the screen off either way. The notification \
+                 shows it's running, and opens the app.",
+            )
+            .small()
+            .weak(),
+        )
+        .wrap(),
+    );
+}
+
 pub(super) fn technical(app: &mut App, ui: &mut egui::Ui) {
     let stored = app.view.settings.clone();
     let pending = app.view.pending;
@@ -540,6 +577,7 @@ pub(super) fn technical(app: &mut App, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 8.0;
         beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
         super::say::rows(ui, &mut app.view.settings.say);
+        notice_row(ui);
     });
     ui.add_space(12.0);
     // My best's levels, as the ring shows them (no more than the test has);

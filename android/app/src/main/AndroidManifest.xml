@@ -20,6 +20,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- The phone's test beeping with the screen off (TestService): a
+         media playback foreground service while it runs, holding a
+         partial wake lock. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Syncing results with a Beep server (the Servers page), when
          the phone is signed in to one. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -82,6 +87,13 @@
             android:name=".WatchService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- Keeps the phone's test beeping with the screen off or the app
+             in the background, while it counts down or runs. -->
+        <service
+            android:name=".TestService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- Starts WatchService again after a reboot or an app update, when
              the direct link is on. -->
