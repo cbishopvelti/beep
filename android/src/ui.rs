@@ -334,6 +334,12 @@ pub struct App {
     /// Scroll the page back to the top (after opening a page other than
     /// Results, which keeps its place: back from a result is where it was).
     to_top: bool,
+    /// How far down the page the screen reached on the last frame (points
+    /// from the page's top): the page is kept at least that long, so a
+    /// part that gets shorter (Fixed incline swapping Treadmill's options
+    /// for its box) doesn't pull what's above it down under the finger.
+    /// It lets go as the page is scrolled up; 0 for a page just opened.
+    floor: f32,
     /// The keyboard's height on the last frame (points), to scroll the
     /// field typed in into sight when it comes up.
     keyboard: f32,
@@ -370,6 +376,7 @@ impl App {
             last_tick: None,
             text_checked: None,
             to_top: false,
+            floor: 0.0,
             keyboard: 0.0,
             typing: None,
         }
@@ -440,6 +447,7 @@ impl App {
                 self.from_progress = self.page == Page::Progress;
             }
             self.to_top = page != Page::Results;
+            self.floor = 0.0;
             self.page = page;
             self.result = result::State::default();
             self.error = None;
@@ -852,7 +860,9 @@ impl App {
                     .auto_shrink([false, false]);
                 if std::mem::take(&mut self.to_top) {
                     scroll = scroll.vertical_scroll_offset(0.0);
+                    self.floor = 0.0;
                 }
+                let floor = self.floor;
                 let scrolled = scroll.show(ui, |ui| {
                     ui.add_space(8.0);
                     if let Some(pull) = pull {
@@ -875,12 +885,20 @@ impl App {
                     }
                     // Clear of the navigation bar at the end.
                     ui.add_space(24.0 + below);
+                    // No shorter than what the screen showed last frame:
+                    // scrolled to the end, a part getting shorter would
+                    // otherwise move the page down by as much.
+                    let short = floor - ui.min_rect().height();
+                    if short > 0.0 {
+                        ui.add_space(short);
+                    }
                     let typing = self.typing.map(|(_, ime)| ime);
                     if reveal && let Some(ime) = ctx.output(|o| o.ime).or(typing) {
                         ui.scroll_to_rect(ime.rect.expand(12.0), None);
                     }
                 });
                 self.pull.scrolled(scrolled.state.offset.y);
+                self.floor = scrolled.state.offset.y + scrolled.inner_rect.height();
             });
         dialog::set_bottom(ctx, bottom);
         result::delete_dialog(self, ctx);
