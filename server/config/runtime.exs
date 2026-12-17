@@ -61,19 +61,9 @@ if config_env() != :test do
   # Anyone may register while this is 1; the first account always can (Beep.Accounts).
   config :beep, :open_registration, System.get_env("BEEP_OPEN_REGISTRATION") == "1"
 
-  # The Apps page: where the phone app's versions are kept, the beep checkout they're built from
-  # (dev builds from this one), and whether it runs adb (BEEP_ADB=0 turns it off).
-  if dir = System.get_env("BEEP_APK_DIR"), do: config(:beep, Beep.Apks, dir: dir)
-
-  builder =
-    [
-      repo: System.get_env("BEEP_REPO"),
-      bdb: System.get_env("BEEP_BDB"),
-      rust_targets: System.get_env("BEEP_RUST_TARGETS")
-    ]
-    |> Enum.reject(fn {_k, v} -> v in [nil, ""] end)
-
-  if builder != [], do: config(:beep, Beep.Apks.Builder, builder)
+  # The Apps page: the beep checkout whose build of the phone app it offers (dev's is this one),
+  # and whether it runs adb (BEEP_ADB=0 turns it off).
+  if repo = System.get_env("BEEP_REPO"), do: config(:beep, Beep.Apps, checkout: repo)
 
   if System.get_env("BEEP_ADB") == "0", do: config(:beep, Beep.Apps, adb: false)
   if adb = System.get_env("ADB"), do: config(:beep, Beep.Apps, adb_path: adb)

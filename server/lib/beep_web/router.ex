@@ -27,12 +27,11 @@ defmodule BeepWeb.Router do
     post "/sign-out", DeviceApiController, :sign_out
   end
 
-  # A phone app version to download (Beep.Apks), for the signed-in first account.
+  # The phone app built from the checkout (Beep.Apps), for the signed-in first account.
   scope "/", BeepWeb do
     pipe_through [:browser, :require_authenticated_user]
 
-    get "/apks/:id/beep.apk", ApkController, :download
-    post "/apks/upload", ApkController, :upload
+    get "/downloads/beep.apk", ApkController, :download
   end
 
   # Enable the Swoosh mailbox preview in development

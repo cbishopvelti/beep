@@ -1,26 +1,25 @@
 defmodule BeepWeb.AppsPage do
   @moduledoc """
-  The phone app's versions, and the phones adb sees on this machine.
+  The phone app built from this checkout, and the phones adb sees on this machine.
 
-  - **Versions** (`Beep.Apks`): build one from a branch of the beep repo here
-    (`Beep.Apks.Builder`, Gradle's output shown as it comes), or upload an APK
-    (`BeepWeb.ApkController`); each has its build time (from its versionCode), branch and commit,
-    the watch app it carries, Download, and Delete.
+  - **Phone app** (`Beep.Apps.android_build/0`): the one build there is, made from the checkout
+    the server runs from by `bin/ensure-android-apk`, which clawswap runs on `up` and after every
+    switch and pull. The page shows its version (`0.1.185`), when it was built, the branch and
+    commit, the watch app it carries, and Download; and says so when the checkout has moved on
+    since, or the last build didn't happen (`Beep.Apps.android_build_status/0`).
   - **Phones** (`Beep.Apps.Adb`, as blink's Apps page): each phone adb sees, plugged in or over
-    wireless debugging, with the build it has (and which version here that is), whether a newer
-    one is here, and Install for the newest; each version has Install on each phone too. An older
-    build than the phone's is never forced on it: that would mean uninstalling, which deletes the
-    phone's results. Below, pairing and connecting a phone over Wi-Fi.
+    wireless debugging, with the version it has, whether this build is newer, and Install. A
+    build older than the phone's is never forced on it: that would mean uninstalling, which
+    deletes the phone's results. Below, pairing and connecting a phone over Wi-Fi.
 
-  Both run commands on this machine, so the page is only for the server's first account
+  It runs commands on this machine, so the page is only for the server's first account
   (`Beep.Accounts.first_user?/1`), and only from this machine or its local network
   (`allowed?/1`).
   """
 
   use Hologram.Page
 
-  alias Beep.Apks
-  alias Beep.Apks.Builder
+  alias Beep.Apps
   alias Beep.Apps.Adb
 
   route("/apps")
@@ -35,43 +34,46 @@ defmodule BeepWeb.AppsPage do
 
   def init(_params, component, server) do
     allowed = allowed?(server)
-    {csrf_token, server} = csrf_token(server)
 
-    component =
-      component
-      |> put_state(:allowed, allowed)
-      |> put_state(:csrf_token, csrf_token)
-      |> put_state(:adb, allowed and Beep.Apps.adb_install?())
-      |> put_state(versions_state())
-      |> put_state(:build, build_state(if(allowed, do: Builder.status())))
-      |> put_state(:branch, "main")
-      |> put_state(:branches, [])
-      |> put_state(:confirm_delete, nil)
-      |> put_state(:flash, get_stash(server, :flash))
-      # adb can take seconds to list the phones (starting its server, asking each which build it
-      # has), so the page shows first and asks for them after (:loaded).
-      |> put_state(:busy, if(allowed, do: "Looking for phones…"))
-      |> put_state(:result, nil)
-      |> put_state(queue: [], pending: [], earlier: [], running_title: nil)
-      |> put_state(:qr, nil)
-      |> put_state(devices: if(allowed, do: nil, else: []), devices_error: nil)
-      |> put_state(last_addresses(allowed))
-      |> put_action(:loaded)
-
-    if allowed,
-      do: {component, put_subscription(server, Apks.channel())},
-      else: component
+    component
+    |> put_state(:allowed, allowed)
+    |> put_state(:adb, allowed and Apps.adb_install?())
+    |> put_state(:build, build_state(allowed))
+    # adb can take seconds to list the phones (starting its server, asking each which build it
+    # has), so the page shows first and asks for them after (:loaded).
+    |> put_state(:busy, if(allowed, do: "Looking for phones…"))
+    |> put_state(:result, nil)
+    |> put_state(queue: [], pending: [], earlier: [], running_title: nil)
+    |> put_state(:qr, nil)
+    |> put_state(devices: if(allowed, do: nil, else: []), devices_error: nil)
+    |> put_state(last_addresses(allowed))
+    |> put_action(:loaded)
   end
 
   def template do
     ~HOLO"""
     <h1 class="text-2xl font-semibold">Apps</h1>
     {%if !@allowed}
-      <p id="apps-not-allowed" class="mt-4 text-base-content/70">This page builds the phone app and installs it with adb on the computer running this server, so it's only for the server's first account, from this computer or its local network.</p>
+      <p id="apps-not-allowed" class="mt-4 text-base-content/70">This page installs the phone app with adb on the computer running this server, so it's only for the server's first account, from this computer or its local network.</p>
     {%else}
-    <p class="mt-2 text-base-content/70">The phone app's versions, built here from a branch or uploaded, and the phones adb sees on this computer.</p>
-    {%if @flash["info"]}<p id="flash-info" class="alert alert-info mt-4">{@flash["info"]}</p>{/if}
-    {%if @flash["error"]}<p id="flash-error" class="alert alert-error mt-4">{@flash["error"]}</p>{/if}
+    <p class="mt-2 text-base-content/70">The phone app built from this checkout, and the phones adb sees on this computer.</p>
+
+    <section id="build" class="mt-6 rounded-box border border-base-300 p-4">
+      <h2 class="text-lg font-semibold">Phone app</h2>
+      {%if @build.present}
+        <div class="mt-2 flex flex-wrap items-center gap-2">
+          <span id="build-version" class="font-medium">Beep Test {@build.version}</span>
+          {%if @build.watch}<span id="build-watch" class="badge badge-sm badge-outline">Watch app {@build.watch}</span>{/if}
+          <span class="text-sm text-base-content/70">{@build.size}</span>
+          <a id="build-download" class="btn btn-xs btn-ghost ml-auto" href="/downloads/beep.apk">Download</a>
+        </div>
+        <p id="build-built" class="mt-1 text-sm text-base-content/70">Built {@build.built}{%if @build.source}, from {@build.source}{/if}</p>
+        {%if @build.moved}<p id="build-moved" class="mt-2 text-sm text-warning">{@build.moved}</p>{/if}
+      {%else}
+        <p id="build-none" class="mt-2 text-sm text-base-content/70">{@build.none}</p>
+      {/if}
+      {%if @build.status}<p id="build-status" class="mt-2 text-sm text-warning">{@build.status}</p>{/if}
+    </section>
 
     <section id="phones" class="mt-6 rounded-box border border-base-300 p-4">
       <div class="flex items-center gap-2">
@@ -102,8 +104,8 @@ defmodule BeepWeb.AppsPage do
               </div>
               {%if device.state == "device"}
                 <div class="mt-2 flex flex-wrap items-center gap-2">
-                  {%if device.newest}
-                    <button class="btn btn-xs btn-primary adb-install" disabled={Enum.member?(@pending, "install:" <> device.serial)} $click={:run, op: "install", serial: device.serial, version: device.newest, label: "Installing on #{device.model}…", title: "#{device.newest_label} on #{device.model}"}>{device.button}</button>
+                  {%if device.button}
+                    <button class="btn btn-xs btn-primary adb-install" disabled={Enum.member?(@pending, "install:" <> device.serial)} $click={:run, op: "install", serial: device.serial, label: "Installing on #{device.model}…", title: "#{device.install_title} on #{device.model}"}>{device.button}</button>
                   {/if}
                   <span class="adb-version text-sm text-base-content/70">{device.installed}</span>
                   {%if device.update}<span class={"adb-update text-sm #{device.update_class}"}>{device.update}</span>{/if}
@@ -166,71 +168,6 @@ defmodule BeepWeb.AppsPage do
       {/if}
     </section>
 
-    <section id="build" class="mt-6 rounded-box border border-base-300 p-4">
-      <h2 class="text-lg font-semibold">Build a version</h2>
-      <p class="mt-1 text-sm text-base-content/70">Fetches the branch from GitHub and builds the phone app from it on this computer with Gradle (for arm64 phones). The first build takes several minutes; later ones reuse what it built.</p>
-      <form id="build-form" class="mt-3 flex flex-wrap items-center gap-2" $submit="build">
-        <input id="build-branch" name="branch" class="input input-sm w-72" list="build-branches" value={@branch} $change="branch_typed" autocomplete="off" />
-        <datalist id="build-branches">
-          {%for b <- @branches}<option value={b}></option>{/for}
-        </datalist>
-        <button id="build-start" type="submit" class="btn btn-sm btn-primary" disabled={@build.building != nil}>Build</button>
-        <button id="build-branches-load" type="button" class="btn btn-sm btn-ghost" $click={command: :branches}>List branches</button>
-      </form>
-      {%if @build.building}
-        <p id="build-step" class="mt-3 text-sm font-medium">Building {@build.building}: {@build.step}…</p>
-        <pre id="build-lines" class="mt-2 max-h-72 overflow-auto rounded-box bg-base-200 p-2 text-xs">{@build.lines}</pre>
-      {/if}
-      {%if @build.last}
-        <p id="build-last" class={"mt-3 whitespace-pre-wrap text-sm #{@build.last_class}"}>{@build.last_text}</p>
-      {/if}
-      {%if @build.error}<p id="build-error" class="mt-3 text-sm text-error">{@build.error}</p>{/if}
-
-      <h3 class="mt-6 font-semibold">Or upload an APK</h3>
-      <form id="upload-form" class="mt-2 flex flex-wrap items-center gap-2" action="/apks/upload" method="post" enctype="multipart/form-data">
-        <input type="hidden" name="_csrf_token" value={@csrf_token} />
-        <input id="upload-file" type="file" name="apk" accept=".apk" class="file-input file-input-sm" />
-        <input name="note" class="input input-sm w-64" placeholder="What it is (optional)" autocomplete="off" />
-        <button id="upload-start" type="submit" class="btn btn-sm">Upload</button>
-      </form>
-    </section>
-
-    <section id="versions" class="mt-6 rounded-box border border-base-300 p-4">
-      <h2 class="text-lg font-semibold">Versions</h2>
-      {%if @versions == []}
-        <p id="no-versions" class="mt-2 text-sm text-base-content/70">None yet: build one above.</p>
-      {%else}
-        <ul class="mt-2 divide-y divide-base-300">
-          {%for v <- @versions}
-            <li class="version py-3" id={"version-" <> v.id}>
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="version-built font-medium">{v.label}</span>
-                {%if v.newest}<span class="badge badge-sm badge-primary">Newest</span>{/if}
-                {%if v.watch}<span class="version-watch badge badge-sm badge-outline">Watch app {v.watch}</span>{/if}
-                <span class="text-sm text-base-content/70">{v.size}</span>
-                <a class="version-download btn btn-xs btn-ghost ml-auto" href={"/apks/" <> v.id <> "/beep.apk"}>Download</a>
-                {%if @confirm_delete == v.id}
-                  <button class="version-delete-confirm btn btn-xs btn-error" $click={command: :delete, params: %{id: v.id}}>Delete</button>
-                  <button class="btn btn-xs" $click={:confirm_delete, id: nil}>Cancel</button>
-                {%else}
-                  <button class="version-delete btn btn-xs btn-ghost" $click={:confirm_delete, id: v.id}>Delete</button>
-                {/if}
-              </div>
-              <p class="version-source mt-1 text-sm text-base-content/70">{v.source}</p>
-              {%if @devices != nil}
-                <div class="mt-2 flex flex-wrap gap-2">
-                  {%for device <- @devices}
-                    {%if device.state == "device"}
-                      <button class="version-install btn btn-xs" disabled={Enum.member?(@pending, "install:" <> device.serial)} $click={:run, op: "install", serial: device.serial, version: v.id, label: "Installing on #{device.model}…", title: "#{v.label} on #{device.model}"}>Install on {device.model}</button>
-                    {/if}
-                  {/for}
-                </div>
-              {/if}
-            </li>
-          {/for}
-        </ul>
-      {/if}
-    </section>
     {/if}
     """
   end
@@ -242,41 +179,6 @@ defmodule BeepWeb.AppsPage do
       do: put_command(component, :adb, op: "devices"),
       else: put_state(component, :busy, nil)
   end
-
-  def action(:branch_typed, params, component),
-    do: put_state(component, :branch, params.event.value)
-
-  def action(:build, params, component) do
-    branch = field(params.event, :branch)
-
-    component
-    |> put_state(:branch, branch)
-    |> put_command(:build, branch: branch)
-  end
-
-  def action(:branches, params, component), do: put_state(component, :branches, params.branches)
-
-  def action(:build_started, params, component),
-    do: put_state(component, :build, params.build)
-
-  # A version added or deleted, or a build's progress (Beep.Apks.changed/1, broadcast).
-  def action(:apks_changed, params, component) do
-    component =
-      case params do
-        %{build: build} -> put_state(component, :build, build_state(build))
-        _ -> component
-      end
-
-    put_command(component, :versions)
-  end
-
-  def action(:versions, params, component) do
-    component
-    |> put_state(params.versions_state)
-    |> put_state(:devices, with_versions(component.state.devices, params.phone_lines))
-  end
-
-  def action(:confirm_delete, %{id: id}, component), do: put_state(component, :confirm_delete, id)
 
   def action(:pair, params, component) do
     form = params.event
@@ -415,16 +317,10 @@ defmodule BeepWeb.AppsPage do
   # A form field from $submit's event data.
   defp field(form, key), do: Map.get(form, key) || Map.get(form, Atom.to_string(key)) || ""
 
-  # The phones with the lines worked out on the server for each (`phone_lines/2`), by serial.
-  defp with_versions(nil, _lines), do: nil
-
-  defp with_versions(devices, lines),
-    do: Enum.map(devices, fn d -> Map.merge(d, Map.get(lines, d.serial, %{})) end)
-
   ## Commands
 
   def command(op, params, server)
-      when op in [:build, :branches, :versions, :delete, :adb_qr_new, :adb_qr_wait, :adb] do
+      when op in [:adb_qr_new, :adb_qr_wait, :adb] do
     if allowed?(server), do: allowed_command(op, params, server), else: server
   end
 
@@ -435,39 +331,6 @@ defmodule BeepWeb.AppsPage do
   def allowed?(server) do
     user = get_stash(server, :current_user)
     user != nil and Beep.Accounts.first_user?(user) and BeepWeb.LocalOnly.local_request?(server)
-  end
-
-  defp allowed_command(:build, params, server) do
-    case Builder.start(params.branch) do
-      :ok ->
-        put_action(server, :build_started, build: build_state(Builder.status()))
-
-      {:error, message} ->
-        put_action(server, :build_started,
-          build: Map.put(build_state(Builder.status()), :error, message)
-        )
-    end
-  end
-
-  defp allowed_command(:branches, _params, server) do
-    case Builder.branches() do
-      {:ok, names} -> put_action(server, :branches, branches: names)
-      {:error, _} -> put_action(server, :branches, branches: [])
-    end
-  end
-
-  defp allowed_command(:versions, _params, server) do
-    versions = Apks.list()
-
-    put_action(server, :versions,
-      versions_state: versions_state(versions),
-      phone_lines: installed_lines(versions)
-    )
-  end
-
-  defp allowed_command(:delete, %{id: id}, server) do
-    _ = Apks.delete(id)
-    allowed_command(:versions, %{}, server)
   end
 
   # Only a QR code adb can look for the phone of: else why not, at once.
@@ -513,7 +376,7 @@ defmodule BeepWeb.AppsPage do
       try do
         case params.op do
           "devices" -> nil
-          "install" -> install(params.serial, params.version)
+          "install" -> install(params.serial)
           "pair" -> Adb.pair(params.address, params.code)
           "connect" -> Adb.connect(params.address)
           "disconnect" -> Adb.disconnect(params.serials)
@@ -536,10 +399,10 @@ defmodule BeepWeb.AppsPage do
     )
   end
 
-  defp install(serial, version_id) do
-    case Apks.apk_path(version_id) do
-      nil -> {:error, "That version isn't here any more."}
-      path -> Adb.install(serial, path)
+  defp install(serial) do
+    case Apps.android_build() do
+      nil -> {:error, "The phone app's build isn't here any more."}
+      %{path: path} -> Adb.install(serial, path)
     end
   end
 
@@ -574,52 +437,70 @@ defmodule BeepWeb.AppsPage do
 
   ## State, worked out here: the template runs in the browser too
 
-  defp csrf_token(server) do
-    state = get_session(server, "_csrf_token")
-    {token, new_state} = BeepWeb.Menu.csrf_token(state)
+  # What the page shows of the checkout's build (`Beep.Apps.android_build/0`), and of how the
+  # last run of bin/ensure-android-apk went when that needs saying.
+  defp build_state(allowed \\ true)
 
-    if new_state == state,
-      do: {token, server},
-      else: {token, put_session(server, "_csrf_token", new_state)}
-  end
+  defp build_state(false),
+    do: %{present: false, none: "", status: nil}
 
-  defp versions_state(versions \\ Apks.list()) do
-    newest = List.first(versions)
+  defp build_state(true) do
+    status = Apps.android_build_status()
 
-    [
-      versions:
-        for v <- versions do
-          %{
-            id: v.id,
-            label: version_label(v),
-            newest: newest != nil and v.id == newest.id,
-            watch: v.watch,
-            size: size(v.size),
-            source: source(v)
-          }
-        end
-    ]
-  end
+    case Apps.android_build() do
+      nil ->
+        %{present: false, none: no_build(), status: status}
 
-  @doc "A version as the page names it: when it was built, \"Build of 16 Dec 2026, 09:30\"."
-  def version_label(%{code: code} = v) do
-    case Beep.Apps.built_at(code) do
-      nil when is_integer(v.added) -> "Uploaded " <> local_time(DateTime.from_unix!(v.added))
-      nil -> "Uploaded APK"
-      at -> "Build of " <> local_time(at)
+      build ->
+        %{
+          present: true,
+          version: build.name || "(version unknown)",
+          built: local_time(build.built),
+          watch: build.watch,
+          size: size(build.size),
+          source: source(build),
+          moved: moved(build, Apps.checkout_head()),
+          status: status
+        }
     end
   end
 
-  defp source(%{source: "upload"} = v) do
-    ["Uploaded", v.subject && "“#{v.subject}”", v.name && "version #{v.name}"]
-    |> Enum.filter(& &1)
-    |> Enum.join(", ")
+  defp no_build do
+    if Apps.checkout(),
+      do:
+        "There's no build of the phone app here yet. clawswap builds it from this checkout on up and whenever you switch or pull (bin/ensure-android-apk).",
+      else: "This server has no beep checkout to offer the phone app from (BEEP_REPO)."
   end
 
-  defp source(v) do
-    "#{v.ref} @ #{String.slice(v.commit || "", 0, 7)}" <>
-      if(v.subject, do: ": #{v.subject}", else: "")
+  @doc """
+  What a build was made from, as the page says it: "main @ 1a2b3c4: Results sync", with
+  ", with changes not committed" after the commit when there were some. Nil when nothing says
+  (an APK Gradle built by hand).
+  """
+  def source(%{commit: nil}), do: nil
+
+  def source(build) do
+    (build.branch || "a detached HEAD") <>
+      " @ " <>
+      short(build.commit) <>
+      if(build.dirty, do: ", with changes not committed", else: "") <>
+      if(build.subject, do: ": #{build.subject}", else: "")
   end
+
+  @doc """
+  What to say when the checkout is at another commit than the build was made from (`head` is
+  `Beep.Apps.checkout_head/0`'s), or nil when it's the same or can't be told.
+  """
+  def moved(%{commit: built}, %{commit: now} = head)
+      when is_binary(built) and is_binary(now) and built != now do
+    "The checkout has moved on since, to #{head.branch || "a detached HEAD"} @ #{short(now)}. " <>
+      "clawswap rebuilds the app on up and whenever you switch or pull, if it changed; " <>
+      "bin/ensure-android-apk does it now."
+  end
+
+  def moved(_build, _head), do: nil
+
+  defp short(commit), do: String.slice(commit, 0, 7)
 
   defp size(nil), do: ""
   defp size(bytes), do: "#{Float.round(bytes / 1_048_576, 1)} MB"
@@ -635,112 +516,84 @@ defmodule BeepWeb.AppsPage do
 
   defp pad(n), do: n |> Integer.to_string() |> String.pad_leading(2, "0")
 
-  # What the page shows of a build: what's running and its last lines, and how the last one went.
-  defp build_state(nil), do: %{building: nil, step: nil, lines: "", last: nil, error: nil}
+  # The phones adb sees, each with its line (`phone_line/2`), and the build as it is now: both
+  # read again whenever the page asks adb for anything (Refresh too).
+  defp devices_state do
+    build = Apps.android_build()
+    state = [build: build_state()]
 
-  defp build_state(status) do
-    last = status.last
-
-    %{
-      building: status.building,
-      step: status.step,
-      lines: Enum.join(status.lines, "\n"),
-      last: last != nil,
-      last_text: last && last_text(last),
-      last_class: if(last && last.ok, do: "text-success", else: "text-error"),
-      error: nil
-    }
-  end
-
-  defp last_text(%{ok: true} = last), do: "Built #{last.ref}: it's at the top of Versions."
-  defp last_text(last), do: "Building #{last.ref} failed. " <> last.message
-
-  defp devices_state(versions \\ Apks.list()) do
-    if Beep.Apps.adb_install?() do
+    if Apps.adb_install?() do
       case Adb.devices() do
         {:ok, devices} ->
-          lines = installed_lines(versions, devices)
-          [devices: with_versions(devices, lines), devices_error: nil]
+          state ++ [devices: Enum.map(devices, &with_line(&1, build)), devices_error: nil]
 
         {:error, message} ->
-          [devices: [], devices_error: message]
+          state ++ [devices: [], devices_error: message]
       end
     else
-      [devices: [], devices_error: nil]
+      state ++ [devices: [], devices_error: nil]
     end
   rescue
     e -> [devices: [], devices_error: Exception.message(e)]
   end
 
-  # For each phone ready for adb, by serial: which build it has, whether a newer one is here, and
-  # its Install button (for the newest version).
-  defp installed_lines(versions, devices \\ nil) do
-    devices =
-      devices ||
-        case Adb.devices() do
-          {:ok, devices} -> devices
-          _ -> []
-        end
+  # A phone ready for adb, with which build it has and its Install button.
+  defp with_line(%{state: "device", serial: serial} = device, build),
+    do: Map.merge(device, phone_line(Adb.installed_version(serial), build))
 
-    for %{state: "device", serial: serial} <- devices, into: %{} do
-      {serial, phone_line(Adb.installed_version(serial), versions)}
-    end
-  rescue
-    _ -> %{}
-  end
+  defp with_line(device, _build), do: device
 
   @doc """
   A phone's line on the page, from what adb says it has (`Beep.Apps.Adb.installed_version/1`'s
-  answer) and the versions here (newest first): `%{installed, update, update_class, newest,
-  newest_label, button}`, `newest` being the id of the version its Install button puts on it.
+  answer) and the checkout's build (`Beep.Apps.android_build/0`'s, or nil): `%{installed, update,
+  update_class, button, install_title}`. `button` is nil when there's nothing to install or the
+  phone's build is newer, which is never gone back from.
   """
-  def phone_line(installed, versions) do
-    newest = List.first(versions)
-
+  def phone_line(installed, build) do
     {text, code} =
       case installed do
         {:ok, nil} ->
           {"Beep Test isn't installed", nil}
 
-        {:ok, %{code: code}} ->
-          case Apks.by_code(versions, code) do
-            nil ->
-              built = Beep.Apps.built_at(code)
-              {"Has a build of #{if built, do: local_time(built), else: "unknown date"}", code}
+        {:ok, %{code: code} = has} ->
+          built = Apps.built_at(code)
 
-            v ->
-              {"Has #{version_label(v)} (#{source(v)})", code}
-          end
+          {"Has #{has[:name] || "a build"}" <>
+             if(built, do: ", built #{local_time(built)}", else: ""), code}
 
         {:error, _} ->
           {"Can't tell which build it has", nil}
       end
 
+    name = build && (build.name || "this build")
+
     {update, class, button} =
       cond do
-        newest == nil ->
+        build == nil ->
           {nil, nil, nil}
 
         code == nil ->
-          {nil, nil, "Install the newest"}
+          {nil, nil, "Install #{name}"}
 
-        code == newest.code ->
+        build.code == nil ->
+          {nil, nil, "Install #{name}"}
+
+        code == build.code ->
           {"Up to date", "text-success", "Reinstall"}
 
-        (newest.code || 0) > code ->
-          {"A newer build is here", "text-warning", "Update to the newest"}
+        build.code > code ->
+          {"This checkout's build is newer", "text-warning", "Update to #{name}"}
 
         true ->
-          {"Newer than any here", "text-base-content/70", nil}
+          {"Newer than this checkout's build", "text-base-content/70", nil}
       end
 
     %{
       installed: text,
       update: update,
       update_class: class,
-      newest: button && newest && newest.id,
-      newest_label: newest && version_label(newest),
-      button: button
+      button: button,
+      install_title: build && "Beep Test #{name}"
     }
   end
 

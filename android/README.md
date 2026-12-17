@@ -135,6 +135,12 @@ export ANDROID_HOME=~/Android/Sdk          # or write sdk.dir to local.propertie
 
 The APK is `app/build/outputs/apk/debug/app-debug.apk`.
 
+`bin/ensure-android-apk` (at the repo root) builds that APK when it's missing or older than what
+it's built from, finding the SDK and JDK itself, and leaves beside it what it was built from
+(`app/build/beep-apk-source`) and how the run went (`app/build/beep-apk-status`). clawswap runs it
+on `up` and after every switch and pull, and the server's Apps page shows that build and installs
+it on phones over adb (`server/README.md`, "The phone app").
+
 Logs: every line the app writes to logcat is in its own process, so filter by that, which takes
 them whatever their tag (with the app running; for a broadcast that started it, run it again):
 
@@ -219,10 +225,16 @@ font size setting.
 
 ## Version
 
-The version is Cargo.toml's (`0.1.0`), which Gradle also makes the APK's `versionName`; Technical settings
-shows it. The `versionCode` is the minute the APK was built instead: Android won't install over a
+The version is Cargo.toml's major.minor and a build number, as `0.1.185`: the APK's `versionName`,
+which Technical settings and the server's Apps and Phones pages show. The build number is how many
+commits changed the app (`tools/build-number`: `android/` without its README, tests and tools, and
+`server/priv/client_schema`), so it goes up by itself with every commit that changes the app, the
+same commit has the same number on any machine, and nothing is committed for it. A build with
+changes not committed yet has the number their commit will get. It's 0 where git can't say: a
+shallow clone, or no checkout at all. Leave the `0.1` alone for ordinary fixes and features.
+
+The `versionCode` is the minute the APK was built instead: Android won't install over a
 higher code, so this way any newer build installs over an older one, whichever branch it came from.
-There's no build number: change the version in Cargo.toml when a change is worth one.
 
 ## Reaching the watch
 
