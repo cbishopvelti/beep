@@ -69,7 +69,9 @@ defmodule Beep.HeartTest do
     # type's colour as there are two types.
     assert length(chart.shown) == 5
     assert [%{newest: true, opacity: "1", width: "2.5"} = newest | older] = chart.shown
-    assert Enum.map(older, & &1.opacity) == ["0.6", "0.44", "0.28", "0.12"]
+    # A gentle fade: 0.15 a line while that's enough, else evenly down to 0.2.
+    assert Enum.map(older, & &1.opacity) == ["0.85", "0.7", "0.55", "0.4"]
+    assert Enum.map(older, & &1.width) == ["2.31", "2.13", "1.94", "1.75"]
     assert List.last(chart.lines).newest
     assert "M" <> _ = newest.d
     assert newest.test == "15 m"
@@ -82,6 +84,7 @@ defmodule Beep.HeartTest do
     assert {chart.count, chart.total, chart.without} == {6, 6, 1}
     assert chart.filter == [type]
     assert chart.shown |> Enum.map(& &1.color) |> Enum.uniq() == ["#f43f5e"]
+    assert List.last(chart.shown).opacity == "0.25"
     assert Enum.map(chart.x_ticks, & &1.label) == ~w(0 1 2 3 4 5 6)
     assert hd(chart.y_ticks).label == "90"
 
@@ -96,5 +99,39 @@ defmodule Beep.HeartTest do
 
     [line] = HeartChart.build(Results.with_logs(user.id)).shown
     assert [_, _] = String.split(line.d, "M", trim: true)
+  end
+
+  test "by level, tests of different timings line up level by level" do
+    user = user_fixture()
+    # Two 20 m tests on the standard speeds (level 3 has 8 shuttles): one with a minute a level,
+    # one twice as quick; both stop 4 shuttles into level 3 (3.5).
+    slow = Enum.map_join(0..150, "\n", &"#{&1}.0,#{100 + &1},90,#{div(&1, 60) + 1},0,0.0")
+    quick = Enum.map_join(0..75, "\n", &"#{&1}.0,#{100 + &1},90,#{div(&1, 30) + 1},0,0.0")
+    put(user, 1, log: "start,1,0,20\n" <> slow <> "\nend,150,3,4,0,250,200")
+    put(user, 2, log: "start,1,0,20\n" <> quick <> "\nend,75,3,4,0,175,150")
+
+    assert Heart.levels("start,1,0,20\n" <> quick <> "\nend,75,3,4,0,175,150") ==
+             {[{1, 0.0}, {2, 30.0}, {3, 60.0}], {75.0, 3, 4}}
+
+    chart = HeartChart.build(Results.with_logs(user.id), by_level: true)
+    assert chart.by_level and chart.x_label == "level"
+    assert Enum.map(chart.x_ticks, & &1.label) == ~w(1 2 3)
+    assert [_] = chart.bands
+
+    # Where each line is at each level's start, and at the end: the same places across.
+    xs = fn line ->
+      line.d |> String.split(" ") |> Enum.chunk_every(2) |> Enum.map(fn [x | _] -> x end)
+    end
+
+    [quick_line, slow_line] = chart.shown
+    quick_xs = xs.(quick_line)
+    slow_xs = xs.(slow_line)
+    assert Enum.at(quick_xs, 30) == Enum.at(slow_xs, 60)
+    assert Enum.at(quick_xs, 60) == Enum.at(slow_xs, 120)
+    assert List.last(quick_xs) == List.last(slow_xs)
+
+    # By time they don't.
+    [quick_line, slow_line] = HeartChart.build(Results.with_logs(user.id)).shown
+    assert Enum.at(xs.(quick_line), 30) != Enum.at(xs.(slow_line), 60)
   end
 end

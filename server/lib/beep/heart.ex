@@ -64,4 +64,63 @@ defmodule Beep.Heart do
       _ -> nil
     end
   end
+
+  @doc """
+  Where each level starts in a log, and where the test stopped: `{[{level, start s}], {end s,
+  level, shuttle}}`, for drawing a test by level (`BeepWeb.HeartChart`). A level starts at its
+  first sample (the first at 0), as the phone's level rows (`beeplog::level_rows`); the stop is
+  the `end` line's, or the last sample's when there's none. `nil` for a log without samples.
+  """
+  def levels(log) when is_binary(log) do
+    lines = String.split(log, ["\r\n", "\n"], trim: true)
+    stop = Enum.find_value(lines, &end_line/1)
+
+    samples =
+      lines
+      |> Enum.flat_map(&sample/1)
+      |> Enum.filter(fn {t, _, _} -> stop == nil or t <= elem(stop, 0) end)
+      |> Enum.sort_by(&elem(&1, 0))
+
+    case samples do
+      [] ->
+        nil
+
+      [{_, first, _} | _] ->
+        starts =
+          samples
+          |> Enum.chunk_by(&elem(&1, 1))
+          |> Enum.map(fn [{t, level, _} | _] -> {level, t} end)
+          |> List.replace_at(0, {first, 0.0})
+
+        {t, level, shuttle} = List.last(samples)
+        {starts, stop || {t, level, shuttle}}
+    end
+  end
+
+  def levels(_log), do: nil
+
+  defp end_line("end," <> rest) do
+    with [t, level, shuttle | _] <- String.split(rest, ","),
+         t when is_number(t) <- number(t),
+         level when is_number(level) <- number(level),
+         shuttle when is_number(shuttle) <- number(shuttle) do
+      {t, trunc(level), trunc(shuttle)}
+    else
+      _ -> nil
+    end
+  end
+
+  defp end_line(_), do: nil
+
+  defp sample(line) do
+    with [t, _bpm, _conf, level, shuttle | _] <- String.split(line, ","),
+         t when is_number(t) <- number(t),
+         level when is_number(level) <- number(level),
+         shuttle when is_number(shuttle) <- number(shuttle),
+         true <- t >= 0 and t <= @longest_s and level >= 1 do
+      [{t, trunc(level), trunc(shuttle)}]
+    else
+      _ -> []
+    end
+  end
 end

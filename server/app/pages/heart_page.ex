@@ -5,7 +5,8 @@ defmodule BeepWeb.HeartPage do
   the solid line, and each older one is fainter. A slider and a box pick how many of the newest
   to show, and the test type filter (`BeepWeb.ResultsFilter`, its picks shared with Results and
   Graph) which types; another option puts the low-confidence readings back (the phone leaves them
-  out too). Picking a result in the key under the chart brings its line forward. The chart follows
+  out too). The Levels toggle draws each test by level instead of by time, every level the same
+  width, so tests with different timings line up level by level. Picking a result in the key under the chart brings its line forward. The chart follows
   the phones' syncs without a reload (`Beep.Results.channel/1`).
   """
 
@@ -26,7 +27,8 @@ defmodule BeepWeb.HeartPage do
     user = get_stash(server, :current_user)
     filter = get_session(server, :results_filter) || []
     want = get_session(server, :heart_count)
-    chart = chart(user.id, want, filter, false)
+    by_level = get_session(server, :heart_by_level) == true
+    chart = chart(user.id, want, filter, false, by_level)
 
     component =
       component
@@ -34,6 +36,7 @@ defmodule BeepWeb.HeartPage do
       |> put_state(:want, want)
       |> put_state(:count_text, Integer.to_string(chart.count))
       |> put_state(:low, false)
+      |> put_state(:by_level, by_level)
       |> put_state(:focus, nil)
       |> put_state(:seq, 0)
       |> put_state(:chart, chart)
@@ -59,18 +62,27 @@ defmodule BeepWeb.HeartPage do
         {/if}
         <input id="heart-count-box" type="number" class="input input-xs w-16 tabular-nums" min="1" max={@chart.total} step="1" value={@count_text} $change={:count, typed: true} />
         <span class="text-base-content/70">of {@chart.total} {if @chart.total == 1 do "test" else "tests" end}</span>
+        <label class="ml-auto flex cursor-pointer items-center gap-2">
+          <input type="checkbox" id="heart-levels" class="toggle toggle-sm toggle-primary" checked={@by_level} $change="by_level" />
+          Levels
+        </label>
       </div>
       <div class="mt-4 rounded-box border border-base-300 p-2 sm:p-3">
         <svg id="heart-chart" viewBox={"0 0 #{@chart.w} #{@chart.h}"} class="block h-auto w-full text-base-content" role="img" aria-label="Heart rate over each test, bpm against minutes">
+          {%for band <- @chart.bands}
+            <rect class="heart-band" x={band.x} y={@chart.plot.y} width={band.w} height={@chart.plot.h} fill="currentColor" fill-opacity="0.045" />
+          {/for}
           {%for tick <- @chart.y_ticks}
             <line x1={@chart.plot.x} x2={@chart.plot.x + @chart.plot.w} y1={tick.y} y2={tick.y} stroke="currentColor" stroke-opacity="0.12" />
             <text x={@chart.plot.x - 6} y={tick.y} dy="0.32em" text-anchor="end" font-size="11" fill="currentColor" fill-opacity="0.6">{tick.label}</text>
           {/for}
           {%for tick <- @chart.x_ticks}
-            <line x1={tick.x} x2={tick.x} y1={@chart.plot.y} y2={@chart.plot.bottom} stroke="currentColor" stroke-opacity="0.06" />
+            {%if !@chart.by_level}
+              <line x1={tick.x} x2={tick.x} y1={@chart.plot.y} y2={@chart.plot.bottom} stroke="currentColor" stroke-opacity="0.06" />
+            {/if}
             <text x={tick.x} y={@chart.plot.bottom + 16} text-anchor="middle" font-size="11" fill="currentColor" fill-opacity="0.6">{tick.label}</text>
           {/for}
-          <text x={@chart.plot.x + @chart.plot.w / 2} y={@chart.plot.bottom + 34} text-anchor="middle" font-size="11" fill="currentColor" fill-opacity="0.6">minutes from the start</text>
+          <text x={@chart.plot.x + @chart.plot.w / 2} y={@chart.plot.bottom + 34} text-anchor="middle" font-size="11" fill="currentColor" fill-opacity="0.6">{@chart.x_label}</text>
           <text x={@chart.plot.x - 6} y={@chart.plot.y - 2} text-anchor="end" font-size="11" fill="currentColor" fill-opacity="0.6">bpm</text>
           {%for line <- @chart.lines}
             <path class={"heart-line" <> if(line.newest, do: " heart-newest", else: "")} id={"heart-line-" <> line.id} d={line.d} fill="none" stroke={line.color} stroke-linejoin="round" stroke-linecap="round" stroke-width={line_width(line, @focus)} stroke-opacity={line_opacity(line, @focus)}><title>{line.score} · {line.date}</title></path>
@@ -125,6 +137,10 @@ defmodule BeepWeb.HeartPage do
     |> rechart(filter: filter)
   end
 
+  def action(:by_level, _params, component) do
+    component |> put_state(:by_level, !component.state.by_level) |> rechart([])
+  end
+
   def action(:low, _params, component) do
     component |> put_state(:low, !component.state.low) |> rechart([])
   end
@@ -158,11 +174,12 @@ defmodule BeepWeb.HeartPage do
     user = get_stash(server, :current_user)
     count = whole(params.count)
     want = count || params.want
-    chart = chart(user.id, want, params.filter, params.low)
+    chart = chart(user.id, want, params.filter, params.low, params.by_level)
 
     server
     |> ResultsPage.keep_filter(chart.filter)
     |> put_session(:heart_count, want)
+    |> put_session(:heart_by_level, params.by_level)
     |> put_action(:charted,
       seq: params.seq,
       chart: chart,
@@ -187,14 +204,15 @@ defmodule BeepWeb.HeartPage do
       typed: Keyword.get(changes, :typed, false),
       want: s.want,
       filter: Keyword.get(changes, :filter, s.chart.filter),
-      low: s.low
+      low: s.low,
+      by_level: s.by_level
     )
   end
 
-  defp chart(user_id, count, filter, low) do
+  defp chart(user_id, count, filter, low, by_level) do
     user_id
     |> Results.with_logs()
-    |> HeartChart.build(count: count, filter: filter, low: low)
+    |> HeartChart.build(count: count, filter: filter, low: low, by_level: by_level)
   end
 
   defp whole(n) when is_integer(n), do: n
