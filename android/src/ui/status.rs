@@ -100,7 +100,7 @@ pub fn amber_text(ui: &egui::Ui) -> Color32 {
     }
 }
 
-/// Green as text (the "Best" chips, "Connected"): as it is on the dark
+/// Green as text ("Connected"): as it is on the dark
 /// theme, darker on the light one, where the dot's green is about 2.3:1 on
 /// its tint and small text needs 4.5:1.
 pub fn green_text(ui: &egui::Ui) -> Color32 {

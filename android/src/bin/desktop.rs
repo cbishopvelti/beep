@@ -334,7 +334,13 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         // Results showing the 15 m standard test's alone.
         "results-15" => {
             app.open(Page::Results);
-            app.set_results_filter(Some((15, beep_android::tables::Prog::STANDARD, 0)));
+            app.set_results_filter(vec![(15, beep_android::tables::Prog::STANDARD, 0)]);
+        }
+        // Results showing two types, the 20 m and the 15 m standard tests'.
+        "results-two" => {
+            app.open(Page::Results);
+            let std = beep_android::tables::Prog::STANDARD;
+            app.set_results_filter(vec![(20, std, 0), (15, std, 0)]);
         }
         // The progress chart on its own page, over all the results, or
         // the last 3 months with the newest one's dot tapped.

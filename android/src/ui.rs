@@ -381,11 +381,11 @@ impl App {
         &self.page
     }
 
-    /// The test type Results shows (a course, speed progression and
-    /// treadmill setting), or
-    /// `None` for all of them.
-    pub fn results_filter(&self) -> Option<crate::store::Kind> {
-        self.results.filter
+    /// The test types Results shows (a course, speed progression and
+    /// treadmill setting each), in the order they were picked; none for
+    /// all of them.
+    pub fn results_filter(&self) -> &[crate::store::Kind] {
+        &self.results.filter
     }
 
     /// The dates the progress chart's page covers, and the result whose
@@ -394,8 +394,9 @@ impl App {
         (self.results.range, self.results.picked.as_deref())
     }
 
-    /// Shows test type `filter` on Results (the desktop's screenshots).
-    pub fn set_results_filter(&mut self, filter: Option<crate::store::Kind>) {
+    /// Shows test types `filter` on Results, none for all of them (the
+    /// desktop's screenshots).
+    pub fn set_results_filter(&mut self, filter: Vec<crate::store::Kind>) {
         self.results.filter = filter;
     }
 
