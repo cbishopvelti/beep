@@ -161,25 +161,16 @@ pub(crate) fn treadmill_words(s: &Snapshot, level: u32) -> String {
     )
 }
 
-/// On a treadmill, on a level's last shuttle (not the test's), and in its
-/// last [`NEXT_S`] at least (a shuttle at the top levels is under 4 s, too
-/// short to set a treadmill): the next level, whose speed and incline to
-/// set at its beeps.
+/// On a treadmill, while a level runs (not the test's last): the next
+/// level, whose speed and incline to set at its beeps.
 pub(crate) fn next_level(s: &Snapshot) -> Option<u32> {
-    let to_end = s.left + f64::from(s.shuttles.saturating_sub(s.shuttle + 1)) * s.dur;
-    let near = s.shuttle + 1 >= s.shuttles || to_end <= NEXT_S;
-    (s.treadmill() && s.phase == Phase::Running && near && s.level < level_count(s))
-        .then_some(s.level + 1)
+    (s.treadmill() && s.phase == Phase::Running && s.level < level_count(s)).then_some(s.level + 1)
 }
 
 /// The levels the test has.
 fn level_count(s: &Snapshot) -> u32 {
     tables::shuttles(s.m, s.p).len() as u32
 }
-
-/// How long before a level ends the next one's speed and incline show at
-/// least, s (the watch's too).
-pub(crate) const NEXT_S: f64 = 10.0;
 
 /// What the line about the watch says, and its dot.
 pub(crate) fn watch_words(line: WatchLine, active: bool) -> (Dot, &'static str) {
@@ -1667,34 +1658,27 @@ mod tests {
         assert_eq!(late(1, false, false), "Late for the beep: 1 of 2");
     }
 
-    /// On a treadmill, the next level's speed and incline show on a
-    /// level's last shuttle, and in its last 10 s when that's longer.
+    /// On a treadmill, the next level's speed and incline show from the
+    /// start of each level.
     #[test]
-    fn the_next_level_shows_on_the_last_shuttle_or_the_last_ten_seconds() {
+    fn the_next_level_shows_all_through_a_level() {
         let tm = crate::link::TM_ON | crate::link::DEFAULT_TM;
-        let at = |shuttle, left, dur| {
+        let at = |shuttle| {
             next_level(&Snapshot {
                 phase: Phase::Running,
                 tm,
                 level: 2,
                 shuttle,
                 shuttles: 8,
-                left,
-                dur,
                 ..snap(Phase::Running)
             })
         };
-        // Shuttles of 8 s: the last only (the one before ends 8 s after).
-        assert_eq!(at(7, 5.0, 8.0), Some(3));
-        assert_eq!(at(6, 5.0, 8.0), None);
-        // Of 4 s: from 10 s before the level's end.
-        assert_eq!(at(5, 1.5, 4.0), Some(3));
-        assert_eq!(at(5, 2.5, 4.0), None);
+        assert_eq!(at(0), Some(3));
+        assert_eq!(at(7), Some(3));
         // Not off a treadmill, nor past the last level.
         assert_eq!(
             next_level(&Snapshot {
                 tm: 0,
-                shuttle: 7,
                 ..snap(Phase::Running)
             }),
             None
