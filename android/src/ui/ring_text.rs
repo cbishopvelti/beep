@@ -63,7 +63,7 @@
 //!   letters of a role, "AF" beside "DI AFO", would read as another).
 //!
 //! **The personal best** ([`pb_mark`]) is a mark on the innermost ring like
-//! a standard's, roles on or off, in purple: its tick thicker
+//! a standard's, roles on or off, in purple: its tick as wide
 //! ([`PB_TICK`]), deep or pale ([`PURPLE_INK`]) as reads on what's under
 //! it, its line and text purple ([`PURPLE_TEXT`]), "PB 9.4" written whole, or "PB" alone
 //! where that doesn't fit, never cut ("PB 9" would be another score), green
@@ -355,9 +355,9 @@ pub fn pb_mark(shuttles: &[u32], seg: Segments, pb: Score) -> Option<Mark> {
 
 /// What the personal best's spoke starts with.
 pub const PB: &str = "PB";
-/// The personal best's tick, thicker than a standard's ([`TICK`]) to tell
-/// it from them, points.
-pub const PB_TICK: f32 = 3.0;
+/// The personal best's tick, as wide as a standard's ([`TICK`]): its
+/// purple tells it from them, points.
+pub const PB_TICK: f32 = TICK;
 
 /// The font the labels are measured and drawn in: its size, its line's
 /// height, and the left edge of each character of a text as laid out, then
@@ -1071,7 +1071,7 @@ pub fn paint_glyphs<'a>(
 /// there: [`PLAIN_INK`]), a `line` from the tick to its text, and the text
 /// along its radius in `ink`, at `size`; an achieved standard's tick, line
 /// and text in `green` instead. The personal best's is purple, its tick
-/// thicker ([`PB_TICK`], [`PURPLE_INK`] on `under`), its text and line
+/// as wide ([`PB_TICK`], [`PURPLE_INK`] on `under`), its text and line
 /// `purple`; green, too, once reached.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_spokes(
@@ -2194,7 +2194,7 @@ mod tests {
         assert_eq!(PLAIN_INK.on(&[violet]), DARK);
     }
 
-    /// The personal best's tick is purple on whatever it's over, thicker,
+    /// The personal best's tick is purple on whatever it's over,
     /// with its line and text the purple given; green once reached.
     #[test]
     fn the_personal_bests_spoke_is_purple() {
