@@ -689,26 +689,21 @@ fn readings(
                     ..Default::default()
                 },
             );
-            // Its min and max under it, in their zone colours.
+            // Its min under it in blue and its max in red.
             cols[1].vertical_centered(|ui| {
                 let mut job = egui::text::LayoutJob::default();
                 let small = FontId::proportional(13.0 * text_scale());
-                for (i, (name, bpm)) in
-                    [("min", stats.map(|s| s.min)), ("max", stats.map(|s| s.max))]
-                        .into_iter()
-                        .enumerate()
+                for (i, (name, bpm, color)) in [
+                    ("min", stats.map(|s| s.min), MIN_BLUE),
+                    ("max", stats.map(|s| s.max), RED),
+                ]
+                .into_iter()
+                .enumerate()
                 {
-                    let (value, color) = rate(ui, bpm);
-                    let mut format =
-                        egui::TextFormat::simple(small.clone(), ui.visuals().weak_text_color());
+                    let (value, _) = rate(ui, bpm);
+                    let format = egui::TextFormat::simple(small.clone(), color);
                     job.append(if i == 0 { "" } else { "  ·  " }, 0.0, format.clone());
-                    job.append(&format!("{name} "), 0.0, format.clone());
-                    if let Some(c) = color {
-                        format.color = c;
-                    } else {
-                        format.color = ui.visuals().text_color();
-                    }
-                    job.append(&value, 0.0, format);
+                    job.append(&format!("{name} {value}"), 0.0, format);
                 }
                 job.halign = egui::Align::Center;
                 ui.add(egui::Label::new(job).wrap());
@@ -998,6 +993,9 @@ pub(crate) fn done_words(r: &Finished, here: bool) -> (String, bool) {
 }
 
 /// The whole test's ring while a test runs with no heart rate to colour it.
+/// The lowest heart rate's colour under the average.
+const MIN_BLUE: Color32 = Color32::from_rgb(0x3b, 0x82, 0xf6);
+
 const VIOLET: Color32 = Color32::from_rgb(0x9b, 0x6c, 0xf2);
 
 /// The rings' own colours, outside in (the level's, the shuttle's, the
