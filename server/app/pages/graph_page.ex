@@ -64,10 +64,12 @@ defmodule BeepWeb.GraphPage do
         {%for r <- @ranges}
           <button class={"range-chip " <> ResultsFilter.chip_class(@range == r.key)} data-range={r.key} aria-pressed={if @range == r.key do "true" else "false" end} $click={:range, range: r.key}>{r.label}</button>
         {/for}
-        <span class="ml-1 flex flex-wrap items-center gap-1.5 text-sm">
-          <label class="flex items-center gap-1">From <input id="date-from" type="date" class="input input-xs w-36" value={@from} $change={:date, which: :from} /></label>
-          <label class="flex items-center gap-1">To <input id="date-to" type="date" class="input input-xs w-36" value={@to} $change={:date, which: :to} /></label>
-        </span>
+        <div id="date-range" class={dates_class(@range == "custom")}>
+          <label for="date-from" class="text-base-content/70">From</label>
+          <input id="date-from" type="date" class="date-box" value={@from} max={@to} $change={:date, which: :from} />
+          <label for="date-to" class="text-base-content/70">to</label>
+          <input id="date-to" type="date" class="date-box" value={@to} min={@from} $change={:date, which: :to} />
+        </div>
       </div>
       <div class="mt-4 rounded-box border border-base-300 p-3">
         <div class="flex items-baseline">
@@ -112,6 +114,16 @@ defmodule BeepWeb.GraphPage do
       {/for}
     {/if}
     """
+  end
+
+  # The From and To boxes, one pill beside the chips, lit like a chip while they set the dates.
+  def dates_class(on) do
+    base =
+      "inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors"
+
+    if on,
+      do: base <> " border-primary bg-primary/10",
+      else: base <> " border-base-300 hover:border-base-content/40"
   end
 
   def count_text(1), do: "1 result"

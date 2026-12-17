@@ -110,3 +110,24 @@
 html {
   scrollbar-gutter: stable;
 }
+
+/* The Graph page's From and To boxes: bare dates inside their pill (graph_page.ex). */
+.date-box {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+  outline: none;
+  cursor: pointer;
+}
+.date-box:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.date-box::-webkit-calendar-picker-indicator {
+  opacity: 0.55;
+  cursor: pointer;
+  margin-left: 2px;
+}
