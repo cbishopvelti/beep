@@ -949,7 +949,7 @@ pub const GREEN_INK: Ink = Ink {
 /// what's under it, so it reads on the whole test's ring's own violet too.
 pub const PURPLE_INK: Ink = Ink {
     dark: Color32::from_rgb(0x3b, 0x0f, 0x7a),
-    light: Color32::from_rgb(0xe2, 0xcc, 0xff),
+    light: Color32::from_rgb(0xc9, 0xa4, 0xff),
 };
 /// The personal best's text on the page: a purple that reads on the light
 /// theme's ground and one that reads on the dark's.
