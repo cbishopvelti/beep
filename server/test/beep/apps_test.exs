@@ -40,6 +40,7 @@ defmodule Beep.AppsTest do
   test "there's no build without an APK in the checkout, or without a checkout", %{build: build} do
     assert Apps.android_build() == nil
     assert Apps.android_build_status() == nil
+    assert Apps.for_phones() == nil
 
     apk(build)
     assert %{} = Apps.android_build()
@@ -75,6 +76,13 @@ defmodule Beep.AppsTest do
            } = build = Apps.android_build()
 
     assert File.regular?(build.path)
+
+    # What phones hear of it with each sync token.
+    assert Apps.for_phones() == %{
+             version: "0.1.185",
+             built: DateTime.to_unix(~U[2026-12-16 09:30:00Z]),
+             watch: "0.0.21"
+           }
 
     assert BeepWeb.AppsPage.source(build) ==
              "feat/checkout-apk @ 1a2b3c4, with changes not committed: a = b: the Apps page"

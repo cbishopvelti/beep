@@ -1,5 +1,6 @@
-//! The Servers page, in the main menu: the Beep servers (`server/` in this
-//! repo) the phone knows, and which one it syncs its results with
+//! The Status page's Servers, under its Phone app box (a page of its own
+//! in the menu before): the Beep servers (`server/` in this repo) the
+//! phone knows, and which one it syncs its results with
 //! ([`crate::server`]).
 //!
 //! Each server is a card: its name (or its address), whether the phone is
@@ -12,7 +13,7 @@
 //! needs no new code.
 //!
 //! A QR code read by the scanner, or one whose page opened the app
-//! ([`take_link`]), opens this page and signs in to its server, saving it
+//! ([`take_link`]), opens the Status page and signs in to its server, saving it
 //! first if it's new.
 
 use super::{App, Dialog, Page, card, chip, dialog, medium, primary, secondary, spinner};
@@ -59,7 +60,7 @@ pub(super) fn take_link(app: &mut App) {
     let Some(link) = server::take_link() else {
         return;
     };
-    app.open(Page::Servers);
+    app.open(Page::Status);
     app.server.notice = None;
     let Some((address, code)) = link else {
         app.server.notice = Some(

@@ -9,6 +9,10 @@ defmodule BeepWeb.DeviceApiController do
   Signing in (code or password) and asking for a token can also carry the
   app the phone signed in from: `"app"` (its Android package) and `"app_version"`, which the
   Phones page shows (`Beep.Devices.app_name/1`).
+
+  A token comes with the phone app build this server offers (`"app"`: its `"version"`, `"built"`
+  in Unix seconds and the `"watch"` app it carries, or null; `Beep.Apps.for_phones/0`), which the
+  phone's Status page compares with its own.
   """
 
   use BeepWeb, :controller
@@ -28,7 +32,8 @@ defmodule BeepWeb.DeviceApiController do
           token: t.token,
           expires_at: t.expires_at,
           user_id: t.user_id,
-          ws_url: ws_url(conn)
+          ws_url: ws_url(conn),
+          app: Beep.Apps.for_phones()
         })
 
       {:error, _} ->

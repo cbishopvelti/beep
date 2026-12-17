@@ -283,7 +283,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         "status" | "watch" => app.open(Page::Status),
         "settings" => app.open(Page::Settings),
         "technical" => app.open(Page::Technical),
-        "servers" => app.open(Page::Servers),
+        "servers" => app.open(Page::Status),
         // The Servers page with its second server's edit form open, the
         // add form, or Delete's question about its first.
         "servers-edit" => app.edit_server(Some(2)),

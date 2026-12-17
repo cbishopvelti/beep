@@ -72,6 +72,31 @@ pub struct Account {
 pub struct Token {
     pub token: String,
     pub ws_url: String,
+    /// The phone app build the server offers, as it said it
+    /// ([`ServerApp`]), kept in `server.json` as `app`.
+    pub app: Option<Value>,
+}
+
+/// The phone app build a server offers (its Apps page's), as it says with
+/// each sync token (`Beep.Apps.for_phones/0`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServerApp {
+    /// "0.1.185".
+    pub version: String,
+    /// When it was built, Unix seconds (0 when it didn't say).
+    pub built: i64,
+    /// The watch app it carries, "0.0.21".
+    pub watch: Option<String>,
+}
+
+/// A [`ServerApp`] from what the server said (`{"version", "built",
+/// "watch"}`); None without a version.
+pub fn server_app(v: &Value) -> Option<ServerApp> {
+    Some(ServerApp {
+        version: v.get("version")?.as_str()?.to_string(),
+        built: v.get("built").and_then(Value::as_i64).unwrap_or(0),
+        watch: v.get("watch").and_then(Value::as_str).map(str::to_string),
+    })
 }
 
 /// What went wrong talking to the server.
@@ -342,9 +367,11 @@ pub fn token(a: &Account) -> Outcome<Token> {
         "/api/devices/token",
         json!({"device_id": a.device_id, "device_key": a.device_key}),
     )?;
+    let app = v.get("app").filter(|a| server_app(a).is_some()).cloned();
     Ok(Token {
         token: str_field(&v, "token")?,
         ws_url: str_field(&v, "ws_url")?,
+        app,
     })
 }
 
@@ -353,7 +380,8 @@ pub fn token(a: &Account) -> Outcome<Token> {
 // ```json
 // {"servers":[{"id":1,"name":"Home","server":"http://192.168.1.20:2022",
 //   "device_id":"..","device_key":"..","user_id":"..","email":"chris@example.com",
-//   "synced_at":1765880000000}],
+//   "synced_at":1765880000000,
+//   "app":{"version":"0.1.185","built":1797413400,"watch":"0.0.21"}}],
 //  "use":1,"dirty":true}
 // ```
 //
@@ -523,6 +551,8 @@ pub struct Saved {
     /// The one the phone syncs with.
     pub in_use: bool,
     pub last: LastSync,
+    /// The phone app build it offered at the last sync token.
+    pub app: Option<ServerApp>,
 }
 
 impl Saved {
@@ -551,6 +581,7 @@ pub fn servers(store: &Store) -> Vec<Saved> {
                 email: account_of(e).map(|a| a.email),
                 in_use: used == Some(id),
                 last: last_sync_of(e),
+                app: e.get("app").and_then(server_app),
             })
         })
         .collect()
@@ -1047,6 +1078,15 @@ fn sync_as(store: &Store, acct: &Account) -> Result<Report, String> {
         }
         Err(Failure::Network(e)) => return Err(e),
     };
+    // The build it offers now, or none.
+    change_in_use(store, |s| match &t.app {
+        Some(a) => {
+            s.insert("app".into(), a.clone());
+        }
+        None => {
+            s.remove("app");
+        }
+    });
     change_state(store, |s| {
         s.insert("dirty".into(), true.into());
     });

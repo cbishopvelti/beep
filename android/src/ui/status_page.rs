@@ -4,16 +4,19 @@
 //!
 //! - **Watch**: [`super::watch::show`], the rows the Watch page had, Sync
 //!   watch and the watch's settings.
-//! - **Phone app**: its version (and when it was built, and the Beep Test
-//!   it carries for the watch), and the Beep server it syncs with: which,
-//!   whether it's signed in, how the last sync went, Sync now, and the way
-//!   to the Servers page, where servers are added and changed.
+//! - **Phone app**: this app's version and when it was built (and the
+//!   Beep Test it carries for the watch); the build the server in use
+//!   offers (its Apps page's, which it says with each sync token), its
+//!   version and date, amber when it's newer; and the Beep server it syncs
+//!   with: which, whether it's signed in, how the last sync went.
+//! - **Servers**, under it (`ui/server.rs`, a page of its own before): the
+//!   list, with Use, Edit, Delete, Add a server and Scan QR code.
 
+use super::App;
 use super::status::{self, Dot};
-use super::{App, Page, chip};
 use crate::health;
 use crate::platform;
-use crate::server::{self, Saved};
+use crate::server::{self, Saved, ServerApp};
 use crate::watch_app;
 use egui::RichText;
 
@@ -22,6 +25,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     super::watch::show(app, ui);
     ui.add_space(8.0);
     phone(app, ui);
+    ui.add_space(12.0);
+    super::section(ui, "Servers");
+    super::server::show(app, ui);
 }
 
 /// The Server row's dot and words: the server in use (`list`'s), whether
@@ -58,20 +64,64 @@ pub(crate) fn server_summary(list: &[Saved], syncing: bool, now_ms: i64) -> (Dot
     }
 }
 
-/// The Phone app box: its dot is the server's, its words the server's when
-/// something's wrong or under way, else the app's version.
+/// "0.1.218 · 17:25", or "0.1.218 · 16 Dec 09:30" from another day: a
+/// version and when it was built (Unix s, left out when not known).
+pub(crate) fn version_words(version: &str, built: i64, now_s: i64) -> String {
+    if built > 0 {
+        format!("{version} · {}", status::clock(built, now_s))
+    } else {
+        version.to_string()
+    }
+}
+
+/// A version's numbers, "0.1.218" as [0, 1, 218], to compare.
+fn numbers(v: &str) -> Vec<u64> {
+    v.split('.')
+        .map(|n| n.trim().parse().unwrap_or(0))
+        .collect()
+}
+
+/// The "On the server" row's dot and words: the build the server in use
+/// offers, against this app's (`ours`). Amber when it's newer (there's an
+/// update), green when it's this one, grey when it's older or not known.
+pub(crate) fn server_build_summary(
+    app: Option<&ServerApp>,
+    ours: &str,
+    now_s: i64,
+) -> (Dot, String) {
+    let Some(a) = app else {
+        return (Dot::Off, "Not known yet".into());
+    };
+    let words = version_words(&a.version, a.built, now_s);
+    let dot = match numbers(&a.version).cmp(&numbers(ours)) {
+        std::cmp::Ordering::Greater => Dot::Amber,
+        std::cmp::Ordering::Equal => Dot::Green,
+        std::cmp::Ordering::Less => Dot::Off,
+    };
+    (dot, words)
+}
+
+/// The Phone app box: its dot is the worst of its rows' (the server's, and
+/// a newer build on it), its words theirs when something's wrong or under
+/// way, else this app's version and when it was built.
 fn phone(app: &mut App, ui: &mut egui::Ui) {
     let list = server::servers(&app.store);
     let syncing = server::syncing();
     let now_ms = platform::now_ms();
-    let (dot, words) = server_summary(&list, syncing, now_ms);
-    let head = match dot {
-        Dot::Red | Dot::Amber => words.clone(),
-        _ => crate::VERSION.to_string(),
+    let now_s = now_ms / 1000;
+    let ours = version_words(crate::VERSION, crate::built(), now_s);
+    let server_row = server_summary(&list, syncing, now_ms);
+    let in_use = list.iter().find(|s| s.in_use && s.email.is_some());
+    let build_row = in_use.map(|s| server_build_summary(s.app.as_ref(), crate::VERSION, now_s));
+    let rows: Vec<(Dot, String)> = std::iter::once(server_row.clone())
+        .chain(build_row.clone())
+        .collect();
+    let (dot, head) = match status::worst(&rows) {
+        Some(w) => w.clone(),
+        None => (server_row.0, ours.clone()),
     };
-    let mut open_servers = false;
     status::boxed(ui, "Phone app", dot, &head, dot == Dot::Red, |ui| {
-        status::row(ui, "Version", None, crate::VERSION, false, |ui| {
+        status::row(ui, "This app", None, &ours, false, |ui| {
             status::fact(ui, "Version", crate::VERSION);
             status::fact(ui, "Built", &super::technical::built_at(crate::built()));
             if let Some(ours) = watch_app::carried() {
@@ -82,26 +132,66 @@ fn phone(app: &mut App, ui: &mut egui::Ui) {
                 );
             }
         });
+        if let (Some(s), Some((dot, words))) = (in_use, &build_row) {
+            status::line(ui);
+            status::row(ui, "On the server", Some(*dot), words, false, |ui| {
+                server_build_detail(ui, s.app.as_ref(), *dot);
+            });
+        }
         status::line(ui);
-        status::row(ui, "Server", Some(dot), &words, dot == Dot::Red, |ui| {
-            server_detail(app, ui, &list, now_ms);
+        let (dot, words) = &server_row;
+        // Shut until tapped, even red: its card is right under the box,
+        // with the error and Sync now.
+        status::row(ui, "Server", Some(*dot), words, false, |ui| {
+            server_detail(ui, &list, now_ms);
         });
-        ui.add_space(4.0);
-        open_servers = chip::button(ui, "Servers", 40.0).clicked();
     });
-    if open_servers {
-        app.open(Page::Servers);
+}
+
+/// The "On the server" row, open: the build the server offers, when it
+/// was built and the watch app it carries, and what to do about it.
+fn server_build_detail(ui: &mut egui::Ui, app: Option<&ServerApp>, dot: Dot) {
+    let Some(a) = app else {
+        ui.label(
+            RichText::new(
+                "The server says which build of this app it has each time the phone syncs \
+                 with it.",
+            )
+            .small()
+            .weak(),
+        );
+        return;
+    };
+    status::fact(ui, "Version", &a.version);
+    status::fact(ui, "Built", &super::technical::built_at(a.built));
+    if let Some(w) = &a.watch {
+        status::fact(
+            ui,
+            "For the watch",
+            &format!("Beep Test {}", watch_app::shown(w)),
+        );
     }
+    let words = match dot {
+        Dot::Amber => "Newer than this one: install it from the server's Apps page.",
+        Dot::Green => "The same as this one.",
+        _ => "Older than this one.",
+    };
+    let text = RichText::new(words).small();
+    ui.label(if dot == Dot::Amber {
+        text.color(status::amber_text(ui))
+    } else {
+        text.weak()
+    });
 }
 
 /// The Server row, open: the server in use, whom the phone is signed in to
-/// it as, the last sync, and Sync now.
-fn server_detail(app: &App, ui: &mut egui::Ui, list: &[Saved], now_ms: i64) {
+/// it as, and the last sync (Sync now is on its card, under Servers).
+fn server_detail(ui: &mut egui::Ui, list: &[Saved], now_ms: i64) {
     let Some(s) = list.iter().find(|s| s.in_use) else {
         let words = if list.is_empty() {
-            "Sync results with a Beep server: add one on the Servers page."
+            "Sync results with a Beep server: add one under Servers below."
         } else {
-            "No server is in use: pick one on the Servers page."
+            "No server is in use: pick one under Servers below."
         };
         ui.label(RichText::new(words).small().weak());
         return;
@@ -118,7 +208,7 @@ fn server_detail(app: &App, ui: &mut egui::Ui, list: &[Saved], now_ms: i64) {
             }
             None => {
                 ui.label(
-                    RichText::new("Not signed in: sign in on the Servers page.")
+                    RichText::new("Not signed in: sign in under Servers below.")
                         .small()
                         .weak(),
                 );
@@ -135,14 +225,6 @@ fn server_detail(app: &App, ui: &mut egui::Ui, list: &[Saved], now_ms: i64) {
     if let Some(e) = &s.last.error {
         ui.label(RichText::new(format!("The last sync didn't work: {e}")).color(Dot::Red.color()));
     }
-    if server::syncing() {
-        ui.horizontal(|ui| {
-            super::spinner(ui);
-            ui.label(RichText::new("Syncing results...").weak());
-        });
-    } else if super::secondary(ui, "Sync now", None) {
-        server::sync_soon(&app.store);
-    }
 }
 
 #[cfg(test)]
@@ -158,7 +240,44 @@ mod tests {
             email: email.map(str::to_string),
             in_use: true,
             last,
+            app: None,
         }
+    }
+
+    #[test]
+    fn the_servers_build_is_newer_the_same_or_older() {
+        let now = 1_797_422_400; // 16 Dec 2026, 12:00 UTC
+        let at = |v: &str, built: i64| ServerApp {
+            version: v.into(),
+            built,
+            watch: Some("0.0.24".into()),
+        };
+        assert_eq!(
+            server_build_summary(None, "0.1.218", now),
+            (Dot::Off, "Not known yet".into())
+        );
+        let newer = at("0.1.220", now - 600);
+        let (dot, words) = server_build_summary(Some(&newer), "0.1.218", now);
+        assert_eq!(dot, Dot::Amber);
+        assert!(words.starts_with("0.1.220 · "), "{words}");
+        // 0.1.99 is older than 0.1.218, not newer as text would have it.
+        assert_eq!(
+            server_build_summary(Some(&at("0.1.99", now)), "0.1.218", now).0,
+            Dot::Off
+        );
+        assert_eq!(
+            server_build_summary(Some(&at("0.1.218", now)), "0.1.218", now).0,
+            Dot::Green
+        );
+        assert_eq!(
+            server_build_summary(Some(&at("0.2.1", now)), "0.1.218", now).0,
+            Dot::Amber
+        );
+        // Not known when built: the version alone.
+        assert_eq!(
+            server_build_summary(Some(&at("0.1.218", 0)), "0.1.218", now).1,
+            "0.1.218"
+        );
     }
 
     #[test]

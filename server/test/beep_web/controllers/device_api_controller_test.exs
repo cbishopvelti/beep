@@ -19,6 +19,8 @@ defmodule BeepWeb.DeviceApiControllerTest do
     assert t["user_id"] == user.id
     assert t["ws_url"] == "ws://www.example.com/v1/ws"
     assert t["expires_at"] > System.system_time(:second)
+    # The build this server offers, when it has one (Beep.Apps.for_phones/0).
+    assert Map.has_key?(t, "app")
 
     assert build_conn() |> post(~p"/api/devices/sign-out", creds) |> json_response(200)
     refused = build_conn() |> post(~p"/api/devices/token", creds) |> json_response(401)

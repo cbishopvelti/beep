@@ -77,6 +77,23 @@ defmodule Beep.Apps do
   end
 
   @doc """
+  The checkout's build as phones hear of it, with each sync token
+  (`BeepWeb.DeviceApiController.token/2`): its version, when it was built (Unix seconds) and the
+  watch app it carries, so a phone can say whether the server has a newer one. Nil without one.
+
+      %{version: "0.1.185", built: 1797413400, watch: "0.0.21"}
+  """
+  def for_phones do
+    case android_build() do
+      %{name: name, built: built, watch: watch} ->
+        %{version: name, built: DateTime.to_unix(built), watch: watch}
+
+      nil ->
+        nil
+    end
+  end
+
+  @doc """
   How `bin/ensure-android-apk`'s last run went, when that's worth saying: why it didn't build
   ("Not built: there's no Android SDK ..."), or that the build failed. Nil when it built, or
   hasn't run.
