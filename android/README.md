@@ -603,9 +603,12 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
   The first three are the watch's too: a change on the phone goes with `beeptest-set` at once and
   is pending until a `state` says it; a `state` that doesn't goes again, unless the watch changed
   that setting itself since its last `state` (the later change wins), or hasn't taken it after 3
-  tries; one that isn't pending follows the watch. A `state` saying a value the phone sent while
-  it was pending isn't a change on the watch but the answer to an earlier line (a switch tapped
-  twice quickly: the first tap's answer comes after the second), so the phone's last stands. With the police test on either side (or on the
+  tries; one that isn't pending follows the watch. A `state` saying a value the phone sent in
+  the last 10 s (`sync::ECHO_MS`) isn't a change on the watch but the answer to an earlier line
+  (a switch tapped a few times quickly: the earlier taps' answers come after the last tap, and
+  some after a `state` that already said the last), so the phone's last stands, pending until
+  its own answer; nothing goes again for it. `tests/ui_toggle_replay.rs` runs Settings against a
+  pretend watch that answers late. With the police test on either side (or on the
   watch before), the course and the speeds are one setting: a change of either on the watch since
   its last `state` makes both the watch's, so a course pending on the phone never undoes the
   police test chosen on the watch since, nor the other way round. A course other than 15 or 20 m,
