@@ -44,8 +44,16 @@ pub mod watch_ble;
 
 use std::path::Path;
 
-/// The app's version, Cargo.toml's (the APK's versionName is the same).
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The app's version: Cargo.toml's major.minor and the build number, how many
+/// commits changed the app (`build.rs`, `tools/build-number`), as `0.1.185`.
+/// The APK's versionName is the same.
+pub const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION_MAJOR"),
+    ".",
+    env!("CARGO_PKG_VERSION_MINOR"),
+    ".",
+    env!("BEEP_BUILD")
+);
 
 /// When the app was built, Unix seconds (`build.rs`).
 pub fn built() -> i64 {
