@@ -63,13 +63,18 @@ pub(crate) fn server_summary(list: &[Saved], syncing: bool, now_ms: i64) -> (Dot
     }
 }
 
-/// "0.1.218 · 17:25", or "0.1.218 · 16 Dec 09:30" from another day: a
-/// version and when it was built (Unix s, left out when not known).
-pub(crate) fn version_words(version: &str, built: i64, now_s: i64) -> String {
-    if built > 0 {
-        format!("{version} · {}", status::clock(built, now_s))
-    } else {
-        version.to_string()
+/// "0.1.218 · 17 Dec 17:25": a version and the day and time it was built
+/// (Unix s, in the phone's time zone; the version alone when not known).
+pub(crate) fn version_words(version: &str, built: i64) -> String {
+    match crate::health::local(built) {
+        Some(t) if built > 0 => format!(
+            "{version} · {} {} {:02}:{:02}",
+            t.day,
+            crate::health::MONTHS[(t.month as usize - 1).min(11)],
+            t.hour,
+            t.minute
+        ),
+        _ => version.to_string(),
     }
 }
 
@@ -83,15 +88,11 @@ fn numbers(v: &str) -> Vec<u64> {
 /// The "On the server" row's dot and words: the build the server in use
 /// offers, against this app's (`ours`). Amber when it's newer (there's an
 /// update), green when it's this one, grey when it's older or not known.
-pub(crate) fn server_build_summary(
-    app: Option<&ServerApp>,
-    ours: &str,
-    now_s: i64,
-) -> (Dot, String) {
+pub(crate) fn server_build_summary(app: Option<&ServerApp>, ours: &str) -> (Dot, String) {
     let Some(a) = app else {
         return (Dot::Off, "Not known yet".into());
     };
-    let words = version_words(&a.version, a.built, now_s);
+    let words = version_words(&a.version, a.built);
     let dot = match numbers(&a.version).cmp(&numbers(ours)) {
         std::cmp::Ordering::Greater => Dot::Amber,
         std::cmp::Ordering::Equal => Dot::Green,
@@ -107,11 +108,10 @@ fn phone(app: &mut App, ui: &mut egui::Ui) {
     let list = server::servers(&app.store);
     let syncing = server::syncing();
     let now_ms = platform::now_ms();
-    let now_s = now_ms / 1000;
-    let ours = version_words(crate::VERSION, crate::built(), now_s);
+    let ours = version_words(crate::VERSION, crate::built());
     let server_row = server_summary(&list, syncing, now_ms);
     let in_use = list.iter().find(|s| s.in_use && s.email.is_some());
-    let build_row = in_use.map(|s| server_build_summary(s.app.as_ref(), crate::VERSION, now_s));
+    let build_row = in_use.map(|s| server_build_summary(s.app.as_ref(), crate::VERSION));
     let rows: Vec<(Dot, String)> = std::iter::once(server_row.clone())
         .chain(build_row.clone())
         .collect();
@@ -252,29 +252,31 @@ mod tests {
             watch: Some("0.0.24".into()),
         };
         assert_eq!(
-            server_build_summary(None, "0.1.218", now),
+            server_build_summary(None, "0.1.218"),
             (Dot::Off, "Not known yet".into())
         );
         let newer = at("0.1.220", now - 600);
-        let (dot, words) = server_build_summary(Some(&newer), "0.1.218", now);
+        let (dot, words) = server_build_summary(Some(&newer), "0.1.218");
         assert_eq!(dot, Dot::Amber);
-        assert!(words.starts_with("0.1.220 · "), "{words}");
+        // The day as well as the time, today's too.
+        assert!(words.starts_with("0.1.220 · 16 Dec "), "{words}");
+        assert_eq!(words.len(), "0.1.220 · 16 Dec 11:50".len(), "{words}");
         // 0.1.99 is older than 0.1.218, not newer as text would have it.
         assert_eq!(
-            server_build_summary(Some(&at("0.1.99", now)), "0.1.218", now).0,
+            server_build_summary(Some(&at("0.1.99", now)), "0.1.218").0,
             Dot::Off
         );
         assert_eq!(
-            server_build_summary(Some(&at("0.1.218", now)), "0.1.218", now).0,
+            server_build_summary(Some(&at("0.1.218", now)), "0.1.218").0,
             Dot::Green
         );
         assert_eq!(
-            server_build_summary(Some(&at("0.2.1", now)), "0.1.218", now).0,
+            server_build_summary(Some(&at("0.2.1", now)), "0.1.218").0,
             Dot::Amber
         );
         // Not known when built: the version alone.
         assert_eq!(
-            server_build_summary(Some(&at("0.1.218", 0)), "0.1.218", now).1,
+            server_build_summary(Some(&at("0.1.218", 0)), "0.1.218").1,
             "0.1.218"
         );
     }
