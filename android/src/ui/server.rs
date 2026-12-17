@@ -5,9 +5,10 @@
 //!
 //! Each server is a card: its name (or its address), whether the phone is
 //! signed in to it and as whom, and **Use**, **Edit** and **Delete**. The
-//! one in use says how its sync is going, with Sync now and Sign out, or,
-//! signed out, asks for a code from its Phones page (scanned as a QR code,
-//! or typed), or the account's email and password. **Add a server** asks
+//! one in use says how its sync is going, with Sync now and Sign out on
+//! the row with Edit and Delete, or, signed out, asks for a code from its
+//! Phones page (scanned as a QR code, or typed), or the account's email
+//! and password. **Add a server** asks
 //! for a name and an address; so does Edit. Delete asks first. Using
 //! another server keeps the sign-in of the one before, so switching back
 //! needs no new code.
@@ -179,36 +180,46 @@ fn server_card(app: &mut App, ui: &mut egui::Ui, s: &Saved) {
                 }
             }
         }
-        if s.in_use && s.email.is_some() {
+        let synced_here = s.in_use && s.email.is_some();
+        if synced_here {
             sync_status(ui, s);
-            ui.add_space(8.0);
-            if primary(ui, "Sync now") {
-                server::sync_soon(&app.store);
-            }
-            ui.add_space(4.0);
-            if secondary(ui, "Sign out", None) {
-                app.server.notice = None;
-                let store = app.store.clone();
-                std::thread::spawn(move || server::sign_out(&store));
-            }
         } else if (s.in_use && s.email.is_none()) || signing_here {
             ui.add_space(8.0);
             sign_in_form(app, ui, s.id, &state, signing_here);
         }
         ui.add_space(8.0);
         let mut chosen = None;
+        // Filter-chip high, so Sync now, Sign out, Edit and Delete fit on
+        // one row on a phone (they wrap where even that is too narrow).
+        const H: f32 = chip::FILTER;
         chip::row(ui, |ui| {
-            if !s.in_use && chip::button(ui, "Use", 40.0).clicked() {
+            // Signed in to the server in use: Sync now and Sign out go on
+            // the row with Edit and Delete.
+            if synced_here {
+                if chip::button_tinted(ui, "Sync now", H, super::ACCENT).clicked() {
+                    chosen = Some("sync");
+                }
+                if chip::button(ui, "Sign out", H).clicked() {
+                    chosen = Some("sign out");
+                }
+            }
+            if !s.in_use && chip::button(ui, "Use", H).clicked() {
                 chosen = Some("use");
             }
-            if chip::button(ui, "Edit", 40.0).clicked() {
+            if chip::button(ui, "Edit", H).clicked() {
                 chosen = Some("edit");
             }
-            if chip::button_tinted(ui, "Delete", 40.0, super::RED).clicked() {
+            if chip::button_tinted(ui, "Delete", H, super::RED).clicked() {
                 chosen = Some("delete");
             }
         });
         match chosen {
+            Some("sync") => server::sync_soon(&app.store),
+            Some("sign out") => {
+                app.server.notice = None;
+                let store = app.store.clone();
+                std::thread::spawn(move || server::sign_out(&store));
+            }
             Some("use") => {
                 app.server.notice = None;
                 server::clear_sign_in();
