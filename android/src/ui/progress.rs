@@ -80,20 +80,14 @@ pub fn chart_height(screen_h: f32) -> f32 {
 
 /// The range chips; the one tapped.
 fn range_chips(ui: &mut egui::Ui, on: Range) -> Option<Range> {
-    const TALL: f32 = 36.0;
     let mut tapped = None;
-    ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = TALL;
-        ui.spacing_mut().item_spacing = egui::Vec2::new(6.0, 6.0);
-        ui.horizontal_wrapped(|ui| {
-            for r in Range::CHIPS {
-                if chip::choice(ui, r.label(), r == on, TALL).clicked() {
-                    tapped = Some(r);
-                }
+    results::filter_row(ui, |ui| {
+        for r in Range::CHIPS {
+            if chip::choice(ui, r.label(), r == on, chip::FILTER).clicked() {
+                tapped = Some(r);
             }
-        });
+        }
     });
-    ui.add_space(4.0);
     tapped
 }
 
@@ -101,24 +95,22 @@ fn range_chips(ui: &mut egui::Ui, on: Range) -> Option<Range> {
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let now = health::now_s();
     let types = results::test_types(&app.view.results);
-    if app.results.filter.is_some_and(|f| !types.contains(&f)) {
-        app.results.filter = None;
-    }
+    app.results.keep(&types);
     if types.len() >= 2
-        && let Some(pick) = results::type_filter(ui, &types, app.results.filter)
+        && let Some(tap) = results::type_filter(ui, &types, &app.results.filter)
     {
-        app.results.filter = pick;
+        app.results.tap(tap, &types);
     }
     if let Some(r) = range_chips(ui, app.results.range) {
         app.results.range = r;
     }
-    let filter = app.results.filter;
+    let filter = app.results.filter.clone();
     let range = app.results.range;
     let window = range.window(now);
     let mut series = chart::progress_series(&app.view.results);
-    series.retain(|s| filter.is_none_or(|f| s.kind() == f));
+    series.retain(|s| results::shows(&filter, s.kind()));
     let shown = |r: &TestResult| {
-        filter.is_none_or(|f| r.entry.kind() == f)
+        results::shows(&filter, r.entry.kind())
             && window.is_none_or(|(a, b)| (a..=b).contains(&r.entry.t.div_euclid(1000)))
     };
     let count = app.view.results.iter().filter(|r| shown(r)).count();

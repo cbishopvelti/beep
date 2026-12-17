@@ -294,7 +294,7 @@ fn a_results_score_is_edited_within_its_own_test() {
             "{}",
             case("Best")
         );
-        harness.get_by_label_contains("Best");
+        harness.get_by_label_contains("★ PB");
         let edited = harness
             .get_by_label(&format!("Edited. Recorded: {}", rec.text()))
             .rect();

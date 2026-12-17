@@ -8,7 +8,7 @@
   servers: [
     # `mix holo` is `mix phx.server` with Hologram on. It runs the migrations itself when the app
     # starts: the bdb node is embedded, so `mix ecto.migrate` can't. Port 2022 (PORT), the one the
-    # phone app's Server card suggests. It's on the local network, so a phone on the same Wi-Fi
+    # phone app's Servers page suggests. It's on the local network, so a phone on the same Wi-Fi
     # can sign in and sync (DEV_LOCAL_ONLY=1 keeps it to this machine).
     web: [command: "iex -S mix holo", cwd: "server", port: 2022, match: ~r/mix holo/]
   ],

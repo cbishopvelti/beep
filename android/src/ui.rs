@@ -124,15 +124,18 @@ pub enum Page {
     Settings,
     /// Technical settings, in the menu after Settings.
     Technical,
+    /// The Beep servers the phone knows, and the one it syncs with.
+    Servers,
 }
 
 impl Page {
     /// The pages the menu offers, in order, Test first: the page the app
     /// opens on (a result opens from Results).
-    pub const MENU: [Page; 5] = [
+    pub const MENU: [Page; 6] = [
         Page::Test,
         Page::Results,
         Page::Watch,
+        Page::Servers,
         Page::Settings,
         Page::Technical,
     ];
@@ -147,6 +150,7 @@ impl Page {
             Page::Watch => "Watch",
             Page::Settings => "Settings",
             Page::Technical => "Technical settings",
+            Page::Servers => "Servers",
         }
     }
 
@@ -158,6 +162,7 @@ impl Page {
             Page::Watch => "⌚",
             Page::Settings => "⚙",
             Page::Technical => "🔧",
+            Page::Servers => "🖧",
         }
     }
 }
@@ -212,6 +217,9 @@ pub(crate) enum Dialog {
     /// "Update your maximum heart rate?": a test saw a rate past the one in
     /// Settings (`ui/heart.rs`).
     Heart(crate::heart::Suggest),
+    /// "Delete <server>?", for the saved server with this id
+    /// (`ui/server.rs`).
+    DeleteServer(u64),
 }
 
 /// What the pages show from the store, read again when
@@ -302,7 +310,7 @@ pub struct App {
     pub(crate) test_settings: test_settings::State,
     /// Settings' "Heart rate" section's (stepper taps not saved yet).
     pub(crate) heart: heart::State,
-    /// Technical settings' Server card's form.
+    /// The Servers page's forms.
     pub(crate) server: server::Form,
     /// What the engine was last told about the Test page showing.
     test_page: bool,
@@ -381,11 +389,11 @@ impl App {
         &self.page
     }
 
-    /// The test type Results shows (a course, speed progression and
-    /// treadmill setting), or
-    /// `None` for all of them.
-    pub fn results_filter(&self) -> Option<crate::store::Kind> {
-        self.results.filter
+    /// The test types Results shows (a course, speed progression and
+    /// treadmill setting each), in the order they were picked; none for
+    /// all of them.
+    pub fn results_filter(&self) -> &[crate::store::Kind] {
+        &self.results.filter
     }
 
     /// The dates the progress chart's page covers, and the result whose
@@ -394,8 +402,9 @@ impl App {
         (self.results.range, self.results.picked.as_deref())
     }
 
-    /// Shows test type `filter` on Results (the desktop's screenshots).
-    pub fn set_results_filter(&mut self, filter: Option<crate::store::Kind>) {
+    /// Shows test types `filter` on Results, none for all of them (the
+    /// desktop's screenshots).
+    pub fn set_results_filter(&mut self, filter: Vec<crate::store::Kind>) {
         self.results.filter = filter;
     }
 
@@ -419,6 +428,10 @@ impl App {
                 self.test_settings.flush();
                 self.heart.flush(&mut self.error, &self.store);
             }
+            // A server half added or edited is dropped as its page is left.
+            if self.page == Page::Servers {
+                self.server.leave();
+            }
             // A note being typed is saved as its page is left.
             if let Page::Result(f) = &self.page {
                 let saved = self.view.result(f).map(|r| r.note.as_str());
@@ -439,6 +452,21 @@ impl App {
     /// Slides the menu out, as its button does.
     pub fn open_menu(&mut self) {
         self.menu_open = true;
+    }
+
+    /// Opens the Servers page with the saved server `id` in its edit
+    /// form, or the add form when `None` (the desktop's screenshots; its
+    /// Edit and Add a server do the same).
+    pub fn edit_server(&mut self, id: Option<u64>) {
+        self.open(Page::Servers);
+        server::edit_form(self, id);
+    }
+
+    /// Asks "Delete <server>?" for the saved server `id` (the desktop's
+    /// screenshots; its Delete does the same).
+    pub fn ask_delete_server(&mut self, id: u64) {
+        self.open(Page::Servers);
+        self.dialog = Some(Dialog::DeleteServer(id));
     }
 
     /// Asks "Delete this result?" for the open result (the desktop's
@@ -845,6 +873,7 @@ impl App {
                         Page::Watch => watch::show(self, ui),
                         Page::Settings => settings::show(self, ui),
                         Page::Technical => technical::show(self, ui),
+                        Page::Servers => server::show(self, ui),
                     }
                     // Clear of the navigation bar at the end.
                     ui.add_space(24.0 + below);
@@ -857,6 +886,7 @@ impl App {
             });
         dialog::set_bottom(ctx, bottom);
         result::delete_dialog(self, ctx);
+        server::delete_dialog(self, ctx);
         result_edit::dialog(self, ctx);
         test::cancel_dialog(self, ctx);
         settings::picker(self, ctx);
@@ -1376,7 +1406,13 @@ mod tests {
         assert!(app.back());
         assert_eq!(app.page, Page::Results);
 
-        for page in [Page::Results, Page::Watch, Page::Settings, Page::Technical] {
+        for page in [
+            Page::Results,
+            Page::Watch,
+            Page::Servers,
+            Page::Settings,
+            Page::Technical,
+        ] {
             app.open(page);
             assert_eq!(app.back_step(), Some(Back::ToTest));
             assert!(app.back());

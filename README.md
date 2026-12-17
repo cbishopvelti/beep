@@ -345,10 +345,11 @@ test's 13). Each segment has its number in it: the shuttle's on the outer ring, 
 innermost. While you run, with a watch that hears your heart and your maximum heart rate set in Settings,
 the rings are in the colour of your heart rate as you ran each part: the two thin ones in a continuous range
 through the zones' colours, the wide one in one colour a zone. And
-the wide ring is as high as your heart rate was: a fifth of its width at half your maximum or less, all of it at
-your maximum, so it draws your heart rate through the test round the circle. Four thin dotted lines across
-it are where zones 2, 3, 4 and 5 begin (60, 70, 80 and 90% of your maximum): the ring changes colour as its top
-crosses one. The rings have nothing else written in them while you run, but for the UK police roles'
+the wide ring is as high as your heart rate was, on a scale of zones 1 to 5: empty at half your maximum or less
+(under zone 1 isn't shown), all of it at your maximum, so it draws your heart rate through the test round the
+circle. Four thin dotted lines across it are where zones 2, 3, 4 and 5 begin (60, 70, 80 and 90% of your
+maximum): the ring changes colour as its top crosses one. Once you go past your maximum, the scale grows to
+the highest you've reached: the zones' lines move down and a fifth line marks your maximum. The rings have nothing else written in them while you run, but for the UK police roles'
 standards (a segment's number is left out where a name or its tick is), with **Police role levels on the rings** on in Settings
 (it goes on when you choose the UK police test, and you can turn it on with any other speeds): on the innermost ring each standard has a tick where the test reaches it (5.4 for every officer,
 5.7 for dog handlers and the mounted branch, 6.3 for the support units, 7.6 for firearms officers,
@@ -484,9 +485,11 @@ for newer ones stays on the phone.
 The results can also sync with a Beep server of your own ([server/](server/README.md): an
 account, a Results page on the web, and the phone app's versions built and installed over
 adb). Start it, open its **Phones** page and press **Link a phone**, then on the phone open
-**Technical settings → Server**, type the address and the code it shows, and **Sign in**.
-From then on results, their heart rate logs, edited scores, notes and deletes go both ways,
-between the server and every phone signed in to the account: when the app opens, on a pull to
+**Servers**, tap **Scan QR code** (or **Add a server** with its address, then type the code
+it shows and **Sign in**). Add as many servers as you like: **Use** switches between them,
+and each keeps its sign-in, so switching back needs no new code. Results, their heart rate
+logs, edited scores, notes and deletes go both ways between the server in use and every phone
+signed in to the account: when the app opens, on a pull to
 sync, after a result comes in or changes, and on **Sync now**. Signing out leaves the
 results on the phone.
 

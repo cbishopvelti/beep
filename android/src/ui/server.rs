@@ -1,170 +1,280 @@
-//! Technical settings' Server card: signing in to a Beep server (`server/`
-//! in this repo) and how its sync is going ([`crate::server`]).
+//! The Servers page, in the main menu: the Beep servers (`server/` in this
+//! repo) the phone knows, and which one it syncs its results with
+//! ([`crate::server`]).
 //!
-//! Signed out it scans the QR code the server's Phones page shows, or asks
-//! for the server's address and the code beside it (or the account's email
-//! and password). A QR code read by the phone's camera opens the app with
-//! the same ([`take_link`]). Signed in it says where,
-//! as whom, when the results last synced, and has Sync now and Sign out.
+//! Each server is a card: its name (or its address), whether the phone is
+//! signed in to it and as whom, and **Use**, **Edit** and **Delete**. The
+//! one in use says how its sync is going, with Sync now and Sign out, or,
+//! signed out, asks for a code from its Phones page (scanned as a QR code,
+//! or typed), or the account's email and password. **Add a server** asks
+//! for a name and an address; so does Edit. Delete asks first. Using
+//! another server keeps the sign-in of the one before, so switching back
+//! needs no new code.
+//!
+//! A QR code read by the scanner, or one whose page opened the app
+//! ([`take_link`]), opens this page and signs in to its server, saving it
+//! first if it's new.
 
-use super::{App, Page, card, primary, secondary, spinner};
+use super::{App, Dialog, Page, card, chip, dialog, medium, primary, secondary, spinner};
 use crate::platform;
-use crate::server::{self, Credentials, SignIn};
+use crate::server::{self, Credentials, Saved, SignIn};
 use egui::RichText;
 
-/// What's typed in the form.
+/// What's typed on the page.
 #[derive(Debug, Default)]
 pub(crate) struct Form {
-    /// The address, `None` until it's filled from the last one used.
-    address: Option<String>,
+    /// The server being added (`id` `None`) or edited, while one is.
+    editing: Option<Editing>,
     code: String,
     email: String,
     password: String,
     /// Email and password rather than a code.
     with_password: bool,
-    /// What became of the last QR code, when it wasn't a sign-in.
+    /// What became of the last QR code, or of the last Use.
     notice: Option<String>,
 }
 
+impl Form {
+    /// The page is left: a server half added or edited is dropped, and so
+    /// is a password typed.
+    pub(super) fn leave(&mut self) {
+        self.editing = None;
+        self.password.clear();
+        self.notice = None;
+    }
+}
+
+/// A server's name and address as the add or edit form has them.
+#[derive(Debug, Clone, Default)]
+struct Editing {
+    id: Option<u64>,
+    name: String,
+    address: String,
+}
+
 /// A QR code read by the scanner, or one whose page opened the app: shows
-/// Technical settings and signs in with it, or says why it can't.
+/// the Servers page and signs in to its server with it (saving the server
+/// if it's new), or says why it can't.
 pub(super) fn take_link(app: &mut App) {
     let Some(link) = server::take_link() else {
         return;
     };
-    app.open(Page::Technical);
+    app.open(Page::Servers);
     app.server.notice = None;
-    match (link, server::load(&app.store)) {
-        (None, _) => {
-            app.server.notice = Some(
-                "That QR code isn't a Beep sign-in code. Scan the one on the server's \
-                 Phones page."
-                    .into(),
-            );
+    let Some((address, code)) = link else {
+        app.server.notice = Some(
+            "That QR code isn't a Beep sign-in code. Scan the one on the server's \
+             Phones page."
+                .into(),
+        );
+        return;
+    };
+    let id = server::find_or_add(&app.store, &address);
+    let saved = server::servers(&app.store).into_iter().find(|s| s.id == id);
+    match saved {
+        Some(s) if s.email.is_some() && s.in_use => {
+            app.server.notice = Some(format!("Already signed in to {}.", s.title()));
         }
-        (Some((address, _)), Some(a)) => {
-            app.server.notice = Some(if server::normalize_server(&address) == a.server {
-                format!("Already signed in to {}.", server::host_of(&a.server))
-            } else {
-                format!(
-                    "Signed in to {} already. Sign out, then scan the code again.",
-                    server::host_of(&a.server)
-                )
-            });
+        Some(s) if s.email.is_some() => {
+            server::use_server(&app.store, id);
+            app.server.notice = Some(format!("Signed in to {} already: using it now.", s.title()));
         }
-        (Some((address, code)), None) => {
+        _ => {
             let form = &mut app.server;
             form.with_password = false;
-            form.address = Some(address.clone());
             form.code = code.clone();
-            server::start_sign_in(&app.store, &address, Credentials::Code(code));
+            server::start_sign_in(&app.store, id, Credentials::Code(code));
         }
     }
 }
 
-/// The QR code's outcome, when it said something.
-fn notice(ui: &mut egui::Ui, notice: Option<&String>) {
-    if let Some(n) = notice {
-        ui.label(RichText::new(n).color(super::RED));
-        ui.add_space(4.0);
-    }
-}
-
-/// Draws the card.
+/// Draws the page.
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
-    match server::load(&app.store) {
-        Some(a) => signed_in(app, ui, &a),
-        None => signed_out(app, ui),
+    let list = server::servers(&app.store);
+    if let Some(n) = &app.server.notice {
+        card(ui, |ui| {
+            ui.label(RichText::new(n).color(super::RED));
+        });
     }
+    if list.is_empty() && app.server.editing.is_none() {
+        card(ui, |ui| {
+            ui.label("No servers yet.");
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Sync your results with a Beep server: open its Phones page and Link a \
+                     phone to get a QR code, then scan it here, or add the server by its \
+                     address.",
+                )
+                .weak(),
+            );
+        });
+    }
+    for s in &list {
+        let editing = app
+            .server
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.id == Some(s.id));
+        if editing {
+            edit_card(app, ui);
+        } else {
+            server_card(app, ui, s);
+        }
+    }
+    ui.add_space(8.0);
+    let adding = app.server.editing.as_ref().is_some_and(|e| e.id.is_none());
+    if adding {
+        edit_card(app, ui);
+    } else if app.server.editing.is_none() {
+        if primary(ui, "Add a server") {
+            edit_form(app, None);
+        }
+        if platform::CAN_SCAN {
+            ui.add_space(4.0);
+            if secondary(ui, "Scan QR code", None) {
+                app.server.notice = None;
+                platform::scan_qr();
+            }
+        }
+    }
+    ui.add_space(8.0);
+    ui.label(
+        RichText::new(
+            "Results, edits, notes and deletes go both ways with the server in use. \
+             Using another, signing out or deleting one leaves the results on this phone.",
+        )
+        .small()
+        .weak(),
+    );
 }
 
-fn signed_in(app: &mut App, ui: &mut egui::Ui, a: &server::Account) {
-    let last = server::last_sync(&app.store);
+/// A saved server's card.
+fn server_card(app: &mut App, ui: &mut egui::Ui, s: &Saved) {
+    let (signing, state) = server::sign_in_state();
+    let signing_here = signing == Some(s.id) && state != SignIn::Idle;
     card(ui, |ui| {
-        notice(ui, app.server.notice.as_ref());
-        ui.label(format!(
-            "Signed in to {} as {}",
-            server::host_of(&a.server),
-            a.email
-        ));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(s.title()).font(medium(17.0)).strong());
+            if s.in_use {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    chip::tinted(ui, "In use", chip::Kind::Label, super::ACCENT);
+                });
+            }
+        });
+        if !s.name.trim().is_empty() {
+            ui.label(RichText::new(server::host_of(&s.server)).weak());
+        }
         ui.add_space(4.0);
-        if server::syncing() {
-            ui.horizontal(|ui| {
-                spinner(ui);
-                ui.label(RichText::new("Syncing results…").weak());
-            });
-        } else if let Some(e) = &last.error {
-            ui.label(RichText::new(format!("The last sync didn't work: {e}")).color(super::RED));
-        } else if let Some(at) = last.at {
-            let now = crate::platform::now_ms();
-            ui.label(
-                RichText::new(format!("Results synced {}", super::status::when(at, now))).weak(),
-            );
-        } else {
-            ui.label(RichText::new("Not synced yet.").weak());
+        match &s.email {
+            Some(email) => {
+                ui.label(format!("Signed in as {email}"));
+            }
+            None => {
+                if let Some(why) = &s.last.signed_out {
+                    ui.label(RichText::new(format!("Signed out: {why}")).color(super::RED));
+                } else {
+                    ui.label(RichText::new("Not signed in").weak());
+                }
+            }
+        }
+        if s.in_use && s.email.is_some() {
+            sync_status(ui, s);
+            ui.add_space(8.0);
+            if primary(ui, "Sync now") {
+                server::sync_soon(&app.store);
+            }
+            ui.add_space(4.0);
+            if secondary(ui, "Sign out", None) {
+                app.server.notice = None;
+                let store = app.store.clone();
+                std::thread::spawn(move || server::sign_out(&store));
+            }
+        } else if (s.in_use && s.email.is_none()) || signing_here {
+            ui.add_space(8.0);
+            sign_in_form(app, ui, s.id, &state, signing_here);
         }
         ui.add_space(8.0);
-        if primary(ui, "Sync now") {
-            server::sync_soon(&app.store);
+        let mut chosen = None;
+        chip::row(ui, |ui| {
+            if !s.in_use && chip::button(ui, "Use", 40.0).clicked() {
+                chosen = Some("use");
+            }
+            if chip::button(ui, "Edit", 40.0).clicked() {
+                chosen = Some("edit");
+            }
+            if chip::button_tinted(ui, "Delete", 40.0, super::RED).clicked() {
+                chosen = Some("delete");
+            }
+        });
+        match chosen {
+            Some("use") => {
+                app.server.notice = None;
+                server::clear_sign_in();
+                server::use_server(&app.store, s.id);
+            }
+            Some("edit") => edit_form(app, Some(s.id)),
+            Some("delete") => app.dialog = Some(Dialog::DeleteServer(s.id)),
+            _ => {}
         }
-        ui.add_space(4.0);
-        if secondary(ui, "Sign out", None) {
-            app.server.notice = None;
-            let store = app.store.clone();
-            std::thread::spawn(move || server::sign_out(&store));
-        }
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(
-                "Results, edits, notes and deletes go both ways. Signing out leaves the \
-                 results on this phone.",
-            )
-            .small()
-            .weak(),
-        );
     });
 }
 
-fn signed_out(app: &mut App, ui: &mut egui::Ui) {
-    let state = server::sign_in_state();
-    let last = server::last_sync(&app.store);
+/// Opens the edit form on the saved server `id`, or the add form.
+pub(super) fn edit_form(app: &mut App, id: Option<u64>) {
+    app.server.notice = None;
+    let saved = id.and_then(|id| server::servers(&app.store).into_iter().find(|s| s.id == id));
+    app.server.editing = Some(match saved {
+        Some(s) => Editing {
+            id: Some(s.id),
+            name: s.name.clone(),
+            address: shown_address(&s.server),
+        },
+        None => Editing::default(),
+    });
+}
+
+/// How the server in use's sync is going.
+fn sync_status(ui: &mut egui::Ui, s: &Saved) {
+    if server::syncing() {
+        ui.horizontal(|ui| {
+            spinner(ui);
+            ui.label(RichText::new("Syncing results…").weak());
+        });
+    } else if let Some(e) = &s.last.error {
+        ui.label(RichText::new(format!("The last sync didn't work: {e}")).color(super::RED));
+    } else if let Some(at) = s.last.at {
+        let now = platform::now_ms();
+        ui.label(RichText::new(format!("Results synced {}", super::status::when(at, now))).weak());
+    } else {
+        ui.label(RichText::new("Not synced yet.").weak());
+    }
+}
+
+/// Signing in to the server `id`: Scan QR code (where the phone can), or
+/// a code typed in, or the account's email and password.
+fn sign_in_form(app: &mut App, ui: &mut egui::Ui, id: u64, state: &SignIn, here: bool) {
     let form = &mut app.server;
-    let address = form
-        .address
-        .get_or_insert_with(|| server::last_server(&app.store));
+    let busy = here && *state == SignIn::Busy;
     let mut go = None;
-    card(ui, |ui| {
-        if let Some(why) = &last.signed_out {
-            ui.label(RichText::new(format!("Signed out: {why}")).color(super::RED));
-            ui.add_space(4.0);
-        }
-        notice(ui, form.notice.as_ref());
-        ui.label(
-            RichText::new(
-                "Sync your results with a Beep server: open its Phones page and \
-                 Link a phone to get a QR code.",
-            )
-            .weak(),
-        );
-        ui.add_space(8.0);
-        if platform::CAN_SCAN && !form.with_password {
-            if state != SignIn::Busy && primary(ui, "Scan QR code") {
-                form.notice = None;
-                platform::scan_qr();
-            }
-            ui.add_space(8.0);
-            ui.label(RichText::new("Or type in its address and code:").weak());
-            ui.add_space(4.0);
-        }
-        field(ui, "Server address", address, "192.168.1.20:2022", false);
-        if form.with_password {
-            field(ui, "Email", &mut form.email, "you@example.com", false);
-            field(ui, "Password", &mut form.password, "", true);
-        } else {
-            field(ui, "Code", &mut form.code, "ABCD-EFGH", false);
+    if platform::CAN_SCAN && !form.with_password {
+        if !busy && primary(ui, "Scan QR code") {
+            form.notice = None;
+            platform::scan_qr();
         }
         ui.add_space(8.0);
-        match &state {
+        ui.label(RichText::new("Or type in the code from its Phones page:").weak());
+        ui.add_space(4.0);
+    }
+    if form.with_password {
+        field(ui, "Email", &mut form.email, "you@example.com", false);
+        field(ui, "Password", &mut form.password, "", true);
+    } else {
+        field(ui, "Code", &mut form.code, "ABCD-EFGH", false);
+    }
+    ui.add_space(4.0);
+    if here {
+        match state {
             SignIn::Busy => {
                 ui.horizontal(|ui| {
                     spinner(ui);
@@ -177,38 +287,139 @@ fn signed_out(app: &mut App, ui: &mut egui::Ui) {
             }
             SignIn::Idle => {}
         }
-        // Under Scan QR code, the typed code's Sign in is the lesser button.
-        let sign_in = state != SignIn::Busy
-            && if platform::CAN_SCAN && !form.with_password {
-                secondary(ui, "Sign in", None)
-            } else {
-                primary(ui, "Sign in")
-            };
-        if sign_in {
-            form.notice = None;
-            go = Some(if form.with_password {
-                Credentials::Password {
-                    email: form.email.clone(),
-                    password: form.password.clone(),
-                }
-            } else {
-                Credentials::Code(form.code.clone())
-            });
-        }
-        ui.add_space(4.0);
-        let other = if form.with_password {
-            "Use a code instead"
+    }
+    // Under Scan QR code, the typed code's Sign in is the lesser button.
+    let sign_in = !busy
+        && if platform::CAN_SCAN && !form.with_password {
+            secondary(ui, "Sign in", None)
         } else {
-            "Use email and password instead"
+            primary(ui, "Sign in")
         };
-        if ui.link(other).clicked() {
-            form.with_password = !form.with_password;
-        }
-    });
+    if sign_in {
+        form.notice = None;
+        go = Some(if form.with_password {
+            Credentials::Password {
+                email: form.email.clone(),
+                password: form.password.clone(),
+            }
+        } else {
+            Credentials::Code(form.code.clone())
+        });
+    }
+    ui.add_space(4.0);
+    let other = if form.with_password {
+        "Use a code instead"
+    } else {
+        "Use email and password instead"
+    };
+    if ui.link(other).clicked() {
+        form.with_password = !form.with_password;
+    }
     if let Some(how) = go {
-        let address = address.clone();
         app.server.password.clear();
-        server::start_sign_in(&app.store, &address, how);
+        server::start_sign_in(&app.store, id, how);
+    }
+}
+
+/// The add or edit form: a name and an address, Save and Cancel.
+fn edit_card(app: &mut App, ui: &mut egui::Ui) {
+    let Some(e) = app.server.editing.as_mut() else {
+        return;
+    };
+    let mut save = false;
+    let mut cancel = false;
+    card(ui, |ui| {
+        ui.label(
+            RichText::new(if e.id.is_some() {
+                "Edit server"
+            } else {
+                "Add a server"
+            })
+            .font(medium(17.0))
+            .strong(),
+        );
+        ui.add_space(4.0);
+        field(ui, "Name", &mut e.name, "Home", false);
+        field(
+            ui,
+            "Server address",
+            &mut e.address,
+            "192.168.1.20:2022",
+            false,
+        );
+        ui.add_space(4.0);
+        let ok = !e.address.trim().is_empty();
+        ui.add_enabled_ui(ok, |ui| save = primary(ui, "Save"));
+        ui.add_space(4.0);
+        cancel = secondary(ui, "Cancel", None);
+    });
+    if save {
+        let e = app.server.editing.take().unwrap_or_default();
+        match e.id {
+            Some(id) => server::edit(&app.store, id, &e.name, &e.address),
+            None => {
+                server::add(&app.store, &e.name, &e.address);
+            }
+        }
+    } else if cancel {
+        app.server.editing = None;
+    }
+}
+
+/// An address as the edit form shows it: without the scheme the phone
+/// would put back anyway.
+fn shown_address(server: &str) -> String {
+    let host = server::host_of(server);
+    if server::normalize_server(&host) == server {
+        host
+    } else {
+        server.to_string()
+    }
+}
+
+/// The confirm before deleting a server.
+pub(super) fn delete_dialog(app: &mut App, ctx: &egui::Context) {
+    let Some(Dialog::DeleteServer(id)) = app.dialog.clone() else {
+        return;
+    };
+    let Some(s) = server::servers(&app.store).into_iter().find(|s| s.id == id) else {
+        app.dialog = None;
+        return;
+    };
+    let mut delete = false;
+    let mut cancel = false;
+    let modal = dialog::modal(ctx, "delete_server").show(ctx, |ui| {
+        dialog::begin(ui);
+        dialog::title(ui, &format!("Delete {}?", s.title()));
+        ui.add_space(4.0);
+        dialog::text(
+            ui,
+            if s.email.is_some() {
+                "It goes from this list, and this phone signs out of it. The results \
+                 stay on this phone and on the server."
+            } else {
+                "It goes from this list. The results stay on this phone."
+            },
+        );
+        dialog::actions(ui, |ui| {
+            delete = dialog::button(ui, "Delete", Some(super::RED));
+            cancel = dialog::button(ui, "Cancel", None);
+        });
+    });
+    if delete {
+        app.dialog = None;
+        if app
+            .server
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.id == Some(id))
+        {
+            app.server.editing = None;
+        }
+        let store = app.store.clone();
+        std::thread::spawn(move || server::delete(&store, id));
+    } else if cancel || modal.should_close() {
+        app.dialog = None;
     }
 }
 
