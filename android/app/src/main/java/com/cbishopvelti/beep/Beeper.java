@@ -17,7 +17,8 @@ import java.util.Locale;
 /**
  * The phone's test, for src/platform/android.rs: the cues it plays
  * ({@link #play}), what it says at each new level ({@link #say}) and the
- * screen kept on while it runs ({@link #screen}).
+ * screen kept on while it runs ({@link #screen}), with {@link TestService}
+ * keeping it going should the screen go off anyway.
  *
  * Each cue's tone is made once, the first time it's played, into a static
  * AudioTrack on the media volume (no permission needed), and kept until the
@@ -34,9 +35,9 @@ import java.util.Locale;
  * are over (the level's two beeps, and the bell when it comes with them),
  * a new one cutting one still being said short. Without a voice ready
  * (none installed, none for any language, still starting) nothing is
- * said, and that's logged once. The test ending ({@link #screen} off) or
- * the app leaving the screen ({@link #hush}) drops a line still waiting
- * and stops one being said, as the beeps stop with the app's frames.
+ * said, and that's logged once. The test ending ({@link #screen} off)
+ * drops a line still waiting and stops one being said. The screen going
+ * off or the app leaving it doesn't: the test beeps and speaks on.
  *
  * The engine's calls go to its own process and can take a while, so
  * they're made without the lock {@link #play} takes: a cue is never kept
@@ -230,14 +231,6 @@ public final class Beeper {
     }
 
     /**
-     * The app has left the screen (src/platform/android/ui_loop.rs): what
-     * the test was about to say, or is saying, isn't said.
-     */
-    public static void hush() {
-        MAIN.post(Beeper::silence);
-    }
-
-    /**
      * On the main thread, where lines are said: drops the line waiting and
      * stops the one being said.
      */
@@ -268,7 +261,9 @@ public final class Beeper {
      * Keeps the screen on (a test is counting down or running), or lets it
      * go off again, hushing the voice ({@link #silence}), and, a little later
      * (the end's tone has played), lets the tones and the voice go. While on,
-     * the volume keys set the media volume, which the cues play on.
+     * the volume keys set the media volume, which the cues play on, and
+     * {@link TestService} runs, so the test beeps on should the screen be
+     * turned off (the power button) or the app left.
      */
     public static void screen(final Activity activity, final boolean on) {
         synchronized (Beeper.class) {
@@ -278,7 +273,9 @@ public final class Beeper {
             if (on) {
                 activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 activity.setVolumeControlStream(AudioManager.STREAM_MUSIC);
+                TestService.start(activity);
             } else {
+                TestService.stop(activity);
                 activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 activity.setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE);
                 silence();
