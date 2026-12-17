@@ -246,11 +246,10 @@ function drawRun() {
   bar(R.x + 6, by + 2, R.x2 - 6, by + 8, odd ? f : 0, odd ? 1 : f, cS);
   bar(R.x + 6, by + 11, R.x2 - 6, by + 17, 0, lf, cL);
   // a beep missed (turn detection): red, how many of the misses that stop it.
-  // On a treadmill, the level's last shuttle (and its last 10 s at least,
-  // as a shuttle at the top levels is under 4 s) says what the next level's
-  // speed and incline will be, and the seconds to its buzz.
+  // On a treadmill, a running level says what the next level's speed and
+  // incline will be, and the seconds to its buzz.
   var tn = s.turn, late = tn && tn.x > 0, lvEnd = s.left + (s.shuttles - s.shuttle - 1) * s.dur,
-    next = s.tm && (s.shuttle + 1 == s.shuttles || lvEnd <= 10) && s.level < bt.shuttles(s.m, s.p).length;
+    next = s.tm && s.level < bt.shuttles(s.m, s.p).length;
   g.setFont("6x8").setFontAlign(0, -1);
   if (late) g.setColor(dark ? "#f44" : "#c00");
   if (next) g.setColor(cL);

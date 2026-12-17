@@ -161,25 +161,37 @@ pub(crate) fn treadmill_words(s: &Snapshot, level: u32) -> String {
     )
 }
 
-/// On a treadmill, on a level's last shuttle (not the test's), and in its
-/// last [`NEXT_S`] at least (a shuttle at the top levels is under 4 s, too
-/// short to set a treadmill): the next level, whose speed and incline to
-/// set at its beeps.
+/// While a level runs (not the test's last): the next level, whose speed
+/// (and on a treadmill incline) to set at its beeps.
 pub(crate) fn next_level(s: &Snapshot) -> Option<u32> {
-    let to_end = s.left + f64::from(s.shuttles.saturating_sub(s.shuttle + 1)) * s.dur;
-    let near = s.shuttle + 1 >= s.shuttles || to_end <= NEXT_S;
-    (s.treadmill() && s.phase == Phase::Running && near && s.level < level_count(s))
-        .then_some(s.level + 1)
+    (s.phase == Phase::Running && s.level < level_count(s)).then_some(s.level + 1)
+}
+
+/// A level's incline under its speed, as large as the heart rate's
+/// percentage.
+fn incline_line(ui: &mut egui::Ui, s: &Snapshot, level: u32) {
+    ui.vertical_centered(|ui| {
+        let mut job = egui::text::LayoutJob::default();
+        let color = ui.visuals().strong_text_color();
+        job.append(
+            &tables::incline_text(tables::incline(s.m, level, s.p, s.tm)),
+            0.0,
+            egui::TextFormat::simple(medium(22.0), color),
+        );
+        job.append(
+            "  incline",
+            0.0,
+            egui::TextFormat::simple(FontId::proportional(13.0 * text_scale()), color),
+        );
+        job.halign = egui::Align::Center;
+        ui.add(egui::Label::new(job).wrap());
+    });
 }
 
 /// The levels the test has.
 fn level_count(s: &Snapshot) -> u32 {
     tables::shuttles(s.m, s.p).len() as u32
 }
-
-/// How long before a level ends the next one's speed and incline show at
-/// least, s (the watch's too).
-pub(crate) const NEXT_S: f64 = 10.0;
 
 /// What the line about the watch says, and its dot.
 pub(crate) fn watch_words(line: WatchLine, active: bool) -> (Dot, &'static str) {
@@ -563,13 +575,12 @@ pub(crate) fn zone_words(zone: u8) -> String {
 
 /// The level and the shuttle as one ("2.8", with the level's shuttles
 /// small and grey after it, "/10", and the seconds to the beep under it),
-/// which the rings draw but don't say, and beside it the speed (on a
-/// treadmill with the incline under it); then the heart rate (with its
+/// which the rings draw but don't say, and beside it the distance with the
+/// time under it; then the level's speed and the next level's (on a
+/// treadmill each with its incline); then the heart rate (with its
 /// percentage and zone, once Settings has a maximum) and the test's
-/// average heart rate so far, all large (Chris, 15 Dec: speed top right,
-/// average middle right); then the test's
-/// lowest and highest heart rate (`stats`; each rate in its zone's colour),
-/// then the distance and the time.
+/// average heart rate so far, its lowest and highest under it (`stats`)
+/// (Chris, 17 Dec).
 fn readings(
     ui: &mut egui::Ui,
     s: &Snapshot,
@@ -603,9 +614,28 @@ fn readings(
             cols[0].vertical_centered(|ui| {
                 ui.label(RichText::new(beep_words(s.left)).small().weak());
             });
-            let speed = tables::speed_text_for(s.speed, s.p);
+            // Top right: how far and for how long, the distance large and
+            // the time under it.
             reading(
                 &mut cols[1],
+                Reading {
+                    name: "Distance · Time",
+                    value: &s.dist.to_string(),
+                    unit: " m",
+                    ..Default::default()
+                },
+            );
+            cols[1].vertical_centered(|ui| {
+                ui.label(RichText::new(super::duration(s.t)).font(medium(22.0)));
+            });
+        });
+        ui.add_space(6.0);
+        // The level's speed and the next level's, side by side; on a
+        // treadmill each with its incline under it.
+        ui.columns(2, |cols| {
+            let speed = tables::speed_text_for(s.speed, s.p);
+            reading(
+                &mut cols[0],
                 Reading {
                     name: "Speed",
                     value: &speed,
@@ -613,44 +643,36 @@ fn readings(
                     ..Default::default()
                 },
             );
-            // On a treadmill: the level's incline, as large as the
-            // heart rate's percentage, and on its last shuttle the next
-            // level's speed and incline.
             if s.treadmill() {
-                cols[1].vertical_centered(|ui| {
-                    let mut job = egui::text::LayoutJob::default();
-                    let color = ui.visuals().strong_text_color();
-                    job.append(
-                        &tables::incline_text(tables::incline(s.m, s.level, s.p, s.tm)),
-                        0.0,
-                        egui::TextFormat::simple(medium(22.0), color),
-                    );
-                    job.append(
-                        "  incline",
-                        0.0,
-                        egui::TextFormat::simple(FontId::proportional(13.0 * text_scale()), color),
-                    );
-                    job.halign = egui::Align::Center;
-                    ui.add(egui::Label::new(job).wrap());
-                    // Its room kept when it isn't shown, so what's under
-                    // it doesn't jump at each level.
-                    let next = next_level(s);
-                    let words = format!(
-                        "Next: {}",
-                        treadmill_words(s, next.unwrap_or(s.level + 1).min(level_count(s)))
-                    );
-                    let text = RichText::new(words).small().strong();
-                    ui.label(if next.is_some() {
-                        text
-                    } else {
-                        text.color(egui::Color32::TRANSPARENT)
-                    });
-                });
+                incline_line(&mut cols[0], s, s.level);
             }
             if let Some(g) = s.gps_speed {
-                cols[1].vertical_centered(|ui| {
+                cols[0].vertical_centered(|ui| {
                     ui.label(RichText::new(format!("GPS {g:.1} kmh")).small().weak());
                 });
+            }
+            let next = next_level(s);
+            let next_speed = next.map_or_else(
+                || "--".to_string(),
+                |l| tables::speed_text_for(tables::speed(l, s.p), s.p),
+            );
+            reading(
+                &mut cols[1],
+                Reading {
+                    name: "Next",
+                    value: &next_speed,
+                    unit: " kmh",
+                    ..Default::default()
+                },
+            );
+            if s.treadmill() {
+                match next {
+                    Some(l) => incline_line(&mut cols[1], s, l),
+                    // Its room kept on the last level.
+                    None => {
+                        cols[1].label(RichText::new(" ").font(medium(22.0)));
+                    }
+                }
             }
         });
         ui.add_space(6.0);
@@ -699,22 +721,25 @@ fn readings(
                     ..Default::default()
                 },
             );
-        });
-        ui.add_space(6.0);
-        ui.columns(2, |cols| {
-            let rates = [
-                ("Min bpm", stats.map(|s| s.min)),
-                ("Max bpm", stats.map(|s| s.max)),
-            ];
-            for (col, (name, bpm)) in cols.iter_mut().zip(rates) {
-                let (value, color) = rate(col, bpm);
-                small_reading(col, name, &value, color);
-            }
-        });
-        ui.add_space(6.0);
-        ui.columns(2, |cols| {
-            small_reading(&mut cols[0], "Distance", &format!("{} m", s.dist), None);
-            small_reading(&mut cols[1], "Time", &super::duration(s.t), None);
+            // Its min under it in blue and its max in red.
+            cols[1].vertical_centered(|ui| {
+                let mut job = egui::text::LayoutJob::default();
+                let small = FontId::proportional(13.0 * text_scale());
+                for (i, (name, bpm, color)) in [
+                    ("min", stats.map(|s| s.min), MIN_BLUE),
+                    ("max", stats.map(|s| s.max), RED),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let (value, _) = rate(ui, bpm);
+                    let format = egui::TextFormat::simple(small.clone(), color);
+                    job.append(if i == 0 { "" } else { "  ·  " }, 0.0, format.clone());
+                    job.append(&format!("{name} {value}"), 0.0, format);
+                }
+                job.halign = egui::Align::Center;
+                ui.add(egui::Label::new(job).wrap());
+            });
         });
         let words = if s.off_you {
             Some(("Phone isn't on you: Auto stop is off".to_string(), false))
@@ -872,19 +897,6 @@ fn reading(ui: &mut egui::Ui, r: Reading<'_>) {
     });
 }
 
-/// A smaller reading: what it is, its value under it (in `color`, or the
-/// page's text colour).
-fn small_reading(ui: &mut egui::Ui, name: &str, value: &str, color: Option<Color32>) {
-    ui.vertical_centered(|ui| {
-        ui.label(RichText::new(name).small().weak());
-        let value = RichText::new(value).font(medium(22.0));
-        ui.label(match color {
-            Some(color) => value.color(color),
-            None => value,
-        });
-    });
-}
-
 /// Done: the result, and where it is.
 fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
     let Some(r) = s.result.clone() else {
@@ -995,6 +1007,9 @@ pub(crate) fn done_words(r: &Finished, here: bool) -> (String, bool) {
 }
 
 /// The whole test's ring while a test runs with no heart rate to colour it.
+/// The lowest heart rate's colour under the average.
+const MIN_BLUE: Color32 = Color32::from_rgb(0x3b, 0x82, 0xf6);
+
 const VIOLET: Color32 = Color32::from_rgb(0x9b, 0x6c, 0xf2);
 
 /// The rings' own colours, outside in (the level's, the shuttle's, the
@@ -1679,38 +1694,40 @@ mod tests {
         assert_eq!(late(1, false, false), "Late for the beep: 1 of 2");
     }
 
-    /// On a treadmill, the next level's speed and incline show on a
-    /// level's last shuttle, and in its last 10 s when that's longer.
+    /// The next level shows from the start of each level, on a treadmill
+    /// or not.
     #[test]
-    fn the_next_level_shows_on_the_last_shuttle_or_the_last_ten_seconds() {
+    fn the_next_level_shows_all_through_a_level() {
         let tm = crate::link::TM_ON | crate::link::DEFAULT_TM;
-        let at = |shuttle, left, dur| {
+        let at = |shuttle| {
             next_level(&Snapshot {
                 phase: Phase::Running,
                 tm,
                 level: 2,
                 shuttle,
                 shuttles: 8,
-                left,
-                dur,
                 ..snap(Phase::Running)
             })
         };
-        // Shuttles of 8 s: the last only (the one before ends 8 s after).
-        assert_eq!(at(7, 5.0, 8.0), Some(3));
-        assert_eq!(at(6, 5.0, 8.0), None);
-        // Of 4 s: from 10 s before the level's end.
-        assert_eq!(at(5, 1.5, 4.0), Some(3));
-        assert_eq!(at(5, 2.5, 4.0), None);
-        // Not off a treadmill, nor past the last level.
+        assert_eq!(at(0), Some(3));
+        assert_eq!(at(7), Some(3));
+        // Off a treadmill too, but not past the last level, nor once
+        // it's over.
         assert_eq!(
             next_level(&Snapshot {
                 tm: 0,
-                shuttle: 7,
+                ..snap(Phase::Running)
+            }),
+            Some(3)
+        );
+        assert_eq!(
+            next_level(&Snapshot {
+                level: 21,
                 ..snap(Phase::Running)
             }),
             None
         );
+        assert_eq!(next_level(&snap(Phase::Done)), None);
     }
 
     #[test]
