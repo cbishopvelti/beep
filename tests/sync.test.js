@@ -876,7 +876,7 @@ test("start: the police test from the phone with m 18 runs on 15 m by its table,
   const log = joined(await untilEnd(h, st.file, from, 120000));
   assert.eq(log, readFile(h, st.file), "the log, byte for byte");
   assert.eq(log.split("\n")[0].split(",").slice(3), ["15", "3"], "the start line: 15 m, the police test");
-  assert(/^end,619\.3,13,12,1875,/m.test(log), "the end line: " + log.split("\n").slice(-2)[0]);
+  assert(/^end,619\.5,13,12,1875,/m.test(log), "the end line: " + log.split("\n").slice(-2)[0]);
 });
 
 test("set: numbers as any JSON writes them (8.0, 0.50, 1e1) read the same", async h => {

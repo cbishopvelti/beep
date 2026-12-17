@@ -29,6 +29,16 @@ defmodule Beep.DevicesTest do
       Repo.update_all(Devices.SignIn, set: [expires_at: DateTime.add(DateTime.utc_now(), -1)])
       assert {:error, :invalid} = Devices.sign_in_with_code(code, "x")
     end
+
+    test "a code's QR code link is the server's /link/ with the code, and signs in" do
+      user = user_fixture()
+      {code, _} = Devices.start_code(user)
+      url = Devices.link_url("http://192.168.1.20:2022", code)
+      assert url == "http://192.168.1.20:2022/link/" <> String.replace(code, "-", "")
+
+      [_, from_link] = String.split(url, "/link/")
+      assert {:ok, _} = Devices.sign_in_with_code(from_link, "Pixel")
+    end
   end
 
   describe "the app a phone signed in from" do

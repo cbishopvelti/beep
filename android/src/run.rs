@@ -2606,7 +2606,7 @@ mod tests {
         let ready = t.snap();
         assert_eq!(
             (ready.m, ready.p, ready.level, ready.shuttles, ready.dur),
-            (15, Prog::POLICE, 1, 7, 6.83)
+            (15, Prog::POLICE, 1, 7, 6.9)
         );
         let out = t.go(Input::Start);
         assert!(
@@ -2627,21 +2627,21 @@ mod tests {
             w.go(Input::Start).lines,
             [link::start_line(15, Prog::POLICE, false, 3)]
         );
-        // Level 5, shuttle 5 of 9: 3 s past 5.4 (215.29 s).
+        // Level 5, shuttle 5 of 9: 3 s past 5.4 (215.1 s).
         let start = 1003.0;
-        let mut cues = t.frames(start + 218.29, 0.05);
+        let mut cues = t.frames(start + 218.1, 0.05);
         let s = t.snap();
         assert_eq!(
             (s.phase, s.level, s.shuttle, s.shuttles, s.total, s.dist),
             (Phase::Running, 5, 4, 9, 35, 525)
         );
-        assert_eq!(tables::speed_text_for(s.speed, s.p), "9.9");
+        assert_eq!(tables::speed_text_for(s.speed, s.p), "9.8");
         assert!(
-            (s.dur - 5.43).abs() < 1e-9 && (s.left - 2.43).abs() < 1e-6,
+            (s.dur - 5.5).abs() < 1e-9 && (s.left - 2.5).abs() < 1e-6,
             "{}",
             s.left
         );
-        // To the end, by itself: 619.3 s.
+        // To the end, by itself: 619.46 s.
         cues.extend(t.frames(start + 625.0, 0.05));
         let s = t.snap();
         assert_eq!(s.phase, Phase::Done);
@@ -2663,7 +2663,7 @@ mod tests {
             assert!((at - want).abs() < 0.06, "level {l} at {at}, not {want}");
         }
         let (end_at, _) = cues.iter().find(|(_, c)| *c == Cue::End).unwrap();
-        assert!((end_at - start - 619.3).abs() < 0.06, "{end_at}");
+        assert!((end_at - start - 619.46).abs() < 0.06, "{end_at}");
         // Kept, as a police test on 15 m, with a log the watch's format.
         let f = done.f.unwrap();
         let r = t.store.result(&f).unwrap();
@@ -2722,8 +2722,8 @@ mod tests {
         t.settings.p = Prog::POLICE;
         t.go(Input::Start);
         let start = 1003.0;
-        // 5.4 is completed at 215.29 s: nothing up to just before it.
-        let before = t.frames(start + 215.24, 0.05);
+        // 5.4 is completed at 215.1 s: nothing up to just before it.
+        let before = t.frames(start + 215.05, 0.05);
         assert!(before.iter().all(|c| c.1 != Cue::Role), "{before:?}");
         let mut cues = before;
         cues.extend(t.frames(start + 625.0, 0.05));
@@ -2734,7 +2734,7 @@ mod tests {
             .collect();
         let want = standards();
         assert_eq!(want.len(), 10);
-        assert!((want[0] - 215.29).abs() < 1e-9, "{}", want[0]);
+        assert!((want[0] - 215.1).abs() < 1e-9, "{}", want[0]);
         assert_eq!(at.len(), want.len(), "{at:?}");
         for (got, want) in at.iter().zip(&want) {
             assert!(got >= want && got - want < 0.06, "{got} for {want}");
@@ -2977,7 +2977,7 @@ mod tests {
             t.settings.p = Prog::POLICE;
             t.go(Input::Start);
             t.frames(1003.0 + 214.0, 0.05);
-            t.now = 1003.0 + 215.29 + late;
+            t.now = 1003.0 + 215.1 + late;
             let cues = t.go(Input::Frame).cues;
             let want: &[Cue] = if played {
                 &[Cue::Shuttle, Cue::Role]
@@ -3008,7 +3008,7 @@ mod tests {
                 t.frames(until, 1.0 / 60.0);
                 t.go(police_live(F, t.now - origin - 0.1));
             }
-            t.now = origin + 215.29 + late;
+            t.now = origin + 215.1 + late;
             let cues = t.go(Input::Frame).cues;
             let want: &[Cue] = if played {
                 &[Cue::Shuttle, Cue::Role]
@@ -3094,7 +3094,7 @@ mod tests {
             .map(|c| c.0)
             .collect();
         assert_eq!(roles.len(), 1, "{roles:?}");
-        assert!((roles[0] - 1003.1 - 215.29).abs() < 0.06, "{roles:?}");
+        assert!((roles[0] - 1003.1 - 215.1).abs() < 0.06, "{roles:?}");
     }
 
     #[test]
@@ -3741,7 +3741,7 @@ mod tests {
             let speed = tables::speed_text_for(tables::speed(l, Prog::POLICE), Prog::POLICE);
             assert_eq!((n.level, &n.speed, n.bpm), (l, &speed, None));
         }
-        assert_eq!(said[0].1.speed, "8.5");
+        assert_eq!(said[0].1.speed, "8.4");
     }
 
     /// Following the watch's test: the heart rate said at each new level is

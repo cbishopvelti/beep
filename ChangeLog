@@ -19,3 +19,4 @@
 0.0.19: A test stopped at the end of a level scores the next level reached, 7.0 rather than 6.9, and older results show that way too
 0.0.20: Treadmill: the phone app can turn the buzz each shuttle off (each level's stays), and count a share of the braking
 0.0.21: UK police test: levels 1 to 5 now use the audio's shuttle times (6.83, 6.36, 6.11, 5.75, 5.43 s), so level 4 is no longer almost as fast as level 5; 5.4 still ends at 3:35
+0.0.22: UK police test: levels 1 to 5 back on the College of Policing's shuttle times (6.9, 6.4, 6.1, 5.6, 5.5 s), as its 2021 guidance gives them
