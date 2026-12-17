@@ -1,4 +1,4 @@
-//! The small outlined chips, as blink's (`src/ui/chip.rs`): "Best" on a
+//! The small outlined chips, as blink's (`src/ui/chip.rs`): "PB" on a
 //! card, "Change" and "Allow" beside the direct link's watch, and the
 //! rows of choices in Settings' "Beep test" ("20 m", "15 m", "Other").
 //! Painted to one fixed height, text
@@ -8,6 +8,10 @@ use egui::{Color32, Pos2, Response, Sense, Stroke, StrokeKind, TextStyle, Vec2};
 
 /// Every chip is this tall.
 pub const HEIGHT: f32 = 22.0;
+/// A filter's chips (Results' test types, the progress chart's dates):
+/// small text, so a row holds more of them, and no taller than a tap
+/// needs.
+pub const FILTER: f32 = 30.0;
 /// Space either side of the text.
 const PAD: f32 = 8.0;
 /// A dot's radius ([`choice_dot`]).
@@ -27,7 +31,7 @@ pub fn show(ui: &mut egui::Ui, text: &str, kind: Kind) -> Response {
 }
 
 /// A chip in `color`: its edge, its text and a faint fill, so it stands
-/// out from the plain ones ("Best").
+/// out from the plain ones ("PB").
 pub fn tinted(ui: &mut egui::Ui, text: &str, kind: Kind, color: Color32) -> Response {
     paint(ui, text, kind, Some(color), HEIGHT, None, None)
 }
@@ -52,6 +56,11 @@ pub fn button(ui: &mut egui::Ui, text: &str, height: f32) -> Response {
     paint(ui, text, Kind::Button, None, height, None, None)
 }
 
+/// A [`button`] in `color` (a list's "Delete", in red).
+pub fn button_tinted(ui: &mut egui::Ui, text: &str, height: f32, color: Color32) -> Response {
+    paint(ui, text, Kind::Button, Some(color), height, None, None)
+}
+
 /// How wide a chip of `height` with `text` is, before it's drawn (to leave
 /// room for it).
 pub fn width(ui: &egui::Ui, text: &str, height: f32) -> f32 {
@@ -63,8 +72,10 @@ pub fn width(ui: &egui::Ui, text: &str, height: f32) -> f32 {
 }
 
 fn font_and_pad(ui: &egui::Ui, height: f32) -> (egui::FontId, f32) {
-    if height > HEIGHT {
+    if height > FILTER {
         (TextStyle::Body.resolve(ui.style()), 2.0 * PAD)
+    } else if height > HEIGHT {
+        (TextStyle::Small.resolve(ui.style()), 1.25 * PAD)
     } else {
         (TextStyle::Small.resolve(ui.style()), PAD)
     }

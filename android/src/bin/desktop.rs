@@ -33,7 +33,7 @@
 //!   that installs it), `watch-updating` (that, pressed), `test` (the Test
 //!   page: ready, or with `--running` the watch's test), `test-countdown`
 //!   (Start pressed, the watch answering), `test-done` (the watch's test
-//!   just saved; with `BEEP_HEART`, its heart rate heard on the way), `settings`, `technical` (Technical settings), `settings-custom` (an 18 m course and
+//!   just saved; with `BEEP_HEART`, its heart rate heard on the way), `settings`, `technical` (Technical settings), `servers` (the Servers page; `servers-edit`, `servers-add` and `servers-delete` with a form or Delete's question open), `settings-custom` (an 18 m course and
 //!   custom speeds, 8.5 km/h and 0.25 more a level), `settings-preset4`
 //!   (8.5, 9.0, 9.5...), `settings-police` (the UK police test, which
 //!   fixes the distance at 15 m), `levels` (Settings with every level of
@@ -282,6 +282,12 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         "watch" => app.open(Page::Watch),
         "settings" => app.open(Page::Settings),
         "technical" => app.open(Page::Technical),
+        "servers" => app.open(Page::Servers),
+        // The Servers page with its second server's edit form open, the
+        // add form, or Delete's question about its first.
+        "servers-edit" => app.edit_server(Some(2)),
+        "servers-add" => app.edit_server(None),
+        "servers-delete" => app.ask_delete_server(1),
         "settings-heart" => {
             app.open(Page::Settings);
             app.focus_heart_box("Max heart rate, bpm");
@@ -334,7 +340,13 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         // Results showing the 15 m standard test's alone.
         "results-15" => {
             app.open(Page::Results);
-            app.set_results_filter(Some((15, beep_android::tables::Prog::STANDARD, 0)));
+            app.set_results_filter(vec![(15, beep_android::tables::Prog::STANDARD, 0)]);
+        }
+        // Results showing two types, the 20 m and the 15 m standard tests'.
+        "results-two" => {
+            app.open(Page::Results);
+            let std = beep_android::tables::Prog::STANDARD;
+            app.set_results_filter(vec![(20, std, 0), (15, std, 0)]);
         }
         // The progress chart on its own page, over all the results, or
         // the last 3 months with the newest one's dot tapped.

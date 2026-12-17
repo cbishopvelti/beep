@@ -1,5 +1,5 @@
 //! Syncing results with a Beep server (`server/` in this repo), when the
-//! phone is signed in to one (Technical settings' Server, `ui/server.rs`).
+//! phone is signed in to one (the Servers page, `ui/server.rs`).
 //!
 //! The results stay plain files ([`crate::store`]); a bdb CRDT client
 //! replica beside them (`server-db/`) holds the server's `results` table
@@ -20,9 +20,12 @@
 //! If the app stops between 2 and 3, the next sync does 3 first (`dirty`
 //! in `server.json`), so nothing that came down reads as deleted here.
 //!
-//! Signing in takes a code from the server's Phones page, typed in or read
-//! from its QR code ([`parse_link`]), (or the account's email and password) and keeps a device key in `server.json`; each sync
-//! trades it for a 15-minute token ([`token`]). A refused key means the
+//! The phone keeps a list of servers ([`servers`]) and syncs with the one
+//! in use ([`use_server`]). Signing in to one takes a code from its Phones
+//! page, typed in or read from its QR code ([`parse_link`]), (or the
+//! account's email and password) and keeps a device key for it in
+//! `server.json`, so switching back to it needs no new code; each sync
+//! trades the key for a 15-minute token ([`token`]). A refused key means the
 //! phone was unlinked on the website: it signs out. Signing out leaves the
 //! phone's results as they are.
 
@@ -346,29 +349,120 @@ pub fn token(a: &Account) -> Outcome<Token> {
 }
 
 // --- server.json ---------------------------------------------------------
+//
+// ```json
+// {"servers":[{"id":1,"name":"Home","server":"http://192.168.1.20:2022",
+//   "device_id":"..","device_key":"..","user_id":"..","email":"chris@example.com",
+//   "synced_at":1765880000000}],
+//  "use":1,"dirty":true}
+// ```
+//
+// Each saved server keeps its own sign-in (`device_id` to `email`, only
+// once signed in) and how its last sync went (`synced_at`, `error`,
+// `signed_out`); `use` is the one the phone syncs with, and `dirty` is the
+// replica's ([`sync`]). A file from before the list, one server's fields
+// at the top, reads as a list of that one, in use.
 
 fn state_path(store: &Store) -> PathBuf {
     store.dir().join("server.json")
 }
 
+/// The one server of a file from before the list, as the list's first.
+fn migrate(s: &mut Map<String, Value>) {
+    if s.contains_key("servers") {
+        return;
+    }
+    let mut one = Map::new();
+    for k in [
+        "server",
+        "device_id",
+        "device_key",
+        "user_id",
+        "email",
+        "synced_at",
+        "error",
+        "signed_out",
+    ] {
+        if let Some(v) = s.remove(k) {
+            one.insert(k.into(), v);
+        }
+    }
+    let had = one
+        .get("server")
+        .and_then(Value::as_str)
+        .is_some_and(|a| !a.is_empty());
+    if had {
+        one.insert("id".into(), 1.into());
+        one.insert("name".into(), "".into());
+        s.insert("servers".into(), Value::Array(vec![Value::Object(one)]));
+        s.insert("use".into(), 1.into());
+    } else {
+        s.insert("servers".into(), Value::Array(Vec::new()));
+    }
+}
+
 fn read_state(store: &Store) -> Map<String, Value> {
-    std::fs::read(state_path(store))
+    let mut s = std::fs::read(state_path(store))
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    migrate(&mut s);
+    s
 }
 
 fn change_state(store: &Store, change: impl FnOnce(&mut Map<String, Value>)) {
-    if let Err(e) = crate::store::update_json(&state_path(store), change) {
+    let changed = crate::store::update_json(&state_path(store), |s| {
+        migrate(s);
+        change(s);
+    });
+    if let Err(e) = changed {
         log::error!("server: server.json: {e}");
     }
 }
 
-/// The account this phone is signed in to, if any.
-pub fn load(store: &Store) -> Option<Account> {
-    let s = read_state(store);
-    let get = |k: &str| s.get(k).and_then(Value::as_str).map(str::to_string);
+fn in_use_id(s: &Map<String, Value>) -> Option<u64> {
+    s.get("use").and_then(Value::as_u64)
+}
+
+fn entries(s: &Map<String, Value>) -> impl Iterator<Item = &Map<String, Value>> {
+    s.get("servers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+}
+
+fn entry_id(e: &Map<String, Value>) -> Option<u64> {
+    e.get("id").and_then(Value::as_u64)
+}
+
+fn entry(s: &Map<String, Value>, id: u64) -> Option<&Map<String, Value>> {
+    entries(s).find(|e| entry_id(e) == Some(id))
+}
+
+fn entry_mut(s: &mut Map<String, Value>, id: u64) -> Option<&mut Map<String, Value>> {
+    s.get_mut("servers")?
+        .as_array_mut()?
+        .iter_mut()
+        .filter_map(Value::as_object_mut)
+        .find(|e| entry_id(e) == Some(id))
+}
+
+/// Changes the server in use's fields, if there is one.
+fn change_in_use(store: &Store, change: impl FnOnce(&mut Map<String, Value>)) {
+    change_state(store, |s| {
+        if let Some(id) = in_use_id(s)
+            && let Some(e) = entry_mut(s, id)
+        {
+            change(e);
+        }
+    });
+}
+
+/// The sign-in fields of a saved server, when it has them.
+fn account_of(e: &Map<String, Value>) -> Option<Account> {
+    let get = |k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
     let user_id = *uuid::Uuid::parse_str(&get("user_id")?).ok()?.as_bytes();
     Some(Account {
         server: get("server")?,
@@ -379,16 +473,15 @@ pub fn load(store: &Store) -> Option<Account> {
     })
 }
 
-/// The address last typed or signed in to, for the form.
-pub fn last_server(store: &Store) -> String {
-    read_state(store)
-        .get("server")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
+const ACCOUNT_KEYS: [&str; 4] = ["device_id", "device_key", "user_id", "email"];
+
+/// The account of the server in use, if the phone is signed in to it.
+pub fn load(store: &Store) -> Option<Account> {
+    let s = read_state(store);
+    account_of(entry(&s, in_use_id(&s)?)?)
 }
 
-/// How the last sync went, for Technical settings.
+/// How the last sync went, for the Servers page.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LastSync {
     /// When the last sync went through, ms since 1970.
@@ -399,15 +492,174 @@ pub struct LastSync {
     pub signed_out: Option<String>,
 }
 
+fn last_sync_of(e: &Map<String, Value>) -> LastSync {
+    let text = |k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
+    LastSync {
+        at: e.get("synced_at").and_then(Value::as_i64),
+        error: text("error"),
+        signed_out: text("signed_out"),
+    }
+}
+
+/// How the server in use's last sync went.
 pub fn last_sync(store: &Store) -> LastSync {
     let s = read_state(store);
-    LastSync {
-        at: s.get("synced_at").and_then(Value::as_i64),
-        error: s.get("error").and_then(Value::as_str).map(str::to_string),
-        signed_out: s
-            .get("signed_out")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+    in_use_id(&s)
+        .and_then(|id| entry(&s, id))
+        .map(last_sync_of)
+        .unwrap_or_default()
+}
+
+/// A saved server, as the Servers page lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Saved {
+    pub id: u64,
+    /// What the user called it ("" when they didn't).
+    pub name: String,
+    /// Its normalized address.
+    pub server: String,
+    /// Whom the phone is signed in to it as, if it is.
+    pub email: Option<String>,
+    /// The one the phone syncs with.
+    pub in_use: bool,
+    pub last: LastSync,
+}
+
+impl Saved {
+    /// Its name, or its host when it has none.
+    pub fn title(&self) -> String {
+        if self.name.trim().is_empty() {
+            host_of(&self.server)
+        } else {
+            self.name.trim().to_string()
+        }
+    }
+}
+
+/// The saved servers, in the order they were added.
+pub fn servers(store: &Store) -> Vec<Saved> {
+    let s = read_state(store);
+    let used = in_use_id(&s);
+    entries(&s)
+        .filter_map(|e| {
+            let id = entry_id(e)?;
+            let text = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            Some(Saved {
+                id,
+                name: text("name"),
+                server: text("server"),
+                email: account_of(e).map(|a| a.email),
+                in_use: used == Some(id),
+                last: last_sync_of(e),
+            })
+        })
+        .collect()
+}
+
+/// Saves a server, and returns its id. The first one saved is put in use.
+pub fn add(store: &Store, name: &str, address: &str) -> u64 {
+    let mut id = 0;
+    change_state(store, |s| {
+        id = entries(s).filter_map(entry_id).max().unwrap_or(0) + 1;
+        let first = entries(s).next().is_none();
+        let e = json!({"id": id, "name": name.trim(), "server": normalize_server(address)});
+        if let Some(list) = s.get_mut("servers").and_then(Value::as_array_mut) {
+            list.push(e);
+        }
+        if first {
+            s.insert("use".into(), id.into());
+        }
+    });
+    crate::platform::changed();
+    id
+}
+
+/// The saved server at `address`, or a new one there (a QR code's).
+pub fn find_or_add(store: &Store, address: &str) -> u64 {
+    let address = normalize_server(address);
+    servers(store)
+        .into_iter()
+        .find(|s| s.server == address)
+        .map_or_else(|| add(store, "", &address), |s| s.id)
+}
+
+/// Renames a saved server or changes its address. A sign-in stays: the
+/// same server at a new address takes the same device key.
+pub fn edit(store: &Store, id: u64, name: &str, address: &str) {
+    change_state(store, |s| {
+        if let Some(e) = entry_mut(s, id) {
+            e.insert("name".into(), name.trim().into());
+            e.insert("server".into(), normalize_server(address).into());
+        }
+    });
+    crate::platform::changed();
+}
+
+/// Puts the saved server `id` in use: the replica starts empty for it
+/// (what came down from the one before and isn't on the phone yet goes
+/// onto the phone first), and it syncs now if the phone is signed in to it.
+pub fn use_server(store: &Arc<Store>, id: u64) {
+    {
+        let _one = SYNCING.lock().unwrap_or_else(|e| e.into_inner());
+        let s = read_state(store);
+        if in_use_id(&s) == Some(id) || entry(&s, id).is_none() {
+            return;
+        }
+        leave_in_use(store);
+        change_state(store, |s| {
+            s.insert("use".into(), id.into());
+        });
+    }
+    crate::platform::changed();
+    sync_soon(store);
+}
+
+/// Takes the replica off the server in use, holding `SYNCING`: brings
+/// down what came from it if a sync stopped halfway, then forgets its rows.
+fn leave_in_use(store: &Store) {
+    let s = read_state(store);
+    let dirty = s.get("dirty") == Some(&Value::Bool(true));
+    let Ok(db) = replica(store) else {
+        return;
+    };
+    if dirty
+        && let Some(a) = in_use_id(&s)
+            .and_then(|id| entry(&s, id))
+            .and_then(account_of)
+        && let Err(e) = pull(store, &db, &a.user_id)
+    {
+        log::error!("server: bringing down the last sync: {e}");
+    }
+    if let Err(e) = forget_rows(&db) {
+        log::error!("server: forgetting the replica's rows: {e}");
+    }
+    change_state(store, |s| {
+        s.remove("dirty");
+    });
+}
+
+/// Deletes a saved server: signs out of it (telling the server, if it
+/// can), and if it was in use, none is after it. The phone's results stay.
+pub fn delete(store: &Store, id: u64) {
+    let s = read_state(store);
+    let account = entry(&s, id).and_then(account_of);
+    {
+        let _one = SYNCING.lock().unwrap_or_else(|e| e.into_inner());
+        if in_use_id(&s) == Some(id) {
+            leave_in_use(store);
+        }
+        change_state(store, |s| {
+            if in_use_id(s) == Some(id) {
+                s.remove("use");
+            }
+            if let Some(list) = s.get_mut("servers").and_then(Value::as_array_mut) {
+                list.retain(|e| e.get("id").and_then(Value::as_u64) != Some(id));
+            }
+        });
+    }
+    crate::platform::changed();
+    if let Some(a) = account {
+        tell_signed_out(&a);
     }
 }
 
@@ -747,7 +999,7 @@ fn exchange(db: &Db, t: &Token) -> Result<(), String> {
 
 /// Syncs the phone's results with the server, now, on this thread: up,
 /// through the hub, down. `Ok` with nothing done when the phone isn't
-/// signed in. Its outcome is kept for Technical settings ([`last_sync`]).
+/// signed in. Its outcome is kept for the Servers page ([`last_sync`]).
 pub fn sync(store: &Store) -> Result<Report, String> {
     let _one = SYNCING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(acct) = load(store) else {
@@ -757,7 +1009,7 @@ pub fn sync(store: &Store) -> Result<Report, String> {
     match &out {
         Ok(report) => {
             log::info!("server: synced ({} up, {} down)", report.up, report.down);
-            change_state(store, |s| {
+            change_in_use(store, |s| {
                 s.insert("synced_at".into(), crate::platform::now_ms().into());
                 s.remove("error");
             });
@@ -767,7 +1019,7 @@ pub fn sync(store: &Store) -> Result<Report, String> {
         }
         Err(e) => {
             log::info!("server: sync failed: {e}");
-            change_state(store, |s| {
+            change_in_use(store, |s| {
                 s.insert("error".into(), e.clone().into());
             });
         }
@@ -854,33 +1106,44 @@ pub fn syncing() -> bool {
 
 // --- Signing in and out ---------------------------------------------------
 
-/// Keeps a signed-in account: the replica starts empty for it (rows of an
-/// account signed in before go, without deleting them anywhere).
-pub fn signed_in(store: &Store, a: &Account) -> Result<(), String> {
+/// Keeps the account signed in to on the saved server `id` and puts it in
+/// use: the replica starts empty for it (rows of the server in use before
+/// go, without deleting them anywhere).
+pub fn signed_in(store: &Store, id: u64, a: &Account) -> Result<(), String> {
     let _one = SYNCING.lock().unwrap_or_else(|e| e.into_inner());
-    let db = replica(store).map_err(|e| e.to_string())?;
-    forget_rows(&db).map_err(|e| e.to_string())?;
+    leave_in_use(store);
     let user = uuid::Uuid::from_bytes(a.user_id).to_string();
     change_state(store, |s| {
-        s.clear();
-        s.insert("server".into(), a.server.clone().into());
-        s.insert("device_id".into(), a.device_id.clone().into());
-        s.insert("device_key".into(), a.device_key.clone().into());
-        s.insert("user_id".into(), user.into());
-        s.insert("email".into(), a.email.clone().into());
+        if let Some(e) = entry_mut(s, id) {
+            for k in ["synced_at", "error", "signed_out"] {
+                e.remove(k);
+            }
+            e.insert("server".into(), a.server.clone().into());
+            e.insert("device_id".into(), a.device_id.clone().into());
+            e.insert("device_key".into(), a.device_key.clone().into());
+            e.insert("user_id".into(), user.into());
+            e.insert("email".into(), a.email.clone().into());
+            s.insert("use".into(), id.into());
+        }
     });
     Ok(())
 }
 
-/// Signs out: tells the server (if it can), and forgets the account and
-/// the replica's rows. The phone's results stay.
+/// Tells the server the phone signed out (if it can).
+fn tell_signed_out(a: &Account) {
+    let _ = post(
+        &a.server,
+        "/api/devices/sign-out",
+        json!({"device_id": a.device_id, "device_key": a.device_key}),
+    );
+}
+
+/// Signs out of the server in use: tells the server (if it can), and
+/// forgets the account and the replica's rows. The phone's results stay,
+/// and so does the server, in the list.
 pub fn sign_out(store: &Store) {
     if let Some(a) = load(store) {
-        let _ = post(
-            &a.server,
-            "/api/devices/sign-out",
-            json!({"device_id": a.device_id, "device_key": a.device_key}),
-        );
+        tell_signed_out(&a);
     }
     forget(store, None);
 }
@@ -897,18 +1160,24 @@ fn forget(store: &Store, why: Option<&str>) {
     {
         log::error!("server: forgetting the replica's rows: {e}");
     }
-    let server = last_server(store);
     change_state(store, |s| {
-        s.clear();
-        s.insert("server".into(), server.into());
+        s.remove("dirty");
+    });
+    change_in_use(store, |e| {
+        for k in ACCOUNT_KEYS
+            .iter()
+            .chain(&["synced_at", "error", "signed_out"])
+        {
+            e.remove(*k);
+        }
         if let Some(why) = why {
-            s.insert("signed_out".into(), why.into());
+            e.insert("signed_out".into(), why.into());
         }
     });
     crate::platform::changed();
 }
 
-/// Where a sign-in started from the form is.
+/// Where a sign-in started from the Servers page is.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum SignIn {
     #[default]
@@ -917,15 +1186,26 @@ pub enum SignIn {
     Failed(String),
 }
 
-static SIGN_IN: Mutex<SignIn> = Mutex::new(SignIn::Idle);
+/// The last sign-in's state, and the saved server it was to.
+static SIGN_IN: Mutex<(Option<u64>, SignIn)> = Mutex::new((None, SignIn::Idle));
 
-pub fn sign_in_state() -> SignIn {
+/// The last sign-in's state, and the saved server it was to.
+pub fn sign_in_state() -> (Option<u64>, SignIn) {
     SIGN_IN.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-fn set_sign_in(s: SignIn) {
-    *SIGN_IN.lock().unwrap_or_else(|e| e.into_inner()) = s;
+fn set_sign_in(id: u64, s: SignIn) {
+    *SIGN_IN.lock().unwrap_or_else(|e| e.into_inner()) = (Some(id), s);
     crate::platform::changed();
+}
+
+/// Forgets how the last sign-in went (a new one is about to start, or the
+/// form it was for is shut).
+pub fn clear_sign_in() {
+    let mut s = SIGN_IN.lock().unwrap_or_else(|e| e.into_inner());
+    if s.1 != SignIn::Busy {
+        *s = (None, SignIn::Idle);
+    }
 }
 
 /// How the form signs in.
@@ -935,16 +1215,17 @@ pub enum Credentials {
     Password { email: String, password: String },
 }
 
-/// Signs in on a thread of its own (the form's Sign in), then syncs.
-pub fn start_sign_in(store: &Arc<Store>, server: &str, how: Credentials) {
-    if sign_in_state() == SignIn::Busy {
+/// Signs in to the saved server `id` on a thread of its own (the form's
+/// Sign in, or a QR code), puts it in use, then syncs.
+pub fn start_sign_in(store: &Arc<Store>, id: u64, how: Credentials) {
+    if sign_in_state().1 == SignIn::Busy {
         return;
     }
-    set_sign_in(SignIn::Busy);
-    let server = normalize_server(server);
-    change_state(store, |s| {
-        s.insert("server".into(), server.clone().into());
-    });
+    let Some(saved) = servers(store).into_iter().find(|s| s.id == id) else {
+        return;
+    };
+    set_sign_in(id, SignIn::Busy);
+    let server = saved.server;
     let store = store.clone();
     let spawned = std::thread::Builder::new()
         .name("server sign in".into())
@@ -957,18 +1238,18 @@ pub fn start_sign_in(store: &Arc<Store>, server: &str, how: Credentials) {
                 }
             };
             match a.map_err(|e| e.to_string()).and_then(|a| {
-                signed_in(&store, &a)?;
+                signed_in(&store, id, &a)?;
                 Ok(a)
             }) {
                 Ok(_) => {
-                    set_sign_in(SignIn::Idle);
+                    set_sign_in(id, SignIn::Idle);
                     sync_soon(&store);
                 }
-                Err(e) => set_sign_in(SignIn::Failed(e)),
+                Err(e) => set_sign_in(id, SignIn::Failed(e)),
             }
         });
     if let Err(e) = spawned {
-        set_sign_in(SignIn::Failed(e.to_string()));
+        set_sign_in(id, SignIn::Failed(e.to_string()));
     }
 }
 
@@ -986,6 +1267,105 @@ mod tests {
             uuid::Uuid::from_bytes(id).to_string(),
             "6fb0fdf2-b5fd-8a47-a487-4fa9be58ecdf"
         );
+    }
+
+    fn store() -> (tempfile::TempDir, Arc<Store>) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        (dir, store)
+    }
+
+    const SIGNED_IN: &str = r#"{"server":"http://127.0.0.1:9","device_id":"d","device_key":"k",
+        "user_id":"0b0c6a8e-3f2d-4b7e-9a51-2a1f3c4d5e6f","email":"chris@example.com",
+        "synced_at":1765880000000}"#;
+
+    #[test]
+    fn a_file_from_before_the_list_is_its_first_server_in_use() {
+        let (_dir, store) = store();
+        std::fs::write(state_path(&store), SIGNED_IN).unwrap();
+        let list = servers(&store);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].server, "http://127.0.0.1:9");
+        assert_eq!(list[0].email.as_deref(), Some("chris@example.com"));
+        assert!(list[0].in_use);
+        assert_eq!(list[0].last.at, Some(1765880000000));
+        assert_eq!(load(&store).unwrap().device_key, "k");
+        // Written back as the list on the next change.
+        edit(&store, list[0].id, "Home", "127.0.0.1:9");
+        let raw: Value =
+            serde_json::from_slice(&std::fs::read(state_path(&store)).unwrap()).unwrap();
+        assert!(raw.get("device_key").is_none());
+        assert_eq!(raw["servers"][0]["device_key"], "k");
+        assert_eq!(servers(&store)[0].title(), "Home");
+
+        // An address typed but never signed in to.
+        std::fs::write(state_path(&store), r#"{"server":"http://10.0.0.2:2022"}"#).unwrap();
+        let list = servers(&store);
+        assert_eq!(list.len(), 1);
+        assert!(list[0].in_use && list[0].email.is_none());
+        assert!(load(&store).is_none());
+        // Nothing at all.
+        std::fs::write(state_path(&store), "{}").unwrap();
+        assert!(servers(&store).is_empty());
+    }
+
+    #[test]
+    fn servers_are_added_edited_used_and_deleted() {
+        let (_dir, store) = store();
+        assert!(servers(&store).is_empty());
+        let home = add(&store, " Home ", "192.168.1.20:2022/");
+        let club = add(&store, "", "127.0.0.1:9");
+        let list = servers(&store);
+        assert_eq!(list.len(), 2);
+        // The first one saved is in use.
+        assert!(list[0].in_use && !list[1].in_use);
+        assert_eq!(list[0].title(), "Home");
+        assert_eq!(list[0].server, "http://192.168.1.20:2022");
+        assert_eq!(list[1].title(), "127.0.0.1:9");
+        assert_eq!(list[1].server, "http://127.0.0.1:9");
+        // A QR code's server is found by its address.
+        assert_eq!(find_or_add(&store, "http://192.168.1.20:2022"), home);
+        let third = find_or_add(&store, "http://10.0.0.3:2022");
+        assert_eq!(servers(&store).len(), 3);
+
+        // Signed in to the club: it's in use, and keeps its key.
+        let a = Account {
+            server: "http://127.0.0.1:9".into(),
+            device_id: "d".into(),
+            device_key: "k".into(),
+            user_id: [7; 16],
+            email: "chris@example.com".into(),
+        };
+        signed_in(&store, club, &a).unwrap();
+        assert_eq!(load(&store), Some(a.clone()));
+        // Using another keeps the club's sign-in for later.
+        use_server(&store, home);
+        assert!(load(&store).is_none());
+        let list = servers(&store);
+        assert!(list[0].in_use);
+        assert_eq!(list[1].email.as_deref(), Some("chris@example.com"));
+        use_server(&store, club);
+        assert_eq!(load(&store), Some(a.clone()));
+
+        // A new address for the club keeps its sign-in.
+        edit(&store, club, "Club", "127.0.0.1:8");
+        let now = load(&store).unwrap();
+        assert_eq!(now.server, "http://127.0.0.1:8");
+        assert_eq!(now.device_key, "k");
+
+        // Deleting the one in use leaves none in use.
+        delete(&store, club);
+        assert!(load(&store).is_none());
+        let list = servers(&store);
+        assert_eq!(list.iter().map(|s| s.id).collect::<Vec<_>>(), [home, third]);
+        assert!(list.iter().all(|s| !s.in_use));
+        delete(&store, third);
+        delete(&store, home);
+        assert!(servers(&store).is_empty());
+        // Ids aren't used again while one is saved; the next first is in use.
+        let next = add(&store, "", "10.0.0.4:2022");
+        assert!(servers(&store)[0].in_use);
+        assert!(next >= 1);
     }
 
     #[test]
