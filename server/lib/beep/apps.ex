@@ -1,6 +1,6 @@
 defmodule Beep.Apps do
   @moduledoc """
-  The phone app the Apps page (`BeepWeb.AppsPage`) offers, and its settings.
+  The phone app the Phones page (`BeepWeb.PhoneApps`) offers, and its settings.
 
   The page has one build of the phone app: the one made from the beep checkout this server runs
   from (`:checkout`, `BEEP_REPO`; in dev, this checkout). `bin/ensure-android-apk` builds it,
@@ -22,7 +22,7 @@ defmodule Beep.Apps do
   @doc "The phone app's Android package."
   def android_package, do: @package
 
-  @doc "Whether this server runs adb for the Apps page."
+  @doc "Whether this server runs adb for the Phones page."
   def adb_install?, do: config(:adb) != false
 
   @doc false

@@ -1,10 +1,13 @@
 defmodule BeepWeb.ApkController do
   @moduledoc """
-  The phone app built from the checkout (`Beep.Apps.android_build/0`) to download, for the Apps
-  page. Only for the server's first account, from this machine or its local network, as the page.
+  The phone app built from the checkout (`Beep.Apps.android_build/0`) to download, for the Phones
+  page (`BeepWeb.PhoneApps`). Only for the server's first account, from this machine or its local
+  network, as the page. And `/apps`, where that was a page of its own, sent on to Phones.
   """
 
   use BeepWeb, :controller
+
+  def apps(conn, _params), do: redirect(conn, to: "/devices")
 
   def download(conn, _params) do
     with :ok <- allowed(conn),

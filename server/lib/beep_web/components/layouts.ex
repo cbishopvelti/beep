@@ -91,7 +91,7 @@ defmodule BeepWeb.Layouts do
     assigns =
       assigns
       |> assign(:current, Menu.current(assigns.conn.request_path))
-      |> assign(:items, Menu.items(Beep.Accounts.first_user?(assigns.user)))
+      |> assign(:items, Menu.items())
 
     ~H"""
     <header class="flex flex-wrap items-center gap-1 border-b border-base-300 px-4 py-2 xl:px-8">

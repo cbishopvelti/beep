@@ -11,18 +11,17 @@ defmodule BeepWeb.MainLayout do
 
   # The tab's title: "<page_title> · Beep Test", or "Beep Test".
   prop(:page_title, :string, default: nil)
-  # A page wider than the usual column (Apps, with its table of versions).
+  # A page wider than the usual column.
   prop(:wide, :boolean, default: false)
 
   def init(_props, component, server) do
     user = get_stash(server, :current_user)
-    admin = user != nil and Beep.Accounts.first_user?(user)
     {csrf_token, server} = log_out_token(server)
 
     component =
       component
       |> put_state(:email, user && user.email)
-      |> put_state(:items, BeepWeb.Menu.items(admin))
+      |> put_state(:items, BeepWeb.Menu.items())
       |> put_state(:current, BeepWeb.Menu.current(address(server)))
       |> put_state(:csrf_token, csrf_token)
       # clawswap's dev bar (priv/static/dev/clawswap.js), in dev only.

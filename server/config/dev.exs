@@ -29,7 +29,7 @@ config :beep, BeepWeb.Endpoint,
     tailwind: {Tailwind, :install_and_run, [:beep, ~w(--watch)]}
   ]
 
-# The Apps page offers the phone app built from this checkout (the beep repo; bin/ensure-android-apk
+# The Phones page offers the phone app built from this checkout (the beep repo; bin/ensure-android-apk
 # builds it, which clawswap runs). And the phone addresses that last paired and connected over
 # Wi-Fi, filled in next time.
 config :beep, Beep.Apps,

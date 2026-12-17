@@ -6,7 +6,7 @@
 //!   Sync watch.
 //! - **Phone app**: this app's version and when it was built (and the
 //!   Beep Test it carries for the watch); the build the server in use
-//!   offers (its Apps page's, which it says with each sync token), its
+//!   offers (its Phones page's, which it says with each sync token), its
 //!   version and date, amber when it's newer, with **Update to 0.1.N**,
 //!   which downloads it from the server and hands it to Android's
 //!   installer ([`server::update_app`]).
@@ -220,7 +220,7 @@ fn server_build_detail(ui: &mut egui::Ui, app: Option<&ServerApp>, dot: Dot) {
         );
     }
     let words = match dot {
-        Dot::Amber => "Newer than this one: install it from the server's Apps page.",
+        Dot::Amber => "Newer than this one: install it from the server's Phones page.",
         Dot::Green => "The same as this one.",
         _ => "Older than this one.",
     };

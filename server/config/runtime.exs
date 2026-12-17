@@ -61,7 +61,7 @@ if config_env() != :test do
   # Anyone may register while this is 1; the first account always can (Beep.Accounts).
   config :beep, :open_registration, System.get_env("BEEP_OPEN_REGISTRATION") == "1"
 
-  # The Apps page: the beep checkout whose build of the phone app it offers (dev's is this one),
+  # The Phones page: the beep checkout whose build of the phone app it offers (dev's is this one),
   # and whether it runs adb (BEEP_ADB=0 turns it off).
   if repo = System.get_env("BEEP_REPO"), do: config(:beep, Beep.Apps, checkout: repo)
 
