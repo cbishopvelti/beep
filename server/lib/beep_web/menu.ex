@@ -9,6 +9,7 @@ defmodule BeepWeb.Menu do
   def items(admin?) do
     [
       %{href: "/", label: "Results", icon: "hero-chart-bar", id: "menu-results"},
+      %{href: "/heart", label: "Heart rate", icon: "hero-heart", id: "menu-heart"},
       %{href: "/devices", label: "Phones", icon: "hero-device-phone-mobile", id: "menu-devices"},
       admin? && %{href: "/apps", label: "Apps", icon: "hero-arrow-down-tray", id: "menu-apps"},
       %{href: "/users/settings", label: "Account", icon: "hero-user-circle", id: "menu-account"}
@@ -20,6 +21,7 @@ defmodule BeepWeb.Menu do
   def current(path) do
     cond do
       path in ["/", nil] or String.starts_with?(path, "/results") -> "/"
+      String.starts_with?(path, "/heart") -> "/heart"
       String.starts_with?(path, "/devices") -> "/devices"
       String.starts_with?(path, "/apps") -> "/apps"
       String.starts_with?(path, "/users/settings") -> "/users/settings"

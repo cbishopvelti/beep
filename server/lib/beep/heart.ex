@@ -1,0 +1,67 @@
+defmodule Beep.Heart do
+  @moduledoc """
+  The heart rate in a result's log, for the Heart rate page (`BeepWeb.HeartPage`).
+
+  A log is the watch's CSV (docs/DEVELOPMENT.md, and `android/src/beeplog.rs`, which reads it
+  on the phone): a `start,<ms>,<tz>,<course>[,<speeds>]` line, then a line a second,
+  `<t s>,<bpm>,<confidence>,<level>,<shuttle>,<distance m>[,<gps speed>,<lat>,<lon>]`, with
+  `clock,<s>` lines where the watch's clock was set, and an `end,<t>,...` line once the test is
+  over. `readings/2` takes from it what the phone's result chart draws (`beeplog::hr_series`):
+  every reading above 0 bpm with at least the confidence asked for, from 0 to 6 hours in and up
+  to 300 bpm, none after the end, in time order.
+  """
+
+  @doc "The confidence, 0 to 100, below which the phone leaves a reading out unless asked."
+  def low_confidence, do: 50
+
+  # As the phone's chart: a test is never longer, nor a heart rate higher.
+  @longest_s 6 * 3600
+  @highest_bpm 300
+
+  @doc """
+  The heart rate readings in a log, `[{seconds since the start, bpm}]` in time order, leaving
+  out those with a confidence below `min_confidence`.
+  """
+  def readings(log, min_confidence \\ 0)
+
+  def readings(log, min_confidence) when is_binary(log) do
+    lines = String.split(log, ["\r\n", "\n"], trim: true)
+    end_t = Enum.find_value(lines, &end_time/1)
+
+    lines
+    |> Enum.flat_map(&reading(&1, min_confidence))
+    |> Enum.filter(fn {t, _} -> end_t == nil or t <= end_t end)
+    |> Enum.sort_by(fn {t, _} -> t end)
+  end
+
+  def readings(_log, _min_confidence), do: []
+
+  defp end_time("end," <> rest) do
+    case rest |> String.split(",") |> hd() |> number() do
+      t when is_number(t) -> t
+      _ -> nil
+    end
+  end
+
+  defp end_time(_), do: nil
+
+  defp reading(line, min_confidence) do
+    with [t, bpm, conf | _] <- String.split(line, ","),
+         t when is_number(t) <- number(t),
+         bpm when is_number(bpm) <- number(bpm),
+         conf when is_number(conf) <- number(conf),
+         true <- bpm > 0 and bpm <= @highest_bpm and t >= 0 and t <= @longest_s,
+         true <- conf >= min_confidence do
+      [{t, bpm}]
+    else
+      _ -> []
+    end
+  end
+
+  defp number(text) do
+    case Float.parse(String.trim(text)) do
+      {n, ""} -> n
+      _ -> nil
+    end
+  end
+end

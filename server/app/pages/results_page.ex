@@ -125,7 +125,8 @@ defmodule BeepWeb.ResultsPage do
     |> Enum.join(" · ")
   end
 
-  defp duration(s),
+  @doc false
+  def duration(s),
     do: "#{div(s, 60)}:#{s |> rem(60) |> Integer.to_string() |> String.pad_leading(2, "0")}"
 
   # In this computer's time zone (the server runs on it): "Tue 16 Dec 2026, 09:30".
@@ -136,6 +137,13 @@ defmodule BeepWeb.ResultsPage do
     weekday = Enum.at(~w(Mon Tue Wed Thu Fri Sat Sun), :calendar.day_of_the_week(day) - 1)
     month = Enum.at(~w(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec), mo - 1)
     "#{weekday} #{d} #{month} #{y}, #{pad(h)}:#{pad(mi)}"
+  end
+
+  @doc false
+  # "16 Dec 2026", in this computer's time zone.
+  def short_date(%DateTime{} = at) do
+    {{y, mo, d}, _} = at |> DateTime.to_unix() |> :calendar.system_time_to_local_time(:second)
+    "#{d} #{Enum.at(~w(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec), mo - 1)} #{y}"
   end
 
   defp pad(n), do: n |> Integer.to_string() |> String.pad_leading(2, "0")

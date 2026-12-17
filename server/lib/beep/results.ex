@@ -43,6 +43,19 @@ defmodule Beep.Results do
     |> Enum.map(&summary/1)
   end
 
+  @doc """
+  The user's results that have a heart rate log, newest first: `{summary/1, log}` for each, for
+  the Heart rate page.
+  """
+  def with_logs(user_id) do
+    Repo.all(
+      from r in Result,
+        where: r.owner_id == ^user_id and not r.deleted and not is_nil(r.log),
+        order_by: [desc: r.t]
+    )
+    |> Enum.map(&{summary(&1), &1.log})
+  end
+
   @doc "One of the user's results, with its log, or nil."
   def get(user_id, id) do
     with {:ok, id} <- Ecto.UUID.cast(id) do
