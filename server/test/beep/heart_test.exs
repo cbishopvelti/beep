@@ -61,24 +61,33 @@ defmodule Beep.HeartTest do
 
     chart = HeartChart.build(results)
 
-    assert Enum.map(chart.types, &{&1.label, &1.count}) ==
-             [{"20 m · 8.0, 9.0, 9.5... km/h", 6}, {"15 m · 8.0, 9.0, 9.5... km/h", 1}]
+    assert Enum.map(chart.types, & &1.label) == ["20 m", "15 m"]
+    assert chart.filter == []
+    assert {chart.count, chart.total, chart.without} == {5, 7, 1}
 
-    # The five newest with heart rate, newest first in the key and drawn last.
+    # The five newest with heart rate, newest first in the key and drawn last, each in its
+    # type's colour as there are two types.
     assert length(chart.shown) == 5
-    assert [%{newest: true, opacity: "1", width: "2.5"} | older] = chart.shown
+    assert [%{newest: true, opacity: "1", width: "2.5"} = newest | older] = chart.shown
     assert Enum.map(older, & &1.opacity) == ["0.6", "0.44", "0.28", "0.12"]
     assert List.last(chart.lines).newest
-    assert chart.without == 1
-    assert "M" <> _ = hd(chart.shown).d
+    assert "M" <> _ = newest.d
+    assert newest.test == "15 m"
+    assert newest.color != hd(older).color
 
-    # One type, all of them: the six 20 m tests, longest 6 minutes along the bottom.
-    type = Enum.find(chart.types, &(&1.count == 6)).key
-    chart = HeartChart.build(results, type: type, count: 0)
-    assert length(chart.shown) == 6
-    assert chart.without == 1
+    # One type picked, all of them asked for: the six 20 m tests, in the heart's colour, longest
+    # 6 minutes along the bottom.
+    type = Enum.find(chart.types, &(&1.label == "20 m")).key
+    chart = HeartChart.build(results, filter: [type], count: 50)
+    assert {chart.count, chart.total, chart.without} == {6, 6, 1}
+    assert chart.filter == [type]
+    assert chart.shown |> Enum.map(& &1.color) |> Enum.uniq() == ["#f43f5e"]
     assert Enum.map(chart.x_ticks, & &1.label) == ~w(0 1 2 3 4 5 6)
     assert hd(chart.y_ticks).label == "90"
+
+    # A type no result has any more is dropped, and a count that isn't one is the default.
+    chart = HeartChart.build(results, filter: ["9/9/9"], count: 0)
+    assert {chart.filter, chart.count, chart.total} == {[], 5, 7}
   end
 
   test "a gap in the readings breaks the line" do

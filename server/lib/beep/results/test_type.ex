@@ -1,0 +1,301 @@
+defmodule Beep.Results.TestType do
+  @moduledoc """
+  A result's test type, as the phone's Results filter has it (`store::Kind`,
+  android/src/ui/results.rs): its course, speed progression and treadmill setting (the treadmill's
+  options or fixed incline, `link::tm_kind`, not the body weight). A result is compared only with
+  its own type's, and each type has the chip, colour and name the phone gives it, so the website's
+  filter and graph look like the phone's.
+
+  Also where a score is in levels (`level_position/4`, `tables::level_position`): what the graph
+  plots up its side, so results on any course and speeds share one axis.
+
+  The numbers here are the phone's (android/src/tables.rs, android/src/link.rs,
+  android/src/ui/chart.rs); a change there goes here too.
+  """
+
+  # The treadmill setting's bits (link.rs).
+  @tm_on 1
+  @tm_brake 2
+  @tm_air 4
+  @tm_fixed 8
+  @tm_kg 2048
+  @tm_brakes 1_048_576
+
+  @police 3
+  # Presets by index: the first two levels' speeds, 0.5 more a level after (`PROGRESSIONS`).
+  @pairs %{0 => {8.0, 9.0}, 1 => {8.0, 8.5}, 2 => {8.5, 9.5}, 4 => {8.5, 9.0}}
+  # The order the phone shows the presets in (`SHOWN`).
+  @shown [0, 1, 4, 2, @police]
+
+  @shuttles_20 [7, 8, 8, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16, 16]
+  @shuttles_15 [9, 10, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 17, 17, 18, 18, 19, 19, 20, 20, 21]
+  @police_shuttles [7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 12, 12]
+
+  @doc """
+  A result's type, from the entry the phone synced (its `m`, `p` and `tm`): `{m, prog, tm}`, where
+  `prog` is `{:preset, i}`, `{:custom, start, inc}` or `{:table, text, [{speed, shuttles}]}`.
+  """
+  def of(entry) when is_map(entry) do
+    {course_of(entry["m"]), prog(entry["p"]), tm_kind(entry["tm"])}
+  end
+
+  defp course_of(m) when is_integer(m), do: m
+  defp course_of(m) when is_float(m), do: trunc(m)
+  defp course_of(_), do: 20
+
+  @doc "A progression from the phone's JSON of it (`Prog::from_json`); the standard one if it isn't one."
+  def prog(p) when is_integer(p) and p >= 0 and p < 5, do: {:preset, p}
+  def prog(p) when is_float(p) and p == trunc(p) * 1.0, do: prog(trunc(p))
+
+  def prog([start, inc]) when is_number(start) and is_number(inc),
+    do: {:custom, round2(start), round2(inc) + 0.0}
+
+  def prog("t" <> rest = text) do
+    levels =
+      rest
+      |> String.split(";")
+      |> Enum.map(fn level ->
+        [v, n] = String.split(level, "x")
+        {parse_float(v), parse_int(n)}
+      end)
+
+    {:table, text, levels}
+  rescue
+    _ -> {:preset, 0}
+  end
+
+  def prog(_), do: {:preset, 0}
+
+  defp round2(n), do: Float.floor(n * 100.0 + 0.5) / 100.0
+
+  defp parse_float(text) do
+    {v, ""} = Float.parse(text)
+    v
+  end
+
+  defp parse_int(text) do
+    {n, ""} = Integer.parse(text)
+    n
+  end
+
+  @doc "The treadmill setting `tm` as a test type has it (`link::tm_kind`): 0 between two lines."
+  def tm_kind(tm) when is_integer(tm) and tm > 0 do
+    own = rem(tm, @tm_kg)
+
+    cond do
+      Bitwise.band(own, @tm_on) == 0 -> 0
+      fixed(own) != nil -> Bitwise.band(own, Bitwise.bnot(@tm_brake + @tm_air))
+      Bitwise.band(own, @tm_brake) == 0 -> own
+      true -> Bitwise.bor(own, tm - rem(tm, @tm_brakes))
+    end
+  end
+
+  def tm_kind(_), do: 0
+
+  # A fixed incline, tenths of a percent, or nil for each level's own (`link::tm_fixed`).
+  defp fixed(tm) do
+    case div(rem(tm, @tm_kg), @tm_fixed) do
+      0 -> nil
+      n -> n - 1
+    end
+  end
+
+  defp brake_pct(tm) do
+    cond do
+      Bitwise.band(tm, @tm_brake) == 0 -> 0
+      div(tm, @tm_brakes) == 0 -> 100
+      true -> div(tm, @tm_brakes) * 5
+    end
+  end
+
+  @doc """
+  The type as text, to key it by (on the page, in the filter): `"20/0/0"`, the course, the
+  progression as the phone writes it (`Prog::text`: `"0"`, `"8.5+0.25"`, `"t8.5x7;9x8"`) and the
+  treadmill setting.
+  """
+  def key({m, p, tm}), do: "#{m}/#{prog_text(p)}/#{tm}"
+
+  defp prog_text({:preset, i}), do: Integer.to_string(i)
+  defp prog_text({:custom, start, inc}), do: "#{js_number(start)}+#{js_number(inc)}"
+  defp prog_text({:table, text, _}), do: text
+
+  # A number as JavaScript writes it: 8, 8.5, 8.25.
+  defp js_number(v) when v == trunc(v), do: Integer.to_string(trunc(v))
+  defp js_number(v), do: :erlang.float_to_binary(v * 1.0, [:short])
+
+  @doc """
+  What the filter's chip calls the type (`results::type_label`): "20 m"; on other speeds, as the
+  watch's Speeds menu says them after the course, "20 m · 8.5, 9.5", "20 m · 8.5 +0.25" or
+  "20 m · Table"; the police test, "UK police"; then on a treadmill "20 m · Treadmill", "20 m ·
+  Treadmill (air)", "20 m · Treadmill 2.0%".
+  """
+  def label({m, p, tm}) do
+    course =
+      case p do
+        {:preset, @police} -> "UK police"
+        {:preset, 0} -> "#{m} m"
+        p -> "#{m} m · #{short(p)}"
+      end
+
+    case treadmill_short(tm) do
+      nil -> course
+      t -> "#{course} · #{t}"
+    end
+  end
+
+  defp short({:preset, i}) do
+    {a, b} = Map.get(@pairs, i, {8.0, 9.0})
+    "#{js_number(a)}, #{js_number(b)}"
+  end
+
+  defp short({:custom, start, inc}), do: "#{js_number(start)} +#{js_number(inc)}"
+  defp short({:table, _, _}), do: "Table"
+
+  defp treadmill_short(tm) do
+    cond do
+      Bitwise.band(tm, @tm_on) == 0 ->
+        nil
+
+      fixed(tm) != nil or brake_pct(tm) not in [0, 100] ->
+        treadmill_label(tm)
+
+      true ->
+        case {Bitwise.band(tm, @tm_brake) != 0, Bitwise.band(tm, @tm_air) != 0} do
+          {true, true} -> "Treadmill"
+          {true, false} -> "Treadmill (braking)"
+          {false, true} -> "Treadmill (air)"
+          {false, false} -> "Treadmill (turns only)"
+        end
+    end
+  end
+
+  @doc """
+  What the treadmill setting `tm` is called in full (`results::treadmill_label`): "Treadmill
+  (braking, air)", "Treadmill 2.0%"; nil for a test run between two lines.
+  """
+  def treadmill_label(tm) do
+    cond do
+      Bitwise.band(tm, @tm_on) == 0 ->
+        nil
+
+      fixed(tm) != nil ->
+        "Treadmill #{:erlang.float_to_binary(fixed(tm) / 10, decimals: 1)}%"
+
+      true ->
+        options =
+          [
+            case brake_pct(tm) do
+              0 -> nil
+              100 -> "braking"
+              p -> "braking #{p}%"
+            end,
+            Bitwise.band(tm, @tm_air) != 0 && "air"
+          ]
+          |> Enum.filter(& &1)
+
+        if options == [], do: "Treadmill", else: "Treadmill (#{Enum.join(options, ", ")})"
+    end
+  end
+
+  @accent "#4f7cff"
+  @course_15 "#e87a2e"
+  @police_blue "#2b4fb8"
+  @other_20 ["#8e5ce0", "#1fa59a", "#009cc8"]
+  @other_15 ["#c84cb4", "#9a8a1c", "#c08c00"]
+  @other ["#3a9ad9", "#a86a3c", "#e06a9a", "#4ca04c"]
+  @treadmill ["#5e7288", "#2f8f6f", "#b0563a", "#9c4f7a", "#6b8e23", "#8a7048"]
+
+  @doc """
+  The colour of the type's dots (`chart::kind_color`), as `#rrggbb`: the 20 m standard test the
+  phone's accent blue, 15 m orange, the police test a police blue, the other presets each their
+  own, other courses and custom speeds one of four, and on a treadmill one of six.
+  """
+  def color({m, p, 0}), do: series_color(m, p)
+
+  def color({m, p, tm}) do
+    own =
+      case fixed(tm) do
+        nil -> div(rem(tm, 8), 2)
+        f -> 4 + div(f, 5)
+      end
+
+    other = if(m != 20, do: 1, else: 0) + if(p != {:preset, 0}, do: 1, else: 0)
+    Enum.at(@treadmill, rem(own + other, length(@treadmill)))
+  end
+
+  defp series_color(_m, {:preset, @police}), do: @police_blue
+  defp series_color(20, {:preset, i}) when i in [1, 2], do: Enum.at(@other_20, i - 1)
+  defp series_color(15, {:preset, i}) when i in [1, 2], do: Enum.at(@other_15, i - 1)
+  defp series_color(20, {:preset, 4}), do: Enum.at(@other_20, 2)
+  defp series_color(15, {:preset, 4}), do: Enum.at(@other_15, 2)
+  defp series_color(15, {:preset, _}), do: @course_15
+  defp series_color(20, {:preset, _}), do: @accent
+
+  defp series_color(m, p) do
+    k =
+      case p do
+        {:preset, i} ->
+          i
+
+        {:custom, start, inc} ->
+          trunc(start * 100.0 + inc * 7.0)
+
+        {:table, _, levels} ->
+          levels |> Enum.map(fn {v, n} -> trunc(v * 100.0) + n end) |> Enum.sum()
+      end
+
+    Enum.at(@other, rem(m + k, length(@other)))
+  end
+
+  @doc """
+  The order the phone lists types in (`chart::progress_series`): 20 m, then 15 m, then other
+  courses by length; the presets in the order they're shown, then custom speeds, then tables;
+  between two lines before a treadmill.
+  """
+  def sort_key({m, p, tm}) do
+    rank =
+      case m do
+        20 -> 0
+        15 -> 1
+        _ -> 2
+      end
+
+    prog =
+      case p do
+        {:preset, i} -> {0, Enum.find_index(@shown, &(&1 == i)) || 99, i}
+        {:custom, start, inc} -> {1, start, inc}
+        {:table, _, levels} -> {2, levels, 0}
+      end
+
+    {rank, m, prog, tm}
+  end
+
+  @doc """
+  Where a score of `level.shuttle` is in levels on an `m` metre course in progression `p`
+  (`tables::level_position`): `level` plus the share of that level's shuttles run, so 7.5 of 10 is
+  7.5 and a level run to its end, 8.11 of 11, is 9. A level the table hasn't got counts whole.
+  """
+  def level_position(m, level, shuttle, p) do
+    n = if level >= 1, do: Enum.at(shuttles(m, p), level - 1, 0), else: 0
+    share = if n > 0, do: min(shuttle, n) / n, else: 0.0
+    level + share
+  end
+
+  @doc "The shuttles in each level, level 1 first (`tables::shuttles`)."
+  def shuttles(_m, {:preset, @police}), do: @police_shuttles
+  def shuttles(_m, {:table, _, levels}), do: Enum.map(levels, &elem(&1, 1))
+
+  def shuttles(m, p) do
+    m = if m in 5..100, do: m, else: 20
+
+    case {m, p} do
+      {20, {:preset, 0}} -> @shuttles_20
+      {15, {:preset, 0}} -> @shuttles_15
+      _ -> for l <- 1..21, do: trunc(Float.floor(60.0 / (m * 1.0 * 3.6 / speed(l, p)))) + 1
+    end
+  end
+
+  defp speed(1, {:preset, i}), do: elem(Map.get(@pairs, i, {8.0, 9.0}), 0)
+  defp speed(l, {:preset, i}), do: elem(Map.get(@pairs, i, {8.0, 9.0}), 1) + 0.5 * (l - 2)
+  defp speed(l, {:custom, start, inc}), do: start + inc * (l - 1)
+end

@@ -2,9 +2,10 @@ defmodule BeepWeb.HeartPage do
   @moduledoc """
   Heart rate: your results' heart rate over each test, one line a result in one chart
   (`BeepWeb.HeartChart`), so a test can be held up against the ones before it. The newest is
-  the solid line, and each older one is fainter. Chips pick how many of the newest to show and
-  the test type; another option puts the low-confidence readings back (the phone leaves them out
-  too). Picking a result in the key under the chart brings its line forward. The chart follows
+  the solid line, and each older one is fainter. A slider and a box pick how many of the newest
+  to show, and the test type filter (`BeepWeb.ResultsFilter`, its picks shared with Results and
+  Graph) which types; another option puts the low-confidence readings back (the phone leaves them
+  out too). Picking a result in the key under the chart brings its line forward. The chart follows
   the phones' syncs without a reload (`Beep.Results.channel/1`).
   """
 
@@ -12,6 +13,8 @@ defmodule BeepWeb.HeartPage do
 
   alias Beep.Results
   alias BeepWeb.HeartChart
+  alias BeepWeb.ResultsFilter
+  alias BeepWeb.ResultsPage
 
   route("/heart")
 
@@ -21,16 +24,19 @@ defmodule BeepWeb.HeartPage do
 
   def init(_params, component, server) do
     user = get_stash(server, :current_user)
-    count = HeartChart.default_count()
+    filter = get_session(server, :results_filter) || []
+    want = get_session(server, :heart_count)
+    chart = chart(user.id, want, filter, false)
 
     component =
       component
-      |> put_state(:count, count)
-      |> put_state(:type, nil)
+      # The number last asked for, kept while a filter has fewer.
+      |> put_state(:want, want)
+      |> put_state(:count_text, Integer.to_string(chart.count))
       |> put_state(:low, false)
       |> put_state(:focus, nil)
-      |> put_state(:counts, HeartChart.counts())
-      |> put_state(:chart, chart(user.id, count, nil, false))
+      |> put_state(:seq, 0)
+      |> put_state(:chart, chart)
 
     {component, put_subscription(server, Results.channel(user.id))}
   end
@@ -45,21 +51,15 @@ defmodule BeepWeb.HeartPage do
       </div>
     {%else}
       <p class="mt-1 text-sm text-base-content/70">Each test's heart rate from its start. The newest is the solid line; older ones are fainter.</p>
-      <div id="heart-filters" class="mt-4 flex flex-wrap items-center gap-2">
-        <span class="text-sm text-base-content/70">Show</span>
-        {%for n <- @counts}
-          <button class={chip_class(n == @count)} id={"heart-count-" <> Integer.to_string(n)} $click={:count, n: n}>{count_label(n)}</button>
-        {/for}
+      <div class="mt-4"><ResultsFilter types={@chart.types} filter={@chart.filter} /></div>
+      <div id="heart-count" class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <span class="text-base-content/70">Last</span>
+        {%if @chart.total > 1}
+          <input id="heart-count-slider" type="range" class="range range-xs range-primary w-48 sm:w-64" min="1" max={@chart.total} step="1" value={@chart.count} $change={:count, typed: false} />
+        {/if}
+        <input id="heart-count-box" type="number" class="input input-xs w-16 tabular-nums" min="1" max={@chart.total} step="1" value={@count_text} $change={:count, typed: true} />
+        <span class="text-base-content/70">of {@chart.total} {if @chart.total == 1 do "test" else "tests" end}</span>
       </div>
-      {%if length(@chart.types) > 1}
-        <div id="heart-types" class="mt-2 flex flex-wrap items-center gap-2">
-          <span class="text-sm text-base-content/70">Test</span>
-          <button class={chip_class(@chart.type == nil)} id="heart-type-all" $click={:type, key: nil}>All</button>
-          {%for t <- @chart.types}
-            <button class={chip_class(@chart.type == t.key)} $click={:type, key: t.key}>{t.label}</button>
-          {/for}
-        </div>
-      {/if}
       <div class="mt-4 rounded-box border border-base-300 p-2 sm:p-3">
         <svg id="heart-chart" viewBox={"0 0 #{@chart.w} #{@chart.h}"} class="block h-auto w-full text-base-content" role="img" aria-label="Heart rate over each test, bpm against minutes">
           {%for tick <- @chart.y_ticks}
@@ -73,11 +73,11 @@ defmodule BeepWeb.HeartPage do
           <text x={@chart.plot.x + @chart.plot.w / 2} y={@chart.plot.bottom + 34} text-anchor="middle" font-size="11" fill="currentColor" fill-opacity="0.6">minutes from the start</text>
           <text x={@chart.plot.x - 6} y={@chart.plot.y - 2} text-anchor="end" font-size="11" fill="currentColor" fill-opacity="0.6">bpm</text>
           {%for line <- @chart.lines}
-            <path class={"heart-line text-rose-500" <> if(line.newest, do: " heart-newest", else: "")} id={"heart-line-" <> line.id} d={line.d} fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width={line_width(line, @focus)} stroke-opacity={line_opacity(line, @focus)}><title>{line.score} · {line.date}</title></path>
+            <path class={"heart-line" <> if(line.newest, do: " heart-newest", else: "")} id={"heart-line-" <> line.id} d={line.d} fill="none" stroke={line.color} stroke-linejoin="round" stroke-linecap="round" stroke-width={line_width(line, @focus)} stroke-opacity={line_opacity(line, @focus)}><title>{line.score} · {line.date}</title></path>
           {/for}
           {%for line <- @chart.lines}
             {%if line.id == @focus}
-              <path d={line.d} fill="none" stroke="currentColor" class="text-rose-500" stroke-linejoin="round" stroke-linecap="round" stroke-width="3"></path>
+              <path d={line.d} fill="none" stroke={line.color} stroke-linejoin="round" stroke-linecap="round" stroke-width="3"></path>
             {/if}
           {/for}
         </svg>
@@ -86,7 +86,7 @@ defmodule BeepWeb.HeartPage do
         {%for line <- @chart.shown}
           <li>
             <button class={key_class(line.id == @focus)} id={"heart-key-" <> line.id} $click={:focus, id: line.id}>
-              <svg viewBox="0 0 28 8" class="h-2 w-7 shrink-0 text-rose-500"><line x1="1" y1="4" x2="27" y2="4" stroke="currentColor" stroke-linecap="round" stroke-width={line.width} stroke-opacity={line.opacity} /></svg>
+              <svg viewBox="0 0 28 8" class="h-2 w-7 shrink-0"><line x1="1" y1="4" x2="27" y2="4" stroke={line.color} stroke-linecap="round" stroke-width={line.width} stroke-opacity={line.opacity} /></svg>
               <span class="w-12 text-lg font-semibold tabular-nums">{line.score}</span>
               <span class="text-sm">{line.date}</span>
               <span class="text-sm text-base-content/70">{line.test}</span>
@@ -108,16 +108,25 @@ defmodule BeepWeb.HeartPage do
     """
   end
 
-  def action(:count, %{n: n}, component) do
-    component |> put_state(:count, n) |> rechart()
+  # The slider moved, or a number typed in the box (left as typed while it isn't one).
+  def action(:count, %{typed: typed, event: %{value: value}}, component) do
+    component
+    |> put_state(:count_text, if(typed, do: value, else: component.state.count_text))
+    |> rechart(count: value, typed: typed)
   end
 
-  def action(:type, %{key: key}, component) do
-    component |> put_state(:type, key) |> put_state(:focus, nil) |> rechart()
+  # A chip of the test type filter.
+  def action(:filter, %{key: key}, component) do
+    chart = component.state.chart
+    filter = ResultsFilter.tap(chart.filter, key, Enum.map(chart.types, & &1.key))
+
+    component
+    |> put_state(:focus, nil)
+    |> rechart(filter: filter)
   end
 
   def action(:low, _params, component) do
-    component |> put_state(:low, !component.state.low) |> rechart()
+    component |> put_state(:low, !component.state.low) |> rechart([])
   end
 
   def action(:focus, %{id: id}, component) do
@@ -125,34 +134,79 @@ defmodule BeepWeb.HeartPage do
   end
 
   # A phone synced, or a result was deleted.
-  def action(:results_changed, _params, component), do: rechart(component)
+  def action(:results_changed, _params, component), do: rechart(component, [])
 
-  def action(:charted, %{chart: chart}, component) do
-    ids = Enum.map(chart.shown, & &1.id)
+  def action(:charted, %{seq: seq, chart: chart, want: want, typed: typed}, component) do
+    # Only the last one asked for (a slider dragged quicker than the server answers).
+    if seq == component.state.seq do
+      ids = Enum.map(chart.shown, & &1.id)
+
+      component
+      |> put_state(:chart, chart)
+      |> put_state(:want, want)
+      |> put_state(:focus, if(component.state.focus in ids, do: component.state.focus))
+      |> put_state(
+        :count_text,
+        if(typed, do: component.state.count_text, else: Integer.to_string(chart.count))
+      )
+    else
+      component
+    end
+  end
+
+  def command(:chart, params, server) do
+    user = get_stash(server, :current_user)
+    count = whole(params.count)
+    want = count || params.want
+    chart = chart(user.id, want, params.filter, params.low)
+
+    server
+    |> ResultsPage.keep_filter(chart.filter)
+    |> put_session(:heart_count, want)
+    |> put_action(:charted,
+      seq: params.seq,
+      chart: chart,
+      want: want,
+      # Typed text stays as it is while it isn't a number yet, or is the number shown; else
+      # the box shows the count.
+      typed: params.typed and count in [nil, chart.count]
+    )
+  end
+
+  # The chart again, with `changes` (`:count`, the slider's or box's text, and `:typed`, which
+  # it was; `:filter`).
+  defp rechart(component, changes) do
+    s = component.state
+    seq = s.seq + 1
 
     component
-    |> put_state(:chart, chart)
-    |> put_state(:focus, if(component.state.focus in ids, do: component.state.focus))
+    |> put_state(:seq, seq)
+    |> put_command(:chart,
+      seq: seq,
+      count: Keyword.get(changes, :count),
+      typed: Keyword.get(changes, :typed, false),
+      want: s.want,
+      filter: Keyword.get(changes, :filter, s.chart.filter),
+      low: s.low
+    )
   end
 
-  def command(:chart, %{count: count, type: type, low: low}, server) do
-    user = get_stash(server, :current_user)
-    put_action(server, :charted, chart: chart(user.id, count, type, low))
-  end
-
-  defp rechart(component) do
-    %{count: count, type: type, low: low} = component.state
-    put_command(component, :chart, count: count, type: type, low: low)
-  end
-
-  defp chart(user_id, count, type, low) do
+  defp chart(user_id, count, filter, low) do
     user_id
     |> Results.with_logs()
-    |> HeartChart.build(count: count, type: type, low: low)
+    |> HeartChart.build(count: count, filter: filter, low: low)
   end
 
-  def chip_class(true), do: "btn btn-xs btn-primary"
-  def chip_class(false), do: "btn btn-xs btn-ghost border border-base-300"
+  defp whole(n) when is_integer(n), do: n
+
+  defp whole(text) when is_binary(text) do
+    case Integer.parse(String.trim(text)) do
+      {n, ""} when n >= 1 -> n
+      _ -> nil
+    end
+  end
+
+  defp whole(_), do: nil
 
   def key_class(true),
     do: "flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-2 py-2 text-left bg-base-content/8"
@@ -160,9 +214,6 @@ defmodule BeepWeb.HeartPage do
   def key_class(false),
     do:
       "flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-2 py-2 text-left hover:bg-base-content/5"
-
-  def count_label(0), do: "All"
-  def count_label(n), do: "Last #{n}"
 
   # A line picked in the key is drawn again on top (in the template), so here it's only hidden
   # behind that; the others step back while one is picked.

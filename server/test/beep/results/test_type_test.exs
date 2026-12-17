@@ -1,0 +1,95 @@
+defmodule Beep.Results.TestTypeTest do
+  use ExUnit.Case, async: true
+
+  alias Beep.Results.TestType
+
+  defp type(entry), do: TestType.of(entry)
+
+  test "a type is the course, the speeds and the treadmill's options, not the body weight" do
+    assert type(%{"m" => 20, "p" => 0}) == {20, {:preset, 0}, 0}
+    assert type(%{"m" => 20}) == type(%{"m" => 20, "p" => 0})
+    assert type(%{"m" => 25, "p" => [8.5, 0.25]}) == {25, {:custom, 8.5, 0.25}, 0}
+    # Braking and air (6) on, with two body weights: one type.
+    assert type(%{"m" => 20, "p" => 0, "tm" => 7 + 2048 * 80}) ==
+             type(%{"m" => 20, "p" => 0, "tm" => 7 + 2048 * 90})
+
+    # A treadmill setting turned off is between two lines.
+    assert type(%{"m" => 20, "p" => 0, "tm" => 6}) == type(%{"m" => 20, "p" => 0})
+  end
+
+  test "keys" do
+    assert TestType.key({20, {:preset, 0}, 0}) == "20/0/0"
+    assert TestType.key(type(%{"m" => 25, "p" => [8.5, 0.25]})) == "25/8.5+0.25/0"
+    assert TestType.key(type(%{"m" => 20, "p" => [8, 1]})) == "20/8+1/0"
+    assert TestType.key(type(%{"m" => 20, "p" => "t8.5x7;9x8"})) == "20/t8.5x7;9x8/0"
+  end
+
+  test "chip labels say what the phone's do" do
+    label = &TestType.label(type(&1))
+
+    assert label.(%{"m" => 20, "p" => 0}) == "20 m"
+    assert label.(%{"m" => 15, "p" => 0}) == "15 m"
+    assert label.(%{"m" => 20, "p" => 2}) == "20 m · 8.5, 9.5"
+    assert label.(%{"m" => 20, "p" => 1}) == "20 m · 8, 8.5"
+    assert label.(%{"m" => 15, "p" => 3}) == "UK police"
+    assert label.(%{"m" => 25, "p" => [8.5, 0.25]}) == "25 m · 8.5 +0.25"
+    assert label.(%{"m" => 20, "p" => "t8.5x7;9x8"}) == "20 m · Table"
+    assert label.(%{"m" => 20, "p" => 0, "tm" => 7}) == "20 m · Treadmill"
+    assert label.(%{"m" => 20, "p" => 0, "tm" => 5}) == "20 m · Treadmill (air)"
+    assert label.(%{"m" => 20, "p" => 0, "tm" => 1}) == "20 m · Treadmill (turns only)"
+    # A fixed 2.0%: 1 + 20 tenths.
+    assert label.(%{"m" => 20, "p" => 0, "tm" => 1 + 8 * 21}) == "20 m · Treadmill 2.0%"
+    # Half the braking.
+    assert label.(%{"m" => 20, "p" => 0, "tm" => 7 + 10 * 1_048_576}) ==
+             "20 m · Treadmill (braking 50%, air)"
+  end
+
+  test "colours are the phone's" do
+    color = &TestType.color(type(&1))
+
+    assert color.(%{"m" => 20, "p" => 0}) == "#4f7cff"
+    assert color.(%{"m" => 15, "p" => 0}) == "#e87a2e"
+    assert color.(%{"m" => 15, "p" => 3}) == "#2b4fb8"
+    assert color.(%{"m" => 20, "p" => 1}) == "#8e5ce0"
+    assert color.(%{"m" => 20, "p" => 0, "tm" => 7}) == "#9c4f7a"
+  end
+
+  test "types sort as the phone lists them: 20 m, 15 m, then other courses; presets as shown" do
+    types =
+      [
+        %{"m" => 25, "p" => 0},
+        %{"m" => 15, "p" => 3},
+        %{"m" => 20, "p" => 0, "tm" => 7},
+        %{"m" => 20, "p" => 2},
+        %{"m" => 20, "p" => 4},
+        %{"m" => 15, "p" => 0},
+        %{"m" => 20, "p" => 0}
+      ]
+      |> Enum.map(&type/1)
+      |> Enum.sort_by(&TestType.sort_key/1)
+      |> Enum.map(&TestType.label/1)
+
+    assert types == [
+             "20 m",
+             "20 m · Treadmill",
+             "20 m · 8.5, 9",
+             "20 m · 8.5, 9.5",
+             "15 m",
+             "UK police",
+             "25 m"
+           ]
+  end
+
+  test "where a score is in levels, as the phone's chart has it" do
+    # Level 7 of the 20 m table has 10 shuttles.
+    assert TestType.level_position(20, 7, 5, {:preset, 0}) == 7.5
+    # A level run to its end is the next.
+    assert TestType.level_position(20, 8, 11, {:preset, 0}) == 9.0
+    assert TestType.level_position(20, 0, 0, {:preset, 0}) == 0
+    # The police test's level 5 has 9 shuttles.
+    assert_in_delta TestType.level_position(15, 5, 3, {:preset, 3}), 5 + 3 / 9, 1.0e-9
+    # Other courses: the fewest shuttles that make a level last over a minute.
+    assert TestType.shuttles(25, {:preset, 0}) |> hd() == 6
+    assert TestType.shuttles(20, TestType.prog("t8.5x7;9x8")) == [7, 8]
+  end
+end

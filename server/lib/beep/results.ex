@@ -16,6 +16,7 @@ defmodule Beep.Results do
 
   alias Beep.Repo
   alias Beep.Results.Result
+  alias Beep.Results.TestType
 
   @doc "Where a user's open Results pages hear that their results changed (`:results_changed`)."
   def channel(user_id), do: {:results, user_id}
@@ -110,7 +111,9 @@ defmodule Beep.Results do
   @doc """
   What the website shows of a result: `%{id, f, at (DateTime), score ("9.4"), recorded (the
   score the test recorded, when it was edited, else nil), course (m), speeds, distance (m),
-  duration (s), max, avg (bpm, nil for none), note, on_phone, treadmill, late}`.
+  duration (s), max, avg (bpm, nil for none), note, on_phone, treadmill, late, kind (its test
+  type, `Beep.Results.TestType.of/1`), type (that as text, `Beep.Results.TestType.key/1`) and
+  level (where its score is in levels, for the graph)}`.
   """
   def summary(%Result{} = r) do
     e =
@@ -121,6 +124,10 @@ defmodule Beep.Results do
 
     recorded = "#{e["l"] || 0}.#{e["s"] || 0}"
     edited = if r.el != nil and r.es != nil, do: "#{r.el}.#{r.es}"
+    type = TestType.of(e)
+    {m, p, _} = type
+    # The score the graph plots is the edited one, as the phone's chart.
+    {level, shuttle} = if edited, do: {r.el, r.es}, else: {whole(e["l"]), whole(e["s"])}
 
     %{
       id: r.id,
@@ -137,9 +144,34 @@ defmodule Beep.Results do
       note: blank_nil(r.note),
       on_phone: String.starts_with?(r.f || "", "beepphone."),
       treadmill: is_integer(e["tm"]) and e["tm"] > 0,
-      late: positive(e["late"])
+      late: positive(e["late"]),
+      kind: type,
+      type: TestType.key(type),
+      level: TestType.level_position(m, level, shuttle, p)
     }
   end
+
+  @doc """
+  The test types of `results` (as `summary/1` gives them), in the order the phone lists them:
+  `%{key, label (the filter's chip), name (the treadmill's setting in full, or nil), color}`.
+  """
+  def types(results) do
+    results
+    |> Enum.map(& &1.kind)
+    |> Enum.uniq()
+    |> Enum.sort_by(&TestType.sort_key/1)
+    |> Enum.map(fn {_, _, tm} = kind ->
+      %{
+        key: TestType.key(kind),
+        label: TestType.label(kind),
+        name: TestType.treadmill_label(tm),
+        color: TestType.color(kind)
+      }
+    end)
+  end
+
+  defp whole(n) when is_integer(n) and n >= 0, do: n
+  defp whole(_), do: 0
 
   # The speed progression, as the phone's `Prog::json` writes it (android/src/tables.rs): a
   # preset's index, custom speeds `[start, inc]` or a table's string ("t8.5x7;9x8"), in words as

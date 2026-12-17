@@ -8,6 +8,9 @@ defmodule BeepWeb.HeartChart do
   """
 
   alias Beep.Heart
+  alias Beep.Results
+  alias Beep.Results.TestType
+  alias BeepWeb.ResultsFilter
 
   # The SVG's own units (it scales to the page's width), and the box the lines are drawn in.
   @w 800
@@ -24,26 +27,28 @@ defmodule BeepWeb.HeartChart do
   @older_from 0.6
   @older_to 0.12
 
-  @doc "How many of the newest results the page offers to show; `0` is all of them."
-  def counts, do: [3, 5, 10, 0]
+  # The heart's colour (Tailwind's rose-500), for the lines when they're all one test type.
+  @heart "#f43f5e"
 
   @doc "The number of results shown until another is picked."
   def default_count, do: 5
 
   @doc """
   The chart for results with logs (`Beep.Results.with_logs/1`, newest first). `opts`:
-  `:count` (the newest that many, 0 for all), `:type` (a `type_key/1`, or nil for every type)
-  and `:low` (true: readings below `Beep.Heart.low_confidence/0` too).
+  `:count` (the newest that many; anything but a whole number from 1 is the default, and more
+  than there are is all of them), `:filter` (the test type filter's picks, `Beep.Results`
+  type keys, none for every type: `BeepWeb.ResultsFilter`) and `:low` (true: readings below
+  `Beep.Heart.low_confidence/0` too).
 
-  Gives `%{w, h, plot, lines, x_ticks, y_ticks, x_label, types, shown, without}`: `lines` oldest
-  first (so the newest is drawn on top), each `%{id, d, score, date, test, facts, opacity, dim,
-  width, newest}`; `types` the test types that have heart rate, `%{key, label, count}`, most
-  results first; `shown` the lines newest first, for the key; `without` how many of the
-  type's results have no heart rate readings.
+  Gives `%{w, h, plot, lines, shown, x_ticks, y_ticks, types, filter, count, total, without}`:
+  `lines` oldest first (so the newest is drawn on top), each `%{id, d, score, date, test, facts,
+  color, opacity, dim, width, newest}`; `shown` the same newest first, for the key; `types` the
+  test types that have heart rate (`Beep.Results.types/1`); `filter` the picks still among them;
+  `count` the number shown and `total` the most there could be (the filter's results with heart
+  rate); `without` how many of the filter's results have no heart rate readings. The lines are
+  the heart's colour, or each its test type's when they're of more than one.
   """
   def build(results, opts \\ []) do
-    count = Keyword.get(opts, :count, default_count())
-    type = Keyword.get(opts, :type)
     min_conf = if Keyword.get(opts, :low, false), do: 0, else: Heart.low_confidence()
 
     read =
@@ -52,24 +57,17 @@ defmodule BeepWeb.HeartChart do
       end
 
     with_hr = Enum.filter(read, fn {_, readings} -> readings != [] end)
+    types = Results.types(Enum.map(with_hr, &elem(&1, 0)))
+    filter = ResultsFilter.keep(Keyword.get(opts, :filter, []), Enum.map(types, & &1.key))
 
-    types =
-      with_hr
-      |> Enum.group_by(fn {r, _} -> type_key(r) end)
-      |> Enum.map(fn {key, [{r, _} | _] = rs} ->
-        %{key: key, label: type_label(r), count: length(rs)}
-      end)
-      |> Enum.sort_by(&{-&1.count, &1.label})
-
-    type = if Enum.any?(types, &(&1.key == type)), do: type
-
-    of_type = fn {r, _} -> type == nil or type_key(r) == type end
+    of_type = fn {r, _} -> ResultsFilter.shows?(filter, r.type) end
     without = Enum.count(read, &(of_type.(&1) and elem(&1, 1) == []))
+    matching = Enum.filter(with_hr, of_type)
+    total = length(matching)
+    count = count(Keyword.get(opts, :count), total)
+    picked = Enum.take(matching, count)
 
-    picked =
-      with_hr
-      |> Enum.filter(of_type)
-      |> then(fn rs -> if count > 0, do: Enum.take(rs, count), else: rs end)
+    one_type? = picked |> Enum.map(fn {r, _} -> r.type end) |> Enum.uniq() |> length() <= 1
 
     {x_max, y_lo, y_hi} = extent(picked)
     x = fn t -> @left + t / x_max * (@w - @left - @right) end
@@ -87,8 +85,9 @@ defmodule BeepWeb.HeartChart do
           d: path(readings, x, y),
           score: r.score,
           date: BeepWeb.ResultsPage.short_date(r.at),
-          test: type_label(r),
+          test: TestType.label(r.kind),
           facts: facts(r),
+          color: if(one_type?, do: @heart, else: TestType.color(r.kind)),
           opacity: fmt(opacity),
           # Under another line picked in the key.
           dim: fmt(max(opacity * 0.35, 0.06)),
@@ -112,22 +111,16 @@ defmodule BeepWeb.HeartChart do
       x_ticks: x_ticks(x_max, x),
       y_ticks: y_ticks(y_lo, y_hi, y),
       types: types,
-      type: type,
+      filter: filter,
+      count: count,
+      total: total,
       without: without
     }
   end
 
-  @doc """
-  A result's test type: the course (or the treadmill) and the speeds, as the Results page
-  says them.
-  """
-  def type_key(r), do: type_label(r)
-
-  def type_label(r) do
-    [if(r.treadmill, do: "Treadmill", else: r.course && "#{r.course} m"), r.speeds]
-    |> Enum.filter(& &1)
-    |> Enum.join(" · ")
-  end
+  # The count asked for, from 1 to the total (at least 1, even with none).
+  defp count(n, total) when is_integer(n) and n >= 1, do: min(n, max(total, 1))
+  defp count(_n, total), do: count(default_count(), total)
 
   # The newest at full strength, the older ones fading evenly from @older_from to @older_to.
   defp opacity(0, _n), do: 1.0
