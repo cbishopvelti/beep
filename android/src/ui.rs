@@ -100,6 +100,7 @@ mod say;
 mod server;
 mod settings;
 mod status;
+mod status_page;
 mod technical;
 mod test;
 mod test_settings;
@@ -120,7 +121,8 @@ pub enum Page {
     Progress,
     /// The phone's beep test.
     Test,
-    Watch,
+    /// How the watch and this app are doing (it was the Watch page).
+    Status,
     Settings,
     /// Technical settings, in the menu after Settings.
     Technical,
@@ -134,7 +136,7 @@ impl Page {
     pub const MENU: [Page; 6] = [
         Page::Test,
         Page::Results,
-        Page::Watch,
+        Page::Status,
         Page::Servers,
         Page::Settings,
         Page::Technical,
@@ -147,7 +149,7 @@ impl Page {
             Page::Result(_) => "Result",
             Page::Progress => "Progress",
             Page::Test => "Test",
-            Page::Watch => "Watch",
+            Page::Status => "Status",
             Page::Settings => "Settings",
             Page::Technical => "Technical settings",
             Page::Servers => "Servers",
@@ -159,7 +161,7 @@ impl Page {
         match self {
             Page::Results | Page::Result(_) | Page::Progress => "🏆",
             Page::Test => "⏱",
-            Page::Watch => "⌚",
+            Page::Status => "🚦",
             Page::Settings => "⚙",
             Page::Technical => "🔧",
             Page::Servers => "🖧",
@@ -836,7 +838,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 // Pull down to sync where Sync watch is, while it's on.
-                let may_sync = matches!(self.page, Page::Results | Page::Watch)
+                let may_sync = matches!(self.page, Page::Results | Page::Status)
                     && !self.menu_open
                     && self.dialog.is_none()
                     && !platform::watch_app_update().in_flight();
@@ -870,7 +872,7 @@ impl App {
                         Page::Result(f) => result::show(self, ui, &f),
                         Page::Progress => progress::show(self, ui),
                         Page::Test => test::show(self, ui),
-                        Page::Watch => watch::show(self, ui),
+                        Page::Status => status_page::show(self, ui),
                         Page::Settings => settings::show(self, ui),
                         Page::Technical => technical::show(self, ui),
                         Page::Servers => server::show(self, ui),
@@ -1408,7 +1410,7 @@ mod tests {
 
         for page in [
             Page::Results,
-            Page::Watch,
+            Page::Status,
             Page::Servers,
             Page::Settings,
             Page::Technical,

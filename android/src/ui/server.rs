@@ -244,8 +244,10 @@ fn sync_status(ui: &mut egui::Ui, s: &Saved) {
     } else if let Some(e) = &s.last.error {
         ui.label(RichText::new(format!("The last sync didn't work: {e}")).color(super::RED));
     } else if let Some(at) = s.last.at {
+        // ms, as `when` takes seconds.
         let now = platform::now_ms();
-        ui.label(RichText::new(format!("Results synced {}", super::status::when(at, now))).weak());
+        let when = super::status::when(at / 1000, now / 1000);
+        ui.label(RichText::new(format!("Results synced {when}")).weak());
     } else {
         ui.label(RichText::new("Not synced yet.").weak());
     }

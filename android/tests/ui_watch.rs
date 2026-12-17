@@ -81,19 +81,25 @@ fn the_menu_the_watch_settings_and_the_theme() {
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     harness.run_steps(3);
 
-    // The menu: Test, Results, Watch, Settings, Technical settings, in that
+    // The menu: Test, Results, Status, Settings, Technical settings, in that
     // order.
     harness.get_by_label("Menu").click();
     harness.run_steps(15);
     let row = |h: &Harness<'_, App>, name: &str| h.get_by_label_contains(name).rect().top();
-    let tops: Vec<f32> = ["Test", "Results", "Watch", "Settings", "Technical settings"]
-        .iter()
-        .map(|n| row(&harness, &format!("   {n}")))
-        .collect();
+    let tops: Vec<f32> = [
+        "Test",
+        "Results",
+        "Status",
+        "Settings",
+        "Technical settings",
+    ]
+    .iter()
+    .map(|n| row(&harness, &format!("   {n}")))
+    .collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "{tops:?}");
-    harness.get_by_label_contains("   Watch").click();
+    harness.get_by_label_contains("   Status").click();
     harness.run_steps(15);
-    assert_eq!(harness.state().page(), &Page::Watch);
+    assert_eq!(harness.state().page(), &Page::Status);
     // The watch has the Beep Test this app carries: the row is shut.
     let v = &watch_app::carried().unwrap().version;
     harness.get_by_label(&format!("Beep Test {v}, up to date"));
@@ -201,7 +207,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.get_by_label("Shorter").click();
     harness.step();
     // Left before the hold is over: it goes all the same.
-    harness.state_mut().open(Page::Watch);
+    harness.state_mut().open(Page::Status);
     harness.run_steps(3);
     assert_eq!(store.test_settings().m, 24);
     harness.get_by_label("24 m · 9.5, 9.75, 10.0... kmh · GPS speed on · Auto stop 2 late");
@@ -271,7 +277,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
 
     // A watch app version that isn't one: as if never said.
     watch_says(&[("v", "junk")]);
-    harness.state_mut().open(Page::Watch);
+    harness.state_mut().open(Page::Status);
     harness.run_steps(3);
     harness.get_by_label("Not known yet");
     harness.get_by_label("not known yet");

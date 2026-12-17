@@ -100,7 +100,7 @@ fn pulling_down_from_the_top_syncs_where_sync_now_is_and_only_then() {
     assert_eq!(platform::take_sent(), Vec::<String>::new());
 
     // Not while the watch app is being updated: Sync watch is off then.
-    harness.state_mut().open(Page::Watch);
+    harness.state_mut().open(Page::Status);
     harness.run_steps(3);
     platform::update_watch_app();
     harness.run_steps(3);

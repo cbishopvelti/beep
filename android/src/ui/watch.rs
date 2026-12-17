@@ -1,4 +1,4 @@
-//! The Watch page, as blink's Status page: rows with a dot, a name and a few
+//! The Status page's Watch box, as blink's Status page: rows with a dot, a name and a few
 //! words. Which way the watch is connected and how it's doing
 //! (`watch_ble::status().sentence(..)`: through Gadgetbridge, or the direct
 //! link's state), when it was last heard from and last synced
@@ -23,7 +23,7 @@
 //! Stop the update stops it.
 
 use super::status::{self, Dot};
-use super::{App, Page, card, chip, section, test_settings};
+use super::{App, Page, chip, section, test_settings};
 use crate::health::{self, Link};
 use crate::platform;
 use crate::store::{TestSettings, WatchState};
@@ -219,7 +219,32 @@ pub(crate) fn update_offer(ui: &mut egui::Ui, watch: &WatchState, again: bool) {
     }
 }
 
-/// Draws the page.
+/// The watch box's dot and words, from its rows': the first red, else the
+/// first amber; with none, green and when it last synced, or was last
+/// heard from, or how it's connected; grey when there's nothing yet.
+pub(crate) fn summary(
+    rows: &[(Dot, String)],
+    heard: Option<i64>,
+    synced: Option<i64>,
+    now: i64,
+) -> (Dot, String) {
+    if let Some(w) = status::worst(rows) {
+        return w.clone();
+    }
+    if let Some(t) = synced {
+        return (Dot::Green, format!("Synced {}", health::ago(t, now)));
+    }
+    if let Some(t) = heard {
+        return (Dot::Green, format!("Heard from {}", health::ago(t, now)));
+    }
+    match rows.iter().find(|r| r.0 == Dot::Green) {
+        Some(r) => r.clone(),
+        None => (Dot::Off, "Not heard from yet".into()),
+    }
+}
+
+/// Draws the Status page's Watch box: its rows, Sync watch, and the
+/// watch's settings.
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let now = health::now_s();
     let dir = app.store.dir().to_path_buf();
@@ -230,9 +255,34 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let heard = health::last_seen(&dir, Link::Watch);
     let synced = health::last_seen(&dir, Link::Synced);
 
-    card(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        let (dot, summary) = connection(direct, link, &progress);
+    let conn = connection(direct, link, &progress);
+    let heard_row = match heard {
+        Some(t) => (Dot::Green, health::ago(t, now)),
+        None => (Dot::Off, "Never".into()),
+    };
+    // When, with an amber dot while a sync is under way (what it's doing
+    // is under the rows, by Sync watch).
+    let synced_row = (
+        match synced {
+            _ if progress.active() => Dot::Amber,
+            Some(_) => Dot::Green,
+            None => Dot::Off,
+        },
+        synced.map_or_else(|| "Never".into(), |t| health::ago(t, now)),
+    );
+    let app_row = watch_app::carried().map(|ours| {
+        app_summary(
+            known_version(&watch),
+            &ours.version,
+            &platform::watch_app_update(),
+        )
+    });
+    let mut rows = vec![conn.clone(), heard_row.clone(), synced_row.clone()];
+    rows.extend(app_row.clone());
+    let (dot, words) = summary(&rows, heard, synced, now);
+
+    status::boxed(ui, "Watch", dot, &words, dot == Dot::Red, |ui| {
+        let (dot, summary) = conn;
         status::row(
             ui,
             "Connection",
@@ -255,10 +305,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             },
         );
         status::line(ui);
-        let (dot, summary) = match heard {
-            Some(t) => (Dot::Green, health::ago(t, now)),
-            None => (Dot::Off, "Never".into()),
-        };
+        let (dot, summary) = heard_row;
         status::row(ui, "Last heard from", Some(dot), &summary, false, |ui| {
             status::fact(
                 ui,
@@ -267,14 +314,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             );
         });
         status::line(ui);
-        // When, with an amber dot while a sync is under way (what it's
-        // doing is under the card, by Sync watch).
-        let summary = synced.map_or_else(|| "Never".into(), |t| health::ago(t, now));
-        let dot = match synced {
-            _ if progress.active() => Dot::Amber,
-            Some(_) => Dot::Green,
-            None => Dot::Off,
-        };
+        let (dot, summary) = synced_row;
         status::row(ui, "Last synced", Some(dot), &summary, false, |ui| {
             status::fact(
                 ui,
@@ -286,32 +326,35 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 status::fact(ui, "Now", &words);
             }
         });
-        status::line(ui);
-        watch_app_row(ui, &watch, progress == Progress::NoAnswer);
-    });
-
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        if progress.active() {
-            super::spinner(ui);
+        if app_row.is_some() {
+            status::line(ui);
+            watch_app_row(ui, &watch, progress == Progress::NoAnswer);
         }
+
+        ui.add_space(8.0);
         let words = progress.words();
         if !words.is_empty() {
-            ui.label(RichText::new(words).weak());
+            ui.horizontal(|ui| {
+                if progress.active() {
+                    super::spinner(ui);
+                }
+                ui.label(RichText::new(words).weak());
+            });
         }
-    });
-    // An update holds the sync back until it ends.
-    let updating = platform::watch_app_update().in_flight();
-    if ui
-        .add_enabled_ui(!updating, |ui| super::primary(ui, "Sync watch"))
-        .inner
-    {
-        platform::dispatch(Input::SyncNow);
-    }
+        // An update holds the sync back until it ends.
+        let updating = platform::watch_app_update().in_flight();
+        if ui
+            .add_enabled_ui(!updating, |ui| super::primary(ui, "Sync watch"))
+            .inner
+        {
+            platform::dispatch(Input::SyncNow);
+        }
 
-    ui.add_space(12.0);
-    section(ui, "The watch's settings");
-    settings_summary(app, ui, &watch);
+        ui.add_space(8.0);
+        status::line(ui);
+        section(ui, "The watch's settings");
+        settings_summary(app, ui, &watch);
+    });
 }
 
 /// The version the watch last said, unless it isn't one (junk, or empty):
@@ -399,34 +442,30 @@ pub(crate) fn settings_words(set: &TestSettings) -> String {
 fn settings_summary(app: &mut App, ui: &mut egui::Ui, watch: &WatchState) {
     let set = app.view.settings.clone();
     let pending = app.view.pending;
-    let mut change = false;
-    card(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        ui.add(egui::Label::new(settings_words(&set)).wrap());
-        if test_settings::too_old(watch, &set) {
-            ui.label(
-                RichText::new(
-                    "The watch's Beep Test is too old for this distance or these speeds: \
-                     update it to run them there.",
-                )
+    ui.add(egui::Label::new(settings_words(&set)).wrap());
+    if test_settings::too_old(watch, &set) {
+        ui.label(
+            RichText::new(
+                "The watch's Beep Test is too old for this distance or these speeds: \
+                 update it to run them there.",
+            )
+            .small()
+            .color(status::amber_text(ui)),
+        );
+    } else if let Some(what) = test_settings::pending_words(pending) {
+        ui.label(
+            RichText::new(format!("{what}: not on the watch yet."))
                 .small()
                 .color(status::amber_text(ui)),
-            );
-        } else if let Some(what) = test_settings::pending_words(pending) {
-            ui.label(
-                RichText::new(format!("{what}: not on the watch yet."))
-                    .small()
-                    .color(status::amber_text(ui)),
-            );
-        } else if watch.m.is_none() {
-            ui.label(
-                RichText::new("Not heard from the watch yet: they go to it when it syncs.")
-                    .small()
-                    .weak(),
-            );
-        }
-        change = chip::button(ui, "Change in Settings", 40.0).clicked();
-    });
+        );
+    } else if watch.m.is_none() {
+        ui.label(
+            RichText::new("Not heard from the watch yet: they go to it when it syncs.")
+                .small()
+                .weak(),
+        );
+    }
+    let change = chip::button(ui, "Change in Settings", 40.0).clicked();
     if change {
         app.open(Page::Settings);
     }
@@ -435,6 +474,50 @@ fn settings_summary(app: &mut App, ui: &mut egui::Ui, watch: &WatchState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_watch_box_says_the_worst_row_or_when_it_last_synced() {
+        let now = 10_000;
+        let row = |d: Dot, w: &str| (d, w.to_string());
+        let fine = [
+            row(Dot::Off, "Through Gadgetbridge"),
+            row(Dot::Green, "1 min ago"),
+            row(Dot::Green, "3 min ago"),
+            row(Dot::Green, "Beep Test 0.0.23, up to date"),
+        ];
+        assert_eq!(
+            summary(&fine, Some(now - 60), Some(now - 180), now),
+            row(Dot::Green, "Synced 3 min ago")
+        );
+        assert_eq!(
+            summary(&fine, Some(now - 60), None, now),
+            row(Dot::Green, "Heard from 1 min ago")
+        );
+        let direct = [
+            row(Dot::Green, "Connected directly"),
+            row(Dot::Off, "Never"),
+        ];
+        assert_eq!(
+            summary(&direct, None, None, now),
+            row(Dot::Green, "Connected directly")
+        );
+        assert_eq!(
+            summary(&[row(Dot::Off, "Never")], None, None, now),
+            row(Dot::Off, "Not heard from yet")
+        );
+        // Red before amber, wherever they are.
+        let mut bad = fine.to_vec();
+        bad[3] = row(Dot::Amber, "Update available");
+        assert_eq!(
+            summary(&bad, None, Some(now), now),
+            row(Dot::Amber, "Update available")
+        );
+        bad[0] = row(Dot::Red, "No answer");
+        assert_eq!(
+            summary(&bad, None, Some(now), now),
+            row(Dot::Red, "No answer")
+        );
+    }
 
     #[test]
     fn the_watchs_settings_read_as_a_line() {

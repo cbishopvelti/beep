@@ -44,7 +44,7 @@ fn watch_page(width: f32, scale: f32) -> Harness<'static, App> {
         .with_size([width, 1600.0])
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store));
     harness.run_steps(3);
-    harness.state_mut().open(Page::Watch);
+    harness.state_mut().open(Page::Status);
     harness.run_steps(5);
     harness
 }
