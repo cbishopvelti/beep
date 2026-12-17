@@ -23,9 +23,10 @@ defmodule BeepWeb.HeartChart do
   # A gap longer than this between two readings (left out, or not read) breaks the line.
   @gap_s 10
 
-  # The newest line, then the older ones from @older_from down to @older_to.
-  @older_from 0.6
-  @older_to 0.12
+  # The newest line at full strength, each older one a step fainter, evenly down to @oldest for
+  # the oldest shown, and never more than @most_step a line (so a few lines fade gently).
+  @oldest 0.2
+  @most_step 0.15
 
   # The heart's colour (Tailwind's rose-500), for the lines when they're all one test type.
   @heart "#f43f5e"
@@ -40,7 +41,10 @@ defmodule BeepWeb.HeartChart do
   type keys, none for every type: `BeepWeb.ResultsFilter`) and `:low` (true: readings below
   `Beep.Heart.low_confidence/0` too).
 
-  Gives `%{w, h, plot, lines, shown, x_ticks, y_ticks, types, filter, count, total, without}`:
+  With `:by_level` true, each test is drawn by level rather than by time (`along_levels/3`).
+
+  Gives `%{w, h, plot, lines, shown, x_ticks, x_label, bands, by_level, y_ticks, types, filter,
+  count, total, without}`:
   `lines` oldest first (so the newest is drawn on top), each `%{id, d, score, date, test, facts,
   color, opacity, dim, width, newest}`; `shown` the same newest first, for the key; `types` the
   test types that have heart rate (`Beep.Results.types/1`); `filter` the picks still among them;
@@ -51,26 +55,33 @@ defmodule BeepWeb.HeartChart do
   def build(results, opts \\ []) do
     min_conf = if Keyword.get(opts, :low, false), do: 0, else: Heart.low_confidence()
 
+    by_level = Keyword.get(opts, :by_level, false)
+
     read =
       for {r, log} <- results do
-        {r, Heart.readings(log, min_conf)}
+        {r, Heart.readings(log, min_conf), log}
       end
 
-    with_hr = Enum.filter(read, fn {_, readings} -> readings != [] end)
+    with_hr = Enum.filter(read, fn {_, readings, _} -> readings != [] end)
     types = Results.types(Enum.map(with_hr, &elem(&1, 0)))
     filter = ResultsFilter.keep(Keyword.get(opts, :filter, []), Enum.map(types, & &1.key))
 
-    of_type = fn {r, _} -> ResultsFilter.shows?(filter, r.type) end
+    of_type = fn {r, _, _} -> ResultsFilter.shows?(filter, r.type) end
     without = Enum.count(read, &(of_type.(&1) and elem(&1, 1) == []))
     matching = Enum.filter(with_hr, of_type)
     total = length(matching)
     count = count(Keyword.get(opts, :count), total)
-    picked = Enum.take(matching, count)
+
+    # Each one's readings as `{t, along, bpm}`: along the bottom by time, or by level.
+    picked =
+      for {r, readings, log} <- Enum.take(matching, count) do
+        {r, if(by_level, do: along_levels(readings, log, r.kind), else: in_time(readings))}
+      end
 
     one_type? = picked |> Enum.map(fn {r, _} -> r.type end) |> Enum.uniq() |> length() <= 1
 
-    {x_max, y_lo, y_hi} = extent(picked)
-    x = fn t -> @left + t / x_max * (@w - @left - @right) end
+    {{x0, x1}, y_lo, y_hi} = extent(picked, by_level)
+    x = fn v -> @left + (v - x0) / (x1 - x0) * (@w - @left - @right) end
     y = fn bpm -> @h - @bottom - (bpm - y_lo) / (y_hi - y_lo) * (@h - @top - @bottom) end
     n = length(picked)
 
@@ -91,7 +102,8 @@ defmodule BeepWeb.HeartChart do
           opacity: fmt(opacity),
           # Under another line picked in the key.
           dim: fmt(max(opacity * 0.35, 0.06)),
-          width: if(i == 0, do: "2.5", else: "1.5"),
+          # Thinner as they fade, 2.5 for the newest to 1.5 at @oldest.
+          width: fmt(1.5 + (opacity - @oldest) / (1 - @oldest)),
           newest: i == 0
         }
       end)
@@ -108,7 +120,10 @@ defmodule BeepWeb.HeartChart do
       },
       lines: Enum.reverse(shown),
       shown: shown,
-      x_ticks: x_ticks(x_max, x),
+      x_ticks: if(by_level, do: level_ticks(x1, x), else: x_ticks(x1, x)),
+      bands: if(by_level, do: bands(x1, x), else: []),
+      x_label: if(by_level, do: "level", else: "minutes from the start"),
+      by_level: by_level,
       y_ticks: y_ticks(y_lo, y_hi, y),
       types: types,
       filter: filter,
@@ -122,33 +137,80 @@ defmodule BeepWeb.HeartChart do
   defp count(n, total) when is_integer(n) and n >= 1, do: min(n, max(total, 1))
   defp count(_n, total), do: count(default_count(), total)
 
-  # The newest at full strength, the older ones fading evenly from @older_from to @older_to.
+  # The newest (0) at 1, each older one the same step fainter.
   defp opacity(0, _n), do: 1.0
-  defp opacity(_i, 2), do: @older_from
-  defp opacity(i, n), do: @older_from - (@older_from - @older_to) * (i - 1) / (n - 2)
+  defp opacity(i, n), do: 1.0 - i * min((1.0 - @oldest) / (n - 1), @most_step)
 
-  # The time along the bottom (to the longest test shown, at least 2 minutes) and the bpm up the
-  # side (whole tens around the readings, at least 40 bpm from bottom to top).
-  defp extent([]), do: {120, 60, 200}
+  defp in_time(readings), do: for({t, bpm} <- readings, do: {t, t, bpm})
 
-  defp extent(picked) do
+  # The readings along a level axis: each level of the test stretched or squeezed to one level's
+  # width, so tests with different timings line up level by level. A whole level runs from its
+  # start to the next one's; the last runs from its start to where the test stopped, its level
+  # and the share of its shuttles run (`TestType.level_position/4`: 9 and 4 of 11 shuttles is
+  # 9.36). Readings outside every level (none, with a sound log) are left out.
+  defp along_levels(readings, log, {m, p, _}) do
+    case Heart.levels(log) do
+      nil ->
+        []
+
+      {starts, {stop_t, stop_level, stop_shuttle}} ->
+        stop = TestType.level_position(m, stop_level, stop_shuttle, p)
+        {last_level, last_t} = List.last(starts)
+        # A last level with no shuttle run still gets a sliver, so its readings have room.
+        last = {last_level, last_t, stop_t, max(stop, last_level + 0.02)}
+
+        spans =
+          starts
+          |> Enum.chunk_every(2, 1, :discard)
+          |> Enum.map(fn [{level, t0}, {next, t1}] -> {level, t0, t1, max(next, level + 1)} end)
+          |> Kernel.++([last])
+
+        Enum.flat_map(readings, fn {t, bpm} ->
+          case Enum.find(spans, fn {_, t0, t1, _} -> t >= t0 and t <= t1 end) do
+            {level, t0, t1, to} when t1 > t0 ->
+              [{t, level + (t - t0) / (t1 - t0) * (to - level), bpm}]
+
+            {level, _, _, _} ->
+              [{t, level, bpm}]
+
+            nil ->
+              []
+          end
+        end)
+    end
+  end
+
+  # Along the bottom: the time to the longest test shown (at least 2 minutes), or levels from 1
+  # to past the furthest (at least to 3). Up the side: whole tens around the readings, at least
+  # 40 bpm from bottom to top.
+  defp extent(picked, by_level) do
     all = Enum.flat_map(picked, &elem(&1, 1))
-    {lo, hi} = all |> Enum.map(&elem(&1, 1)) |> Enum.min_max()
-    t_max = all |> Enum.map(&elem(&1, 0)) |> Enum.max()
+
+    x =
+      case {all, by_level} do
+        {[], true} -> {1, 3}
+        {[], false} -> {0, 120}
+        {_, true} -> {1, max(ceil(all |> Enum.map(&elem(&1, 1)) |> Enum.max()), 3)}
+        {_, false} -> {0, max(all |> Enum.map(&elem(&1, 1)) |> Enum.max(), 120)}
+      end
+
+    {lo, hi} =
+      case all do
+        [] -> {60, 200}
+        _ -> all |> Enum.map(&elem(&1, 2)) |> Enum.min_max()
+      end
 
     lo = floor((lo - 5) / 10) * 10
     hi = ceil((hi + 5) / 10) * 10
-    hi = max(hi, lo + 40)
-
-    {max(t_max, 120), lo, hi}
+    {x, lo, max(hi, lo + 40)}
   end
 
-  # "M x y L x y ...", starting again (M) after a gap.
-  defp path(readings, x, y) do
-    readings
-    |> Enum.reduce({[], nil}, fn {t, bpm}, {acc, last} ->
+  # "M x y L x y ...", starting again (M) after a gap in time.
+  defp path(points, x, y) do
+    points
+    |> Enum.reduce({[], nil}, fn {t, along, bpm}, {acc, last} ->
       cmd = if last == nil or t - last > @gap_s, do: "M", else: "L"
-      {["#{cmd}#{fmt(x.(t))} #{fmt(y.(bpm))}" | acc], t}
+      {["#{cmd}#{fmt(x.(along))} #{fmt(y.(bpm))}" | acc], t}
     end)
     |> elem(0)
     |> Enum.reverse()
@@ -162,6 +224,20 @@ defmodule BeepWeb.HeartChart do
 
     for m <- 0..floor(minutes)//step do
       %{x: fmt(x.(m * 60)), label: Integer.to_string(m)}
+    end
+  end
+
+  # A level's number in the middle of its width.
+  defp level_ticks(x1, x) do
+    for level <- 1..(x1 - 1)//1 do
+      %{x: fmt(x.(level + 0.5)), label: Integer.to_string(level)}
+    end
+  end
+
+  # Every other level shaded, as the phone's result chart: `%{x, w}`.
+  defp bands(x1, x) do
+    for level <- 2..(x1 - 1)//2 do
+      %{x: fmt(x.(level)), w: fmt(x.(level + 1) - x.(level))}
     end
   end
 
