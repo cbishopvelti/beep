@@ -1,6 +1,7 @@
 //! Rows as blink's Status page has them (`src/ui/status.rs` there): a dot,
 //! a name and a few words, opening for the rest, with a hairline between
-//! rows. The Watch page is made of them.
+//! rows, in boxes ([`boxed`]) that open and shut the same way. The Status
+//! page is made of them.
 
 use crate::health;
 use egui::{Color32, RichText};
@@ -63,12 +64,7 @@ pub fn row(
         ui.add(egui::Label::new(RichText::new(name).strong()).selectable(false));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             chevron(ui, open);
-            let text = RichText::new(summary).small();
-            let text = match dot {
-                Some(Dot::Amber) => text.color(amber_text(ui)),
-                Some(Dot::Red) => text.color(Dot::Red.color()),
-                _ => text.weak(),
-            };
+            let text = summary_text(ui, summary, dot);
             ui.add(egui::Label::new(text).selectable(false).truncate());
         });
     });
@@ -88,6 +84,76 @@ pub fn row(
             });
         });
     }
+}
+
+/// A box of rows: its head has a dot, a name, a few words and a chevron,
+/// and tapping the head opens and shuts it. It's open until it's shut; one
+/// shut while fine opens again when something goes `wrong` (as a [`row`]).
+pub fn boxed(
+    ui: &mut egui::Ui,
+    name: &str,
+    dot: Dot,
+    summary: &str,
+    wrong: bool,
+    body: impl FnOnce(&mut egui::Ui),
+) {
+    let id = ui.id().with(("status-box", name, !wrong));
+    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
+    super::card(ui, |ui| {
+        let head = ui.horizontal(|ui| {
+            ui.set_min_height(36.0);
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(INDENT - 6.0, 12.0), egui::Sense::hover());
+            ui.painter().circle_filled(
+                egui::pos2(rect.min.x + 6.0, rect.center().y),
+                6.0,
+                dot.color(),
+            );
+            ui.add(
+                egui::Label::new(RichText::new(name).font(super::medium(17.0)).strong())
+                    .selectable(false),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                chevron(ui, open);
+                ui.add(
+                    egui::Label::new(summary_text(ui, summary, Some(dot)))
+                        .selectable(false)
+                        .truncate(),
+                );
+            });
+        });
+        let head = ui.interact(head.response.rect, id.with("head"), egui::Sense::click());
+        head.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+        if head.clicked() {
+            open = !open;
+            ui.data_mut(|d| d.insert_temp(id, open));
+        }
+        if open {
+            line(ui);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            body(ui);
+        }
+    });
+}
+
+/// A row's or a box's few words: amber or red with its dot, else weak.
+fn summary_text(ui: &egui::Ui, summary: &str, dot: Option<Dot>) -> RichText {
+    let text = RichText::new(summary).small();
+    match dot {
+        Some(Dot::Amber) => text.color(amber_text(ui)),
+        Some(Dot::Red) => text.color(Dot::Red.color()),
+        _ => text.weak(),
+    }
+}
+
+/// The worst of some rows' dots and words: the first red, else the first
+/// amber. None when none is either.
+pub fn worst<'a>(
+    rows: impl IntoIterator<Item = &'a (Dot, String)> + Clone,
+) -> Option<&'a (Dot, String)> {
+    [Dot::Red, Dot::Amber]
+        .into_iter()
+        .find_map(|d| rows.clone().into_iter().find(|r| r.0 == d))
 }
 
 /// Amber as text: as it is on the dark theme, darker on the light one,

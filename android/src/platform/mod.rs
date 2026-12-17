@@ -417,9 +417,9 @@ pub const HAS_BLUETOOTH: bool = cfg!(target_os = "android");
 
 #[cfg(target_os = "android")]
 pub use android::{
-    beep, density, device_name, font_scale, keep_screen_on, keep_watch, keyboard_wanted, leave,
-    light_bars, motion_sensors, nav_bar_px, ready_voice, restart_keyboard, say, scan_qr, send_line,
-    share_file, status_bar_px, system_dark, take_motion,
+    beep, density, device_name, font_scale, install_apk, keep_screen_on, keep_watch,
+    keyboard_wanted, leave, light_bars, motion_sensors, nav_bar_px, ready_voice, restart_keyboard,
+    say, scan_qr, send_line, share_file, status_bar_px, system_dark, take_motion,
 };
 
 /// Whether [`scan_qr`] does anything here: the phone has Google's code
@@ -627,6 +627,15 @@ pub fn screen_kept_on() -> bool {
 #[cfg(not(target_os = "android"))]
 pub fn share_file(path: &Path, mime: &str) -> Result<(), String> {
     log::info!("share: {} ({mime}) is left in exports/", path.display());
+    Ok(())
+}
+
+/// Hands the APK at `path` (in the store's `updates/`) to Android's
+/// installer, which asks before installing it over this app. The desktop
+/// has nothing to install it on: it's logged and left there.
+#[cfg(not(target_os = "android"))]
+pub fn install_apk(path: &Path) -> Result<(), String> {
+    log::info!("install: {} is left in updates/", path.display());
     Ok(())
 }
 

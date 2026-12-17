@@ -9,6 +9,10 @@ defmodule BeepWeb.DeviceApiController do
   Signing in (code or password) and asking for a token can also carry the
   app the phone signed in from: `"app"` (its Android package) and `"app_version"`, which the
   Phones page shows (`Beep.Devices.app_name/1`).
+
+  A token comes with the phone app build this server offers (`"app"`: its `"version"`, `"built"`
+  in Unix seconds and the `"watch"` app it carries, or null; `Beep.Apps.for_phones/0`), which the
+  phone's Status page compares with its own.
   """
 
   use BeepWeb, :controller
@@ -28,7 +32,8 @@ defmodule BeepWeb.DeviceApiController do
           token: t.token,
           expires_at: t.expires_at,
           user_id: t.user_id,
-          ws_url: ws_url(conn)
+          ws_url: ws_url(conn),
+          app: Beep.Apps.for_phones()
         })
 
       {:error, _} ->
@@ -51,6 +56,31 @@ defmodule BeepWeb.DeviceApiController do
     _ = Devices.sign_out(id, key)
     json(conn, %{ok: true})
   end
+
+  @doc """
+  The phone app build this server offers (`Beep.Apps.android_build/0`, what the token's `"app"`
+  describes), for a signed-in phone to install: its Status page's Update button. 401 for a wrong
+  key, 404 with `{"error"}` when there's no build.
+  """
+  def apk(conn, %{"device_id" => id, "device_key" => key}) do
+    cond do
+      is_nil(Devices.authenticate(id, key)) ->
+        unauthorized(conn, "This phone was signed out.")
+
+      build = Beep.Apps.android_build() ->
+        name = if build.name, do: "beep-#{build.name}.apk", else: "beep.apk"
+
+        conn
+        |> put_resp_content_type("application/vnd.android.package-archive")
+        |> put_resp_header("content-disposition", ~s(attachment; filename="#{name}"))
+        |> send_file(200, build.path)
+
+      true ->
+        conn |> put_status(404) |> json(%{error: "This server has no build of the app."})
+    end
+  end
+
+  def apk(conn, _params), do: unauthorized(conn, "This phone was signed out.")
 
   defp signed_in(conn, {:ok, %{device: device, key: key}}) do
     user = Beep.Accounts.get_user!(device.user_id)

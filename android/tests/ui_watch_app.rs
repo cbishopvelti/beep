@@ -76,7 +76,7 @@ fn installing_beep_test_from_the_watch_page() {
         .with_size([411.0, 1600.0])
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     harness.run_steps(3);
-    harness.state_mut().open(Page::Watch);
+    harness.state_mut().open(Page::Status);
     harness.run_steps(5);
     platform::take_sent();
 
@@ -166,7 +166,8 @@ fn installing_beep_test_from_the_watch_page() {
     updated(false, "", "storage");
     assert_eq!(platform::take_sent(), [link::sync_line(&[], None)]);
     harness.run_steps(3);
-    harness.get_by_label("Update failed");
+    // The row says so, and the Watch box's head with it.
+    assert_eq!(harness.query_all_by_label("Update failed").count(), 2);
     harness.get_by_label_contains("the watch hasn't the room for it");
     // It can go again.
     harness.get_by_label("Send it again");
@@ -200,7 +201,7 @@ fn installing_beep_test_from_the_watch_page() {
     platform::take_sent();
     updated(false, "", "storage");
     harness.run_steps(3);
-    harness.get_by_label("Update failed");
+    assert_eq!(harness.query_all_by_label("Update failed").count(), 2);
     watch_says(&ours, None, "");
     harness.run_steps(3);
     assert!(harness.query_by_label("Update failed").is_none());

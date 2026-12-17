@@ -80,7 +80,7 @@
 //!   a minute of it is in a screenshot.
 //!
 //! ```sh
-//! BEEP_DATA=/tmp/beep-demo BEEP_PAGE=watch BEEP_THEME=dark BEEP_SHOT=watch-dark.png \
+//! BEEP_DATA=/tmp/beep-demo BEEP_PAGE=status BEEP_THEME=dark BEEP_SHOT=status-dark.png \
 //!   xvfb-run -a cargo run -- --demo
 //! ```
 
@@ -280,10 +280,10 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         _ => None,
     };
     match page {
-        "watch" => app.open(Page::Watch),
+        "status" | "watch" => app.open(Page::Status),
         "settings" => app.open(Page::Settings),
         "technical" => app.open(Page::Technical),
-        "servers" => app.open(Page::Servers),
+        "servers" => app.open(Page::Status),
         // The Servers page with its second server's edit form open, the
         // add form, or Delete's question about its first.
         "servers-edit" => app.edit_server(Some(2)),
@@ -442,7 +442,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                 version: None,
                 ..watch
             });
-            app.open(Page::Watch);
+            app.open(Page::Status);
             if page == "watch-updating" {
                 beep_android::platform::update_watch_app();
             }

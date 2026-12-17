@@ -537,6 +537,83 @@ fn share(env: &mut JNIEnv, ctx: &JObject, path: &Path, mime: &str) -> JResult<()
     Ok(())
 }
 
+// --- Installing an update -------------------------------------------------
+
+/// Hands the APK at `path` (in the store's `updates/`) to Android's
+/// installer: `ACTION_VIEW` on a `content://` uri from the app's
+/// `FileProvider`, as a package archive. Android asks before installing it
+/// over this app (and, the first time, to let Beep Test install apps).
+pub fn install_apk(path: &Path) -> Result<(), String> {
+    let Some(jvm) = JVM.get() else {
+        return Err("The app isn't ready to install it yet.".into());
+    };
+    let mut env = jvm
+        .vm
+        .attach_current_thread_permanently()
+        .map_err(|e| format!("Couldn't install it ({e})."))?;
+    let r = env.with_local_frame(32, |env| install(env, jvm.ctx.as_obj(), path));
+    r.map_err(|e| {
+        let thrown = take_exception(&mut env);
+        log::error!("install {}: {e} {thrown:?}", path.display());
+        "The phone couldn't open its installer.".to_string()
+    })
+}
+
+fn install(env: &mut JNIEnv, ctx: &JObject, path: &Path) -> JResult<()> {
+    let path = env.new_string(path.to_string_lossy())?;
+    let file = env.new_object(
+        "java/io/File",
+        "(Ljava/lang/String;)V",
+        &[JValue::Object(&path)],
+    )?;
+    let provider = app_class(env, ctx, "androidx.core.content.FileProvider")?;
+    let authority = env.new_string(FILES_AUTHORITY)?;
+    let uri = env
+        .call_static_method(
+            &provider,
+            "getUriForFile",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Landroid/net/Uri;",
+            &[
+                JValue::Object(ctx),
+                JValue::Object(&authority),
+                JValue::Object(&file),
+            ],
+        )?
+        .l()?;
+    let action = env.new_string("android.intent.action.VIEW")?;
+    let intent = env.new_object(
+        "android/content/Intent",
+        "(Ljava/lang/String;)V",
+        &[JValue::Object(&action)],
+    )?;
+    let mime = env.new_string("application/vnd.android.package-archive")?;
+    env.call_method(
+        &intent,
+        "setDataAndType",
+        "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
+        &[JValue::Object(&uri), JValue::Object(&mime)],
+    )?;
+    env.call_method(
+        &intent,
+        "addFlags",
+        "(I)Landroid/content/Intent;",
+        &[JValue::Int(
+            FLAG_GRANT_READ_URI_PERMISSION | FLAG_ACTIVITY_NEW_TASK,
+        )],
+    )?;
+    let from = match activity() {
+        Some(activity) => env.new_local_ref(activity.as_obj())?,
+        None => env.new_local_ref(ctx)?,
+    };
+    env.call_method(
+        &from,
+        "startActivity",
+        "(Landroid/content/Intent;)V",
+        &[JValue::Object(&intent)],
+    )?;
+    Ok(())
+}
+
 // --- The look --------------------------------------------------------------
 
 /// Whether the phone is set to dark mode (`Configuration.uiMode`).

@@ -1,8 +1,10 @@
-//! The Servers page, in the main menu: the Beep servers (`server/` in this
-//! repo) the phone knows, and which one it syncs its results with
+//! The Status page's Servers box, under its Phone app box (a page of its
+//! own in the menu before), one box that opens and shuts as the others do
+//! ([`status::boxed`]): the Beep servers (`server/` in this repo) the
+//! phone knows, and which one it syncs its results with
 //! ([`crate::server`]).
 //!
-//! Each server is a card: its name (or its address), whether the phone is
+//! Each server, a hairline between: its name (or its address), whether the phone is
 //! signed in to it and as whom, and **Use**, **Edit** and **Delete**. The
 //! one in use says how its sync is going, with Sync now and Sign out on
 //! the row with Edit and Delete, or, signed out, asks for a code from its
@@ -13,10 +15,11 @@
 //! needs no new code.
 //!
 //! A QR code read by the scanner, or one whose page opened the app
-//! ([`take_link`]), opens this page and signs in to its server, saving it
+//! ([`take_link`]), opens the Status page and signs in to its server, saving it
 //! first if it's new.
 
-use super::{App, Dialog, Page, card, chip, dialog, medium, primary, secondary, spinner};
+use super::status::{self, Dot};
+use super::{App, Dialog, Page, chip, dialog, medium, primary, secondary, spinner};
 use crate::platform;
 use crate::server::{self, Credentials, Saved, SignIn};
 use egui::RichText;
@@ -60,7 +63,7 @@ pub(super) fn take_link(app: &mut App) {
     let Some(link) = server::take_link() else {
         return;
     };
-    app.open(Page::Servers);
+    app.open(Page::Status);
     app.server.notice = None;
     let Some((address, code)) = link else {
         app.server.notice = Some(
@@ -89,29 +92,53 @@ pub(super) fn take_link(app: &mut App) {
     }
 }
 
-/// Draws the page.
+/// Words for the Servers box's head: "Using Home", or that there's none.
+pub(crate) fn head_words(list: &[Saved]) -> String {
+    match list.iter().find(|s| s.in_use) {
+        Some(s) => format!("Using {}", s.title()),
+        None if list.is_empty() => "No servers".into(),
+        None => "No server in use".into(),
+    }
+}
+
+/// Draws the Servers box: its head's dot is the server in use's (as the
+/// Phone app box's Server row has it), its words that server's name.
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let list = server::servers(&app.store);
-    if let Some(n) = &app.server.notice {
-        card(ui, |ui| {
-            ui.label(RichText::new(n).color(super::RED));
+    let (dot, _) = super::status_page::server_summary(&list, server::syncing(), platform::now_ms());
+    let words = head_words(&list);
+    let now_ms = platform::now_ms();
+    let (_, row_words) = super::status_page::server_summary(&list, server::syncing(), now_ms);
+    status::boxed(ui, "Servers", dot, &words, dot == Dot::Red, |ui| {
+        // How the server in use is doing, as a row; shut until tapped, as
+        // its entry under it says the same at length.
+        status::row(ui, "Server", Some(dot), &row_words, false, |ui| {
+            super::status_page::server_detail(ui, &list, now_ms);
         });
+        status::line(ui);
+        list_body(app, ui, &list);
+    });
+}
+
+/// What's in the box: each server, a hairline between, then Add a server.
+fn list_body(app: &mut App, ui: &mut egui::Ui, list: &[Saved]) {
+    if let Some(n) = &app.server.notice {
+        ui.label(RichText::new(n).color(super::RED));
+        status::line(ui);
     }
     if list.is_empty() && app.server.editing.is_none() {
-        card(ui, |ui| {
-            ui.label("No servers yet.");
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(
-                    "Sync your results with a Beep server: open its Phones page and Link a \
-                     phone to get a QR code, then scan it here, or add the server by its \
-                     address.",
-                )
-                .weak(),
-            );
-        });
+        ui.label("No servers yet.");
+        ui.label(
+            RichText::new(
+                "Sync your results with a Beep server: open its Phones page and Link a \
+                 phone to get a QR code, then scan it here, or add the server by its \
+                 address.",
+            )
+            .weak(),
+        );
+        status::line(ui);
     }
-    for s in &list {
+    for s in list {
         let editing = app
             .server
             .editing
@@ -122,8 +149,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         } else {
             server_card(app, ui, s);
         }
+        status::line(ui);
     }
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     let adding = app.server.editing.as_ref().is_some_and(|e| e.id.is_none());
     if adding {
         edit_card(app, ui);
@@ -139,7 +167,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     }
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     ui.label(
         RichText::new(
             "Results, edits, notes and deletes go both ways with the server in use. \
@@ -150,11 +178,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     );
 }
 
-/// A saved server's card.
+/// A saved server, in the box.
 fn server_card(app: &mut App, ui: &mut egui::Ui, s: &Saved) {
     let (signing, state) = server::sign_in_state();
     let signing_here = signing == Some(s.id) && state != SignIn::Idle;
-    card(ui, |ui| {
+    ui.vertical(|ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(s.title()).font(medium(17.0)).strong());
             if s.in_use {
@@ -255,8 +283,10 @@ fn sync_status(ui: &mut egui::Ui, s: &Saved) {
     } else if let Some(e) = &s.last.error {
         ui.label(RichText::new(format!("The last sync didn't work: {e}")).color(super::RED));
     } else if let Some(at) = s.last.at {
+        // ms, as `when` takes seconds.
         let now = platform::now_ms();
-        ui.label(RichText::new(format!("Results synced {}", super::status::when(at, now))).weak());
+        let when = super::status::when(at / 1000, now / 1000);
+        ui.label(RichText::new(format!("Results synced {when}")).weak());
     } else {
         ui.label(RichText::new("Not synced yet.").weak());
     }
@@ -339,7 +369,7 @@ fn edit_card(app: &mut App, ui: &mut egui::Ui) {
     };
     let mut save = false;
     let mut cancel = false;
-    card(ui, |ui| {
+    ui.vertical(|ui| {
         ui.label(
             RichText::new(if e.id.is_some() {
                 "Edit server"

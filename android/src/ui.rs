@@ -100,6 +100,7 @@ mod say;
 mod server;
 mod settings;
 mod status;
+mod status_page;
 mod technical;
 mod test;
 mod test_settings;
@@ -120,22 +121,20 @@ pub enum Page {
     Progress,
     /// The phone's beep test.
     Test,
-    Watch,
+    /// How the watch and this app are doing (it was the Watch page).
+    Status,
     Settings,
     /// Technical settings, in the menu after Settings.
     Technical,
-    /// The Beep servers the phone knows, and the one it syncs with.
-    Servers,
 }
 
 impl Page {
     /// The pages the menu offers, in order, Test first: the page the app
     /// opens on (a result opens from Results).
-    pub const MENU: [Page; 6] = [
+    pub const MENU: [Page; 5] = [
         Page::Test,
         Page::Results,
-        Page::Watch,
-        Page::Servers,
+        Page::Status,
         Page::Settings,
         Page::Technical,
     ];
@@ -147,10 +146,9 @@ impl Page {
             Page::Result(_) => "Result",
             Page::Progress => "Progress",
             Page::Test => "Test",
-            Page::Watch => "Watch",
+            Page::Status => "Status",
             Page::Settings => "Settings",
             Page::Technical => "Technical settings",
-            Page::Servers => "Servers",
         }
     }
 
@@ -159,10 +157,9 @@ impl Page {
         match self {
             Page::Results | Page::Result(_) | Page::Progress => "🏆",
             Page::Test => "⏱",
-            Page::Watch => "⌚",
+            Page::Status => "🚦",
             Page::Settings => "⚙",
             Page::Technical => "🔧",
-            Page::Servers => "🖧",
         }
     }
 }
@@ -310,7 +307,7 @@ pub struct App {
     pub(crate) test_settings: test_settings::State,
     /// Settings' "Heart rate" section's (stepper taps not saved yet).
     pub(crate) heart: heart::State,
-    /// The Servers page's forms.
+    /// The servers' forms (on the Status page).
     pub(crate) server: server::Form,
     /// What the engine was last told about the Test page showing.
     test_page: bool,
@@ -428,8 +425,9 @@ impl App {
                 self.test_settings.flush();
                 self.heart.flush(&mut self.error, &self.store);
             }
-            // A server half added or edited is dropped as its page is left.
-            if self.page == Page::Servers {
+            // A server half added or edited is dropped as its page (Status,
+            // where the servers are) is left.
+            if self.page == Page::Status {
                 self.server.leave();
             }
             // A note being typed is saved as its page is left.
@@ -454,18 +452,18 @@ impl App {
         self.menu_open = true;
     }
 
-    /// Opens the Servers page with the saved server `id` in its edit
+    /// Opens the Status page's servers with the saved server `id` in its edit
     /// form, or the add form when `None` (the desktop's screenshots; its
     /// Edit and Add a server do the same).
     pub fn edit_server(&mut self, id: Option<u64>) {
-        self.open(Page::Servers);
+        self.open(Page::Status);
         server::edit_form(self, id);
     }
 
     /// Asks "Delete <server>?" for the saved server `id` (the desktop's
     /// screenshots; its Delete does the same).
     pub fn ask_delete_server(&mut self, id: u64) {
-        self.open(Page::Servers);
+        self.open(Page::Status);
         self.dialog = Some(Dialog::DeleteServer(id));
     }
 
@@ -836,7 +834,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 // Pull down to sync where Sync watch is, while it's on.
-                let may_sync = matches!(self.page, Page::Results | Page::Watch)
+                let may_sync = matches!(self.page, Page::Results | Page::Status)
                     && !self.menu_open
                     && self.dialog.is_none()
                     && !platform::watch_app_update().in_flight();
@@ -870,10 +868,9 @@ impl App {
                         Page::Result(f) => result::show(self, ui, &f),
                         Page::Progress => progress::show(self, ui),
                         Page::Test => test::show(self, ui),
-                        Page::Watch => watch::show(self, ui),
+                        Page::Status => status_page::show(self, ui),
                         Page::Settings => settings::show(self, ui),
                         Page::Technical => technical::show(self, ui),
-                        Page::Servers => server::show(self, ui),
                     }
                     // Clear of the navigation bar at the end.
                     ui.add_space(24.0 + below);
@@ -1406,13 +1403,7 @@ mod tests {
         assert!(app.back());
         assert_eq!(app.page, Page::Results);
 
-        for page in [
-            Page::Results,
-            Page::Watch,
-            Page::Servers,
-            Page::Settings,
-            Page::Technical,
-        ] {
+        for page in [Page::Results, Page::Status, Page::Settings, Page::Technical] {
             app.open(page);
             assert_eq!(app.back_step(), Some(Back::ToTest));
             assert!(app.back());

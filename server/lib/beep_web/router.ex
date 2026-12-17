@@ -25,6 +25,7 @@ defmodule BeepWeb.Router do
     post "/password", DeviceApiController, :password
     post "/token", DeviceApiController, :token
     post "/sign-out", DeviceApiController, :sign_out
+    post "/apk", DeviceApiController, :apk
   end
 
   # What a Phones page QR code opens when the phone's camera reads it, signed in or not.

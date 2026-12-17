@@ -1,4 +1,5 @@
-//! The Servers page (`egui_kittest`, no pixels): a list of servers, each
+//! The servers on the Status page (`egui_kittest`, no pixels), under its
+//! Phone app box, where their own page was: a list of servers, each
 //! with Use, Edit and Delete, and Add a server. The one in use, signed
 //! out, asks for a code (or an email and password); a server that doesn't
 //! answer says so; signed in it says as whom, with Sync now and Sign out
@@ -49,7 +50,7 @@ fn wait_until(h: &mut Harness<'_, App>, done: impl Fn(&Harness<'_, App>) -> bool
 
 #[test]
 fn servers_page() {
-    assert!(Page::MENU.contains(&Page::Servers));
+    assert!(Page::MENU.contains(&Page::Status));
     let dir = tempfile::tempdir().unwrap();
     let store = platform::open(dir.path()).unwrap();
     std::mem::forget(dir);
@@ -57,7 +58,7 @@ fn servers_page() {
         .with_size([420.0, 3000.0])
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     h.run_steps(3);
-    h.state_mut().open(Page::Servers);
+    h.state_mut().open(Page::Status);
     h.run_steps(5);
 
     // None yet: Add a server asks for a name and an address.
@@ -73,7 +74,8 @@ fn servers_page() {
     h.get_by_label("Home");
     h.get_by_label("In use");
     h.get_by_label("127.0.0.1:9");
-    h.get_by_label("Not signed in");
+    // Its entry says so, and the Server row above it.
+    assert_eq!(h.query_all_by_label("Not signed in").count(), 2);
     h.get_by_role_and_label(Role::TextInput, "Code");
     assert!(
         h.query_by_role_and_label(Role::TextInput, "Password")
@@ -155,7 +157,7 @@ fn servers_page() {
     h.run_steps(3);
     server::set_pending_link("WIFI:S:home;T:WPA;P:secret;;");
     h.run_steps(3);
-    assert_eq!(h.state().page(), &Page::Servers);
+    assert_eq!(h.state().page(), &Page::Status);
     h.get_by_label_contains("isn't a Beep sign-in code");
     // A Phones page QR code of a new server saves it and signs in to it.
     server::set_pending_link("http://127.0.0.1:7/link/WXYZ2345");

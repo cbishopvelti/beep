@@ -353,7 +353,7 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
     );
 
     // On Watch, where a pull down syncs: not with the pop-up open.
-    harness.state_mut().open(Page::Watch);
+    harness.state_mut().open(Page::Status);
     harness.run_steps(3);
     harness.state_mut().show_levels(20, Prog::STANDARD);
     harness.run_steps(3);
