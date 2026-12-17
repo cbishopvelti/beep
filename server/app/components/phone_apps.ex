@@ -8,7 +8,7 @@ defmodule BeepWeb.PhoneApps do
     switch and pull. It shows the build's version (`0.1.185`), when it was built, the branch and
     commit, the watch app it carries, and Download; and says so when the checkout has moved on
     since, or the last build didn't happen (`Beep.Apps.android_build_status/0`).
-  - **Phones on this computer** (`Beep.Apps.Adb`, as blink's Apps page): each phone adb sees, plugged in
+  - **Phones** (`Beep.Apps.Adb`, as blink's Apps page): each phone adb sees, plugged in
     or over wireless debugging, with the version it has, whether this build is newer, and
     Install. A build older than the phone's is never forced on it: that would mean uninstalling,
     which deletes the phone's results. Below, pairing and connecting a phone over Wi-Fi.
@@ -71,7 +71,7 @@ defmodule BeepWeb.PhoneApps do
 
     <section id="phones" class="mt-6 rounded-box border border-base-300 p-4">
       <div class="flex items-center gap-2">
-        <h2 class="text-lg font-semibold">Phones on this computer</h2>
+        <h2 class="text-lg font-semibold">Phones</h2>
         <button id="adb-refresh" class="btn btn-xs" disabled={@busy} $click={:run, op: "devices", label: "Looking for phones…"}>Refresh</button>
       </div>
       {%if !@adb}

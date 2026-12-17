@@ -65,7 +65,7 @@ Production (`MIX_ENV=prod mix phx.server`) also needs `SECRET_KEY_BASE` and `BDB
   built, the branch and commit, the watch app it carries, and Download. It says so when the
   checkout has moved on since, and why when the last run didn't build (no Android SDK, say, or
   a build that failed: `android/app/build/beep-apk.log`).
-- **Phones on this computer**: the phones adb sees on this computer, each with the version it has.
+- **Phones**: the phones adb sees on this computer, each with the version it has.
   **Install** or **Update** runs `adb install -r`. A build older than the phone's is refused,
   never forced: installing it would mean uninstalling, which deletes the phone's results.
   Wireless debugging: pair with the QR code or the pairing code, then connect; the phone's
