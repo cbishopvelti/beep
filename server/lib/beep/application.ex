@@ -19,8 +19,6 @@ defmodule Beep.Application do
       %{id: :migrations, start: {__MODULE__, :migrate, []}, restart: :temporary},
       # Open Results pages hear of results a phone synced, not only the website's own changes.
       Beep.Results.Watcher,
-      # APK builds from a branch, one at a time (Beep.Apks.Builder).
-      Beep.Apks.Builder,
       BeepWeb.Endpoint
     ]
 

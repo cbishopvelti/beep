@@ -163,7 +163,7 @@ pub fn host_of(base: &str) -> String {
 /// the server's words.
 fn post(server: &str, path: &str, mut body: Value) -> Outcome<Value> {
     body["app"] = json!(APP);
-    body["app_version"] = json!(env!("CARGO_PKG_VERSION"));
+    body["app_version"] = json!(crate::VERSION);
     let base = normalize_server(server);
     if base.is_empty() {
         return Err(Failure::Network("Type the server's address.".into()));

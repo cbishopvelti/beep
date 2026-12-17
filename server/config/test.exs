@@ -17,8 +17,7 @@ config :beep, BeepWeb.Endpoint,
   secret_key_base: "c9sV1nWm4Qx7Lp2Rk8Zt5Yb3Hd6Jf0Ga1Ue4Io7Pq2Ws5Ex8Rc3Tv6Bn9Mz0Ky1A",
   server: false
 
-# The phone app's versions go in a folder of the test run's own (test/test_helper.exs).
-config :beep, Beep.Apks, dir: Path.join(System.tmp_dir!(), "beep-test-apks")
+# No checkout to offer a build of the phone app from: the tests that want one make their own.
 config :beep, Beep.Apps, adb_reach_timeout: 200
 
 # In test we don't send emails

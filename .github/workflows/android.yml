@@ -71,6 +71,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: beep
+          # The whole history: the APK's version ends in how many commits
+          # changed the app (android/tools/build-number), which a shallow
+          # clone can't count (it would say 0.1.0).
+          fetch-depth: 0
       - uses: actions/checkout@v4
         with:
           repository: cbishopvelti/bdb

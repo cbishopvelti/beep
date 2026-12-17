@@ -1,0 +1,186 @@
+#!/bin/sh
+# Makes sure the phone app's APK is built from this checkout and up to date, for the server's Apps
+# page, which shows it and installs it on phones over adb. clawswap runs this on `up` and after
+# every switch and pull (clawswap.exs). It builds only when the APK is missing or older than what
+# it's built from, and skips, without failing, on a machine that can't build for Android.
+#
+# BEEP_ANDROID_TARGETS picks the ABIs (default arm64-v8a, which phones use; add x86_64 for an
+# emulator). BEEP_ANDROID_BUILD=0 turns this off.
+#
+# It leaves, in android/app/build/:
+#   beep-apk-status   one line saying how the last run went (built, skipped and why, or failed),
+#                     which the Apps page shows when that isn't "Built."
+#   beep-apk-source   what the APK was built from, a line each: branch, commit, subject, dirty
+#                     (1 when there were changes not committed), watch (the watch app it carries)
+#   beep-apk.log      the build's output
+set -e
+root=$(cd "$(dirname "$0")/.." && pwd)
+android="$root/android"
+apk="$android/app/build/outputs/apk/debug/app-debug.apk"
+targets="${BEEP_ANDROID_TARGETS:-arm64-v8a}"
+status="$android/app/build/beep-apk-status"
+source="$android/app/build/beep-apk-source"
+stampfile="$android/app/build/.beep-apk-stamp"
+log="$android/app/build/beep-apk.log"
+
+note() {
+  mkdir -p "$(dirname "$status")"
+  printf '%s\n' "$1" > "$status"
+}
+
+# Anything that stops the script before it's done (a failed command, with set -e) is a failure.
+done=""
+trap '[ -n "$done" ] || note "The last build failed (bin/ensure-android-apk, $(date "+%d %b %H:%M")): see android/app/build/beep-apk.log, or run bin/ensure-android-apk."' EXIT
+
+skip() {
+  echo "Android app: not building it, $1."
+  note "Not built: $1 (bin/ensure-android-apk, $(date "+%d %b %H:%M"))."
+  done=1
+  if [ -f "$apk" ]; then
+    echo "  The Apps page has the APK built before (see android/README.md to build it)."
+  else
+    echo "  The Apps page has no APK until it's built (see android/README.md)."
+  fi
+  exit 0
+}
+
+[ "${BEEP_ANDROID_BUILD:-1}" = "0" ] && skip "BEEP_ANDROID_BUILD=0"
+
+# What the APK was built from, for the Apps page: the commit this checkout is at.
+write_source() {
+  mkdir -p "$(dirname "$source")"
+  {
+    echo "branch=$(git -C "$root" symbolic-ref --short -q HEAD || true)"
+    echo "commit=$(git -C "$root" rev-parse -q --verify HEAD || true)"
+    echo "subject=$(git -C "$root" log -1 --format=%s 2>/dev/null || true)"
+    if [ -n "$(git -C "$root" status --porcelain -- android server/priv/client_schema 2>/dev/null | head -n 1)" ]; then
+      echo "dirty=1"
+    fi
+    echo "watch=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$android/src/watch-app.json" | head -n 1)"
+  } > "$source"
+}
+
+# What a build was made with, beyond its files: the ABIs, and the build number in its version
+# (android/tools/build-number), which a commit or a switch can change with no file of the app's
+# changing.
+stamp="$targets build:$("$android/tools/build-number" 2>/dev/null || echo 0)"
+
+# What the APK is built from: the app, the table it shares with the server, and bdb's Rust.
+inputs="$android/src $android/app/src $android/app/build.gradle.kts $android/app/debug.keystore
+  $android/build.gradle.kts $android/settings.gradle.kts $android/gradle.properties
+  $android/gradle $android/fonts $android/Cargo.toml $android/Cargo.lock $android/build.rs
+  $android/.cargo $root/server/priv/client_schema $root/../bdb/rust"
+
+if [ -f "$apk" ] && [ -f "$stampfile" ] && [ "$(cat "$stampfile")" = "$stamp" ]; then
+  # shellcheck disable=SC2086
+  newer=$(find $inputs -newer "$apk" -type f \
+    -not -path '*/target/*' -not -path '*/jniLibs/*' 2>/dev/null | head -n 1)
+  if [ -z "$newer" ]; then
+    echo "Android app: up to date ($apk)"
+    # The same APK a build of this commit would make.
+    write_source
+    note "Built."
+    done=1
+    exit 0
+  fi
+  echo "Android app: $newer changed; rebuilding"
+else
+  echo "Android app: building $apk"
+fi
+
+# rustup's tools, for a clawswap started without the shell's PATH (a Stream Deck key, say).
+[ -d "$HOME/.cargo/bin" ] && PATH="$HOME/.cargo/bin:$PATH"
+command -v cargo >/dev/null 2>&1 || skip "there's no Rust (cargo; https://rustup.rs)"
+command -v cargo-ndk >/dev/null 2>&1 || skip "cargo-ndk isn't installed (cargo install cargo-ndk)"
+
+# A JDK: JAVA_HOME, else macOS's java_home, Homebrew's openjdk, java on the PATH, or the one
+# blink's bin/ensure-android-sdk downloads. macOS has a /usr/bin/java stub even with no JDK
+# installed, so each is checked by running it.
+works() { [ -x "$1/bin/java" ] && "$1/bin/java" -version >/dev/null 2>&1; }
+if [ -z "${JAVA_HOME:-}" ] || ! works "$JAVA_HOME"; then
+  JAVA_HOME=""
+  for d in "$(/usr/libexec/java_home -v 17+ 2>/dev/null || true)" \
+    /opt/homebrew/opt/openjdk@17 /opt/homebrew/opt/openjdk /usr/local/opt/openjdk@17 \
+    /usr/local/opt/openjdk; do
+    if [ -z "$JAVA_HOME" ] && [ -n "$d" ] && works "$d"; then JAVA_HOME="$d"; fi
+  done
+  if [ -z "$JAVA_HOME" ] && java -version >/dev/null 2>&1; then
+    j=$(command -v java)
+    while [ -L "$j" ]; do
+      l=$(readlink "$j")
+      case "$l" in /*) j="$l" ;; *) j="$(dirname "$j")/$l" ;; esac
+    done
+    works "$(dirname "$(dirname "$j")")" && JAVA_HOME=$(dirname "$(dirname "$j")")
+  fi
+  for d in "$HOME/.local/share/blink/jdk-17/Contents/Home" "$HOME/.local/share/blink/jdk-17"; do
+    if [ -z "$JAVA_HOME" ] && works "$d"; then JAVA_HOME="$d"; fi
+  done
+  [ -n "$JAVA_HOME" ] || skip "there's no JDK (install JDK 17 or later, or set JAVA_HOME)"
+fi
+export JAVA_HOME
+export PATH="$JAVA_HOME/bin:$PATH"
+
+# The SDK: ANDROID_HOME, ANDROID_SDK_ROOT, android/local.properties, or the usual places.
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [ -z "$sdk" ] && [ -f "$android/local.properties" ]; then
+  sdk=$(sed -n 's/^sdk\.dir=//p' "$android/local.properties" | tail -n 1)
+fi
+for d in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk" /opt/android-sdk; do
+  if [ -z "$sdk" ] || [ ! -d "$sdk" ]; then
+    if [ -d "$d" ]; then sdk="$d"; fi
+  fi
+done
+if [ -z "$sdk" ] || [ ! -d "$sdk" ]; then
+  skip "there's no Android SDK (set ANDROID_HOME; android/README.md says what it needs)"
+fi
+# Gradle takes the SDK from local.properties, which may name one that's gone.
+if ! grep -qxF "sdk.dir=$sdk" "$android/local.properties" 2>/dev/null; then
+  grep -v '^sdk\.dir=' "$android/local.properties" 2>/dev/null > "$android/local.properties.new" || true
+  echo "sdk.dir=$sdk" >> "$android/local.properties.new"
+  mv "$android/local.properties.new" "$android/local.properties"
+fi
+export ANDROID_HOME="$sdk"
+[ -d "$root/../bdb/rust" ] || skip "there's no bdb checkout next to this repo (bin/ensure-bdb)"
+
+# The Rust targets for the ABIs asked for.
+if command -v rustup >/dev/null 2>&1; then
+  for abi in $(echo "$targets" | tr ',' ' '); do
+    case "$abi" in
+      arm64-v8a) t=aarch64-linux-android ;;
+      armeabi-v7a) t=armv7-linux-androideabi ;;
+      x86_64) t=x86_64-linux-android ;;
+      x86) t=i686-linux-android ;;
+      *) t="" ;;
+    esac
+    if [ -n "$t" ] && ! rustup target list --installed | grep -qx "$t"; then
+      rustup target add "$t"
+    fi
+  done
+fi
+
+# Drop libraries for ABIs not asked for, left by an earlier build, so they don't end up in the APK.
+libs="$android/app/src/main/jniLibs"
+if [ -d "$libs" ]; then
+  for d in "$libs"/*/; do
+    [ -d "$d" ] || continue
+    abi=$(basename "$d")
+    case ",$targets," in *",$abi,"*) ;; *) rm -rf "$d" ;; esac
+  done
+fi
+
+cd "$android"
+mkdir -p "$(dirname "$log")"
+echo "Android app: building with Gradle (output in $log)"
+if ! ./gradlew --console=plain -q assembleDebug -PrustTargets="$targets" > "$log" 2>&1; then
+  tail -n 30 "$log" >&2
+  echo "Android app: the build failed; the whole output is in $log" >&2
+  exit 1
+fi
+echo "$stamp" > "$stampfile"
+# Gradle can restore the APK from its cache with an old time; the up-to-date check needs it newer
+# than what it was built from.
+touch "$apk"
+write_source
+note "Built."
+done=1
+echo "Android app: built $apk"

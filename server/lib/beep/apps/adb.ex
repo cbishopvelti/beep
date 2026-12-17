@@ -2,7 +2,7 @@ defmodule Beep.Apps.Adb do
   @moduledoc """
   The phones adb sees on this machine, for the Apps page (as blink's `Blink.Apps.Adb`): lists
   them, pairs and connects one over wireless debugging, says which build of the phone app each
-  has, and installs a version (`Beep.Apks`) on one. Everything runs adb on the server's machine,
+  has, and installs the checkout's build (`Beep.Apps.android_build/0`) on one. Everything runs adb on the server's machine,
   so it all refuses unless `Beep.Apps.adb_install?/0`.
 
   Each returns `{:ok, ...}` or `{:error, message}`, the message being adb's own output where there

@@ -18,14 +18,20 @@
     # bdb is a path dependency of the server and the phone app: a checkout next to this repo
     # (or at BDB_PATH). bin/ensure-bdb clones it when it's missing and fast-forwards a clean main.
     [label: "Checking out bdb", run: "bin/ensure-bdb"],
-    [label: "mix setup", run: "test -d deps || mix setup", cwd: "server"]
+    [label: "mix setup", run: "test -d deps || mix setup", cwd: "server"],
+    # The phone app's APK, which the server's Apps page shows and installs over adb: built from
+    # this checkout when it's missing or older than android/ (or the table it shares with the
+    # server, or bdb). It skips, saying why, on a machine without the Android SDK, a JDK or
+    # cargo-ndk.
+    [label: "Checking the Android app", run: "bin/ensure-android-apk"]
   ],
   steps: [
     # Every switch: the server and the phone app build against bdb's main, which moves on its own.
     [name: "bdb", label: "Updating bdb", when: ~r/./, run: "bin/ensure-bdb"],
     [name: "deps", label: "mix deps.get", when: ["server/mix.exs", "server/mix.lock"], run: "mix deps.get", cwd: "server"],
-    [name: "assets", label: "Installing esbuild and Tailwind", when: "server/config/config.exs", run: "mix assets.setup", cwd: "server"]
-    # No Android step: the server's Apps page builds the phone app from a branch when asked, in a
-    # worktree of its own (server/tmp/apk-build), and installs it over adb.
+    [name: "assets", label: "Installing esbuild and Tailwind", when: "server/config/config.exs", run: "mix assets.setup", cwd: "server"],
+    # Every switch and pull: it builds only when the APK is missing or older than what it's built
+    # from (bdb's Rust too, which a switch here doesn't see), and is quick otherwise.
+    [name: "android", label: "Checking the Android app", when: ~r/./, run: "bin/ensure-android-apk"]
   ]
 ]

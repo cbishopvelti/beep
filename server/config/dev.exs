@@ -29,11 +29,12 @@ config :beep, BeepWeb.Endpoint,
     tailwind: {Tailwind, :install_and_run, [:beep, ~w(--watch)]}
   ]
 
-# The phone app's versions are built from this checkout (the beep repo), and kept in tmp/apks.
-config :beep, Beep.Apks.Builder, repo: Path.expand("../..", __DIR__)
-
-# The phone addresses that last paired and connected over Wi-Fi, filled in next time.
-config :beep, Beep.Apps, adb_addresses_path: Path.expand("../tmp/adb-addresses.json", __DIR__)
+# The Apps page offers the phone app built from this checkout (the beep repo; bin/ensure-android-apk
+# builds it, which clawswap runs). And the phone addresses that last paired and connected over
+# Wi-Fi, filled in next time.
+config :beep, Beep.Apps,
+  checkout: Path.expand("../..", __DIR__),
+  adb_addresses_path: Path.expand("../tmp/adb-addresses.json", __DIR__)
 
 # clawswap's page for this project (its session's name, from clawswap.exs at the repo root). The
 # layouts load priv/static/dev/clawswap.js with it: a footer bar with the branch, Branches and

@@ -9,7 +9,7 @@ over adb. Elixir, Phoenix and [Hologram](https://hologram.page), with
 | --- | --- |
 | **Results** (`/`) | Every result the account's phones synced: score (and the recorded one when it was edited), when, the course and speeds, distance, time, heart rate, the note. Delete deletes it on the phones too. Updates live. |
 | **Phones** (`/devices`) | **Link a phone**: a code (and this server's address) to type in the phone app's Technical settings → Server. The phones signed in, with Unlink. |
-| **Apps** (`/apps`) | The phone app's versions. Only for the first account, and only opened on the computer the server runs on. |
+| **Apps** (`/apps`) | The phone app built from this checkout, and installing it on phones. Only for the first account, and only opened on the computer the server runs on. |
 | **Account** | Email and password. |
 
 ## Running it
@@ -46,28 +46,29 @@ Settings (environment variables):
 | `PORT` | The port, 2022. |
 | `BEEP_OPEN_REGISTRATION` | `1`: anyone may register. |
 | `BEEP_SYNC_URL` | Where phones open the sync link, if not `ws(s)://<this address>/v1/ws`. |
-| `BEEP_APK_DIR` | Where the phone app's versions are kept (`server/tmp/apks`). |
-| `BEEP_REPO` | The beep checkout builds fetch into (this one). |
-| `BEEP_BDB` | The bdb checkout builds use (`../bdb` beside `BEEP_REPO`). |
-| `BEEP_RUST_TARGETS` | The ABIs a build makes, `arm64-v8a` (a phone's); add `x86_64` for an emulator. |
-| `ANDROID_HOME`, `ANDROID_NDK_HOME`, `JAVA_HOME` | The SDK, NDK and JDK 17. Found in `~/Android/Sdk` and `~/.local/share/blink/jdk-17` when not set; without `ANDROID_NDK_HOME`, Gradle uses the NDK the app names. |
+| `BEEP_REPO` | The beep checkout whose build of the phone app the Apps page offers (in dev, this one). |
+| `BEEP_ANDROID_TARGETS` | For `bin/ensure-android-apk`: the ABIs it builds, `arm64-v8a` (a phone's); add `x86_64` for an emulator. `BEEP_ANDROID_BUILD=0` turns the build off. |
+| `ANDROID_HOME`, `JAVA_HOME` | For `bin/ensure-android-apk`: the SDK and JDK 17. Found in `~/Android/Sdk` and `~/.local/share/blink/jdk-17` when not set. |
 | `ADB` | adb, if not on the PATH or in the SDK. `BEEP_ADB=0` turns adb off. |
 
 Production (`MIX_ENV=prod mix phx.server`) also needs `SECRET_KEY_BASE` and `BDB_DATA_DIR`.
 
-## The phone app's versions (Apps page)
+## The phone app (Apps page)
 
-- **Build**: pick a branch (List branches asks `origin`). The server fetches it into `BEEP_REPO`,
-  checks it out in a worktree of its own (`server/tmp/apk-build`, kept so Gradle and Cargo reuse
-  what they built), and runs `./gradlew assembleDebug -PrustTargets=arm64-v8a`. The APK is kept
-  as a version with its versionCode, branch, commit and the watch app it carries. Your other
-  checkouts are left alone.
-- **Upload** an APK built elsewhere (a GitHub run's artifact).
-- **Phones**: the phones adb sees on this computer, each with the version it has. **Install
-  newest** or **Install on <phone>** runs `adb install -r`. A version older than the phone's is
-  refused, never forced: installing it would mean uninstalling, which deletes the phone's
-  results. Wireless debugging: pair with the QR code or the pairing code, then connect; the
-  phone's address is remembered for next time.
+- **Phone app**: the one build the page has is the checkout's own, made by
+  `bin/ensure-android-apk` (`./gradlew assembleDebug -PrustTargets=arm64-v8a` in `android/`, when
+  the APK is missing or older than what it's built from). clawswap runs that on `up` and after
+  every switch and pull (`clawswap.exs`), so the build follows the branch the checkout is on;
+  run it yourself after a change that isn't committed. The page shows the build's version
+  (`0.1.185`: the last part is the build number, `android/tools/build-number`), when it was
+  built, the branch and commit, the watch app it carries, and Download. It says so when the
+  checkout has moved on since, and why when the last run didn't build (no Android SDK, say, or
+  a build that failed: `android/app/build/beep-apk.log`).
+- **Phones**: the phones adb sees on this computer, each with the version it has.
+  **Install** or **Update** runs `adb install -r`. A build older than the phone's is refused,
+  never forced: installing it would mean uninstalling, which deletes the phone's results.
+  Wireless debugging: pair with the QR code or the pairing code, then connect; the phone's
+  address is remembered for next time.
 
 ## Sync
 
