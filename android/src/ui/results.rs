@@ -6,7 +6,7 @@
 //! edited on the result's page says so under it, with the recorded one
 //! (the card's score, distance, Best and the chart are the edited one's:
 //! `Store::results`); a "best"
-//! mark on the best of each course and speed progression (`Store::bests`:
+//! mark, "★ PB" in purple, on the best of each course and speed progression (`Store::bests`:
 //! a result on one progression isn't compared with another's). Above the list,
 //! a banner while a test runs on the watch (`WatchState::run`) or on the
 //! phone (`platform::test_active`), with the way to the Test page, the sync
@@ -406,7 +406,8 @@ pub(super) fn filter_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 /// The filter's chip for every test type.
 pub(crate) const ALL: &str = "All";
 
-/// A card's first row: when, and "★ Best" at the end of it. The date
+/// A card's first row: when, and "★ PB" at the end of it, in the purple
+/// of the personal best's mark on the Test page's ring. The date
 /// wraps in the room the chip leaves rather than running under it (a
 /// narrow phone with large text). The date's response, and the chip's.
 pub(super) fn when_row(
@@ -414,7 +415,7 @@ pub(super) fn when_row(
     when: RichText,
     best: bool,
 ) -> (egui::Response, Option<egui::Response>) {
-    const BEST: &str = "★ Best";
+    const BEST: &str = "★ PB";
     ui.horizontal(|ui| {
         let chip_w = if best {
             chip::width(ui, BEST, chip::HEIGHT) + ui.spacing().item_spacing.x
@@ -430,7 +431,8 @@ pub(super) fn when_row(
             .inner;
         let chip = ui
             .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                best.then(|| chip::tinted(ui, BEST, chip::Kind::Label, status::green_text(ui)))
+                let purple = super::ring_text::PURPLE_TEXT.on(&[ui.visuals().panel_fill]);
+                best.then(|| chip::tinted(ui, BEST, chip::Kind::Label, purple))
             })
             .inner;
         (date, chip)

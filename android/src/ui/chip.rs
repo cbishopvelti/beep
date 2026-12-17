@@ -1,4 +1,4 @@
-//! The small outlined chips, as blink's (`src/ui/chip.rs`): "Best" on a
+//! The small outlined chips, as blink's (`src/ui/chip.rs`): "PB" on a
 //! card, "Change" and "Allow" beside the direct link's watch, and the
 //! rows of choices in Settings' "Beep test" ("20 m", "15 m", "Other").
 //! Painted to one fixed height, text
@@ -31,7 +31,7 @@ pub fn show(ui: &mut egui::Ui, text: &str, kind: Kind) -> Response {
 }
 
 /// A chip in `color`: its edge, its text and a faint fill, so it stands
-/// out from the plain ones ("Best").
+/// out from the plain ones ("PB").
 pub fn tinted(ui: &mut egui::Ui, text: &str, kind: Kind, color: Color32) -> Response {
     paint(ui, text, kind, Some(color), HEIGHT, None, None)
 }

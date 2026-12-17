@@ -213,7 +213,7 @@ fn a_result_on_other_speeds_says_them_and_has_its_own_best() {
     assert_eq!(harness.state().page(), &Page::Result(best.entry.f.clone()));
     harness.get_by_label("Speeds");
     harness.get_by_label("8.5, 9.5, 10.0... kmh");
-    harness.get_by_label("★ Best");
+    harness.get_by_label("★ PB");
 }
 
 #[test]
