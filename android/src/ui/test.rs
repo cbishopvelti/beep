@@ -689,17 +689,30 @@ fn readings(
                     ..Default::default()
                 },
             );
-        });
-        ui.add_space(6.0);
-        ui.columns(2, |cols| {
-            let rates = [
-                ("Min bpm", stats.map(|s| s.min)),
-                ("Max bpm", stats.map(|s| s.max)),
-            ];
-            for (col, (name, bpm)) in cols.iter_mut().zip(rates) {
-                let (value, color) = rate(col, bpm);
-                small_reading(col, name, &value, color);
-            }
+            // Its min and max under it, in their zone colours.
+            cols[1].vertical_centered(|ui| {
+                let mut job = egui::text::LayoutJob::default();
+                let small = FontId::proportional(13.0 * text_scale());
+                for (i, (name, bpm)) in
+                    [("min", stats.map(|s| s.min)), ("max", stats.map(|s| s.max))]
+                        .into_iter()
+                        .enumerate()
+                {
+                    let (value, color) = rate(ui, bpm);
+                    let mut format =
+                        egui::TextFormat::simple(small.clone(), ui.visuals().weak_text_color());
+                    job.append(if i == 0 { "" } else { "  ·  " }, 0.0, format.clone());
+                    job.append(&format!("{name} "), 0.0, format.clone());
+                    if let Some(c) = color {
+                        format.color = c;
+                    } else {
+                        format.color = ui.visuals().text_color();
+                    }
+                    job.append(&value, 0.0, format);
+                }
+                job.halign = egui::Align::Center;
+                ui.add(egui::Label::new(job).wrap());
+            });
         });
         ui.add_space(6.0);
         ui.columns(2, |cols| {
