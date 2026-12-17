@@ -5,6 +5,9 @@
 [
   name: "beep",
   base: "main",
+  # zellij names the session's tab with this: the server's port (the one it moved to if 2022 was
+  # taken), to tell this session from another project's at a glance.
+  title: "{name} :{port}",
   servers: [
     # `mix holo` is `mix phx.server` with Hologram on. It runs the migrations itself when the app
     # starts: the bdb node is embedded, so `mix ecto.migrate` can't. Port 2022 (PORT), the one the
