@@ -15,7 +15,7 @@
 use beep_android::store::Theme;
 use beep_android::tables::Prog;
 use beep_android::ui::{App, Page};
-use beep_android::{health, platform, ui, watch_app};
+use beep_android::{health, link, platform, ui, watch_app};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use std::collections::BTreeMap;
@@ -62,6 +62,8 @@ fn sets() -> Vec<String> {
     platform::take_sent()
         .into_iter()
         .filter(|l| l.contains("beeptest-set"))
+        // (The demo's watch says `sn`, so each is named: without it.)
+        .map(|l| link::untagged(&l))
         .collect()
 }
 

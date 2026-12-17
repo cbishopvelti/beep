@@ -304,7 +304,7 @@ pub fn from_watch(extras: &BTreeMap<String, String>) {
             // (`send_line`): what a setting that won't stay put went by.
             if let WatchEvent::State(s) = &event {
                 log::info!(
-                    "watch state: m {} p {:?} gps {} miss {:?} tm {:?} mt {:?} mw {:?} n {:?}",
+                    "watch state: m {} p {:?} gps {} miss {:?} tm {:?} mt {:?} mw {:?} n {:?} sn {:?}",
                     s.m,
                     s.p,
                     s.gps,
@@ -312,7 +312,8 @@ pub fn from_watch(extras: &BTreeMap<String, String>) {
                     s.tm,
                     s.mt,
                     s.mw,
-                    s.n
+                    s.n,
+                    s.sn
                 );
             }
             dispatch(Input::Watch(event))

@@ -61,10 +61,10 @@ pub const MAX_DEL: usize = 30;
 /// `live`'s `sh`); `state`'s and `live`'s `miss` and `live`'s `late` are
 /// turn detection's (Auto stop; `mt` and `mw` how it counts), and their
 /// `tm` treadmill mode.
-pub const EXTRAS: [&str; 35] = [
+pub const EXTRAS: [&str; 36] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
-    "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw",
+    "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn",
 ];
 /// The treadmill setting (`tm`, 0 to [`MAX_TM`]): these added up. On.
 pub const TM_ON: u32 = 1;
@@ -460,6 +460,33 @@ pub fn tm_line(tm: u32) -> String {
     ))
 }
 
+/// A `beeptest-set` line ([`set_line`], [`miss_line`], [`late_line`],
+/// [`tm_line`]) with the phone's name for the change, `sn` (digits, each
+/// one new): `\x10GB({"t":"beeptest-set","tm":7,"sn":"1781400000000"})\n`.
+/// The watch keeps the last one it took and says it in every `state`
+/// ([`State::sn`]), so the phone knows whether the settings a `state`
+/// says include this change, are from before it reached the watch, or
+/// were changed on the watch after it. Only to a watch whose `state` has
+/// `sn` (0.0.25 on).
+pub fn tagged(line: &str, sn: &str) -> String {
+    match line.strip_suffix("})\n") {
+        Some(start) => format!("{start},\"sn\":\"{sn}\"}})\n"),
+        None => line.to_string(),
+    }
+}
+
+/// A [`tagged`] line without its `sn` (any other line as it is), for
+/// comparing what was sent whatever it was named.
+pub fn untagged(line: &str) -> String {
+    let named = line.strip_suffix("\"})\n").and_then(|start| {
+        let (start, sn) = start.rsplit_once(",\"sn\":\"")?;
+        sn.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| format!("{start}}})\n"))
+    });
+    named.unwrap_or_else(|| line.to_string())
+}
+
 /// `\x10GB({"t":"beeptest-edit","f":"...","l":7,"s":3})\n`: the score
 /// the runner says they reached in result `f` (its log's name), which the
 /// watch keeps on its history entry beside the recorded one (`el`, `es`,
@@ -592,6 +619,12 @@ pub struct State {
     /// answers none (sent unasked, or after a `beeptest-set`), `None` from
     /// a watch app from before `n`, whose `state` has none.
     pub n: Option<String>,
+    /// The `sn` of the last `beeptest-set` the watch took that had one
+    /// ([`tagged`]; from 0.0.25): what it says here includes that change
+    /// of the phone's and every one sent before it. `Some("")` before the
+    /// first; `None` from a watch app without it (or an `sn` that isn't
+    /// up to [`MAX_NONCE_DIGITS`] digits).
+    pub sn: Option<String>,
 }
 
 /// A `log` event: a piece of a file asked for with [`get_line`].
@@ -890,6 +923,12 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 tm: extras.get("tm").and_then(|v| tm_text(v)),
                 mt: flag(extras, "mt"),
                 mw: flag(extras, "mw"),
+                sn: extras
+                    .get("sn")
+                    .filter(|n| {
+                        n.len() <= MAX_NONCE_DIGITS && n.bytes().all(|b| b.is_ascii_digit())
+                    })
+                    .cloned(),
             }))
         }
         "live" => match get("st")? {
@@ -1469,6 +1508,35 @@ mod tests {
     }
 
     #[test]
+    fn a_set_line_is_named_and_read_without_its_name() {
+        let line = tm_line(7);
+        let named = tagged(&line, "1781400000000");
+        assert_eq!(
+            named,
+            "\u{10}GB({\"t\":\"beeptest-set\",\"tm\":7,\"sn\":\"1781400000000\"})\n"
+        );
+        assert_eq!(untagged(&named), line);
+        assert_eq!(untagged(&line), line);
+        let other = sync_line(&[], Some("12"));
+        assert_eq!(untagged(&other), other, "a sync's n isn't an sn");
+        // A `state` with `sn`: digits (or none yet), else as a watch
+        // without it.
+        let with = |sn: &str| {
+            let mut s = state();
+            s.insert("sn".into(), sn.into());
+            match parse_event(&s) {
+                Ok(WatchEvent::State(s)) => s.sn,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(with("1781400000000"), Some("1781400000000".into()));
+        assert_eq!(with(""), Some(String::new()));
+        assert_eq!(with("12a"), None);
+        assert_eq!(with(&"1".repeat(21)), None);
+        assert!(EXTRAS.contains(&"sn"));
+    }
+
+    #[test]
     fn reads_events() {
         assert_eq!(
             parse_event(&state()),
@@ -1486,6 +1554,7 @@ mod tests {
                 },
                 del: vec!["beeptest.1781085600.csv".into(), "beeptest.2.csv".into()],
                 n: None,
+                sn: None,
                 live: false,
                 presets: 3,
                 table: false,

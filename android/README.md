@@ -603,12 +603,17 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
   The first three are the watch's too: a change on the phone goes with `beeptest-set` at once and
   is pending until a `state` says it; a `state` that doesn't goes again, unless the watch changed
   that setting itself since its last `state` (the later change wins), or hasn't taken it after 3
-  tries; one that isn't pending follows the watch. A `state` saying a value the phone sent in
-  the last 10 s (`sync::ECHO_MS`) isn't a change on the watch but the answer to an earlier line
-  (a switch tapped a few times quickly: the earlier taps' answers come after the last tap, and
-  some after a `state` that already said the last), so the phone's last stands, pending until
-  its own answer; nothing goes again for it. `tests/ui_toggle_replay.rs` runs Settings against a
-  pretend watch that answers late. With the police test on either side (or on the
+  tries; one that isn't pending follows the watch. That's by the values, for a watch app before
+  0.0.25. From 0.0.25 each `beeptest-set` carries an `sn` (the phone's clock in ms, or one past
+  its last: each new and higher) and every `state` says the last one the watch took, so a
+  `state` says which of the phone's lines it includes (`sync::Answer`): a switch tapped a few
+  times quickly gets the earlier taps' answers after the last tap, and by their `sn` they aren't
+  changes made on the watch, so the phone's last stands, pending until the `state` with its own
+  line's `sn` (whose value then stands, whatever it is: nothing is given up on, or told from the
+  time). A `state` with the same `sn` as the watch's last one means the line didn't get there
+  (or they crossed): it goes again with a new `sn`, unless the setting changed on the watch.
+  `tests/ui_toggle_replay.rs` runs Settings against a pretend watch that answers late, says
+  `state` unasked and loses lines. With the police test on either side (or on the
   watch before), the course and the speeds are one setting: a change of either on the watch since
   its last `state` makes both the watch's, so a course pending on the phone never undoes the
   police test chosen on the watch since, nor the other way round. A course other than 15 or 20 m,

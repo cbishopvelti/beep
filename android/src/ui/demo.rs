@@ -228,6 +228,8 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         // Turn detection (Auto stop), with 0.0.15.
         miss: crate::watch_app::newer(version, "0.0.14").then_some(crate::link::DEFAULT_MISS),
         run: running.then(|| format!("beeptest.{}.csv", now_s - 95)),
+        // Saying which of the phone's changes it has taken, with 0.0.25.
+        sn: crate::watch_app::newer(version, "0.0.24").then(String::new),
         heard: Some(now_s - 240),
         // Treadmill mode, with 0.0.16.
         tm: crate::watch_app::newer(version, "0.0.15").then_some(crate::link::DEFAULT_TM),
