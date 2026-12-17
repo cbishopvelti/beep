@@ -334,6 +334,8 @@ fn the_test_type_chips_are_the_key_and_filter_the_results() {
                 chip.bottom() <= heading.top(),
                 "{width}: {text} at {chip:?}"
             );
+            // Small chips, so the row takes little of the page.
+            assert!(chip.height() <= 30.5, "{width}: {text} at {chip:?}");
         }
         assert!(on(&harness, "All"));
         assert!(
@@ -345,37 +347,73 @@ fn the_test_type_chips_are_the_key_and_filter_the_results() {
                 .is_none(),
             "{width}: the old key"
         );
-        // A type: its results alone, each card of that type.
+        // A type: its results alone, each card of that type; tapped
+        // again, all of them.
+        let of_type = |ts: &[(u32, Prog, u32)]| {
+            store
+                .results()
+                .iter()
+                .filter(|r| ts.contains(&r.entry.kind()))
+                .count()
+        };
         for &t in &types {
             harness.get_by_label(&label(t)).click();
             harness.run_steps(3);
-            assert_eq!(harness.state().results_filter(), Some(t));
+            assert_eq!(harness.state().results_filter(), &[t]);
             assert!(on(&harness, &label(t)));
-            let of_type = store
-                .results()
-                .iter()
-                .filter(|r| r.entry.kind() == t)
-                .count();
-            assert_eq!(cards(&harness), of_type, "{width}: {t:?}");
+            assert!(!on(&harness, "All"));
+            assert_eq!(cards(&harness), of_type(&[t]), "{width}: {t:?}");
             // The chart while the type has two or more.
             assert_eq!(
                 harness.query_by_label("Progress").is_some(),
-                of_type >= 2,
+                of_type(&[t]) >= 2,
                 "{width}: {t:?}"
             );
+            harness.get_by_label(&label(t)).click();
+            harness.run_steps(3);
+            assert!(harness.state().results_filter().is_empty());
+            assert!(on(&harness, "All"));
+            assert_eq!(cards(&harness), store.results().len());
         }
-        // All of them again; and kept going to a page and back.
-        let t = types[1];
-        harness.get_by_label(&label(t)).click();
-        harness.run_steps(3);
+        // Two at once: both lit, both types' results, chart and cards.
+        let two = [types[0], types[1]];
+        for &t in &two {
+            harness.get_by_label(&label(t)).click();
+            harness.run_steps(3);
+        }
+        assert_eq!(harness.state().results_filter(), &two);
+        for &t in &two {
+            assert!(on(&harness, &label(t)), "{width}: {t:?}");
+        }
+        assert!(!on(&harness, &label(types[2])));
+        assert!(!on(&harness, "All"));
+        assert_eq!(cards(&harness), of_type(&two), "{width}");
+        assert!(harness.query_by_label("Progress").is_some());
+        // Kept going to a page and back.
         harness.state_mut().open(Page::Settings);
         harness.run_steps(3);
         harness.state_mut().open(Page::Results);
         harness.run_steps(3);
-        assert_eq!(harness.state().results_filter(), Some(t));
+        assert_eq!(harness.state().results_filter(), &two);
+        // One taken off: the other alone.
+        harness.get_by_label(&label(two[0])).click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().results_filter(), &[two[1]]);
+        assert_eq!(cards(&harness), of_type(&[two[1]]), "{width}");
+        // Every type lit is All.
+        for &t in types.iter().filter(|&&t| t != two[1]) {
+            harness.get_by_label(&label(t)).click();
+            harness.run_steps(3);
+        }
+        assert!(harness.state().results_filter().is_empty());
+        assert!(on(&harness, "All"));
+        assert_eq!(cards(&harness), store.results().len());
+        // All, from some picked.
+        harness.get_by_label(&label(types[1])).click();
+        harness.run_steps(3);
         harness.get_by_label("All").click();
         harness.run_steps(3);
-        assert_eq!(harness.state().results_filter(), None);
+        assert!(harness.state().results_filter().is_empty());
         assert_eq!(cards(&harness), store.results().len());
     }
 }

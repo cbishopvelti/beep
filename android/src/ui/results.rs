@@ -15,9 +15,10 @@
 //! with a colour per course and progression that has results, up a level
 //! axis (`Entry::level_position`: 7.5 of 10 halfway up level 7,
 //! `ui/chart.rs`), a dot a result and no lines between them. With results of more than one test type (a course and
-//! speed progression: [`test_types`]), a row of chips above the chart,
-//! "All" and one a type with its dots' colour (so the chart's key), that
-//! shows that type's results alone, chart and cards ([`State`]). With no
+//! speed progression: [`test_types`]), a row of small chips above the
+//! chart, "All" and one a type with its dots' colour (so the chart's key);
+//! tapping types shows theirs alone, chart and cards, as many types as are
+//! lit, a tap on a lit one taking it off ([`State`]). With no
 //! results, how to connect the watch, with the button that puts Beep Test
 //! on it when the watch needs it (`ui::watch::update_offer`). Tapping a card opens it
 //! (`Page::Result`).
@@ -200,21 +201,17 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     let types = test_types(&app.view.results);
-    // A type whose results have all gone: all of them again.
-    if app.results.filter.is_some_and(|f| !types.contains(&f)) {
-        app.results.filter = None;
-    }
-    let filter = app.results.filter;
+    app.results.keep(&types);
     if types.len() >= 2
-        && let Some(pick) = type_filter(ui, &types, filter)
+        && let Some(tap) = type_filter(ui, &types, &app.results.filter)
     {
-        app.results.filter = pick;
+        app.results.tap(tap, &types);
     }
-    let filter = app.results.filter;
-    let shows = |r: &TestResult| filter.is_none_or(|f| r.entry.kind() == f);
+    let filter = app.results.filter.clone();
+    let shows = |r: &TestResult| shows(&filter, r.entry.kind());
     if app.view.results.iter().filter(|r| shows(r)).count() >= 2 {
         let mut series = chart::progress_series(&app.view.results);
-        series.retain(|s| filter.is_none_or(|f| s.kind() == f));
+        series.retain(|s| self::shows(&filter, s.kind()));
         let mut expand = false;
         card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -266,14 +263,57 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Results' own state: the test type it shows, `None` for all of them,
+/// Results' own state: the test types it shows, none for all of them,
 /// and on the progress chart's page the dates it covers and the result
 /// whose dot was tapped. Kept while the app runs, whichever page is open.
 #[derive(Debug, Default)]
 pub struct State {
-    pub filter: Option<Kind>,
+    /// In the order they were picked; empty for all of them.
+    pub filter: Vec<Kind>,
     pub range: super::progress::Range,
     pub picked: Option<String>,
+}
+
+/// A chip of the filter tapped ([`type_filter`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tap {
+    /// All: every type again.
+    All,
+    /// A type: shown with those already picked, or no longer if it was.
+    Type(Kind),
+}
+
+impl State {
+    /// Drops the picked types no longer in `types` (their results have
+    /// all gone): with none left, all of them again.
+    pub(crate) fn keep(&mut self, types: &[Kind]) {
+        self.filter.retain(|k| types.contains(k));
+    }
+
+    /// What tapping a chip does: All shows every type; a type is added to
+    /// those shown or, already one of them, taken off (the last one off
+    /// is All again). Every type picked is All too, so All lights.
+    pub(crate) fn tap(&mut self, tap: Tap, types: &[Kind]) {
+        match tap {
+            Tap::All => self.filter.clear(),
+            Tap::Type(k) => {
+                if let Some(i) = self.filter.iter().position(|&f| f == k) {
+                    self.filter.remove(i);
+                } else {
+                    self.filter.push(k);
+                }
+            }
+        }
+        if types.iter().all(|t| self.filter.contains(t)) {
+            self.filter.clear();
+        }
+    }
+}
+
+/// Whether results of type `k` show with `filter` picked: all of them
+/// with none picked.
+pub(crate) fn shows(filter: &[Kind], k: Kind) -> bool {
+    filter.is_empty() || filter.contains(&k)
 }
 
 /// The test types in `results`, a course, speed progression and
@@ -332,33 +372,35 @@ pub(crate) fn treadmill_short(tm: u32) -> Option<String> {
 }
 
 /// The filter: "All", then a chip a test type with the colour of its
-/// dots on the chart, so it's the chart's key too. What was tapped:
-/// `Some(None)` for All, `Some(Some(type))` for a type.
-pub(super) fn type_filter(
-    ui: &mut egui::Ui,
-    types: &[Kind],
-    on: Option<Kind>,
-) -> Option<Option<Kind>> {
-    const TALL: f32 = 36.0;
+/// dots on the chart, so it's the chart's key too; as many types lit as
+/// are picked (`on`, none for All). Small chips ([`chip::FILTER`]), close
+/// together, so a phone's width holds most of them. What was tapped.
+pub(super) fn type_filter(ui: &mut egui::Ui, types: &[Kind], on: &[Kind]) -> Option<Tap> {
     let mut tapped = None;
+    filter_row(ui, |ui| {
+        if chip::choice(ui, ALL, on.is_empty(), chip::FILTER).clicked() {
+            tapped = Some(Tap::All);
+        }
+        for &k in types {
+            let text = type_label(k);
+            let dot = chart::kind_color(k);
+            if chip::choice_dot(ui, &text, on.contains(&k), chip::FILTER, dot).clicked() {
+                tapped = Some(Tap::Type(k));
+            }
+        }
+    });
+    tapped
+}
+
+/// A row of filter chips ([`chip::FILTER`] high) that wraps, with a
+/// little space under it.
+pub(super) fn filter_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = TALL;
-        ui.spacing_mut().item_spacing = egui::Vec2::new(6.0, 6.0);
-        ui.horizontal_wrapped(|ui| {
-            if chip::choice(ui, ALL, on.is_none(), TALL).clicked() {
-                tapped = Some(None);
-            }
-            for &k in types {
-                let text = type_label(k);
-                let dot = chart::kind_color(k);
-                if chip::choice_dot(ui, &text, on == Some(k), TALL, dot).clicked() {
-                    tapped = Some(Some(k));
-                }
-            }
-        });
+        ui.spacing_mut().interact_size.y = chip::FILTER;
+        ui.spacing_mut().item_spacing = egui::Vec2::new(5.0, 5.0);
+        ui.horizontal_wrapped(add);
     });
     ui.add_space(4.0);
-    tapped
 }
 
 /// The filter's chip for every test type.
@@ -643,6 +685,41 @@ fn how_to_connect(app: &mut App, ui: &mut egui::Ui) {
 mod tests {
     use super::*;
     use crate::store::Entry;
+
+    #[test]
+    fn the_filter_picks_as_many_types_as_are_tapped() {
+        let a = (20, Prog::STANDARD, 0);
+        let b = (15, Prog::STANDARD, 0);
+        let c = (20, Prog::POLICE, 0);
+        let types = [a, b, c];
+        let mut s = State::default();
+        assert!(shows(&s.filter, a) && shows(&s.filter, c));
+        s.tap(Tap::Type(b), &types);
+        s.tap(Tap::Type(a), &types);
+        assert_eq!(s.filter, [b, a]);
+        assert!(shows(&s.filter, a) && shows(&s.filter, b) && !shows(&s.filter, c));
+        // Tapped again, off.
+        s.tap(Tap::Type(b), &types);
+        assert_eq!(s.filter, [a]);
+        // The last one off: all of them.
+        s.tap(Tap::Type(a), &types);
+        assert!(s.filter.is_empty());
+        // Every one picked: all of them, so All lights.
+        for t in types {
+            s.tap(Tap::Type(t), &types);
+        }
+        assert!(s.filter.is_empty());
+        s.tap(Tap::Type(c), &types);
+        s.tap(Tap::All, &types);
+        assert!(s.filter.is_empty());
+        // A type whose results have all gone drops out.
+        s.tap(Tap::Type(a), &types);
+        s.tap(Tap::Type(c), &types);
+        s.keep(&[a, b]);
+        assert_eq!(s.filter, [a]);
+        s.keep(&[b]);
+        assert!(s.filter.is_empty());
+    }
 
     fn result(log: LogState) -> TestResult {
         TestResult {

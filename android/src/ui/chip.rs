@@ -8,6 +8,10 @@ use egui::{Color32, Pos2, Response, Sense, Stroke, StrokeKind, TextStyle, Vec2};
 
 /// Every chip is this tall.
 pub const HEIGHT: f32 = 22.0;
+/// A filter's chips (Results' test types, the progress chart's dates):
+/// small text, so a row holds more of them, and no taller than a tap
+/// needs.
+pub const FILTER: f32 = 30.0;
 /// Space either side of the text.
 const PAD: f32 = 8.0;
 /// A dot's radius ([`choice_dot`]).
@@ -63,8 +67,10 @@ pub fn width(ui: &egui::Ui, text: &str, height: f32) -> f32 {
 }
 
 fn font_and_pad(ui: &egui::Ui, height: f32) -> (egui::FontId, f32) {
-    if height > HEIGHT {
+    if height > FILTER {
         (TextStyle::Body.resolve(ui.style()), 2.0 * PAD)
+    } else if height > HEIGHT {
+        (TextStyle::Small.resolve(ui.style()), 1.25 * PAD)
     } else {
         (TextStyle::Small.resolve(ui.style()), PAD)
     }
