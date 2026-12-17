@@ -1,7 +1,8 @@
 //! The Servers page (`egui_kittest`, no pixels): a list of servers, each
 //! with Use, Edit and Delete, and Add a server. The one in use, signed
 //! out, asks for a code (or an email and password); a server that doesn't
-//! answer says so; signed in it says as whom, with Sync now and Sign out.
+//! answer says so; signed in it says as whom, with Sync now and Sign out
+//! on the row with Edit and Delete.
 //! A QR code (scanned, or its page opened the app) signs in to its server,
 //! saving it first if it's new. A file of its own: the store is the
 //! process's.
@@ -182,8 +183,15 @@ fn servers_page() {
     platform::changed();
     h.run_steps(3);
     h.get_by_label("Signed in as chris@example.com");
-    h.get_by_label("Sync now");
-    h.get_by_label("Sign out");
+    // Sync now and Sign out are chips on the row with Edit and Delete.
+    let row: Vec<_> = ["Sync now", "Sign out", "Edit", "Delete"]
+        .iter()
+        .map(|l| h.get_by_label(l).rect())
+        .collect();
+    for r in &row[1..] {
+        assert!((r.center().y - row[0].center().y).abs() < 1.0, "{row:?}");
+    }
+    assert!(row.windows(2).all(|w| w[0].max.x < w[1].min.x), "{row:?}");
     assert!(h.query_by_role_and_label(Role::TextInput, "Code").is_none());
 
     // Its QR code again: it says so, and stays.
