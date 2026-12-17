@@ -1,7 +1,8 @@
 defmodule BeepWeb.DevicesPage do
   @moduledoc """
-  Phones: link one with a code (`Beep.Devices.start_code/1`), typed into the Beep Test app's
-  Server settings, see which are signed in, and unlink one, which ends its sync at once. A phone
+  Phones: link one with a code (`Beep.Devices.start_code/1`), shown as a QR code that the Beep
+  Test app's Server settings scan (or the phone's camera, `BeepWeb.DeviceLinkController`) and as
+  text to type in there, see which are signed in, and unlink one, which ends its sync at once. A phone
   can also sign in with your email and password; those show up here too. The list changes as
   phones sign in, sign out and sync, without a reload (`Beep.Devices.channel/1`); a phone signing
   in while a code is shown takes the code away and says it signed in.
@@ -28,6 +29,7 @@ defmodule BeepWeb.DevicesPage do
       # The name of the phone that just signed in, while the code was shown.
       |> put_state(:joined, nil)
       |> put_state(:server_url, nil)
+      |> put_state(:qr, nil)
       |> put_devices(user)
 
     {component, put_subscription(server, Devices.channel(user.id))}
@@ -39,8 +41,9 @@ defmodule BeepWeb.DevicesPage do
 
     <section id="link-phone" class="mt-6 rounded-box border border-base-300 p-4">
       {%if @code}
-        <p>In the Beep Test app, open Technical settings, then Server. Enter this server's address and this code:</p>
+        <p>In the Beep Test app, open Technical settings, then Server, and tap Scan QR code. Or enter this server's address and this code there.</p>
         <div class="mt-4 flex flex-col items-center gap-3">
+          {%if @qr}<img id="link-qr" src={@qr} alt="QR code to sign in Beep Test" width="240" height="240" class="rounded-box bg-white p-2" />{/if}
           {%if @server_url}<p id="link-server" class="font-mono text-lg">{@server_url}</p>{/if}
           <p id="link-code" class="font-mono text-3xl tracking-widest">{@code}</p>
           <p class="text-sm text-base-content/70">Works once, until {@expires} UTC.</p>
@@ -152,6 +155,7 @@ defmodule BeepWeb.DevicesPage do
     component
     |> put_state(:joined, nil)
     |> put_state(:server_url, params.server_url)
+    |> put_state(:qr, params.qr)
     |> put_state(:code, params.code)
     |> put_state(:expires, params.expires)
   end
@@ -168,11 +172,13 @@ defmodule BeepWeb.DevicesPage do
 
   def command(:start, _params, server) do
     {code, expires_at} = Devices.start_code(get_stash(server, :current_user))
+    url = server_url(server)
 
     put_action(server, :code,
       code: code,
       expires: Calendar.strftime(expires_at, "%H:%M"),
-      server_url: server_url(server)
+      server_url: url,
+      qr: qr(Devices.link_url(url, code))
     )
   end
 
@@ -247,6 +253,16 @@ defmodule BeepWeb.DevicesPage do
   # Each app's colour, as its launcher icon has it.
   defp app_color("com.cbishopvelti.beep"), do: "#7C4DFF"
   defp app_color(_), do: "#9CA3AF"
+
+  # The QR code for a code's link, as an image's `src`.
+  defp qr(text) do
+    svg =
+      text
+      |> EQRCode.encode(:m)
+      |> EQRCode.svg(width: 240, background_color: "#ffffff", color: "#000000")
+
+    "data:image/svg+xml;base64," <> Base.encode64(svg)
+  end
 
   # The address a phone on the same Wi-Fi types: this server's, as the browser reached it, with
   # this machine's local network address for localhost.

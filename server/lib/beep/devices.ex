@@ -154,6 +154,13 @@ defmodule Beep.Devices do
   end
 
   @doc """
+  What a code's QR code holds: `<base_url>/link/<code>`. The Beep Test app's scanner reads the
+  server and code from it; the phone's own camera opens it in the browser, a page that opens the
+  app with them (`BeepWeb.DeviceLinkController`).
+  """
+  def link_url(base_url, code), do: "#{base_url}/link/#{normalize_code(code)}"
+
+  @doc """
   Signs a phone in with a code from `start_code/1`, typed with or without its dash. `app` is
   what the phone says of its app (`%{"app" => package, "app_version" => version}`, as the API's
   params have them), here and in the other ways in.
