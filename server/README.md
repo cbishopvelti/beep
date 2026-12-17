@@ -8,7 +8,7 @@ over adb. Elixir, Phoenix and [Hologram](https://hologram.page), with
 | Page | What |
 | --- | --- |
 | **Results** (`/`) | Every result the account's phones synced: score (and the recorded one when it was edited), when, the course and speeds, distance, time, heart rate, the note. Delete deletes it on the phones too. Updates live. |
-| **Phones** (`/devices`) | **Link a phone**: a QR code to scan with the phone app's Technical settings → Server → **Scan QR code** (or the phone's camera: it opens `/link/<code>`, which opens the app), and the same code with this server's address to type in there instead. The phones signed in, with Unlink. |
+| **Phones** (`/devices`) | **Link a phone**: a QR code to scan with the phone app's **Servers** → **Scan QR code** (or the phone's camera: it opens `/link/<code>`, which opens the app), and the same code with this server's address to type in there instead. The phones signed in, with Unlink. |
 | **Apps** (`/apps`) | The phone app built from this checkout, and installing it on phones. Only for the first account, and only opened on the computer the server runs on. |
 | **Account** | Email and password. |
 
@@ -37,7 +37,7 @@ is for. After that registration is closed unless `BEEP_OPEN_REGISTRATION=1`. Dat
 
 To use it from the phone, the phone has to reach the computer: on the same Wi-Fi, the Phones
 page gives the computer's address on the network (`http://192.168.x.y:2022`). Then in the phone
-app: **Technical settings → Server**, **Scan QR code** and point it at **Link a phone**'s QR code (or type in the address and the code beside it, then **Sign in**).
+app: **Servers**, **Scan QR code** and point it at **Link a phone**'s QR code (or **Add a server** with the address, then type the code beside it and **Sign in**).
 
 Settings (environment variables):
 

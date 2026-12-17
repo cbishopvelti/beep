@@ -5,7 +5,7 @@ import com.google.mlkit.vision.barcode.common.Barcode;
 
 /**
  * Hands a QR code from Google's code scanner to Rust (scan_qr in
- * src/platform/android.rs), for the Server card in Technical settings.
+ * src/platform/android.rs), for the Servers page.
  */
 public final class ScanStub implements OnSuccessListener<Barcode> {
     static {

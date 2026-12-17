@@ -56,6 +56,11 @@ pub fn button(ui: &mut egui::Ui, text: &str, height: f32) -> Response {
     paint(ui, text, Kind::Button, None, height, None, None)
 }
 
+/// A [`button`] in `color` (a list's "Delete", in red).
+pub fn button_tinted(ui: &mut egui::Ui, text: &str, height: f32, color: Color32) -> Response {
+    paint(ui, text, Kind::Button, Some(color), height, None, None)
+}
+
 /// How wide a chip of `height` with `text` is, before it's drawn (to leave
 /// room for it).
 pub fn width(ui: &egui::Ui, text: &str, height: f32) -> f32 {

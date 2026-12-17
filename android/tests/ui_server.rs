@@ -1,8 +1,10 @@
-//! Technical settings' Server card (`egui_kittest`, no pixels): signed out
-//! it asks for the address and a code, or an email and password; a server
-//! that doesn't answer says so; signed in it says where and as whom, with
-//! Sync now and Sign out. A QR code (scanned, or its page opened the app)
-//! signs in with its server and code. A file of its own: the store is the process's.
+//! The Servers page (`egui_kittest`, no pixels): a list of servers, each
+//! with Use, Edit and Delete, and Add a server. The one in use, signed
+//! out, asks for a code (or an email and password); a server that doesn't
+//! answer says so; signed in it says as whom, with Sync now and Sign out.
+//! A QR code (scanned, or its page opened the app) signs in to its server,
+//! saving it first if it's new. A file of its own: the store is the
+//! process's.
 
 use beep_android::ui::{App, Page};
 use beep_android::{platform, server};
@@ -11,8 +13,42 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use std::time::{Duration, Instant};
 
+/// Types `text` into the box labelled `label`.
+fn type_into(h: &mut Harness<'_, App>, label: &str, text: &str) {
+    h.get_by_role_and_label(Role::TextInput, label).click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, label)
+        .type_text(text);
+    h.run_steps(2);
+}
+
+/// Runs frames until something labelled with `text` shows, or fails with
+/// `why` after 20 s.
+fn wait_for(h: &mut Harness<'_, App>, text: &str, why: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        h.run_steps(1);
+        if h.query_by_label_contains(text).is_some() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{why}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Runs frames until `done` holds, or fails with `why` after 20 s.
+fn wait_until(h: &mut Harness<'_, App>, done: impl Fn(&Harness<'_, App>) -> bool, why: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done(h) {
+        assert!(Instant::now() < deadline, "{why}");
+        std::thread::sleep(Duration::from_millis(50));
+        h.run_steps(1);
+    }
+}
+
 #[test]
-fn server_card() {
+fn servers_page() {
+    assert!(Page::MENU.contains(&Page::Servers));
     let dir = tempfile::tempdir().unwrap();
     let store = platform::open(dir.path()).unwrap();
     std::mem::forget(dir);
@@ -20,10 +56,23 @@ fn server_card() {
         .with_size([420.0, 3000.0])
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     h.run_steps(3);
-    h.state_mut().open(Page::Technical);
+    h.state_mut().open(Page::Servers);
     h.run_steps(5);
 
-    h.get_by_role_and_label(Role::TextInput, "Server address");
+    // None yet: Add a server asks for a name and an address.
+    h.get_by_label("No servers yet.");
+    h.get_by_label("Add a server").click();
+    h.run_steps(3);
+    type_into(&mut h, "Name", "Home");
+    // Nothing listens on ports 7 to 9 here.
+    type_into(&mut h, "Server address", "127.0.0.1:9");
+    h.get_by_label("Save").click();
+    h.run_steps(3);
+    // The first is in use, and asks for a code.
+    h.get_by_label("Home");
+    h.get_by_label("In use");
+    h.get_by_label("127.0.0.1:9");
+    h.get_by_label("Not signed in");
     h.get_by_role_and_label(Role::TextInput, "Code");
     assert!(
         h.query_by_role_and_label(Role::TextInput, "Password")
@@ -35,80 +84,112 @@ fn server_card() {
     h.get_by_role_and_label(Role::TextInput, "Password");
     h.get_by_label("Use a code instead").click();
     h.run_steps(3);
-
-    // Nothing listens on port 9 here.
-    h.get_by_role_and_label(Role::TextInput, "Server address")
-        .click();
-    h.run_steps(2);
-    h.get_by_role_and_label(Role::TextInput, "Server address")
-        .type_text("127.0.0.1:9");
-    h.get_by_role_and_label(Role::TextInput, "Code").click();
-    h.run_steps(2);
-    h.get_by_role_and_label(Role::TextInput, "Code")
-        .type_text("ABCD-EFGH");
-    h.run_steps(2);
+    type_into(&mut h, "Code", "ABCD-EFGH");
     h.get_by_label("Sign in").click();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        h.run_steps(1);
-        if h.query_by_label_contains("Can't reach 127.0.0.1:9")
-            .is_some()
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "no error for a server that isn't there"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    wait_for(
+        &mut h,
+        "Can't reach 127.0.0.1:9",
+        "no error for a server that isn't there",
+    );
     assert!(server::load(&store).is_none());
-    assert_eq!(server::last_server(&store), "http://127.0.0.1:9");
+
+    // A second one isn't in use: it has Use.
+    h.get_by_label("Add a server").click();
+    h.run_steps(3);
+    type_into(&mut h, "Name", "Club");
+    type_into(&mut h, "Server address", "127.0.0.1:8");
+    h.get_by_label("Save").click();
+    h.run_steps(3);
+    let list = server::servers(&store);
+    assert_eq!(list.len(), 2);
+    assert!(list[0].in_use && !list[1].in_use);
+    assert_eq!(h.get_all_by_label("Use").count(), 1);
+    h.get_by_label("Use").click();
+    h.run_steps(3);
+    assert!(server::servers(&store)[1].in_use);
+    // Now Home has Use, and the sign-in form is Club's.
+    assert_eq!(h.get_all_by_label("In use").count(), 1);
+    assert_eq!(
+        h.get_all_by_role_and_label(Role::TextInput, "Code").count(),
+        1
+    );
+
+    // Edit renames it (the first Edit is Home's).
+    h.get_all_by_label("Edit").next().unwrap().click();
+    h.run_steps(3);
+    h.get_by_label("Edit server");
+    h.get_by_role_and_label(Role::TextInput, "Name").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "Name")
+        .type_text(" office");
+    h.run_steps(2);
+    h.get_by_label("Save").click();
+    h.run_steps(3);
+    assert_eq!(server::servers(&store)[0].title(), "Home office");
+    h.get_by_label("Home office");
+
+    // Delete asks first; Cancel keeps it.
+    h.get_all_by_label("Delete").next().unwrap().click();
+    h.run_steps(3);
+    h.get_by_label("Delete Home office?");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert_eq!(server::servers(&store).len(), 2);
+    h.get_all_by_label("Delete").next().unwrap().click();
+    h.run_steps(3);
+    // The dialog's Delete is the last one.
+    h.get_all_by_label("Delete").last().unwrap().click();
+    wait_until(
+        &mut h,
+        |_| server::servers(&store).len() == 1,
+        "Home office wasn't deleted",
+    );
+    h.run_steps(3);
+    assert!(h.query_by_label("Home office").is_none());
+    assert!(server::servers(&store)[0].in_use);
 
     // A QR code that isn't a sign-in (scanned, or its page opened the app)
-    // opens Technical settings and says so.
+    // opens the Servers page and says so.
     h.state_mut().open(Page::Results);
     h.run_steps(3);
     server::set_pending_link("WIFI:S:home;T:WPA;P:secret;;");
     h.run_steps(3);
-    assert_eq!(h.state().page(), &Page::Technical);
+    assert_eq!(h.state().page(), &Page::Servers);
     h.get_by_label_contains("isn't a Beep sign-in code");
-    // A Phones page QR code signs in with its server and code.
-    server::set_pending_link("http://127.0.0.1:9/link/WXYZ2345");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        h.run_steps(1);
-        if h.query_by_label_contains("Can't reach 127.0.0.1:9")
-            .is_some()
-        {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the QR code didn't sign in");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    // A Phones page QR code of a new server saves it and signs in to it.
+    server::set_pending_link("http://127.0.0.1:7/link/WXYZ2345");
+    wait_for(
+        &mut h,
+        "Can't reach 127.0.0.1:7",
+        "the QR code didn't sign in",
+    );
     assert!(
         h.query_by_label_contains("isn't a Beep sign-in code")
             .is_none()
     );
-    h.get_by_role_and_label(Role::TextInput, "Code");
+    let list = server::servers(&store);
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[1].server, "http://127.0.0.1:7");
 
     // Signed in (as a sign-in would have kept it).
     std::fs::write(
         store.dir().join("server.json"),
-        r#"{"server":"http://127.0.0.1:9","device_id":"d","device_key":"k",
-            "user_id":"0b0c6a8e-3f2d-4b7e-9a51-2a1f3c4d5e6f","email":"chris@example.com"}"#,
+        r#"{"servers":[{"id":1,"name":"","server":"http://127.0.0.1:9","device_id":"d",
+            "device_key":"k","user_id":"0b0c6a8e-3f2d-4b7e-9a51-2a1f3c4d5e6f",
+            "email":"chris@example.com"}],"use":1}"#,
     )
     .unwrap();
     platform::changed();
     h.run_steps(3);
-    h.get_by_label("Signed in to 127.0.0.1:9 as chris@example.com");
+    h.get_by_label("Signed in as chris@example.com");
     h.get_by_label("Sync now");
     h.get_by_label("Sign out");
     assert!(h.query_by_role_and_label(Role::TextInput, "Code").is_none());
 
-    // Signed in, a QR code doesn't sign in elsewhere.
-    server::set_pending_link("http://192.168.1.20:2022/link/WXYZ2345");
+    // Its QR code again: it says so, and stays.
+    server::set_pending_link("http://127.0.0.1:9/link/WXYZ2345");
     h.run_steps(3);
-    h.get_by_label("Signed in to 127.0.0.1:9 already. Sign out, then scan the code again.");
-    assert_eq!(server::load(&store).unwrap().server, "http://127.0.0.1:9");
+    h.get_by_label("Already signed in to 127.0.0.1:9.");
+    assert_eq!(server::servers(&store).len(), 1);
+    assert_eq!(server::load(&store).unwrap().device_key, "k");
 }

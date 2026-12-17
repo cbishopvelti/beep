@@ -512,9 +512,11 @@ for newer ones stays on the phone.
 The results can also sync with a Beep server of your own ([server/](server/README.md): an
 account, a Results page on the web, and the phone app's versions built and installed over
 adb). Start it, open its **Phones** page and press **Link a phone**, then on the phone open
-**Technical settings → Server**, type the address and the code it shows, and **Sign in**.
-From then on results, their heart rate logs, edited scores, notes and deletes go both ways,
-between the server and every phone signed in to the account: when the app opens, on a pull to
+**Servers**, tap **Scan QR code** (or **Add a server** with its address, then type the code
+it shows and **Sign in**). Add as many servers as you like: **Use** switches between them,
+and each keeps its sign-in, so switching back needs no new code. Results, their heart rate
+logs, edited scores, notes and deletes go both ways between the server in use and every phone
+signed in to the account: when the app opens, on a pull to
 sync, after a result comes in or changes, and on **Sync now**. Signing out leaves the
 results on the phone.
 

@@ -41,7 +41,7 @@ defmodule BeepWeb.DevicesPage do
 
     <section id="link-phone" class="mt-6 rounded-box border border-base-300 p-4">
       {%if @code}
-        <p>In the Beep Test app, open Technical settings, then Server, and tap Scan QR code. Or enter this server's address and this code there.</p>
+        <p>In the Beep Test app, open Servers and tap Scan QR code. Or add this server by its address there and enter this code.</p>
         <div class="mt-4 flex flex-col items-center gap-3">
           {%if @qr}<img id="link-qr" src={@qr} alt="QR code to sign in Beep Test" width="240" height="240" class="rounded-box bg-white p-2" />{/if}
           {%if @server_url}<p id="link-server" class="font-mono text-lg">{@server_url}</p>{/if}

@@ -25,7 +25,8 @@ fn phone(url: &str, email: &str, password: &str) -> Phone {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     let a = server::sign_in_with_password(url, email, password, "e2e phone").unwrap();
-    server::signed_in(&store, &a).unwrap();
+    let id = server::add(&store, "", url);
+    server::signed_in(&store, id, &a).unwrap();
     Phone { _dir: dir, store }
 }
 
@@ -122,7 +123,8 @@ fn two_phones_sync_through_the_server() {
     assert!(server::load(&b.store).is_none());
     assert!(b.store.result(&f2).is_some());
     let a2 = server::sign_in_with_password(&url, &email, &password, "e2e phone").unwrap();
-    server::signed_in(&b.store, &a2).unwrap();
+    let id = server::find_or_add(&b.store, &url);
+    server::signed_in(&b.store, id, &a2).unwrap();
     sync(&b);
     sync(&a);
     assert!(a.store.result(&f2).is_some());
