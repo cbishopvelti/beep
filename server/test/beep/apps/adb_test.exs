@@ -40,7 +40,7 @@ defmodule Beep.Apps.AdbTest do
     {:ok, dir: dir}
   end
 
-  test "the Apps page runs adb only for the first account, from this machine and its network" do
+  test "the Phones page runs adb only for the first account, from this machine and its network" do
     first = Beep.AccountsFixtures.user_fixture()
     other = Beep.AccountsFixtures.user_fixture()
     # Made in the same second: the first account is the one made earlier.
@@ -60,20 +60,20 @@ defmodule Beep.Apps.AdbTest do
     outside = server.("203.0.113.9", %{}, first)
     not_first = server.("127.0.0.1", %{}, other)
 
-    assert BeepWeb.AppsPage.allowed?(local) and BeepWeb.AppsPage.allowed?(lan)
+    assert BeepWeb.PhoneApps.allowed?(local) and BeepWeb.PhoneApps.allowed?(lan)
 
-    refute BeepWeb.AppsPage.allowed?(proxied) or BeepWeb.AppsPage.allowed?(outside) or
-             BeepWeb.AppsPage.allowed?(not_first)
+    refute BeepWeb.PhoneApps.allowed?(proxied) or BeepWeb.PhoneApps.allowed?(outside) or
+             BeepWeb.PhoneApps.allowed?(not_first)
 
     # Its commands do nothing for them: no adb, no answer.
     for op <- [:adb, :adb_qr_new, :adb_qr_wait],
         server <- [proxied, not_first] do
       params = %{op: "connect", address: "10.0.0.2:5555", name: "x", password: "y"}
-      assert BeepWeb.AppsPage.command(op, params, server) == server
+      assert BeepWeb.PhoneApps.command(op, params, server) == server
     end
 
     assert %{next_action: %{name: :done}} =
-             BeepWeb.AppsPage.command(:adb, %{op: "devices"}, local)
+             BeepWeb.PhoneApps.command(:adb, %{op: "devices"}, local)
   end
 
   test "a pairing that worked is remembered for next time", %{dir: dir} do
@@ -248,29 +248,29 @@ defmodule Beep.Apps.AdbTest do
   test "a phone's line says which version it has, and offers the checkout's build" do
     build = %{code: 200, name: "0.1.185"}
 
-    line = BeepWeb.AppsPage.phone_line({:ok, %{code: 200, name: "0.1.185"}}, build)
+    line = BeepWeb.PhoneApps.phone_line({:ok, %{code: 200, name: "0.1.185"}}, build)
     assert line.installed =~ "Has 0.1.185, built "
     assert line.update == "Up to date"
     assert line.button == "Reinstall"
 
-    line = BeepWeb.AppsPage.phone_line({:ok, %{code: 100, name: "0.1.180"}}, build)
+    line = BeepWeb.PhoneApps.phone_line({:ok, %{code: 100, name: "0.1.180"}}, build)
     assert line.installed =~ "Has 0.1.180, built "
     assert line.update == "This checkout's build is newer"
     assert line.button == "Update to 0.1.185"
     assert line.install_title == "Beep Test 0.1.185"
 
     # A newer build than the checkout's: no button that would go back.
-    line = BeepWeb.AppsPage.phone_line({:ok, %{code: 300, name: "0.1.190"}}, build)
+    line = BeepWeb.PhoneApps.phone_line({:ok, %{code: 300, name: "0.1.190"}}, build)
     assert line.update == "Newer than this checkout's build"
     assert line.button == nil
 
-    line = BeepWeb.AppsPage.phone_line({:ok, nil}, build)
+    line = BeepWeb.PhoneApps.phone_line({:ok, nil}, build)
     assert line.installed == "Beep Test isn't installed"
     assert line.button == "Install 0.1.185"
 
     # No build here: nothing to install.
-    assert BeepWeb.AppsPage.phone_line({:ok, nil}, nil).button == nil
-    assert BeepWeb.AppsPage.phone_line({:ok, %{code: 100, name: "0.1.180"}}, nil).button == nil
+    assert BeepWeb.PhoneApps.phone_line({:ok, nil}, nil).button == nil
+    assert BeepWeb.PhoneApps.phone_line({:ok, %{code: 100, name: "0.1.180"}}, nil).button == nil
   end
 
   test "an install that would go back says why, and isn't forced", %{dir: dir} do

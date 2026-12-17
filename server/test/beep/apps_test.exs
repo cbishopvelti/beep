@@ -84,7 +84,7 @@ defmodule Beep.AppsTest do
              watch: "0.0.21"
            }
 
-    assert BeepWeb.AppsPage.source(build) ==
+    assert BeepWeb.PhoneApps.source(build) ==
              "feat/checkout-apk @ 1a2b3c4, with changes not committed: a = b: the Apps page"
   end
 
@@ -94,12 +94,12 @@ defmodule Beep.AppsTest do
     assert %{name: "0.1.185", branch: nil, commit: nil, dirty: false, watch: nil} =
              build = Apps.android_build()
 
-    assert BeepWeb.AppsPage.source(build) == nil
+    assert BeepWeb.PhoneApps.source(build) == nil
 
     # A detached HEAD has a commit and no branch.
     File.write!(Path.join(build_dir(), "beep-apk-source"), "branch=\ncommit=1a2b3c4d5e\n")
     assert %{branch: nil, commit: "1a2b3c4d5e", subject: nil} = build = Apps.android_build()
-    assert BeepWeb.AppsPage.source(build) == "a detached HEAD @ 1a2b3c4"
+    assert BeepWeb.PhoneApps.source(build) == "a detached HEAD @ 1a2b3c4"
   end
 
   test "an APK with nothing beside it is still a build, dated by its file", %{build: build} do
@@ -124,11 +124,11 @@ defmodule Beep.AppsTest do
   test "the page says when the checkout has moved on from what was built" do
     build = %{commit: "1a2b3c4d5e6f"}
 
-    assert BeepWeb.AppsPage.moved(build, %{branch: "main", commit: "1a2b3c4d5e6f"}) == nil
-    assert BeepWeb.AppsPage.moved(build, nil) == nil
-    assert BeepWeb.AppsPage.moved(%{commit: nil}, %{branch: "main", commit: "9f8e7d6c5b"}) == nil
+    assert BeepWeb.PhoneApps.moved(build, %{branch: "main", commit: "1a2b3c4d5e6f"}) == nil
+    assert BeepWeb.PhoneApps.moved(build, nil) == nil
+    assert BeepWeb.PhoneApps.moved(%{commit: nil}, %{branch: "main", commit: "9f8e7d6c5b"}) == nil
 
-    assert BeepWeb.AppsPage.moved(build, %{branch: "main", commit: "9f8e7d6c5b4a"}) =~
+    assert BeepWeb.PhoneApps.moved(build, %{branch: "main", commit: "9f8e7d6c5b4a"}) =~
              "The checkout has moved on since, to main @ 9f8e7d6."
   end
 

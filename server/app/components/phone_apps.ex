@@ -1,30 +1,30 @@
-defmodule BeepWeb.AppsPage do
+defmodule BeepWeb.PhoneApps do
   @moduledoc """
-  The phone app built from this checkout, and the phones adb sees on this machine.
+  The bottom of the Phones page (`BeepWeb.DevicesPage`) for the server's first account: the
+  phone app built from this checkout, and the phones adb sees on this machine.
 
   - **Phone app** (`Beep.Apps.android_build/0`): the one build there is, made from the checkout
     the server runs from by `bin/ensure-android-apk`, which clawswap runs on `up` and after every
-    switch and pull. The page shows its version (`0.1.185`), when it was built, the branch and
+    switch and pull. It shows the build's version (`0.1.185`), when it was built, the branch and
     commit, the watch app it carries, and Download; and says so when the checkout has moved on
     since, or the last build didn't happen (`Beep.Apps.android_build_status/0`).
-  - **Phones** (`Beep.Apps.Adb`, as blink's Apps page): each phone adb sees, plugged in or over
-    wireless debugging, with the version it has, whether this build is newer, and Install. A
-    build older than the phone's is never forced on it: that would mean uninstalling, which
-    deletes the phone's results. Below, pairing and connecting a phone over Wi-Fi.
+  - **Phones** (`Beep.Apps.Adb`, as blink's Apps page; only where adb is on,
+    `Beep.Apps.adb_install?/0`: off in production unless `BEEP_ADB=1`): each phone adb sees, plugged in
+    or over wireless debugging, with the version it has, whether this build is newer, and
+    Install. A build older than the phone's is never forced on it: that would mean uninstalling,
+    which deletes the phone's results. Below, pairing and connecting a phone over Wi-Fi.
 
-  It runs commands on this machine, so the page is only for the server's first account
+  It runs commands on this machine, so it's only for the server's first account
   (`Beep.Accounts.first_user?/1`), and only from this machine or its local network
-  (`allowed?/1`).
+  (`allowed?/1`); for anyone else it draws nothing. A page's middleware doesn't cover its
+  components' commands, so this has `BeepWeb.RequireUser` of its own, and each command checks
+  `allowed?/1` again.
   """
 
-  use Hologram.Page
+  use Hologram.Component
 
   alias Beep.Apps
   alias Beep.Apps.Adb
-
-  route("/apps")
-
-  layout(BeepWeb.MainLayout, wide: true)
 
   middleware(BeepWeb.RequireUser)
 
@@ -52,13 +52,8 @@ defmodule BeepWeb.AppsPage do
 
   def template do
     ~HOLO"""
-    <h1 class="text-2xl font-semibold">Apps</h1>
-    {%if !@allowed}
-      <p id="apps-not-allowed" class="mt-4 text-base-content/70">This page installs the phone app with adb on the computer running this server, so it's only for the server's first account, from this computer or its local network.</p>
-    {%else}
-    <p class="mt-2 text-base-content/70">The phone app built from this checkout, and the phones adb sees on this computer.</p>
-
-    <section id="build" class="mt-6 rounded-box border border-base-300 p-4">
+    {%if @allowed}
+    <section id="build" class="mt-8 rounded-box border border-base-300 p-4">
       <h2 class="text-lg font-semibold">Phone app</h2>
       {%if @build.present}
         <div class="mt-2 flex flex-wrap items-center gap-2">
@@ -75,14 +70,13 @@ defmodule BeepWeb.AppsPage do
       {%if @build.status}<p id="build-status" class="mt-2 text-sm text-warning">{@build.status}</p>{/if}
     </section>
 
+    {%if @adb}
     <section id="phones" class="mt-6 rounded-box border border-base-300 p-4">
       <div class="flex items-center gap-2">
         <h2 class="text-lg font-semibold">Phones</h2>
         <button id="adb-refresh" class="btn btn-xs" disabled={@busy} $click={:run, op: "devices", label: "Looking for phones…"}>Refresh</button>
       </div>
-      {%if !@adb}
-        <p id="adb-off" class="mt-2 text-sm text-base-content/70">adb is turned off on this server (BEEP_ADB=0).</p>
-      {%else}{%if @devices_error}
+      {%if @devices_error}
         <p id="adb-devices-error" class="mt-2 text-sm text-error">{@devices_error}</p>
       {%else}{%if @devices == nil}
         <p id="adb-looking" class="mt-2 text-sm text-base-content/70">Looking for phones…</p>
@@ -114,45 +108,43 @@ defmodule BeepWeb.AppsPage do
             </li>
           {/for}
         </ul>
-      {/if}{/if}{/if}{/if}
+      {/if}{/if}{/if}
 
-      {%if @adb}
-        <details id="adb-wifi" class="mt-4">
-          <summary class="cursor-pointer text-sm font-medium">Connect a phone over Wi-Fi</summary>
-          <ol class="mt-2 list-decimal space-y-3 pl-5 text-sm">
-            <li>Put the phone on the same Wi-Fi as this computer. In Settings &gt; Developer options, turn on <strong>Wireless debugging</strong> and open it.</li>
-            <li>
-              Pair it, which you only do once. Tap <strong>Pair device with QR code</strong> and scan this computer's QR code with the phone:
-              <div class="mt-2">
-                {%if @qr}
-                  <div id="adb-qr" class="flex flex-wrap items-center gap-4">
-                    <img src={@qr.src} width="200" height="200" alt="QR code for the phone's Pair device with QR code" class="rounded-box bg-white p-2" />
-                    <div class="max-w-xs space-y-2">
-                      <p id="adb-qr-waiting">Waiting for the phone to scan it. It pairs by itself, then shows up under Phones.</p>
-                      <button id="adb-qr-cancel" class="btn btn-xs btn-outline" $click="qr_cancel">Cancel</button>
-                    </div>
+      <details id="adb-wifi" class="mt-4">
+        <summary class="cursor-pointer text-sm font-medium">Connect a phone over Wi-Fi</summary>
+        <ol class="mt-2 list-decimal space-y-3 pl-5 text-sm">
+          <li>Put the phone on the same Wi-Fi as this computer. In Settings &gt; Developer options, turn on <strong>Wireless debugging</strong> and open it.</li>
+          <li>
+            Pair it, which you only do once. Tap <strong>Pair device with QR code</strong> and scan this computer's QR code with the phone:
+            <div class="mt-2">
+              {%if @qr}
+                <div id="adb-qr" class="flex flex-wrap items-center gap-4">
+                  <img src={@qr.src} width="200" height="200" alt="QR code for the phone's Pair device with QR code" class="rounded-box bg-white p-2" />
+                  <div class="max-w-xs space-y-2">
+                    <p id="adb-qr-waiting">Waiting for the phone to scan it. It pairs by itself, then shows up above.</p>
+                    <button id="adb-qr-cancel" class="btn btn-xs btn-outline" $click="qr_cancel">Cancel</button>
                   </div>
-                {%else}
-                  <button id="adb-qr-start" class="btn btn-sm" disabled={@busy} $click="qr_start">Show QR code</button>
-                {/if}
-              </div>
-              <p class="mt-3">Or tap <strong>Pair device with pairing code</strong>, and enter the IP address and port and the code it shows. The phone's IP address from last time is filled in, but the pairing port is new each time.</p>
-              <form id="adb-pair" class="mt-2 flex flex-wrap gap-2" $submit="pair">
-                <input name="address" class="input input-sm w-48" placeholder="192.168.1.20:37123" autocomplete="off" value={@pair_address} />
-                <input name="code" class="input input-sm w-28" placeholder="Code" inputmode="numeric" autocomplete="off" />
-                <button type="submit" class="btn btn-sm" disabled={@busy}>Pair</button>
-              </form>
-            </li>
-            <li>
-              After pairing, the phone usually shows up above by itself. If it doesn't, enter the IP address and port from the Wireless debugging screen, under <strong>IP address &amp; Port</strong>. It's a different port from pairing's, and it changes when wireless debugging restarts.
-              <form id="adb-connect" class="mt-2 flex flex-wrap gap-2" $submit="connect">
-                <input name="address" class="input input-sm w-48" placeholder="192.168.1.20:41234" autocomplete="off" value={@connect_address} />
-                <button type="submit" class="btn btn-sm" disabled={@busy}>Connect</button>
-              </form>
-            </li>
-          </ol>
-        </details>
-      {/if}
+                </div>
+              {%else}
+                <button id="adb-qr-start" class="btn btn-sm" disabled={@busy} $click="qr_start">Show QR code</button>
+              {/if}
+            </div>
+            <p class="mt-3">Or tap <strong>Pair device with pairing code</strong>, and enter the IP address and port and the code it shows. The phone's IP address from last time is filled in, but the pairing port is new each time.</p>
+            <form id="adb-pair" class="mt-2 flex flex-wrap gap-2" $submit="pair">
+              <input name="address" class="input input-sm w-48" placeholder="192.168.1.20:37123" autocomplete="off" value={@pair_address} />
+              <input name="code" class="input input-sm w-28" placeholder="Code" inputmode="numeric" autocomplete="off" />
+              <button type="submit" class="btn btn-sm" disabled={@busy}>Pair</button>
+            </form>
+          </li>
+          <li>
+            After pairing, the phone usually shows up above by itself. If it doesn't, enter the IP address and port from the Wireless debugging screen, under <strong>IP address &amp; Port</strong>. It's a different port from pairing's, and it changes when wireless debugging restarts.
+            <form id="adb-connect" class="mt-2 flex flex-wrap gap-2" $submit="connect">
+              <input name="address" class="input input-sm w-48" placeholder="192.168.1.20:41234" autocomplete="off" value={@connect_address} />
+              <button type="submit" class="btn btn-sm" disabled={@busy}>Connect</button>
+            </form>
+          </li>
+        </ol>
+      </details>
 
       {%for earlier <- @earlier}
         {%if Map.get(earlier, :title)}<p class="adb-result-title mt-3 text-sm font-medium">{earlier.title}</p>{/if}
@@ -167,6 +159,7 @@ defmodule BeepWeb.AppsPage do
         <pre id="adb-result" class={"mt-1 whitespace-pre-wrap text-sm #{if @result.ok do "text-success" else "text-error" end}"}>{@result.output}</pre>
       {/if}
     </section>
+    {/if}
 
     {/if}
     """

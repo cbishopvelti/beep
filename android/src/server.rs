@@ -77,7 +77,7 @@ pub struct Token {
     pub app: Option<Value>,
 }
 
-/// The phone app build a server offers (its Apps page's), as it says with
+/// The phone app build a server offers (its Phones page's), as it says with
 /// each sync token (`Beep.Apps.for_phones/0`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServerApp {

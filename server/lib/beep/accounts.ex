@@ -28,7 +28,7 @@ defmodule Beep.Accounts do
 
   @doc """
   The server's first account: the one that may build phone app versions and install them with
-  adb (`BeepWeb.AppsPage`), since that runs commands on this machine. Nil with no accounts.
+  adb (`BeepWeb.PhoneApps`), since that runs commands on this machine. Nil with no accounts.
   """
   def first_user do
     Repo.one(from u in User, order_by: [asc: u.inserted_at, asc: u.id], limit: 1)

@@ -2,7 +2,7 @@ defmodule BeepWeb.LocalOnly do
   @moduledoc """
   Lets through only requests made on this machine or its local network, not ones that came in
   through a proxy (told apart by the `X-Forwarded-*` headers it adds). For `/dev/mailbox`, which
-  shows every emailed sign-in link, and for running adb and builds from the Apps page
+  shows every emailed sign-in link, and for running adb and builds from the Phones page
   (`local_request?/1`, which takes a Hologram request too).
   """
   import Plug.Conn

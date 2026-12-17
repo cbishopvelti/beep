@@ -10,8 +10,7 @@ over adb. Elixir, Phoenix and [Hologram](https://hologram.page), with
 | **Results** (`/`) | Every result the account's phones synced: score (and the recorded one when it was edited), when, the course and speeds, distance, time, heart rate, the note. Delete deletes it on the phones too. Updates live.. With more than one test type, the phone's filter above them: **All** and a chip a test type (course, speeds and treadmill setting) in its dots' colour, as many lit as you pick. |
 | **Graph** (`/graph`) | The results over time, a dot a result up a level axis (7.5 of 10 is halfway up level 7), coloured by test type, as the phone's Progress page. The same filter (its picks are shared with Results), and the dates: **1 month** to **All time**, or any **From** and **To**. Click a dot for that result. |
 | **Heart rate** (`/heart`) | Each result's heart rate from its start, all in one chart: the newest the solid line, each older one a little fainter. **Levels** draws each test by level instead of by time, every level the same width, so tests with different timings line up level by level. The same test type filter as Results and Graph (its picks shared with them); a slider and a box for how many of the newest to show. The lines are red, or each its type's colour when more than one type shows. Pick a result under the chart to bring its line forward. Readings under 50% confidence are left out, as on the phone, unless asked for. Updates live. |
-| **Phones** (`/devices`) | **Link a phone**: a QR code to scan with the phone app's **Servers** → **Scan QR code** (or the phone's camera: it opens `/link/<code>`, which opens the app), and the same code with this server's address to type in there instead. The phones signed in, with Unlink. |
-| **Apps** (`/apps`) | The phone app built from this checkout, and installing it on phones. Only for the first account, and only opened on the computer the server runs on. |
+| **Phones** (`/devices`) | **Link a phone**: a QR code to scan with the phone app's **Servers** → **Scan QR code** (or the phone's camera: it opens `/link/<code>`, which opens the app), and the same code with this server's address to type in there instead. The phones signed in, with Unlink. For the first account, opened on the computer the server runs on (or its local network), also the phone app built from this checkout and installing it on phones with adb (it was the Apps page). |
 | **Account** | Email and password. |
 
 ## Running it
@@ -33,8 +32,8 @@ another branch and restarts it. While clawswap runs it, the server's pages have 
 with the branch, **Branches** (clawswap's page, http://localhost:27390/p/beep) and **Pull**
 (`priv/static/dev/clawswap.js`; `CLAWSWAP_URL=` turns it off). It uses port 2022.
 
-Open it and **Register**: the first account can always register, and it's the one the Apps page
-is for. After that registration is closed unless `BEEP_OPEN_REGISTRATION=1`. Data is kept in
+Open it and **Register**: the first account can always register, and it's the one the Phones
+page shows the phone app's build and adb to. After that registration is closed unless `BEEP_OPEN_REGISTRATION=1`. Data is kept in
 `server/priv/bdb/dev`.
 
 To use it from the phone, the phone has to reach the computer: on the same Wi-Fi, the Phones
@@ -48,14 +47,15 @@ Settings (environment variables):
 | `PORT` | The port, 2022. |
 | `BEEP_OPEN_REGISTRATION` | `1`: anyone may register. |
 | `BEEP_SYNC_URL` | Where phones open the sync link, if not `ws(s)://<this address>/v1/ws`. |
-| `BEEP_REPO` | The beep checkout whose build of the phone app the Apps page offers (in dev, this one). |
+| `BEEP_REPO` | The beep checkout whose build of the phone app the Phones page offers (in dev, this one). |
 | `BEEP_ANDROID_TARGETS` | For `bin/ensure-android-apk`: the ABIs it builds, `arm64-v8a` (a phone's); add `x86_64` for an emulator. `BEEP_ANDROID_BUILD=0` turns the build off. |
 | `ANDROID_HOME`, `JAVA_HOME` | For `bin/ensure-android-apk`: the SDK and JDK 17. Found in `~/Android/Sdk` and `~/.local/share/blink/jdk-17` when not set. |
-| `ADB` | adb, if not on the PATH or in the SDK. `BEEP_ADB=0` turns adb off. |
+| `ADB` | adb, if not on the PATH or in the SDK. |
+| `BEEP_ADB` | `0`: no adb, and the Phones page leaves out its phones on this computer. That is the default in production, where `1` turns it on. |
 
 Production (`MIX_ENV=prod mix phx.server`) also needs `SECRET_KEY_BASE` and `BDB_DATA_DIR`.
 
-## The phone app (Apps page)
+## The phone app (Phones page)
 
 - **Phone app**: the one build the page has is the checkout's own, made by
   `bin/ensure-android-apk` (`./gradlew assembleDebug -PrustTargets=arm64-v8a` in `android/`, when

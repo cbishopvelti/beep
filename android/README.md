@@ -139,7 +139,7 @@ The APK is `app/build/outputs/apk/debug/app-debug.apk`.
 `bin/ensure-android-apk` (at the repo root) builds that APK when it's missing or older than what
 it's built from, finding the SDK and JDK itself, and leaves beside it what it was built from
 (`app/build/beep-apk-source`) and how the run went (`app/build/beep-apk-status`). clawswap runs it
-on `up` and after every switch and pull, and the server's Apps page shows that build and installs
+on `up` and after every switch and pull, and the server's Phones page shows that build and installs
 it on phones over adb (`server/README.md`, "The phone app").
 
 Logs: every line the app writes to logcat is in its own process, so filter by that, which takes
@@ -227,7 +227,7 @@ font size setting.
 ## Version
 
 The version is Cargo.toml's major.minor and a build number, as `0.1.185`: the APK's `versionName`,
-which Technical settings and the server's Apps and Phones pages show. The build number is how many
+which Technical settings and the server's Phones page shows. The build number is how many
 commits changed the app (`tools/build-number`: `android/` without its README, tests and tools, and
 `server/priv/client_schema`), so it goes up by itself with every commit that changes the app, the
 same commit has the same number on any machine, and nothing is committed for it. A build with

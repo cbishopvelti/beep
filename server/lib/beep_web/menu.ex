@@ -1,21 +1,18 @@
 defmodule BeepWeb.Menu do
   @moduledoc """
   The menu along the top of every signed-in page, the same on the Phoenix pages
-  (`BeepWeb.Layouts`) and the Hologram ones (`BeepWeb.MainLayout`). Apps is only for the server's
-  first account (`Beep.Accounts.first_user?/1`): it runs adb and builds on this machine.
+  (`BeepWeb.Layouts`) and the Hologram ones (`BeepWeb.MainLayout`).
   """
 
   @doc "The menu's pages, in order: `%{href, label, icon, id}`."
-  def items(admin?) do
+  def items do
     [
       %{href: "/", label: "Results", icon: "hero-chart-bar", id: "menu-results"},
       %{href: "/graph", label: "Graph", icon: "hero-presentation-chart-line", id: "menu-graph"},
       %{href: "/heart", label: "Heart rate", icon: "hero-heart", id: "menu-heart"},
       %{href: "/devices", label: "Phones", icon: "hero-device-phone-mobile", id: "menu-devices"},
-      admin? && %{href: "/apps", label: "Apps", icon: "hero-arrow-down-tray", id: "menu-apps"},
       %{href: "/users/settings", label: "Account", icon: "hero-user-circle", id: "menu-account"}
     ]
-    |> Enum.filter(& &1)
   end
 
   @doc "The menu item a path is under (`/results/...` is Results)."
@@ -25,7 +22,6 @@ defmodule BeepWeb.Menu do
       String.starts_with?(path, "/graph") -> "/graph"
       String.starts_with?(path, "/heart") -> "/heart"
       String.starts_with?(path, "/devices") -> "/devices"
-      String.starts_with?(path, "/apps") -> "/apps"
       String.starts_with?(path, "/users/settings") -> "/users/settings"
       true -> nil
     end

@@ -40,6 +40,8 @@ defmodule BeepWeb.Router do
     pipe_through [:browser, :require_authenticated_user]
 
     get "/downloads/beep.apk", ApkController, :download
+    # The Apps page is the bottom of Phones now.
+    get "/apps", ApkController, :apps
   end
 
   # Enable the Swoosh mailbox preview in development

@@ -22,7 +22,7 @@
     # (or at BDB_PATH). bin/ensure-bdb clones it when it's missing and fast-forwards a clean main.
     [label: "Checking out bdb", run: "bin/ensure-bdb"],
     [label: "mix setup", run: "test -d deps || mix setup", cwd: "server"],
-    # The phone app's APK, which the server's Apps page shows and installs over adb: built from
+    # The phone app's APK, which the server's Phones page shows and installs over adb: built from
     # this checkout when it's missing or older than android/ (or the table it shares with the
     # server, or bdb). It skips, saying why, on a machine without the Android SDK, a JDK or
     # cargo-ndk.

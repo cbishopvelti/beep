@@ -116,7 +116,7 @@ defmodule Beep.MixProject do
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},
       {:gettext, "~> 1.1"},
-      # The QR code that pairs a phone with adb over Wi-Fi (the Apps page).
+      # The QR code that pairs a phone with adb over Wi-Fi (the Phones page).
       {:eqrcode, "~> 0.3"},
       {:jason, "~> 1.2"},
       {:bandit, "~> 1.5"}

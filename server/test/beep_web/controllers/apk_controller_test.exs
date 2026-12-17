@@ -58,4 +58,8 @@ defmodule BeepWeb.ApkControllerTest do
 
     assert ctx.conn |> get(~p"/downloads/beep.apk") |> text_response(404) == "Not found"
   end
+
+  test "the old Apps page sends you to Phones, where it is now", ctx do
+    assert ctx.conn |> get("/apps") |> redirected_to() == "/devices"
+  end
 end

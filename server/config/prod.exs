@@ -19,6 +19,10 @@ config :beep, BeepWeb.Endpoint,
     ]
   ]
 
+# No adb on the Phones page (Beep.Apps.adb_install?/0) unless BEEP_ADB=1: it's for the computer
+# you develop on.
+config :beep, Beep.Apps, adb: false
+
 # Configure Swoosh API Client
 config :swoosh, api_client: Swoosh.ApiClient.Req
 

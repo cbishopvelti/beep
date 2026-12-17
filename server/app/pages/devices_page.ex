@@ -6,6 +6,10 @@ defmodule BeepWeb.DevicesPage do
   can also sign in with your email and password; those show up here too. The list changes as
   phones sign in, sign out and sync, without a reload (`Beep.Devices.channel/1`); a phone signing
   in while a code is shown takes the code away and says it signed in.
+
+  For the server's first account, from this machine or its local network, the page goes on with
+  what was the Apps page (`BeepWeb.PhoneApps`): the phone app built from this checkout, and
+  installing it with adb on the phones plugged into this computer or paired over Wi-Fi.
   """
 
   use Hologram.Page
@@ -101,6 +105,8 @@ defmodule BeepWeb.DevicesPage do
         </ul>
       {/if}
     </section>
+
+    <BeepWeb.PhoneApps cid="phone_apps" />
 
     {%if @sign_outs != []}
       <section id="sign-outs" class="mt-8">
