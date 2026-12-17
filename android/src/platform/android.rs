@@ -794,6 +794,50 @@ pub fn keep_screen_on(on: bool) {
     );
 }
 
+/// Whether Android shows the "Beep test running" notification
+/// (`Notices.shown`: notifications allowed, its channel not turned off).
+pub fn notice_shown() -> bool {
+    let mut out = true;
+    with_env(
+        |env, ctx| {
+            let notices = app_class(env, ctx, &format!("{PKG}.Notices"))?;
+            out = env
+                .call_static_method(
+                    &notices,
+                    "shown",
+                    "(Landroid/content/Context;)Z",
+                    &[JValue::Object(ctx)],
+                )?
+                .z()?;
+            Ok(())
+        },
+        "notification shown",
+    );
+    out
+}
+
+/// Technical settings' button for that notification (`Notices.allow`):
+/// Android's question the first time, else the app's notification
+/// settings.
+pub fn allow_notice() {
+    let Some(activity) = activity() else {
+        return;
+    };
+    with_env(
+        |env, ctx| {
+            let notices = app_class(env, ctx, &format!("{PKG}.Notices"))?;
+            env.call_static_method(
+                &notices,
+                "allow",
+                "(Landroid/app/Activity;)V",
+                &[JValue::Object(activity.as_obj())],
+            )?;
+            Ok(())
+        },
+        "notification settings",
+    );
+}
+
 /// Back on the first page: the app goes to the background, as back does
 /// for an app with nowhere to go back to. winit reports every key as
 /// handled, so Android never does it itself. `moveTaskToBack`, not

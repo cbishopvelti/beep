@@ -486,9 +486,9 @@ pub const HAS_BLUETOOTH: bool = cfg!(target_os = "android");
 
 #[cfg(target_os = "android")]
 pub use android::{
-    beep, density, device_name, font_scale, install_apk, keep_screen_on, keep_watch,
-    keyboard_wanted, leave, light_bars, motion_sensors, nav_bar_px, ready_voice, restart_keyboard,
-    say, scan_qr, send_line, share_file, status_bar_px, system_dark, take_motion,
+    allow_notice, beep, density, device_name, font_scale, install_apk, keep_screen_on, keep_watch,
+    keyboard_wanted, leave, light_bars, motion_sensors, nav_bar_px, notice_shown, ready_voice,
+    restart_keyboard, say, scan_qr, send_line, share_file, status_bar_px, system_dark, take_motion,
 };
 
 /// Whether [`scan_qr`] does anything here: the phone has Google's code
@@ -746,6 +746,33 @@ pub fn location_off() -> bool {
 /// Asks for "Nearby devices" (Android only).
 #[cfg(not(target_os = "android"))]
 pub fn request_bluetooth() {}
+
+/// Whether Android shows the "Beep test running" notification while a
+/// test runs (`TestService`'s): Technical settings says so. The desktop
+/// has none to show: shown, unless `BEEP_NOTICE=off` pretends otherwise.
+#[cfg(not(target_os = "android"))]
+pub fn notice_shown() -> bool {
+    std::env::var("BEEP_NOTICE").as_deref() != Ok("off")
+}
+
+/// Technical settings' button for that notification: Android asks to
+/// allow notifications, or opens the app's notification settings. The
+/// desktop counts it ([`notice_asked`]).
+#[cfg(not(target_os = "android"))]
+pub fn allow_notice() {
+    log::info!("notification settings");
+    NOTICE_ASKED.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "android"))]
+static NOTICE_ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// How many times [`allow_notice`] was called (the desktop only, for the
+/// tests).
+#[cfg(not(target_os = "android"))]
+pub fn notice_asked() -> u64 {
+    NOTICE_ASKED.load(Ordering::Relaxed)
+}
 
 /// The name a server's Phones page shows for this device: the phone's
 /// model on Android.

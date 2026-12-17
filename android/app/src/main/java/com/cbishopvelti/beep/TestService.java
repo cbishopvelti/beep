@@ -24,7 +24,8 @@ import android.util.Log;
  */
 public final class TestService extends Service {
     private static final String TAG = "beep";
-    private static final String CHANNEL = "test";
+    /** Its notification channel (Notices reads it). */
+    static final String CHANNEL = "test";
     /** Not WatchService's (2). */
     private static final int NOTIFICATION = 3;
     /** Longer than any test (level 21 ends inside 25 minutes), in case it's never stopped. */
