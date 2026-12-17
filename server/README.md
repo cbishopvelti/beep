@@ -7,7 +7,9 @@ over adb. Elixir, Phoenix and [Hologram](https://hologram.page), with
 
 | Page | What |
 | --- | --- |
-| **Results** (`/`) | Every result the account's phones synced: score (and the recorded one when it was edited), when, the course and speeds, distance, time, heart rate, the note. Delete deletes it on the phones too. Updates live. |
+| **Results** (`/`) | Every result the account's phones synced: score (and the recorded one when it was edited), when, the course and speeds, distance, time, heart rate, the note. Delete deletes it on the phones too. Updates live.. With more than one test type, the phone's filter above them: **All** and a chip a test type (course, speeds and treadmill setting) in its dots' colour, as many lit as you pick. |
+| **Graph** (`/graph`) | The results over time, a dot a result up a level axis (7.5 of 10 is halfway up level 7), coloured by test type, as the phone's Progress page. The same filter (its picks are shared with Results), and the dates: **1 month** to **All time**, or any **From** and **To**. Click a dot for that result. |
+| **Heart rate** (`/heart`) | Each result's heart rate from its start, all in one chart: the newest the solid line, each older one fainter. The same test type filter as Results and Graph (its picks shared with them); a slider and a box for how many of the newest to show. The lines are red, or each its type's colour when more than one type shows. Pick a result under the chart to bring its line forward. Readings under 50% confidence are left out, as on the phone, unless asked for. Updates live. |
 | **Phones** (`/devices`) | **Link a phone**: a QR code to scan with the phone app's **Servers** → **Scan QR code** (or the phone's camera: it opens `/link/<code>`, which opens the app), and the same code with this server's address to type in there instead. The phones signed in, with Unlink. |
 | **Apps** (`/apps`) | The phone app built from this checkout, and installing it on phones. Only for the first account, and only opened on the computer the server runs on. |
 | **Account** | Email and password. |
