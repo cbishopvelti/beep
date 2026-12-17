@@ -393,21 +393,21 @@ fn watch_app_row(ui: &mut egui::Ui, watch: &WatchState, offered: bool) {
     let (dot, summary) = app_summary(have, &ours.version, &update);
     let wrong = matches!(dot, Dot::Amber | Dot::Red) || have.is_none();
     status::row(ui, "Watch app", Some(dot), &summary, wrong, |ui| {
+        // Each with when it was made: the watch only says its version, so
+        // its date is this repository's for that version, when it has one.
+        let dated = |v: &str| {
+            let shown = format!("Beep Test {}", watch_app::shown(v));
+            match watch_app::built_of(v) {
+                Some(t) => super::status_page::version_words(&shown, t),
+                None => shown,
+            }
+        };
         status::fact(
             ui,
             "On the watch",
-            &have.map_or_else(
-                || "not known yet".into(),
-                |v| format!("Beep Test {}", watch_app::shown(v)),
-            ),
+            &have.map_or_else(|| "not known yet".into(), dated),
         );
-        status::fact(
-            ui,
-            "In this app",
-            &format!("Beep Test {}", watch_app::shown(&ours.version)),
-        );
-        // When this app's was made: the watch only says its version.
-        status::fact(ui, "Built", &super::technical::built_at(watch_app::built()));
+        status::fact(ui, "In this app", &dated(&ours.version));
         if have.is_none() {
             ui.label(
                 RichText::new(format!(

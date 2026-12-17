@@ -1,5 +1,5 @@
 //! The Status page (the Watch page before it), headlessly (`egui_kittest`,
-//! no pixels): Status last in the menu, under the settings; three boxes
+//! no pixels): Status in the menu under Settings, above Technical settings; three boxes
 //! whose heads (a dot, a name, a few words, a chevron) open and shut them,
 //! all shut at first: the watch (without its settings, with the
 //! Gadgetbridge / Direct switch on its Connection row and when its app was
@@ -31,13 +31,14 @@ fn status_page_boxes() {
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     h.run_steps(3);
 
-    // Status last in the menu, under Settings and Technical settings.
-    assert_eq!(Page::MENU.last(), Some(&Page::Status));
+    // Status in the menu between Settings and Technical settings.
+    assert_eq!(Page::MENU.last(), Some(&Page::Technical));
     assert_eq!(Page::Status.title(), "Status");
     h.get_by_label("Menu").click();
     h.run_steps(15);
     let top = |h: &Harness<'_, App>, name: &str| h.get_by_label_contains(name).rect().top();
-    assert!(top(&h, "   Technical settings") < top(&h, "   Status"));
+    assert!(top(&h, "   Settings") < top(&h, "   Status"));
+    assert!(top(&h, "   Status") < top(&h, "   Technical settings"));
     h.get_by_label_contains("   Status").click();
     h.run_steps(15);
     assert_eq!(h.state().page(), &Page::Status);
@@ -79,9 +80,14 @@ fn status_page_boxes() {
     h.get_by_label("Gadgetbridge").click();
     h.run_steps(3);
     assert!(!watch_ble::direct(), "and back");
-    // The Watch app row: when the one this app carries was built.
+    // The Watch app row: the one on the watch (the same here) and the one
+    // this app carries, each with when it was made.
     tap(&mut h, "Watch app");
-    h.get_by_label("Built");
+    let ours = beep_android::watch_app::carried().unwrap().version.clone();
+    let when = beep_android::watch_app::built_of(&ours).expect("dated");
+    assert!(when > 0);
+    let dated = format!("Beep Test {} · ", beep_android::watch_app::shown(&ours));
+    assert_eq!(h.query_all_by_label_contains(&dated).count(), 2);
     // It shuts again.
     tap(&mut h, "Watch");
     assert!(h.query_by_label("Sync watch").is_none());

@@ -130,14 +130,14 @@ pub enum Page {
 
 impl Page {
     /// The pages the menu offers, in order, Test first: the page the app
-    /// opens on (a result opens from Results); Status last, under the
-    /// settings (Chris, 2026-12-17).
+    /// opens on (a result opens from Results); Status under Settings,
+    /// above Technical settings (Chris, 2026-12-17).
     pub const MENU: [Page; 5] = [
         Page::Test,
         Page::Results,
         Page::Settings,
-        Page::Technical,
         Page::Status,
+        Page::Technical,
     ];
 
     /// What the header and the menu call it.

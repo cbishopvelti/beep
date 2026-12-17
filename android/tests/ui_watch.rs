@@ -81,7 +81,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     harness.run_steps(3);
 
-    // The menu: Test, Results, Settings, Technical settings, Status, in that
+    // The menu: Test, Results, Settings, Status, Technical settings, in that
     // order.
     harness.get_by_label("Menu").click();
     harness.run_steps(15);
@@ -90,8 +90,8 @@ fn the_menu_the_watch_settings_and_the_theme() {
         "Test",
         "Results",
         "Settings",
-        "Technical settings",
         "Status",
+        "Technical settings",
     ]
     .iter()
     .map(|n| row(&harness, &format!("   {n}")))

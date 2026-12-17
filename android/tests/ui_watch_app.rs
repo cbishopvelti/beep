@@ -88,7 +88,8 @@ fn installing_beep_test_from_the_watch_page() {
 
     // Not known: the row is open, with the button that installs it.
     harness.get_by_label("Not known yet");
-    harness.get_by_label(&format!("Beep Test {ours}"));
+    // This app's, with when it was made.
+    harness.get_by_label_contains(&format!("Beep Test {ours} · "));
     harness
         .get_by_label(&format!("Install Beep Test {ours}"))
         .click();

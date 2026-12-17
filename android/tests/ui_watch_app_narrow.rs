@@ -118,7 +118,8 @@ fn the_watch_app_row_fits_on_small_phones_with_large_text() {
     let facts = [
         "On the watch".to_string(),
         "In this app".to_string(),
-        format!("Beep Test {ours}"),
+        // This app's, with when it was made.
+        format!("Beep Test {ours} · "),
     ];
     for (width, scale) in CASES {
         let harness = watch_page(width, scale);
