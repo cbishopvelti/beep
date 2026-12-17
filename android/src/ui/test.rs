@@ -410,6 +410,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             percent: &|t| trail.percent_at(heart, t),
             zones: heart.max.is_some(),
             heard: trail.heard() && heart.max.is_some(),
+            top: super::heart::band_top(trail.peak_percent(heart)),
         };
         let pb = personal_best(&app.view, &s);
         rings(
@@ -1023,6 +1024,10 @@ pub(crate) struct Pulse<'a> {
     /// test's ring is low where none was ([`Fill::at`]), and it keeps the
     /// heart rate once the test is done.
     pub heard: bool,
+    /// The heart rate at the whole test's ring's top, as a percentage of
+    /// the maximum: 100%, or the test's highest once it's past that
+    /// ([`super::heart::band_top`]).
+    pub top: f32,
 }
 
 /// The rings, as wide as the page allows, centred, the whole test's showing
@@ -1090,7 +1095,12 @@ fn rings(
     let traced = |band: bool| running || (band && s.phase == Phase::Done && pulse.heard);
     // (`plain`: the ring's own colour, where no heart rate gives one.)
     let fill_of = |at: f64, band: bool, plain: Color32| {
-        Fill::at((pulse.percent)(at), band, pulse.heard, plain)
+        Fill::at(
+            (pulse.percent)(at),
+            band.then_some(pulse.top),
+            pulse.heard,
+            plain,
+        )
     };
     let progress =
         |ring: (f32, f32, bool), a0: f32, a1: f32, plain: Color32, at: &dyn Fn(f32) -> f64| {
@@ -1246,7 +1256,9 @@ fn rings(
             let Some(fill) = fill_of(at, band, plain) else {
                 return plain;
             };
-            if fill.share + 1e-3 >= reach {
+            if fill.share <= 1e-3 {
+                track
+            } else if fill.share + 1e-3 >= reach {
                 fill.color
             } else {
                 let both = ring_text::PLAIN_INK.on(&[fill.color, track]);
@@ -1322,7 +1334,7 @@ fn rings(
     paint(inner, true, test_color, test_fill, &test_span, &[]);
     // Where the zones begin, across it, while the heart rate draws it.
     if traced(true) && pulse.zones {
-        super::heart::zone_lines(&painter, c, inner.r, inner.w, text);
+        super::heart::zone_lines(&painter, c, (inner.r, inner.w), pulse.top, text);
     }
     // (The numbers reach as high as a thin ring is.)
     let numbers_reach = g.w / g.w_test;
@@ -2224,7 +2236,7 @@ mod tests {
             // have them, and each zone has a couple of points of its
             // height at the least on a phone.
             assert_eq!(g.r_test_numbers, g.room + g.w / 2.0);
-            let zone = g.w_test * (1.0 - super::super::heart::BAND_BASE) / 5.0;
+            let zone = g.w_test / 5.0;
             assert!(d < 288.0 || zone >= 4.0, "{d}: {zone}");
             // 21 segments of the whole test's ring: each a good deal longer
             // than the gap between them.

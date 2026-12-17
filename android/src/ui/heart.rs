@@ -17,11 +17,13 @@
 //!   zone's own colour at its middle. On the whole test's ring it is one
 //!   colour a zone, changing where the zone does ([`zone_ring_color`]).
 //! - **The whole test's ring**, the wide one, is as high as the heart rate
-//!   too ([`band_share`]): a fifth of its width at half the maximum or
-//!   less, all of it at the maximum, so it reads as the test's heart rate
-//!   drawn round the ring. Thin dotted lines across it mark where each
-//!   zone begins ([`zone_lines`]): the ring changes colour as its top
-//!   crosses one.
+//!   too ([`band_share`]): its scale is zones 1 to 5, nothing at zone 1's
+//!   bottom (half the maximum) or below it, all of it at the maximum, or at
+//!   the highest the test has reached once that's past the maximum
+//!   ([`band_top`]), so it reads as the test's heart rate drawn round the
+//!   ring. Thin dotted lines across it mark where each zone begins
+//!   ([`zone_lines`]), and the maximum once the ring goes past it: the ring
+//!   changes colour as its top crosses one.
 //! - The pop-up ([`dialog`]): "Update to 192" takes the rate seen, "Keep
 //!   185" keeps the saved one and isn't asked again for that rate. It isn't
 //!   opened while a test counts down or runs, or over the menu or another
@@ -118,31 +120,42 @@ pub(crate) fn zone_ring_color(percent: f32) -> Color32 {
     RING_ZONES[usize::from(heart::zone(rounded))]
 }
 
-/// How much of the whole test's ring is filled, from its inner edge, at
-/// the bottom of zone 1 and below it: enough for the ring to show there.
-pub const BAND_BASE: f32 = 0.2;
+/// The heart rate at the top of the whole test's ring, as a percentage of
+/// the maximum: 100% (zone 5's top), or the highest the test has reached
+/// (`peak`) once that's higher, so the ring never cuts it off.
+pub(crate) fn band_top(peak: Option<f32>) -> f32 {
+    peak.filter(|p| p.is_finite())
+        .map_or(100.0, |p| p.max(100.0))
+}
 
 /// How much of the whole test's ring a heart rate `percent` fills, from
-/// its inner edge: [`BAND_BASE`] at zone 1's bottom and below, all of it at
-/// 100% and above, evenly between (so each zone is as high as the next).
-pub(crate) fn band_share(percent: f32) -> f32 {
+/// its inner edge, with `top` ([`band_top`]) at its outer edge: nothing at
+/// zone 1's bottom and below it (under zone 1 isn't shown), all of it at
+/// `top` and above, evenly between (so each zone is as high as the next).
+pub(crate) fn band_share(percent: f32, top: f32) -> f32 {
     let from = heart::ZONE_FROM[0] as f32;
     if percent.is_nan() {
-        return BAND_BASE;
+        return 0.0;
     }
-    BAND_BASE + (1.0 - BAND_BASE) * ((percent - from) / (100.0 - from)).clamp(0.0, 1.0)
+    ((percent - from) / (top - from).max(1.0)).clamp(0.0, 1.0)
 }
 
-/// Where the zones' lines are across the whole test's ring, as shares of
-/// its width from its inner edge: where zones 2 to 5 begin, which is where
-/// [`zone_ring_color`] changes (half a percent under each zone's first, as the
-/// percentage is rounded). Zone 1's would be at the ring's numbers, and
-/// under it the ring isn't any lower.
-pub(crate) fn zone_line_shares() -> impl Iterator<Item = f32> {
+/// Where the zones' lines are across the whole test's ring whose top is
+/// `top` ([`band_top`]), as shares of its width from its inner edge: where
+/// zones 2 to 5 begin, which is where [`zone_ring_color`] changes (half a
+/// percent under each zone's first, as the percentage is rounded), and,
+/// once the test has gone past the maximum, where zone 5 ends (100%).
+/// Zone 1's would be the ring's inner edge.
+pub(crate) fn zone_line_shares(top: f32) -> impl Iterator<Item = f32> {
     heart::ZONE_FROM[1..]
         .iter()
-        .map(|&from| band_share(from as f32 - 0.5))
+        .map(move |&from| band_share(from as f32 - 0.5, top))
+        .chain((top >= OVER_LINE_FROM).then(|| band_share(100.0, top)))
 }
+
+/// How high the ring's top must be, % of the maximum, for the line at
+/// 100% to show: under it, the line would be at the ring's very edge.
+const OVER_LINE_FROM: f32 = 102.0;
 
 /// The zones' lines: how far apart their dots are and how large (their
 /// radius), points, and how strong, of the text's colour.
@@ -151,11 +164,17 @@ const LINE_DOT_R: f32 = 0.5;
 const LINE_INK: f32 = 0.45;
 
 /// The zones' lines across the ring of radius `r` around `c`, `width`
-/// thick ([`zone_line_shares`]): thin, dotted, all the way round, in
+/// thick, whose top is `top` ([`zone_line_shares`]): thin, dotted, all the way round, in
 /// `text`'s colour, faint.
-pub(crate) fn zone_lines(painter: &egui::Painter, c: Pos2, r: f32, width: f32, text: Color32) {
+pub(crate) fn zone_lines(
+    painter: &egui::Painter,
+    c: Pos2,
+    (r, width): (f32, f32),
+    top: f32,
+    text: Color32,
+) {
     let ink = text.gamma_multiply(LINE_INK);
-    for share in zone_line_shares() {
+    for share in zone_line_shares(top) {
         let radius = r - width / 2.0 + width * share;
         let n = ((TAU * radius / LINE_DOT_EVERY).round() as usize).max(8);
         for i in 0..n {
@@ -263,6 +282,14 @@ impl Trail {
         Some(heart.percent_of(f64::from(self.bpm_at(t)?))? as f32)
     }
 
+    /// The highest heart rate heard through the test as a percentage of
+    /// the maximum in `heart`, for the whole test's top ([`band_top`]):
+    /// `None` with no maximum set or none heard.
+    pub fn peak_percent(&self, heart: &Heart) -> Option<f32> {
+        let high = self.samples.iter().map(|s| s.1).reduce(f32::max)?;
+        Some(heart.percent_of(f64::from(high))? as f32)
+    }
+
     /// Whether any heart rate was heard through the test.
     pub fn heard(&self) -> bool {
         !self.samples.is_empty()
@@ -312,15 +339,20 @@ impl Fill {
     /// there (as [`Fill::of`]); `None`, the ring whole in its own colour,
     /// where none was. On the whole test's ring of a test the heart was
     /// heard through (`heard`), a place none was heard at (before the
-    /// watch's first reading, while it was lost) is as low as the ring
-    /// goes, in its own colour (`plain`): whole, it would read as a heart
-    /// at its maximum.
-    pub fn at(percent: Option<f32>, band: bool, heard: bool, plain: Color32) -> Option<Fill> {
+    /// watch's first reading, while it was lost) is empty, as under zone 1
+    /// (`plain`, its own colour, is never seen): whole, it would read as a
+    /// heart at its maximum.
+    pub fn at(
+        percent: Option<f32>,
+        band: Option<f32>,
+        heard: bool,
+        plain: Color32,
+    ) -> Option<Fill> {
         match percent {
             Some(p) => Some(Fill::of(p, band)),
-            None if band && heard => Some(Fill {
+            None if band.is_some() && heard => Some(Fill {
                 color: plain,
-                share: BAND_BASE,
+                share: 0.0,
             }),
             None => None,
         }
@@ -328,20 +360,19 @@ impl Fill {
 
     /// The fill for a heart rate `percent`. On the level's ring and the
     /// shuttle's: its colour in the continuous range ([`ring_color`]),
-    /// over all of the ring's width. On the whole test's ring (`band`):
-    /// its zone's colour ([`zone_ring_color`]), as high as the heart rate
-    /// is ([`band_share`]).
-    pub fn of(percent: f32, band: bool) -> Fill {
-        if band {
-            Fill {
+    /// over all of the ring's width. On the whole test's ring (`band`,
+    /// the percentage at its top: [`band_top`]): its zone's colour
+    /// ([`zone_ring_color`]), as high as the heart rate is ([`band_share`]).
+    pub fn of(percent: f32, band: Option<f32>) -> Fill {
+        match band {
+            Some(top) => Fill {
                 color: zone_ring_color(percent),
-                share: band_share(percent),
-            }
-        } else {
-            Fill {
+                share: band_share(percent, top),
+            },
+            None => Fill {
                 color: ring_color(percent),
                 share: 1.0,
-            }
+            },
         }
     }
 }
@@ -373,6 +404,11 @@ pub(crate) fn arc(
     let feather = 1.0 / painter.ctx().pixels_per_point();
     let mut mesh = egui::Mesh::default();
     for step in steps(r, a0, a1, width, plain, fill_at) {
+        // Nothing where it has no height (under zone 1): its soft edges
+        // alone would draw a hairline.
+        if step.ends.iter().all(|&(_, top)| top <= step.bottom) {
+            continue;
+        }
         // Across the ring at each end of the step: clear, the colour, the
         // colour, clear.
         let at = mesh.vertices.len() as u32;
@@ -959,17 +995,17 @@ mod tests {
         // The two rings' fills: this colour over all the width, and the
         // whole test's its zone's colour, as high as the heart rate.
         assert_eq!(
-            Fill::of(80.0, false),
+            Fill::of(80.0, None),
             Fill {
                 color: mid,
                 share: 1.0
             }
         );
         assert_eq!(
-            Fill::of(80.0, true),
+            Fill::of(80.0, Some(100.0)),
             Fill {
                 color: crate::ui::AMBER,
-                share: band_share(80.0)
+                share: band_share(80.0, 100.0)
             }
         );
     }
@@ -1007,45 +1043,73 @@ mod tests {
 
     #[test]
     fn the_whole_tests_ring_is_as_high_as_the_heart_rate() {
-        // A fifth at half the maximum and below, all of it at the maximum
-        // and above, and never lower for a higher rate.
-        assert_eq!(band_share(50.0), BAND_BASE);
-        assert_eq!(band_share(0.0), BAND_BASE);
-        assert_eq!(band_share(f32::NAN), BAND_BASE);
-        assert_eq!(band_share(100.0), 1.0);
-        assert_eq!(band_share(140.0), 1.0);
-        assert!((band_share(75.0) - 0.6).abs() < 1e-6);
+        // Zones 1 to 5: nothing at zone 1's bottom (half the maximum) and
+        // below, all of it at the maximum and above, and never lower for a
+        // higher rate.
+        assert_eq!(band_share(50.0, 100.0), 0.0);
+        assert_eq!(band_share(0.0, 100.0), 0.0);
+        assert_eq!(band_share(f32::NAN, 100.0), 0.0);
+        assert_eq!(band_share(100.0, 100.0), 1.0);
+        assert_eq!(band_share(140.0, 100.0), 1.0);
+        assert!((band_share(75.0, 100.0) - 0.5).abs() < 1e-6);
         let mut last = 0.0;
         for p in 0..1200 {
-            let share = band_share(p as f32 / 10.0);
+            let share = band_share(p as f32 / 10.0, 100.0);
             assert!(share >= last, "{p}");
             last = share;
         }
-        // Each zone as high as the next.
-        let high = |from: f32| band_share(from + 10.0) - band_share(from);
-        for from in [50.0, 60.0, 70.0, 80.0] {
-            assert!((high(from) - high(90.0)).abs() < 1e-6, "{from}");
+        // Each zone as high as the next: a fifth.
+        let high = |from: f32| band_share(from + 10.0, 100.0) - band_share(from, 100.0);
+        for from in [50.0, 60.0, 70.0, 80.0, 90.0] {
+            assert!((high(from) - 0.2).abs() < 1e-6, "{from}");
         }
+        // The top is the maximum until the test goes past it, then the
+        // highest it has reached: the ring is never cut off, and its
+        // zones get lower together, each still as high as the next.
+        assert_eq!(band_top(None), 100.0);
+        assert_eq!(band_top(Some(87.0)), 100.0);
+        assert_eq!(band_top(Some(f32::NAN)), 100.0);
+        assert_eq!(band_top(Some(110.0)), 110.0);
+        assert_eq!(band_share(110.0, 110.0), 1.0);
+        assert!((band_share(80.0, 110.0) - 0.5).abs() < 1e-6);
+        let high = |from: f32| band_share(from + 10.0, 110.0) - band_share(from, 110.0);
+        for from in [50.0, 60.0, 70.0, 80.0, 90.0, 100.0] {
+            assert!((high(from) - 1.0 / 6.0).abs() < 1e-6, "{from}");
+        }
+        // And a trail knows its highest, as a percentage of the maximum.
+        let heart = Heart {
+            age: None,
+            min: Some(60),
+            max: Some(180),
+        };
+        let mut trail = Trail::default();
+        assert_eq!(trail.peak_percent(&heart), None);
+        for (t, bpm) in [(1.0, 120), (2.0, 189), (3.0, 150)] {
+            trail.record(true, t, Some(bpm));
+        }
+        assert_eq!(trail.peak_percent(&heart), Some(105.0));
+        assert_eq!(trail.peak_percent(&Heart::default()), None);
     }
 
-    /// Where no heart rate was heard, the whole test's ring is as low as
-    /// it goes once the heart was heard at all, so the start of a test,
-    /// before the watch's first reading, doesn't read as a heart at its
-    /// maximum; whole, as before, with no heart rate in the whole test.
+    /// Where no heart rate was heard, the whole test's ring is empty once
+    /// the heart was heard at all, so the start of a test, before the
+    /// watch's first reading, doesn't read as a heart at its maximum;
+    /// whole, as before, with no heart rate in the whole test.
     #[test]
     fn the_whole_tests_ring_is_low_where_no_heart_rate_was_heard() {
         let plain = Color32::from_rgb(1, 2, 3);
+        let top = Some(100.0);
         assert_eq!(
-            Fill::at(None, true, true, plain),
+            Fill::at(None, top, true, plain),
             Some(Fill {
                 color: plain,
-                share: BAND_BASE
+                share: 0.0
             })
         );
-        assert_eq!(Fill::at(None, true, false, plain), None);
+        assert_eq!(Fill::at(None, top, false, plain), None);
         // The thin rings are whole in their own colour there, as before.
-        assert_eq!(Fill::at(None, false, true, plain), None);
-        for band in [false, true] {
+        assert_eq!(Fill::at(None, None, true, plain), None);
+        for band in [None, top] {
             assert_eq!(
                 Fill::at(Some(75.0), band, true, plain),
                 Some(Fill::of(75.0, band))
@@ -1061,12 +1125,12 @@ mod tests {
 
     #[test]
     fn the_zones_lines_are_where_the_ring_changes_colour() {
-        let lines: Vec<f32> = zone_line_shares().collect();
+        let lines: Vec<f32> = zone_line_shares(100.0).collect();
         // Zones 2 to 5: four lines, in order, inside the ring, clear of
         // its edges and of each other.
         assert_eq!(lines.len(), 4);
         assert!(lines.windows(2).all(|w| w[1] - w[0] > 0.1), "{lines:?}");
-        assert!(lines[0] > BAND_BASE + 0.1 && lines[3] < 0.9, "{lines:?}");
+        assert!(lines[0] > 0.1 && lines[3] < 0.9, "{lines:?}");
         // A heart rate climbing through the zones: the ring's top is under
         // a zone's line while it's in the colour of the zone below, and at
         // or over it from the percentage that takes the zone's colour.
@@ -1076,11 +1140,22 @@ mod tests {
             assert_ne!(below, above);
             for tenth in 0..100 {
                 let p = from - 5.0 + tenth as f32 / 10.0;
-                let over = band_share(p) >= *line - 1e-6;
+                let over = band_share(p, 100.0) >= *line - 1e-6;
                 let color = zone_ring_color(p);
                 assert_eq!(color == above, over, "{p}%: {color:?}");
                 assert!(color == above || color == below, "{p}%");
             }
+        }
+        // Past the maximum, the ring's top is the test's highest: the
+        // zones' lines move down with their zones, and a fifth marks the
+        // maximum, once it's far enough under the top to be seen.
+        assert_eq!(zone_line_shares(101.0).count(), 4);
+        let past: Vec<f32> = zone_line_shares(110.0).collect();
+        assert_eq!(past.len(), 5);
+        assert!(past.windows(2).all(|w| w[1] - w[0] > 0.1), "{past:?}");
+        assert!((past[4] - band_share(100.0, 110.0)).abs() < 1e-6);
+        for (now, before) in past.iter().zip(&lines) {
+            assert!(now < before, "{past:?}");
         }
     }
 
@@ -1093,7 +1168,7 @@ mod tests {
         let percent = |turn: f32| (turn < 0.225).then_some(60.0 + 80.0 * turn);
         let steps_of = |band: bool| {
             steps(100.0, 0.0, 0.25, 30.0, plain, |turn| {
-                Some(Fill::of(percent(turn)?, band))
+                Some(Fill::of(percent(turn)?, band.then_some(100.0)))
             })
         };
         for band in [false, true] {
@@ -1129,7 +1204,7 @@ mod tests {
                     } else {
                         // (An end past the last reading keeps the
                         // middle's height.)
-                        band_share(percent(turn).or(percent(mid)).unwrap())
+                        band_share(percent(turn).or(percent(mid)).unwrap(), 100.0)
                     };
                     assert!((top - (85.0 + 30.0 * share)).abs() < 1e-3, "at {turn}");
                 }

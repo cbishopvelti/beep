@@ -373,10 +373,11 @@ test's 13). Each segment has its number in it: the shuttle's on the outer ring, 
 innermost. While you run, with a watch that hears your heart and your maximum heart rate set in Settings,
 the rings are in the colour of your heart rate as you ran each part: the two thin ones in a continuous range
 through the zones' colours, the wide one in one colour a zone. And
-the wide ring is as high as your heart rate was: a fifth of its width at half your maximum or less, all of it at
-your maximum, so it draws your heart rate through the test round the circle. Four thin dotted lines across
-it are where zones 2, 3, 4 and 5 begin (60, 70, 80 and 90% of your maximum): the ring changes colour as its top
-crosses one. The rings have nothing else written in them while you run, but for the UK police roles'
+the wide ring is as high as your heart rate was, on a scale of zones 1 to 5: empty at half your maximum or less
+(under zone 1 isn't shown), all of it at your maximum, so it draws your heart rate through the test round the
+circle. Four thin dotted lines across it are where zones 2, 3, 4 and 5 begin (60, 70, 80 and 90% of your
+maximum): the ring changes colour as its top crosses one. Once you go past your maximum, the scale grows to
+the highest you've reached: the zones' lines move down and a fifth line marks your maximum. The rings have nothing else written in them while you run, but for the UK police roles'
 standards (a segment's number is left out where a name or its tick is), with **Police role levels on the rings** on in Settings
 (it goes on when you choose the UK police test, and you can turn it on with any other speeds): on the innermost ring each standard has a tick where the test reaches it (5.4 for every officer,
 5.7 for dog handlers and the mounted branch, 6.3 for the support units, 7.6 for firearms officers,
