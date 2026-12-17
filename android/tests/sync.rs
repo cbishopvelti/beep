@@ -552,9 +552,10 @@ fn junk(rng: &mut Rng) -> BTreeMap<String, String> {
     // decide whether an event is taken, and leaving them out keeps every
     // run as it was before they were read.)
     // (Nor `live`'s `sh`, which none of these events reads, nor turn detection's `miss` and `late`,
-    // nor treadmill mode's `tm`, nor Auto stop's counting, `mt` and `mw`.)
+    // nor treadmill mode's `tm`, nor Auto stop's counting, `mt` and `mw`,
+    // nor `sn`, the last `beeptest-set` taken.)
     let caps = [
-        "police", "presets", "table", "shift", "sh", "miss", "late", "tm", "mt", "mw",
+        "police", "presets", "table", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn",
     ];
     for key in link::EXTRAS.iter().skip(1).filter(|k| !caps.contains(k)) {
         if rng.chance(0.6) {

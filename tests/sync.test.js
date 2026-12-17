@@ -45,7 +45,7 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0", sn: "" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
 });
@@ -440,6 +440,45 @@ test("set: tm (treadmill mode, its options, fixed incline and weight) a bad one 
   l = ours(h).filter(e => e.event == "live").pop();
   assert.eq([l.tm, l.miss], ["", "2"]);
   await h.gb({ t: "beeptest-stop", cancel: true });
+});
+
+/* sn (from 0.0.25): the phone names each beeptest-set, and every state
+   says the last one taken, whatever it answers, so the phone can tell which
+   of its changes the settings in a state already include. */
+test("set: sn is kept with the settings and every state says the last one; \"\" before the first; a bad one ignored; a change on the watch keeps it", async h => {
+  await h.connect();
+  await h.gb({ t: "beeptest-set", tm: 7 });
+  assert.eq(last(h).sn, "", "none yet");
+  await h.gb({ t: "beeptest-set", tm: 15, sn: "1781400000001" });
+  assert.eq([last(h).tm, last(h).sn], ["15", "1781400000001"]);
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { tm: 15, sn: "1781400000001" });
+  // each answer says its own, in order
+  const from = ours(h).length;
+  await h.gb({ t: "beeptest-set", tm: 7, sn: "2" });
+  await h.gb({ t: "beeptest-set", tm: 15, sn: "3" });
+  await h.gb({ t: "beeptest-set", gps: true, sn: "4" });
+  assert.eq(ours(h).slice(from).map(e => [e.tm, e.gps, e.sn]), [["7", "false", "2"], ["15", "false", "3"], ["15", "true", "4"]]);
+  // a set without one, a sync's answer and a state sent unasked: still the last
+  await h.gb({ t: "beeptest-set", gps: false });
+  assert.eq([last(h).gps, last(h).sn], ["false", "4"]);
+  await h.gb({ t: "beeptest-sync", del: [], n: "77" });
+  assert.eq([last(h).n, last(h).sn], ["77", "4"]);
+  h.tx('require("beeptest.sync").state()');
+  await h.wait(100);
+  assert.eq(last(h).sn, "4");
+  for (const sn of [5, "5a", "", " 5", "-5", "1".repeat(21), null, true]) {
+    await h.gb({ t: "beeptest-set", tm: 7, sn });
+    assert.eq([last(h).tm, last(h).sn], ["7", "4"], "a bad sn is ignored, the rest taken: " + JSON.stringify(sn));
+  }
+  // kept across a load(), and by a change made in the app's menu
+  h.tx("load()");
+  await h.wait(500);
+  await h.connect();
+  await h.gb({ t: "beeptest-sync", del: [] });
+  assert.eq(last(h).sn, "4");
+  h.tx('(function(){var st=require("Storage"),s=st.readJSON("beeptest.settings.json");s.gps=true;st.writeJSON("beeptest.settings.json",s);require("beeptest.sync").state()})()');
+  await h.wait(100);
+  assert.eq([last(h).gps, last(h).sn], ["true", "4"], "changed on the watch since: the same sn, other settings");
 });
 
 test("live: miss and late while a test runs with Auto stop; a miss sends live at once; the result says late", async h => {

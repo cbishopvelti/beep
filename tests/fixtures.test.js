@@ -33,6 +33,11 @@ const N = "1781400000050";
    part at the end (android/tests/fixtures.rs EDIT_N: the time it makes the
    edit at) */
 const EDIT_N = "1781600000000";
+/* The sn of the live part's three beeptest-set, as the phone app names them
+   when it replays this exchange (android/tests/fixtures.rs SN: the times it
+   makes those changes): the two before the tests started from the phone,
+   and the table part's. */
+const SN = ["1781400011000", "1781400016300", "1781400014000"];
 
 /* The watch for both: three past tests, newest first (A, a 20 m test of
    400 s; B, 15 m, 150 s, on speed progression 1, as an engine with the
@@ -113,7 +118,7 @@ async function exchange(h) {
   await h.load("beeptest.app.js");
   h.tx(`global.OFF=${T0}-getTime();(function(g){global.getTime=function(){return g()+OFF}})(getTime)`);
   const start = { t: "beeptest-start", m: 18, p: [8.5, 0.25], gps: false, cd: 3 };
-  await h.gb({ t: "beeptest-set", m: 18, gps: false, p: [8.5, 0.25] });
+  await h.gb({ t: "beeptest-set", m: 18, gps: false, p: [8.5, 0.25], sn: SN[0] });
   await h.gb({ t: "beeptest-live", on: true });
   await h.gb(start);
   h.tx('Bangle.emit("HRM",{bpm:150,confidence:90})');
@@ -123,7 +128,7 @@ async function exchange(h) {
   await h.wait(4700);
   await h.gb({ t: "beeptest-stop", cancel: true });
   await h.gb({ t: "beeptest-live", on: true });
-  await h.gb({ t: "beeptest-set", gps: true });
+  await h.gb({ t: "beeptest-set", gps: true, sn: SN[1] });
   start.gps = true;
   await h.gb(start);
   h.tx('Bangle.emit("HRM",{bpm:162,confidence:90});Bangle.emit("GPS",{fix:1,speed:11.34,lat:51.5,lon:-0.12})');
@@ -157,7 +162,7 @@ async function exchange(h) {
   await h.gb({ t: "beeptest-get", f: L3, at: 0 });
   await untilEnd(h, L3, from);
 
-  await h.gb({ t: "beeptest-set", m: 10, gps: false, p: TABLES.SHORT });
+  await h.gb({ t: "beeptest-set", m: 10, gps: false, p: TABLES.SHORT, sn: SN[2] });
   await h.gb({ t: "beeptest-live", on: true });
   await h.gb({ t: "beeptest-start", m: 10, p: TABLES.SHORT, gps: false, cd: 3 });
   h.tx('Bangle.emit("HRM",{bpm:165,confidence:90})');
@@ -309,6 +314,7 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
   // p's text form, as state and live carry it: "1", "8.5+0.25"
   const text = p => Array.isArray(p) ? p[0] + "+" + p[1] : String(p);
   let started; // the test the last beeptest-start began, as its first live said
+  let named = ""; // the sn of the last beeptest-set that had one
   for (const line of lines) {
     assert(/^\x10GB\(.*\)$/.test(line), "a GB() line: " + JSON.stringify(line));
     assert(/^[\x20-\x7e]*$/.test(line.slice(1)), "ASCII only, as Gadgetbridge sends ISO-8859-1: " + JSON.stringify(line));
@@ -343,6 +349,9 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
       if (m.p !== undefined) assert.eq(state.p, text(m.p), "the speeds: " + line);
       if (m.miss !== undefined) assert.eq(state.miss, String(m.miss), "Auto stop: " + line);
       if (m.tm !== undefined) assert.eq(state.tm, String(m.tm), "Treadmill: " + line);
+      // the phone's name for the change, said back from then on
+      if (m.sn !== undefined) named = m.sn;
+      assert.eq(state.sn, named, "the last sn taken: " + line);
       assert.eq(state.live, "1", "a watch with the live link");
     }
     if (m.t == "beeptest-live" && m.on === true) assert.eq(live, [{ event: "live", st: "idle", f: "", end: "" }], "no test yet");

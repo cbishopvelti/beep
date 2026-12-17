@@ -58,6 +58,8 @@ fn sets() -> Vec<String> {
     platform::take_sent()
         .into_iter()
         .filter(|l| l.contains("beeptest-set"))
+        // (The demo's watch says `sn`, so each is named: without it.)
+        .map(|l| link::untagged(&l))
         .collect()
 }
 

@@ -372,6 +372,10 @@ fn granted(env: &mut JNIEnv, ctx: &JObject, permission: &str) -> JResult<bool> {
 /// Gadgetbridge's, and the link syncs again once it's up
 /// ([`crate::sync::Input::LinkConnected`]).
 pub fn send_line(line: &str) {
+    // (Short lines only: not the watch app's update.)
+    if line.len() <= 200 {
+        log::info!("to watch: {}", line.trim());
+    }
     if crate::watch_ble::direct() && ble::send(line) {
         return;
     }

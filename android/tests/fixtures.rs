@@ -84,6 +84,11 @@ const L4: &str = "beeptest.1781518443.csv";
 /// time ([`EDIT_N`]), which the watch's script sends.
 const EDIT_AT: i64 = 1_781_600_000_000;
 const EDIT_N: &str = "1781600000000";
+/// The `sn` of the live part's three `beeptest-set`, the times the phone
+/// makes those changes here (Unix ms), which the watch's script sends
+/// (`tests/fixtures.test.js` `SN`), so its `state`s say them back: the two
+/// before the tests started from the phone, and the table part's.
+const SN: [&str; 3] = ["1781400011000", "1781400016300", "1781400014000"];
 
 /// The edit part's score for A (recorded 7.3, 1080 m): 5.2, 680 m.
 fn five_two() -> Score {
@@ -126,7 +131,8 @@ fn phone_lines() -> String {
         link::miss_line(3),
         // Treadmill on and off again (the tests below run off it).
         link::tm_line(link::TM_ON | link::DEFAULT_TM),
-        link::tm_line(link::DEFAULT_TM),
+        // (Named, as each `beeptest-set` to a watch that says `sn` is.)
+        link::tagged(&link::tm_line(link::DEFAULT_TM), "1781400000123"),
         // Auto stop warning only, in the whole test, then as at first.
         link::late_line(true, true),
         link::late_line(false, false),
@@ -442,7 +448,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run, w.miss, w.tm),
         (
-            Some("0.0.24"),
+            Some("0.0.25"),
             Some(15),
             Some(true),
             None,
@@ -840,13 +846,16 @@ fn watch_lines_txt_has_tests_started_from_the_phone() {
     assert_eq!(
         phone.sent,
         [
-            link::set_line(Some(18), Some(false), Some(custom())),
+            link::tagged(
+                &link::set_line(Some(18), Some(false), Some(custom())),
+                SN[0]
+            ),
             link::live_line(true),
             link::start_line(18, custom(), false, link::COUNTDOWN),
             link::shift_line(-0.08, 1),
             link::stop_line(true),
             link::live_line(true),
-            link::set_line(None, Some(true), None),
+            link::tagged(&link::set_line(None, Some(true), None), SN[1]),
             link::start_line(18, custom(), true, link::COUNTDOWN),
             link::shift_line(-0.1, 1),
             link::live_line(true),
@@ -1245,7 +1254,7 @@ fn watch_lines_txt_has_a_table_test() {
     assert_eq!(
         sent,
         [
-            link::set_line(Some(10), Some(false), Some(short)),
+            link::tagged(&link::set_line(Some(10), Some(false), Some(short)), SN[2]),
             live_on.clone(),
             link::start_line(10, short, false, link::COUNTDOWN),
             link::get_line(HISTORY, 0),

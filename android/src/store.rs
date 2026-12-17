@@ -487,7 +487,7 @@ impl Merged {
 
 /// What the watch last said in a `state` event, kept in `watch.json`
 /// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`,
-/// `edit`, `shift`, `miss`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
+/// `edit`, `shift`, `miss`, `tm`, `mt`, `mw`, `sn`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
 /// anything; `p` stays `None` while
 /// the watch's app has no Speeds setting (its `state` has no `p`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -531,6 +531,11 @@ pub struct WatchState {
     /// app hasn't got them.
     pub mt: Option<bool>,
     pub mw: Option<bool>,
+    /// The last `beeptest-set` of a phone's it had taken (`sn`, 0.0.25
+    /// on: [`link::State::sn`]), `""` for none; `None` while its app
+    /// doesn't say. With it the phone names each change it sends
+    /// ([`link::tagged`]).
+    pub sn: Option<String>,
     /// The running test's log file name, while one runs.
     pub run: Option<String>,
     /// When the phone got that `state`, Unix seconds. (`crate::health`'s
@@ -1594,6 +1599,7 @@ impl Store {
             tm: v.get("tm").and_then(tm_json),
             mt: v.get("mt").and_then(Value::as_bool),
             mw: v.get("mw").and_then(Value::as_bool),
+            sn: v.get("sn").and_then(Value::as_str).map(str::to_string),
             run: v
                 .get("run")
                 .and_then(Value::as_str)
@@ -1635,6 +1641,7 @@ impl Store {
             put("tm", state.tm.map(Value::from));
             put("mt", state.mt.map(Value::from));
             put("mw", state.mw.map(Value::from));
+            put("sn", state.sn.clone().map(Value::from));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
         })
@@ -2244,6 +2251,7 @@ mod tests {
             run: Some(A.into()),
             heard: Some(1_781_344_800),
             tm: None,
+            sn: Some("1781344800123".into()),
         };
         store.save_watch_state(&s).unwrap();
         assert_eq!(store.watch_state(), s);

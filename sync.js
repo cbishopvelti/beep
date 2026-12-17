@@ -86,6 +86,11 @@ function settings() {
   return s;
 }
 
+// A beeptest-set's sn: up to 20 digits (else undefined)
+function tag(sn) {
+  return typeof sn == "string" && sn.length <= 20 && /^\d+$/.test(sn) ? sn : undefined;
+}
+
 function synced() {
   var r = S.readJSON(SYNC, 1);
   return r && typeof r == "object" ? r : {};
@@ -119,7 +124,10 @@ function tombstones() {
    off, "1" to "5"; from 0.0.15), and tm: treadmill mode (lib.js tmSet:
    1 on, 2 the incline counts braking, 4 it adds air resistance, a fixed incline and the body weight, added
    up, as lib.js tmSet; from 0.0.16, and its presence says the app has it), and mt and mw: Auto stop counts late beeps in the
-   whole test, and only warns ("1" or "0"; from 0.0.17, the same). A preset p is left out until
+   whole test, and only warns ("1" or "0"; from 0.0.17, the same), and sn: the sn of the last
+   beeptest-set taken that had one (digits; "" before the first; from 0.0.25, and its presence
+   says the app has it), so the phone can tell which of its changes the settings here already
+   include. A preset p is left out until
    a phone has said it knows it (beeptest-sync's presets, or police for p
    3), and a table until one has said table 1: a phone app from before it
    refuses a whole state with a p it doesn't know, and one without p reads
@@ -148,7 +156,8 @@ function state(n) {
     miss: String(s.miss),
     tm: String(s.tm),
     mt: s.mt ? "1" : "0",
-    mw: s.mw ? "1" : "0"
+    mw: s.mw ? "1" : "0",
+    sn: tag(s.sn) || ""
   });
 }
 
@@ -316,7 +325,9 @@ function edit(e) {
    "beeptest" event "settings"). Each one that isn't valid is left as it
    was. The police test is on 15m: with it the course is 15m, and another
    course on its own (as the app's Course) is the standard speeds. A custom
-   course or speeds are kept as cm and cp too, for the app's menu. */
+   course or speeds are kept as cm and cp too, for the app's menu. sn, the
+   phone's name for this change (digits), is kept with them: state says
+   the last one, so the phone knows this change is in what state says. */
 function save(e) {
   var s = S.readJSON(SETTINGS, 1) || {}, b = require("beeptest");
   var m = b.course(e.m), p = b.prog(e.p);
@@ -334,6 +345,7 @@ function save(e) {
     if (typeof p != "number") s.cp = p;
   } else if (m && m != 15 && b.isPolice(s.p)) s.p = 0;
   if (b.isPolice(s.p)) s.m = 15;
+  if (tag(e.sn)) s.sn = e.sn;
   S.writeJSON(SETTINGS, s);
   Bangle.emit("beeptest", { type: "settings" });
 }
