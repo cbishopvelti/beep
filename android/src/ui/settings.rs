@@ -161,24 +161,44 @@ pub(super) fn watch(app: &mut App, ui: &mut egui::Ui) {
         );
     });
     if settings.direct != saved.direct {
-        if let Err(e) = watch_ble::save(&settings) {
-            app.error = Some(format!("Couldn't save the setting: {e}"));
-        } else if settings.direct {
-            if !platform::bluetooth_allowed() {
-                platform::request_bluetooth();
-            }
-            pick |= settings.watch.is_none();
-        } else if matches!(app.dialog, Some(Dialog::Picker { .. })) {
-            app.close_dialog();
-        }
-        platform::keep_watch();
+        pick |= set_direct(app, settings.direct);
     }
     if pick {
-        app.dialog = Some(Dialog::Picker {
-            since: Instant::now(),
-            scanning: false,
-        });
+        open_picker(app);
     }
+}
+
+/// Connects to the watch directly (`direct`), or through Gadgetbridge:
+/// saved, Bluetooth asked for when it isn't allowed yet, and the link
+/// started or stopped. True when there's no watch picked to connect to
+/// directly, so the picker should open. (Technical settings' switch, and
+/// the Status page's Connection row.)
+pub(super) fn set_direct(app: &mut App, direct: bool) -> bool {
+    let settings = watch_ble::Settings {
+        direct,
+        ..watch_ble::settings()
+    };
+    let mut pick = false;
+    if let Err(e) = watch_ble::save(&settings) {
+        app.error = Some(format!("Couldn't save the setting: {e}"));
+    } else if direct {
+        if !platform::bluetooth_allowed() {
+            platform::request_bluetooth();
+        }
+        pick = settings.watch.is_none();
+    } else if matches!(app.dialog, Some(Dialog::Picker { .. })) {
+        app.close_dialog();
+    }
+    platform::keep_watch();
+    pick
+}
+
+/// Opens the picker of watches to connect to directly.
+pub(super) fn open_picker(app: &mut App) {
+    app.dialog = Some(Dialog::Picker {
+        since: Instant::now(),
+        scanning: false,
+    });
 }
 
 /// A small chip to tap.

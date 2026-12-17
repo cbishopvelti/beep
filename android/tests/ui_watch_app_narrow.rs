@@ -46,6 +46,11 @@ fn watch_page(width: f32, scale: f32) -> Harness<'static, App> {
     harness.run_steps(3);
     harness.state_mut().open(Page::Status);
     harness.run_steps(5);
+    // The Watch box starts shut: open it.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Watch")
+        .click();
+    harness.run_steps(3);
     harness
 }
 

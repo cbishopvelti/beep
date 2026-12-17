@@ -9,6 +9,11 @@
 //! - `BEEP_BUILT`, when it was built, Unix seconds (from `SOURCE_DATE_EPOCH`
 //!   when that's set, for a build that must come out the same each time).
 //!
+//! - `BEEP_WATCH_APP_BUILT`, when the watch app this app carries
+//!   (`src/watch-app.json`) was made, Unix seconds: the time of the last
+//!   commit that changed it, or the file's own time when it has changes
+//!   not committed (or git can't say).
+//!
 //! It runs again when the app's own files change, so the time is when the
 //! code in the APK was compiled. Not on every Gradle build: that would
 //! recompile the whole crate each time for nothing.
@@ -42,4 +47,32 @@ fn main() {
                 .map_or(0, |d| d.as_secs())
         });
     println!("cargo:rustc-env=BEEP_BUILT={built}");
+
+    println!("cargo:rustc-env=BEEP_WATCH_APP_BUILT={}", watch_app_built());
+}
+
+/// When `src/watch-app.json` was made: see the module's doc.
+fn watch_app_built() -> u64 {
+    const FILE: &str = "src/watch-app.json";
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8(out.stdout).ok())
+            .flatten()
+    };
+    let changed = git(&["status", "--porcelain", "--", FILE]).is_none_or(|s| !s.trim().is_empty());
+    let committed =
+        git(&["log", "-1", "--format=%ct", "--", FILE]).and_then(|s| s.trim().parse::<u64>().ok());
+    let mtime = || {
+        std::fs::metadata(FILE)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs())
+    };
+    match committed {
+        Some(t) if !changed => t,
+        _ => mtime(),
+    }
 }

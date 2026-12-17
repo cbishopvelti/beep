@@ -136,6 +136,12 @@ impl Payload {
     }
 }
 
+/// When the watch app this app carries was made, Unix seconds (0 when the
+/// build couldn't say): `build.rs`'s `BEEP_WATCH_APP_BUILT`.
+pub fn built() -> i64 {
+    env!("BEEP_WATCH_APP_BUILT").parse().unwrap_or(0)
+}
+
 /// The update this app carries; None only if `src/watch-app.json` were
 /// broken (a test checks it isn't).
 pub fn carried() -> Option<&'static Payload> {

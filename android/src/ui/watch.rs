@@ -11,7 +11,8 @@
 //! and which this app carries (`crate::watch_app::carried`), with the
 //! button that sends it ([`update_offer`]: "Install Beep Test 0.0.7" when
 //! the watch has never said (or said something that isn't a version),
-//! "Update the watch app" when it has an older one, "Send it again" when it
+//! "Update the watch app" when it has an older one, "Reinstall Beep Test
+//! 0.0.7" when it
 //! has this one) and how that's going. The same button is in the words that
 //! say the watch didn't answer, on Results with no results yet, on the Test
 //! page and in Settings when the watch's app is too old for the live link
@@ -19,8 +20,8 @@
 //! now waits (`crate::platform::dispatch` holds the sync's lines back), and
 //! Stop the update stops it.
 
-use super::App;
 use super::status::{self, Dot};
+use super::{App, chip};
 use crate::health::{self, Link};
 use crate::platform;
 use crate::store::WatchState;
@@ -127,7 +128,7 @@ pub(crate) fn app_summary(have: Option<&str>, ours: &str, update: &Update) -> (D
 
 /// The button's words: "Install Beep Test 0.0.6" when the watch has never
 /// said which it has, "Update the watch app" when it has an older one,
-/// "Send it again" when it has this one. None while one is on its way, and
+/// "Reinstall Beep Test 0.0.6" when it has this one. None while one is on its way, and
 /// when the watch has a newer one than this app carries (it would go
 /// back).
 pub(crate) fn offer(have: Option<&str>, ours: &str, update: &Update) -> Option<String> {
@@ -137,7 +138,9 @@ pub(crate) fn offer(have: Option<&str>, ours: &str, update: &Update) -> Option<S
     match on_watch(have, update) {
         None => Some(format!("Install Beep Test {}", watch_app::shown(ours))),
         Some(h) if watch_app::newer(ours, h) => Some("Update the watch app".into()),
-        Some(h) if watch_app::same(ours, h) => Some("Send it again".into()),
+        Some(h) if watch_app::same(ours, h) => {
+            Some(format!("Reinstall Beep Test {}", watch_app::shown(ours)))
+        }
         Some(_) => None,
     }
 }
@@ -276,7 +279,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     rows.extend(app_row.clone());
     let (dot, words) = summary(&rows, heard, synced, now);
 
-    status::boxed(ui, "Watch", dot, &words, dot == Dot::Red, |ui| {
+    let mut switch = None;
+    status::boxed(ui, "Watch", dot, &words, |ui| {
         let (dot, summary) = conn;
         status::row(
             ui,
@@ -285,13 +289,27 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             &summary,
             dot == Dot::Red,
             |ui| {
+                // How the phone reaches the watch, to switch here as in
+                // Technical settings.
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Link").weak());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // Right to left: Direct last.
+                        if chip::choice(ui, "Direct", direct, chip::FILTER).clicked() && !direct {
+                            switch = Some(true);
+                        }
+                        if chip::choice(ui, "Gadgetbridge", !direct, chip::FILTER).clicked()
+                            && direct
+                        {
+                            switch = Some(false);
+                        }
+                    });
+                });
                 if direct {
                     let name = watch_ble::settings()
                         .watch
                         .map_or_else(|| "the watch".to_string(), |w| w.name);
                     ui.label(link.sentence(&name));
-                } else {
-                    status::fact(ui, "Link", "Through Gadgetbridge");
                 }
                 if progress == Progress::NoAnswer {
                     ui.label(no_answer_words(direct));
@@ -345,6 +363,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             platform::dispatch(Input::SyncNow);
         }
     });
+    if let Some(direct) = switch
+        && super::settings::set_direct(app, direct)
+    {
+        super::settings::open_picker(app);
+    }
 }
 
 /// The version the watch last said, unless it isn't one (junk, or empty):
@@ -383,6 +406,8 @@ fn watch_app_row(ui: &mut egui::Ui, watch: &WatchState, offered: bool) {
             "In this app",
             &format!("Beep Test {}", watch_app::shown(&ours.version)),
         );
+        // When this app's was made: the watch only says its version.
+        status::fact(ui, "Built", &super::technical::built_at(watch_app::built()));
         if have.is_none() {
             ui.label(
                 RichText::new(format!(
@@ -505,7 +530,10 @@ mod tests {
             app_summary(Some("0.0.6"), "0.0.6", &none),
             (Dot::Green, "Beep Test 0.0.6, up to date".into())
         );
-        assert_eq!(offer(Some("0.0.6.0"), "0.0.6", &none), v("Send it again"));
+        assert_eq!(
+            offer(Some("0.0.6.0"), "0.0.6", &none),
+            v("Reinstall Beep Test 0.0.6")
+        );
         // Newer on the watch: nothing to send (it would go back).
         assert_eq!(
             app_summary(Some("0.0.7"), "0.0.6", &none),
@@ -531,7 +559,10 @@ mod tests {
             app_summary(None, "0.0.6", &installed),
             (Dot::Green, "Beep Test 0.0.6, up to date".into())
         );
-        assert_eq!(offer(Some("0.03"), "0.0.6", &installed), v("Send it again"));
+        assert_eq!(
+            offer(Some("0.03"), "0.0.6", &installed),
+            v("Reinstall Beep Test 0.0.6")
+        );
         // Failed: red, and it can go again.
         let failed = Update::Failed {
             version: "0.0.6".into(),
@@ -624,7 +655,10 @@ mod tests {
             app_summary(Some("0.05"), "0.0.5", &none),
             (Dot::Green, "Beep Test 0.0.5, up to date".into())
         );
-        assert_eq!(offer(Some("0.0.5"), "0.05", &none), v("Send it again"));
+        assert_eq!(
+            offer(Some("0.0.5"), "0.05", &none),
+            v("Reinstall Beep Test 0.0.5")
+        );
         assert_eq!(offer(None, "0.05", &none), v("Install Beep Test 0.0.5"));
         assert_eq!(
             app_summary(Some("0.07"), "0.0.6", &none),

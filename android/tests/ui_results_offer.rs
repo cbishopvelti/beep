@@ -1,7 +1,7 @@
 //! Results with no results yet, on a new phone whose watch may need Beep
 //! Test (`egui_kittest`, no pixels): the button that puts it on the watch
 //! shows only when the watch needs it (it never said which it has, or it
-//! has an older one), not "Send it again" to a watch that has this one
+//! has an older one), not "Reinstall Beep Test" to a watch that has this one
 //! (that's the Watch page's). A file of its own: the process has one
 //! store.
 
@@ -43,7 +43,11 @@ fn results_offers_beep_test_only_to_a_watch_that_needs_it() {
     harness.get_by_label("Update the watch app");
     // This one: nothing to send from here.
     with(Some(&ours), &mut harness);
-    assert!(harness.query_by_label("Send it again").is_none());
+    assert!(
+        harness
+            .query_by_label_contains("Reinstall Beep Test")
+            .is_none()
+    );
     assert!(harness.query_by_label("Update the watch app").is_none());
     assert!(
         harness
