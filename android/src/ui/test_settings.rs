@@ -9,7 +9,9 @@
 //! - **Speeds**: the watch's presets in order of speed ("8, 9" is the
 //!   standard test, then "8, 8.5", "8.5, 9", "8.5, 9.5"), the
 //!   UK police 15 m test ([`POLICE_CHIP`]: it fixes Distance at 15 m,
-//!   shown with why, until another Speeds frees it), or Custom with two
+//!   shown with why, until another Speeds frees it; under it the switch
+//!   [`PRINTED`], the College's printed times for levels 1 to 5 instead of
+//!   its recording's, preset 5), or Custom with two
 //!   steppers, **Starting speed** ([`START`]) and **Increase per level**
 //!   ([`INC`]). Under them, what that gives in a line ("21 levels, 8.5 to
 //!   18.5 km/h, 22 min"; for the police test, that 5.4 is the standard for
@@ -70,6 +72,18 @@ pub const INC: (f64, f64, f64) = (0.0, 2.0, 0.25);
 pub const HOLD_S: f64 = 0.7;
 /// The police test's chip.
 pub const POLICE_CHIP: &str = "UK police (15 m)";
+
+/// The police test's switch: on, the College's printed times for levels 1
+/// to 5 ([`Prog::POLICE_DOC`]); off, its recording's ([`Prog::POLICE`]).
+pub const PRINTED: &str = "Printed times for levels 1 to 5, not the recording's";
+
+/// The presets the Speeds chips show, in [`tables::SHOWN`]'s order: the
+/// police test once, its printed times being its switch.
+fn chip_presets() -> impl Iterator<Item = u32> {
+    tables::SHOWN
+        .into_iter()
+        .filter(|&i| i != tables::POLICE_DOC)
+}
 /// Other's course, and Custom's speeds, when none was chosen before.
 const OTHER_FIRST: u32 = 25;
 const CUSTOM_FIRST: (f64, f64) = (8.5, 0.25);
@@ -137,9 +151,8 @@ pub(crate) fn step(v: f64, dir: i32, (lo, hi, step): (f64, f64, f64)) -> f64 {
 /// ([`tables::SHOWN`], by speed): "8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5",
 /// [`POLICE_CHIP`]. Custom comes after them.
 pub fn speeds_chips() -> Vec<String> {
-    tables::SHOWN
-        .iter()
-        .map(|&i| match Prog::Preset(i) {
+    chip_presets()
+        .map(|i| match Prog::Preset(i) {
             p if p.is_police() => POLICE_CHIP.to_string(),
             p => p.short(),
         })
@@ -682,12 +695,13 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.add_space(2.0);
         // Speeds: the presets in order of speed, then Custom.
+        let presets: Vec<u32> = chip_presets().collect();
         let mut chips: Vec<Choice> = speeds_chips()
             .into_iter()
-            .zip(tables::SHOWN)
-            .map(|(text, i)| Choice {
+            .zip(&presets)
+            .map(|(text, &i)| Choice {
                 text,
-                on: p == Prog::Preset(i),
+                on: p == Prog::Preset(i) || (i == tables::POLICE && p.is_police()),
             })
             .collect();
         chips.push(Choice {
@@ -695,13 +709,27 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             on: p.is_own(),
         });
         match chip::choices(ui, "Speeds", &chips) {
-            Some(i) if i < tables::SHOWN.len() => set_p = Prog::preset(tables::SHOWN[i]),
+            // (The police chip keeps the timing chosen.)
+            Some(i) if i < presets.len() && !(presets[i] == tables::POLICE && p.is_police()) => {
+                set_p = Prog::preset(presets[i])
+            }
+            Some(i) if i < presets.len() => {}
             Some(_) if !p.is_own() => {
                 set_p = st
                     .custom
                     .or_else(|| Prog::custom(CUSTOM_FIRST.0, CUSTOM_FIRST.1));
             }
             _ => {}
+        }
+        if p.is_police() {
+            let mut printed = p == Prog::POLICE_DOC;
+            if toggle::show(ui, &mut printed, PRINTED).changed() {
+                set_p = Some(if printed {
+                    Prog::POLICE_DOC
+                } else {
+                    Prog::POLICE
+                });
+            }
         }
         if let Prog::Custom { start, inc } = p {
             let dir = stepper(
@@ -755,7 +783,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             show_levels = levels::line_with_button(ui, words);
             if p.is_police() {
                 ui.add(
-                    egui::Label::new(RichText::new(levels::police_standard()).small().weak())
+                    egui::Label::new(RichText::new(levels::police_standard(p)).small().weak())
                         .wrap(),
                 );
             }
@@ -779,7 +807,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         if too_old(&watch, &set) {
             ui.add(
                 egui::Label::new(
-                    RichText::new(if p.is_police() {
+                    RichText::new(if p == Prog::POLICE_DOC {
+                        "The watch's Beep Test is too old for the police test's printed times: \
+                         update it to run them there. Until then they're the phone's alone."
+                    } else if p.is_police() {
                         "The watch's Beep Test is too old for the UK police test: update it to \
                          run it there. Until then it's the phone's alone."
                     } else if p.is_table() && watch.takes(m, Prog::STANDARD) {

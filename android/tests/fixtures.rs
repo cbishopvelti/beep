@@ -117,6 +117,7 @@ fn phone_lines() -> String {
         link::set_line(Some(18), Some(false), Some(custom())),
         link::set_line(Some(40), None, Some(Prog::custom(10.0, 0.0).unwrap())),
         link::set_line(Some(15), Some(false), Some(Prog::POLICE)),
+        link::set_line(Some(15), None, Some(Prog::POLICE_DOC)),
         link::set_line(Some(20), None, Some(Prog::Preset(4))),
         link::set_line(Some(18), Some(false), Some(table(T21))),
         link::set_line(Some(20), None, Some(table(T3))),
@@ -328,11 +329,11 @@ fn watch_lines_txt_leaves_the_exchanges_results_stored() {
         engine.progress()
     );
     check_exchange_stored(&store, &events);
-    // Every state from a watch with the live link and all five presets
-    // (the police test, 8.5, 9.0, 9.5...), custom tables and edits, as
+    // Every state from a watch with the live link and all six presets
+    // (the police test both ways, 8.5, 9.0, 9.5...), custom tables and edits, as
     // 0.0.11 on is.
     assert!(events.iter().all(|e| match e {
-        Input::Watch(WatchEvent::State(s)) => s.live && s.presets == 5 && s.table && s.edit,
+        Input::Watch(WatchEvent::State(s)) => s.live && s.presets == 6 && s.table && s.edit,
         _ => true,
     }));
 }
@@ -516,7 +517,7 @@ fn watch_lines_txt_live_events_are_read_as_the_watch_meant_them() {
             }
             "state" => assert_eq!(
                 (x("live"), x("police"), x("presets"), x("p"), x("shift")),
-                ("1", "1", "5", "8.5+0.25", "1")
+                ("1", "1", "6", "8.5+0.25", "1")
             ),
             _ => {}
         }
@@ -965,7 +966,7 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
             _ => None,
         })
         .collect();
-    assert!(states.iter().all(|s| s.live && s.presets == 5 && s.table));
+    assert!(states.iter().all(|s| s.live && s.presets == 6 && s.table));
     let states: Vec<(u32, bool, Option<Prog>, Option<&str>)> = states
         .iter()
         .map(|s| (s.m, s.gps, s.p, s.run.as_deref()))
@@ -1045,7 +1046,7 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
         Some(B)
     );
     let w = store.watch_state();
-    assert_eq!((w.m, w.p, w.live, w.presets), (Some(15), pol, true, 5));
+    assert_eq!((w.m, w.p, w.live, w.presets), (Some(15), pol, true, 6));
 }
 
 /// The table part of the watch's lines (after the police part): a watch
@@ -1071,7 +1072,7 @@ fn watch_lines_txt_has_a_table_test() {
         match x("event") {
             "state" => assert_eq!(
                 (x("live"), x("presets"), x("table"), x("m"), x("p")),
-                ("1", "5", "1", "10", SHORT)
+                ("1", "6", "1", "10", SHORT)
             ),
             "live" if x("st") == "run" => assert_eq!((x("m"), x("p")), ("10", SHORT)),
             _ => {}
@@ -1091,7 +1092,7 @@ fn watch_lines_txt_has_a_table_test() {
             _ => None,
         })
         .collect();
-    assert!(states.iter().all(|s| s.table && s.live && s.presets == 5));
+    assert!(states.iter().all(|s| s.table && s.live && s.presets == 6));
     let states: Vec<(u32, bool, Option<Prog>, Option<&str>)> = states
         .iter()
         .map(|s| (s.m, s.gps, s.p, s.run.as_deref()))

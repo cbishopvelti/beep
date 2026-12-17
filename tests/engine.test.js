@@ -373,8 +373,8 @@ test("courses and speeds: what's valid, and the text form", async h => {
   assert.eq([5, 18, 100].map(course), [5, 18, 100]);
   assert.eq([4, 101, 17.5, "18", null, -20].map(course), [null, null, null, null, null, null]);
   const prog = p => h.eval(`${BT}.prog(${JSON.stringify(p)})`);
-  assert.eq([0, 1, 2, 3, 4].map(prog), [0, 1, 2, 3, 4], "3: the UK police test, 4: 8.5, 9.0, 9.5...");
-  assert.eq([5, -1, 1.5, 3.5, "1", "3", "4", true, null].map(prog), [null, null, null, null, null, null, null, null, null]);
+  assert.eq([0, 1, 2, 3, 4, 5].map(prog), [0, 1, 2, 3, 4, 5], "3: the UK police test, 4: 8.5, 9.0, 9.5..., 5: police, printed");
+  assert.eq([6, -1, 1.5, 3.5, "1", "3", "4", true, null].map(prog), [null, null, null, null, null, null, null, null, null]);
   assert.eq(prog([8.5, 0.25]), [8.5, 0.25]);
   assert.eq(prog([8.504, 0.255]), [8.5, 0.26], "rounded to 2 decimals");
   assert.eq(prog([2.996, 0]), [3, 0], "rounded, then checked");
@@ -749,6 +749,20 @@ test("police test: the result where it's stopped", async h => {
     assert.eq([res.m, res.p, res.l, res.s, res.d], [15, 3, l, s, d], t + " s in");
     assert.eq(hist(h)[0].p, 3);
   }
+});
+
+test("police test on the College's printed times (p 5): levels 1 to 5 its table's, the rest the recording's, 5.4 at 215.1 s", async h => {
+  const printed = [6.9, 6.4, 6.1, 5.6, 5.5].concat(POLICE.slice(5).map(r => r[1]));
+  assert.eq(h.eval(`${BT}.shuttles(18,5)`), POLICE.map(r => r[0]), "the same shuttles, on 15 m");
+  assert.eq(h.eval(`[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].map(function(l){return ${BT}.shuttleTime(20,l,5)})`), printed);
+  assert.eq(h.eval(`[${BT}.courseFor(20,5),${BT}.isPolice(5),${BT}.isPolice(3),${BT}.isPolice(4)]`), [15, true, true, false]);
+  const at = (t) => h.eval(`(function(b){var p=b.position(15,${t},5);return [p.level,p.shuttle,p.total,p.done]})(${BT})`);
+  assert.eq(at(215.09), [5, 3, 34, false]);
+  assert.eq(at(215.11), [5, 4, 35, false], "5.4 at 215.1 s (3:35)");
+  assert.eq(at(1e9), [17, 14, 178, true]);
+  startAgo(h, 15, 216, { p: 5 });
+  const res = h.eval(`${BT}.stop(false)`);
+  assert.eq([res.m, res.p, res.l, res.s, res.d], [15, 5, 5, 4, 525]);
 });
 
 test("police test: a full run on an 18 m setting, on 15 m by the table, ends 17.14 by itself", async h => {

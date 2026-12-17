@@ -205,8 +205,8 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
     ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"], ["18", "false", "8.5+0.25"], ["18", "true", "8.5+0.25"],
     ["18", "true", "8.5+0.25"], ["18", "true", "8.5+0.25"]], "the course and speeds, and the ones set");
   assert.eq(states.map(e => e.run), ["", "", "", "", L1, "", "", L2, ""], "the tests running");
-  assert(states.every(e => e.live == "1" && e.police == "1" && e.presets == "5" && e.table == "1"),
-    "a watch with the live link, the police test, 5 presets and custom tables");
+  assert(states.every(e => e.live == "1" && e.police == "1" && e.presets == "6" && e.table == "1"),
+    "a watch with the live link, the police test, 6 presets and custom tables");
   assert.eq(states.map(e => e.n), ["", N, "", "", "", "", "", "", ""], "only the sync's answer echoes its n");
   // the live events: idle when the Test page opens; the first test from its
   // countdown (t from -3) until it's cancelled; idle again (the page's
@@ -391,7 +391,8 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
     "a set and a start with the police test, on 15 m");
   assert(has(m => m.t == "beeptest-set" && m.p === 4) && has(m => m.t == "beeptest-start" && m.p === 4),
     "a set and a start with 8.5, 9.0, 9.5... (p 4)");
-  assert(has(m => m.t == "beeptest-sync" && m.police === 1 && m.presets === 5), "a sync saying the presets the phone knows");
+  assert(has(m => m.t == "beeptest-set" && m.p === 5), "a set with the police test on its printed times (p 5)");
+  assert(has(m => m.t == "beeptest-sync" && m.police === 1 && m.presets === 6), "a sync saying the presets the phone knows");
   assert(lines.filter(l => /"t":"beeptest-sync"/.test(l)).every(l => JSON.parse(l.slice(4, -1)).table === 1),
     "every sync saying the phone knows custom tables");
   assert(lines.filter(l => /"t":"beeptest-sync"/.test(l)).every(l => JSON.parse(l.slice(4, -1)).edit === 1),

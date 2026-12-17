@@ -354,10 +354,10 @@ pub fn summary(m: u32, p: Prog) -> String {
     }
 }
 
-/// The police test's standard for officers, in a line: "5.4 (35 shuttles,
-/// 525 m, 3:36) is the standard for officers."
-pub fn police_standard() -> String {
-    let p = Prog::POLICE;
+/// The police test's standard for officers, in a line, on `p`'s times:
+/// "5.4 (35 shuttles, 525 m, 3:36) is the standard for officers." (3:35 on
+/// the printed times).
+pub fn police_standard(p: Prog) -> String {
     let m = tables::POLICE_COURSE;
     let (l, s) = tables::POLICE_STANDARD;
     let n = tables::total_shuttles(m, l, s, p);
@@ -369,12 +369,14 @@ pub fn police_standard() -> String {
     )
 }
 
-/// What's said under the police test's table.
-pub fn police_note() -> String {
-    format!(
-        "{TAP_NOTE} {} The times are the College of Policing's own recording, to level 17.",
-        police_standard()
-    )
+/// What's said under the police test's table, on `p`'s times.
+pub fn police_note(p: Prog) -> String {
+    let times = if p == Prog::POLICE_DOC {
+        "Levels 1 to 5 are the College of Policing's printed times, the rest its recording's."
+    } else {
+        "The times are the College of Policing's own recording, to level 17."
+    };
+    format!("{TAP_NOTE} {} {times}", police_standard(p))
 }
 
 /// What's said under every other table.
@@ -779,7 +781,7 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
         // the keyboard), less the room around the pop-up, what's above
         // the rows, and the note and Close under them.
         let note = if p.is_police() {
-            police_note()
+            police_note(p)
         } else if editable && kept < n {
             format!("{EDIT_NOTE} {}", fast_note(kept, n))
         } else if editable {
@@ -1589,8 +1591,16 @@ mod tests {
             summary(20, Prog::custom(10.0, 0.0).unwrap()).starts_with("21 levels at 10.0 kmh, ")
         );
         assert_eq!(
-            police_standard(),
+            police_standard(Prog::POLICE),
             "5.4 (35 shuttles, 525 m, 3:36) is the standard for officers."
+        );
+        assert_eq!(
+            police_standard(Prog::POLICE_DOC),
+            "5.4 (35 shuttles, 525 m, 3:35) is the standard for officers."
+        );
+        assert_eq!(
+            summary(20, Prog::POLICE_DOC),
+            "17 levels, 7.8 to 15.8 kmh, 14 min"
         );
     }
 

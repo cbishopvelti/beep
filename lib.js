@@ -14,13 +14,14 @@ var HISTORY = "beeptest.json";
 //   2: 8.5, 9.5, 10.0...
 //   3: the UK police 15m test (POLICE): a table of its own, always 15m
 //   4: 8.5, 9.0, 9.5...
+//   5: the UK police 15m test on the College's printed times (POLICE_DOC)
 // or a custom one, [start, inc]: start km/h at level 1, inc more each level,
 // or a custom table, "t8.5x7;9x8": each level's km/h and shuttles (parseT).
 // Each level lasts about a minute, so shorter courses need more shuttles per level.
 // A preset keeps its index for good (results, logs and the phone have it):
 // a new one goes on the end, and PROGS.length is how many there are.
-var PROGS = [[8, 9], [8, 8.5], [8.5, 9.5], 0, [8.5, 9]];
-var LEVELS = 21, POLICE = 3;
+var PROGS = [[8, 9], [8, 8.5], [8.5, 9.5], 0, [8.5, 9], 0];
+var LEVELS = 21, POLICE = 3, POLICE_DOC = 5;
 // Shuttles per level for progression 0; the others are worked out from the speeds
 var TESTS = {
   // Standard 20m multistage fitness test (Leger / UK beep test)
@@ -40,6 +41,15 @@ var POLICE_T = {
   n: [7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 12, 12, 13, 13, 13, 14],
   s: [6.826, 6.429, 6.075, 5.752, 5.47, 5.213, 4.976, 4.757, 4.561, 4.377, 4.21, 4.049, 3.907, 3.777, 3.648, 3.534, 3.42]
 };
+// The same test on the College's printed times (POLICE_DOC, preset 5): its
+// table for levels 1 to 5 (Implementation guidance for fitness testing,
+// August 2021, page 9), which goes no further, then the recording's.
+var POLICE_DT = {
+  n: POLICE_T.n,
+  s: [6.9, 6.4, 6.1, 5.6, 5.5].concat(POLICE_T.s.slice(5))
+};
+// The police test's table for progression p (either timing), or undefined
+function polT(p) { return p === POLICE ? POLICE_T : p === POLICE_DOC ? POLICE_DT : undefined; }
 // A custom table (made on the phone): "t", then 1 to 21 levels joined
 // with ";", each <km/h>x<shuttles>, km/h 3 to 25 with at most 2 decimals
 // and shuttles 1 to 99, numbers as String() writes them ("t8.5x7;9x8").
@@ -76,25 +86,25 @@ function course(m) {
 // 5) or a custom table (its string), else undefined
 function prog(p) {
   if (typeof p == "string") return parseT(p) ? p : undefined;
-  if (typeof p == "number") return (PROGS[p] || p === POLICE) && p == Math.floor(p) ? p : undefined;
+  if (typeof p == "number") return (PROGS[p] || polT(p)) && p == Math.floor(p) ? p : undefined;
   if (!Array.isArray(p) || p.length != 2 || typeof p[0] != "number" || typeof p[1] != "number") return;
   var s = Math.round(p[0] * 100) / 100, i = Math.round(p[1] * 100) / 100 || 0; // (not -0)
   if (s >= 3 && s <= 25 && i >= 0 && i <= 5) return [s, i];
 }
 // The course a test with progression p runs on: 15m for the police test
-function courseFor(m, p) { return prog(p) === POLICE ? 15 : course(m) || 20; }
+function courseFor(m, p) { return polT(prog(p)) ? 15 : course(m) || 20; }
 // A progression as text, as the log's start line and the phone have it:
 // "0", "8.5+0.25", a table as itself
 function progText(p) { return p && typeof p == "object" ? p[0] + "+" + p[1] : String(p || 0); }
 function speed(l, p) { // km/h at level l of progression p
-  if (p === POLICE) return 15 * 3.6 / POLICE_T.s[l - 1];
+  if (polT(p)) return 15 * 3.6 / polT(p).s[l - 1];
   if (typeof p == "string") return parseT(p).v[l - 1];
   if (p && typeof p == "object") return p[0] + p[1] * (l - 1);
   var s = PROGS[p] || PROGS[0];
   return l == 1 ? s[0] : s[1] + 0.5 * (l - 2);
 }
 // seconds (the police test's are its table's)
-function shuttleTime(m, l, p) { return p === POLICE ? POLICE_T.s[l - 1] : m * 3.6 / speed(l, p); }
+function shuttleTime(m, l, p) { return polT(p) ? polT(p).s[l - 1] : m * 3.6 / speed(l, p); }
 // Treadmill mode: the incline (%) at level l on an m metre course with
 // progression p that takes the work the turns do. Each turn the runner
 // speeds up again from a stop: the kinetic energy 1/2 M v^2, once a
@@ -149,7 +159,7 @@ function table(m, p) {
   m = courseFor(m, p);
   var k = m + "/" + p;
   if (made.k == k) return made;
-  var n = p === POLICE ? POLICE_T.n : typeof p == "string" ? parseT(p).n : !p && TESTS[m], at = [0], c = [0], t = 0, l, s, d;
+  var n = polT(p) ? polT(p).n : typeof p == "string" ? parseT(p).n : !p && TESTS[m], at = [0], c = [0], t = 0, l, s, d;
   if (!n) {
     n = [];
     for (l = 1; l <= LEVELS; l++) n.push(Math.floor(60 / shuttleTime(m, l, p)) + 1);
@@ -175,7 +185,7 @@ function counts(m, p) {
   p = prog(p) || 0;
   m = courseFor(m, p);
   if (made.k == m + "/" + p) return { m: m, n: made.n };
-  n = p === POLICE ? POLICE_T.n : !p && TESTS[m];
+  n = polT(p) ? polT(p).n : !p && TESTS[m];
   if (!n) {
     n = [];
     for (l = 1; l <= LEVELS; l++) n.push(Math.floor(60 / shuttleTime(m, l, p)) + 1);
@@ -765,6 +775,8 @@ exports.PROGS = PROGS;
 exports.misses = misses;
 exports.MISS = MISS;
 exports.POLICE = POLICE;
+exports.POLICE_DOC = POLICE_DOC;
+exports.isPolice = function (p) { return !!polT(p); };
 exports.courseFor = courseFor;
 exports.course = course;
 exports.prog = prog;

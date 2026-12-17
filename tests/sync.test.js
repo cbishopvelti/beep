@@ -45,7 +45,7 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "5", table: "1", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
 });
@@ -484,8 +484,8 @@ test("set and state: state says p and set takes a valid one", async h => {
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { p: 2 });
   assert.eq([last(h).event, last(h).p, last(h).m], ["state", "2", "20"]);
   // ignored, as a bad m is: past the end (3 is the police test, 4 is 8.5,
-  // 9), not a whole number, not a number
-  for (const p of [5, -1, 1.5, 3.5, "1", "3", "4", true, null]) {
+  // 9, 5 the police test on its printed times), not a whole number, not a number
+  for (const p of [6, -1, 1.5, 3.5, "1", "3", "4", true, null]) {
     await h.gb({ t: "beeptest-set", p: p, gps: true });
     assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { p: 2, gps: true }, JSON.stringify(p));
     assert.eq(last(h).p, "2");
@@ -772,7 +772,7 @@ test("state: the police test's p only once a phone has said it knows it, kept ac
 
 /* 8.5, 9.0, 9.5... (p 4, from 0.0.9) goes the same way, through presets,
    which covers the next preset too: state says how many presets the watch
-   has (presets "5"), a phone how many it knows (beeptest-sync's presets 5),
+   has (presets "6"), a phone how many it knows (beeptest-sync's presets 5),
    and state leaves out a p from past what the phone has said (the police
    phone, the police build, says only police 1: p 0 to 3). */
 test("state: p 4 only once a phone has said it knows 5 presets; police 1 alone is 4", async h => {
@@ -780,7 +780,7 @@ test("state: p 4 only once a phone has said it knows 5 presets; police 1 alone i
   await h.gb({ t: "beeptest-set", m: 18, p: 4 });
   assert.eq(settingsFile(h), { m: 18, cm: 18, p: 4 }, "any course, as the other speeds");
   let s = last(h);
-  assert.eq([s.event, s.m, "p" in s, s.presets, s.police], ["state", "18", false, "5", "1"], JSON.stringify(s));
+  assert.eq([s.event, s.m, "p" in s, s.presets, s.police], ["state", "18", false, "6", "1"], JSON.stringify(s));
   // a phone from the police build: the police test, not p 4
   await h.gb({ t: "beeptest-sync", police: 1, n: "1" });
   assert.eq([last(h).n, "p" in last(h)], ["1", false]);
@@ -809,6 +809,22 @@ test("state: p 4 only once a phone has said it knows 5 presets; police 1 alone i
   await h.gb({ t: "beeptest-sync", presets: 9 });
   await h.gb({ t: "beeptest-set", p: 3 });
   assert.eq(last(h).p, "3");
+  assert.eq(h.errors, []);
+});
+
+/* The police test on its printed times (p 5, from 0.0.23) the same way: a
+   phone that knows 5 presets doesn't see it, one that knows 6 does; set
+   puts the course to 15 m, as for p 3. */
+test("state and set: p 5, the police test on its printed times, once a phone knows 6 presets", async h => {
+  await h.connect();
+  await h.gb({ t: "beeptest-sync", police: 1, presets: 5 });
+  await h.gb({ t: "beeptest-set", m: 20, p: 5 });
+  assert.eq(settingsFile(h), { m: 15, p: 5 }, "on 15 m");
+  assert(!("p" in last(h)), "not to a phone that knows 5");
+  await h.gb({ t: "beeptest-sync", police: 1, presets: 6 });
+  assert.eq([last(h).p, last(h).m], ["5", "15"]);
+  await h.gb({ t: "beeptest-set", m: 20 });
+  assert.eq(settingsFile(h), { m: 20, p: 0 }, "another course: the standard speeds");
   assert.eq(h.errors, []);
 });
 

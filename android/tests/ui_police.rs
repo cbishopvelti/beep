@@ -3,7 +3,8 @@
 //! and 1.0), headlessly (`egui_kittest`, no pixels), on the demo data:
 //! Settings' Speeds offers it; choosing it fixes Distance at 15 m, shown
 //! with why and not a choice, and the line under it gives its levels and
-//! the standard for officers (5.4), with the Levels button; it goes to a watch app that
+//! the standard for officers (5.4), with the Levels button; the switch
+//! under the chips picks the printed times (p 5) and back; it goes to a watch app that
 //! has it (0.0.8's `police`), and not to one without it (0.0.7), which the
 //! section says, with the update button; another Speeds frees Distance
 //! again. The Test page names it, and a test of it on the watch is shown
@@ -47,6 +48,10 @@ fn watch_says(v: &str, m: &str, p: &str, police: bool) {
     ]);
     if police {
         e.insert("police".into(), "1".into());
+        // 0.0.23 on: six presets, the printed times being the sixth.
+        if v != "0.0.8" {
+            e.insert("presets".into(), "6".into());
+        }
     }
     platform::from_watch(&e);
 }
@@ -101,6 +106,7 @@ fn nothing_overlaps(harness: &Harness<'_, App>, width: f32, case: &str) {
     }
 }
 
+const PRINTED: &str = "Printed times for levels 1 to 5, not the recording's";
 const WHY: &str = "The UK police test is always run on 15 m.";
 const STANDARD: &str = "5.4 (35 shuttles, 525 m, 3:36) is the standard for officers.";
 
@@ -178,6 +184,40 @@ fn the_police_test_in_settings_and_on_the_test_page() {
             );
         }
         nothing_overlaps(&harness, width, &case("Settings, the police test"));
+        watch_says(&carried, "15", "3", true);
+        harness.run_steps(3);
+        assert!(!store.test_settings_pending().1.any());
+
+        // The switch under the chips: the College's printed times for
+        // levels 1 to 5, sent as p 5; the chip stays lit, and the standard
+        // is a second sooner. Off again, the recording's.
+        platform::take_sent();
+        let switch = harness.get_by_label(PRINTED);
+        assert_eq!(
+            switch.accesskit_node().toggled(),
+            Some(egui::accesskit::Toggled::False)
+        );
+        switch.click();
+        harness.run_steps(3);
+        assert_eq!(store.test_settings().p, Prog::POLICE_DOC);
+        assert!(chosen(&harness, "UK police (15 m)"), "{}", case("printed"));
+        assert!(chosen(&harness, PRINTED));
+        assert_eq!(
+            sets(),
+            ["\x10GB({\"t\":\"beeptest-set\",\"m\":15,\"p\":5})\n"]
+        );
+        harness.get_by_label_contains("3:35) is the standard for officers.");
+        nothing_overlaps(&harness, width, &case("Settings, printed times"));
+        watch_says(&carried, "15", "5", true);
+        harness.run_steps(3);
+        assert_eq!(store.test_settings().p, Prog::POLICE_DOC);
+        harness.get_by_label(PRINTED).click();
+        harness.run_steps(3);
+        assert_eq!(store.test_settings().p, Prog::POLICE);
+        assert_eq!(
+            sets(),
+            ["\x10GB({\"t\":\"beeptest-set\",\"m\":15,\"p\":3})\n"]
+        );
         watch_says(&carried, "15", "3", true);
         harness.run_steps(3);
         assert!(!store.test_settings_pending().1.any());

@@ -193,6 +193,13 @@ table throughout. The table is in one place on each side:
 `POLICE_T` in `lib.js` and `POLICE_TABLE` in `android/src/tables.rs` (and
 `tests/fixtures/tables.json`, which checks they agree).
 
+The printed times are kept as a choice: **Police doc** in the watch's Speeds (after **UK
+police**), or the switch **Printed times for levels 1 to 5, not the recording's** under the
+phone's Speeds when the police test is chosen. It runs levels 1 to 5 on 6.9, 6.4, 6.1, 5.6 and
+5.5 s and the rest on the recording's times, with the same shuttles (`p` 5, `POLICE_DOC`; 5.4
+comes at 215.1 s, 3:35). Results on it are kept apart from the recording's, as "UK police
+(printed)". A watch app before 0.0.23 doesn't know it: the phone keeps the choice and says so.
+
 **Other courses and custom speeds** are set in the phone app's Settings: any course from
 5 to 50 m, and speeds that start at a given km/h and go up by the same amount every level
 (8.5 km/h then 0.25 more a level, say). The watch's **Course** and **Speeds** then offer them
@@ -420,7 +427,8 @@ corrected on the phone only; the watch shows them.
   shuttles (32 s) and every later level ends 32 s later. Settings then says "Your own table"
   in place of the steppers, with **Start again from a starting speed** (it asks first) to
   go back to a start and an increase. The police test fixes Distance at 15 m (shown, not a choice, with why);
-  its line says the 5.4 standard too, and its Levels marks it, with a word on where levels 6
+  a switch under it picks the College's printed times for levels 1 to 5 over the recording's
+  ([above](#the-uk-police-15-m-test)); its line says the 5.4 standard too, and its Levels marks it, with a word on where levels 6
   and up come from. Other Speeds free Distance again. The Test page has the same Levels button
   beside the test it's about to run.
 * **Record GPS speed on the watch**, and **Beep on the phone**.
