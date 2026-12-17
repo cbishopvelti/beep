@@ -47,6 +47,7 @@ fn status_page_boxes() {
         .count();
     assert_eq!(ours, 2, "the head and This app");
     h.get_by_label("None");
+    h.get_by_label("No servers");
     assert!(
         h.query_by_role_and_label(Role::Button, "On the server")
             .is_none()
@@ -113,8 +114,18 @@ fn status_page_boxes() {
     h.get_by_label_contains("Newer than this one");
     h.get_by_label("Beep Test 0.0.30");
 
-    // The servers themselves are under the boxes, where their page was.
+    // The servers themselves are in a box of their own under the others,
+    // where their page was: its head says which is in use, and it shuts.
     assert!(!Page::MENU.iter().any(|p| p.title() == "Servers"));
+    h.get_by_label("Using Home");
     h.get_by_label("Add a server");
     h.get_by_role_and_label(Role::Button, "Edit");
+    h.get_by_role_and_label(Role::Button, "Servers").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Add a server").is_none());
+    assert!(h.query_by_role_and_label(Role::Button, "Edit").is_none());
+    h.get_by_label("Using Home");
+    h.get_by_role_and_label(Role::Button, "Servers").click();
+    h.run_steps(3);
+    h.get_by_label("Add a server");
 }

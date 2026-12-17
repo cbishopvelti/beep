@@ -9,8 +9,8 @@
 //!   offers (its Apps page's, which it says with each sync token), its
 //!   version and date, amber when it's newer; and the Beep server it syncs
 //!   with: which, whether it's signed in, how the last sync went.
-//! - **Servers**, under it (`ui/server.rs`, a page of its own before): the
-//!   list, with Use, Edit, Delete, Add a server and Scan QR code.
+//! - **Servers**, a box under it (`ui/server.rs`, a page of its own
+//!   before): the list, with Use, Edit, Delete, Add a server and Scan QR code.
 
 use super::App;
 use super::status::{self, Dot};
@@ -25,8 +25,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     super::watch::show(app, ui);
     ui.add_space(8.0);
     phone(app, ui);
-    ui.add_space(12.0);
-    super::section(ui, "Servers");
+    ui.add_space(8.0);
     super::server::show(app, ui);
 }
 
@@ -140,8 +139,8 @@ fn phone(app: &mut App, ui: &mut egui::Ui) {
         }
         status::line(ui);
         let (dot, words) = &server_row;
-        // Shut until tapped, even red: its card is right under the box,
-        // with the error and Sync now.
+        // Shut until tapped, even red: the Servers box is right under this
+        // one, with the error and Sync now.
         status::row(ui, "Server", Some(*dot), words, false, |ui| {
             server_detail(ui, &list, now_ms);
         });
