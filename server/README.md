@@ -50,7 +50,8 @@ Settings (environment variables):
 | `BEEP_REPO` | The beep checkout whose build of the phone app the Phones page offers (in dev, this one). |
 | `BEEP_ANDROID_TARGETS` | For `bin/ensure-android-apk`: the ABIs it builds, `arm64-v8a` (a phone's); add `x86_64` for an emulator. `BEEP_ANDROID_BUILD=0` turns the build off. |
 | `ANDROID_HOME`, `JAVA_HOME` | For `bin/ensure-android-apk`: the SDK and JDK 17. Found in `~/Android/Sdk` and `~/.local/share/blink/jdk-17` when not set. |
-| `ADB` | adb, if not on the PATH or in the SDK. `BEEP_ADB=0` turns adb off. |
+| `ADB` | adb, if not on the PATH or in the SDK. |
+| `BEEP_ADB` | `0`: no adb, and the Phones page leaves out its phones on this computer. That is the default in production, where `1` turns it on. |
 
 Production (`MIX_ENV=prod mix phx.server`) also needs `SECRET_KEY_BASE` and `BDB_DATA_DIR`.
 

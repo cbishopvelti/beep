@@ -22,7 +22,10 @@ defmodule Beep.Apps do
   @doc "The phone app's Android package."
   def android_package, do: @package
 
-  @doc "Whether this server runs adb for the Phones page."
+  @doc """
+  Whether this server runs adb for the Phones page: on in dev, off in production unless
+  `BEEP_ADB=1`.
+  """
   def adb_install?, do: config(:adb) != false
 
   @doc false

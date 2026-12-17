@@ -62,10 +62,16 @@ if config_env() != :test do
   config :beep, :open_registration, System.get_env("BEEP_OPEN_REGISTRATION") == "1"
 
   # The Phones page: the beep checkout whose build of the phone app it offers (dev's is this one),
-  # and whether it runs adb (BEEP_ADB=0 turns it off).
+  # and whether it runs adb: on in dev, off in production (config/prod.exs); BEEP_ADB=1 turns it
+  # on, BEEP_ADB=0 off.
   if repo = System.get_env("BEEP_REPO"), do: config(:beep, Beep.Apps, checkout: repo)
 
-  if System.get_env("BEEP_ADB") == "0", do: config(:beep, Beep.Apps, adb: false)
+  case System.get_env("BEEP_ADB") do
+    "1" -> config(:beep, Beep.Apps, adb: true)
+    "0" -> config(:beep, Beep.Apps, adb: false)
+    _ -> :ok
+  end
+
   if adb = System.get_env("ADB"), do: config(:beep, Beep.Apps, adb_path: adb)
 end
 
