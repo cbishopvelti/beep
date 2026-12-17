@@ -15,9 +15,17 @@ defmodule BeepWeb.DeviceLinkController do
     query = URI.encode_query(code: code, server: DeviceApiController.base_url(conn))
 
     render(conn, :show,
-      code: code,
+      code: shown(code),
       app_url: "beep://link?" <> query,
       intent_url: "intent://link?#{query}#Intent;scheme=beep;package=#{@package};end"
     )
+  end
+
+  # As the Phones page shows it, `KTPZ-2JKE`: the QR code's link has it without the dash.
+  defp shown(code) do
+    case String.upcase(code) do
+      <<a::binary-size(4), b::binary-size(4)>> -> a <> "-" <> b
+      other -> other
+    end
   end
 end

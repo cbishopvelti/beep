@@ -3,7 +3,7 @@ defmodule BeepWeb.DeviceLinkControllerTest do
 
   test "a QR code's link opens the app with the server and code, signed in or not", %{conn: conn} do
     html = conn |> get(~p"/link/ABCDEFGH") |> html_response(200)
-    assert html =~ "ABCDEFGH"
+    assert html =~ "ABCD-EFGH"
 
     query = URI.encode_query(code: "ABCDEFGH", server: "http://www.example.com")
     intent = "intent://link?#{query}#Intent;scheme=beep;package=com.cbishopvelti.beep;end"
