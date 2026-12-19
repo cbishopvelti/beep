@@ -590,8 +590,8 @@ pub struct TestSettings {
     pub roles: bool,
     /// Bell at each target (Settings' switch, under Police role levels
     /// on the rings, on by default; the phone's alone): a bell as the test
-    /// completes each target (`crate::run::Cue::Role`), while there are
-    /// any ([`TestSettings::has_targets`]). In `test.json` as `"bell"`.
+    /// completes each target, and as it passes the personal best
+    /// (`crate::run::Cue::Role`). In `test.json` as `"bell"`.
     pub bell: bool,
     /// Say at each new level (Settings' three switches, all on by default;
     /// the phone's alone). In `test.json` as `"say"`.
@@ -638,16 +638,16 @@ impl TestSettings {
     }
 
     /// The phone says something during a test: at each new level, or as
-    /// each role's standard is reached (with the roles on the rings). It
-    /// gets its voice ready for one then.
+    /// a target is reached or the personal best passed. It gets its voice
+    /// ready for one then.
     pub fn speaks(&self) -> bool {
-        self.say.any() || self.says_roles()
+        self.say.any() || self.says_reached()
     }
 
-    /// The roles whose standard the test just completed are said
-    /// (`crate::run::Reached`).
-    pub fn says_roles(&self) -> bool {
-        self.has_targets() && self.say.role
+    /// The targets the test just completed, and a personal best passed,
+    /// are said (`crate::run::Reached`).
+    pub fn says_reached(&self) -> bool {
+        self.say.role
     }
 
     /// There are targets on the rings: the police roles' (with the switch
@@ -696,9 +696,9 @@ pub struct Say {
     pub speed: bool,
     /// "Heart rate over the last level".
     pub bpm: bool,
-    /// "Say each role reached", under Police role levels on the rings
-    /// (only while that's on): the roles whose standard the test just
-    /// completed (`crate::run::Reached::words`), with the bell. In
+    /// "Say each target reached", under Police role levels on the rings:
+    /// the targets the test just completed, and a personal best passed
+    /// (`crate::run::Reached::words`), with the bell. In
     /// `test.json`'s `"say"` as `"role"`.
     pub role: bool,
 }
@@ -1126,6 +1126,24 @@ impl Store {
     /// isn't compared with another's: a 9.1 on 8.5, 9.5... km/h isn't one
     /// on the standard speeds.
     pub fn bests(&self) -> BTreeMap<Kind, String> {
+        self.best_entries()
+            .into_iter()
+            .map(|(k, e)| (k, e.f))
+            .collect()
+    }
+
+    /// The personal best on tests of `kind`: the score of its best result
+    /// ([`Store::bests`], an edited score's), `None` with none.
+    pub fn personal_best(&self, kind: Kind) -> Option<crate::tables::Score> {
+        let e = self.best_entries().remove(&kind)?;
+        Some(crate::tables::Score {
+            level: e.l,
+            shuttle: e.s,
+        })
+    }
+
+    /// [`Store::bests`]' entries.
+    fn best_entries(&self) -> BTreeMap<Kind, Entry> {
         let mut best: BTreeMap<Kind, Entry> = BTreeMap::new();
         for r in self.data().results {
             let e = r.shown(LogState::Missing).entry;
@@ -1137,7 +1155,7 @@ impl Store {
                 best.insert(key, e);
             }
         }
-        best.into_iter().map(|(k, e)| (k, e.f)).collect()
+        best
     }
 
     /// Every tombstone, by log file name.

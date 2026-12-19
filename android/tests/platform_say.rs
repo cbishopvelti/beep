@@ -3,8 +3,8 @@
 //! its level 2, the UI's frames, and what `platform::say` was given read
 //! back (`platform::take_said`), after the level's beeps. With Settings'
 //! "Say at each new level" all on, the level, its speed and the heart rate
-//! over level 1; with one off, the rest; all off, nothing, and no voice
-//! got ready for the test. A file of its own: the process has one store
+//! over level 1; with one off, the rest; all off (and Say each target and
+//! new PB), nothing, and no voice got ready for the test. A file of its own: the process has one store
 //! and one engine (`platform::open`).
 
 use beep_android::platform;
@@ -110,13 +110,13 @@ fn a_new_level_is_said_as_settings_have_it() {
     assert_eq!(beeps, []);
     assert_eq!(said, ["Level 2. 9 kilometres an hour. Heart rate 130."]);
 
-    // All off: nothing said, and no voice got ready (Say each role
-    // reached is on, but the roles aren't on the rings).
+    // All off, and Say each target and new PB: nothing said, and no voice
+    // got ready (with that one on it is: a personal best may be passed).
     let off = Say {
         level: false,
         speed: false,
         bpm: false,
-        role: true,
+        role: false,
     };
     platform::dispatch(Input::SetSay(off));
     assert_eq!(store.test_settings().say, off);

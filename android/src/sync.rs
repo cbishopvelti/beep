@@ -201,7 +201,7 @@ pub enum Input {
     /// saved with the test settings, the phone's alone (nothing goes to
     /// the watch).
     SetRoles(bool),
-    /// The user turned Settings' "Bell at each role's level" on or off:
+    /// The user turned Settings' "Bell at each target and new PB" on or off:
     /// saved with the test settings, the phone's alone (nothing goes to
     /// the watch).
     SetBell(bool),
@@ -252,15 +252,15 @@ pub struct Output {
     pub lines: Vec<String>,
     /// The test's cues to play now, in order: those the test settings let
     /// play ([`Cue::plays`], which `crate::platform::dispatch` checks: the
-    /// beeps with Beep on the phone, the police roles' bell with Role
-    /// levels on the rings and Bell at each role's level).
+    /// beeps with Beep on the phone, the targets' and personal best's bell
+    /// with Bell at each target and new PB).
     pub cues: Vec<Cue>,
     /// What to say now, after the cues: each level begun (as Say at each
     /// new level has it: `crate::platform::dispatch` words it).
     pub say: Vec<run::NewLevel>,
-    /// The police roles' standards completed now, one with each bell
-    /// ([`run::Out::reached`]): said before [`Output::say`] with Say each
-    /// role reached.
+    /// The targets completed and the personal best passed now, one with
+    /// each bell ([`run::Out::reached`]): said before [`Output::say`] with
+    /// Say each target and new PB.
     pub reached: Vec<run::Reached>,
     /// Whether the store changed in a way the pages show (results, logs,
     /// the watch's state): the UI reloads. [`Engine::progress`] may change
