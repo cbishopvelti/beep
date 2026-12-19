@@ -1,8 +1,9 @@
-//! Settings' "Bell at each role's level" (`egui_kittest`, no pixels, the
-//! demo data) on a 320 dp phone with text at 1.5 and on 411 dp: absent
-//! while Police role levels on the rings is off, there once the UK police
-//! test turns that on (on, at first), right under it and its line, inside
-//! the card; gone while it's off again, and kept with other speeds.
+//! Settings' "Bell at each target and new PB" (`egui_kittest`, no
+//! pixels, the demo data) on a 320 dp phone with text at 1.5 and on 411
+//! dp: there (on, at first) with Police role levels on the rings off, for
+//! a personal best, and once the UK police test turns that on, right
+//! under it and its line, inside the card; still there while it's off
+//! again, and kept with other speeds.
 //! Switching it off is saved at once, sends the watch nothing, leaves Beep
 //! on the phone and the roles as they were, and a new App reads it back.
 //! (When the bell rings is `run.rs`'s own tests', and which settings let it
@@ -16,7 +17,7 @@ use beep_android::{health, platform, ui};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
-const BELL: &str = "Bell at each target";
+const BELL: &str = "Bell at each target and new PB";
 const ROLES: &str = "Police role levels on the rings";
 const UNDER: &str = "The Test page's rings name the level each police role needs";
 const POLICE: &str = "UK police (15 m)";
@@ -58,8 +59,8 @@ fn the_bell_at_each_roles_level() {
         platform::dispatch(Input::SetBell(true));
         let mut h = harness(width);
 
-        // Not there with the roles off.
-        assert!(h.query_by_label(BELL).is_none(), "{}", case("standard"));
+        // There with the roles off: a personal best rings it too.
+        assert!(on(&h, BELL), "{}", case("standard"));
         // There, on, once the police test is chosen (which turns the roles
         // on): under the roles' switch and its line, inside the card.
         h.state_mut().open(Page::Settings);
@@ -116,12 +117,12 @@ fn the_bell_at_each_roles_level() {
         h.run_steps(3);
         assert!(store.test_settings().bell && on(&h, BELL));
 
-        // Police role levels on the rings off: the bell's switch goes, its setting
-        // kept; back with them.
+        // Police role levels on the rings off: the bell's switch stays, as
+        // it was.
         h.get_by_label(ROLES).click();
         h.run_steps(3);
         assert!(!store.test_settings().roles);
-        assert!(h.query_by_label(BELL).is_none(), "{}", case("roles off"));
+        assert!(on(&h, BELL), "{}", case("roles off"));
         assert!(store.test_settings().bell);
         h.get_by_label(ROLES).click();
         h.run_steps(3);

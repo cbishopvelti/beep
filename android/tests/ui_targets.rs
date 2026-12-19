@@ -200,14 +200,17 @@ fn targets_are_added_changed_and_deleted_in_the_levels() {
         harness.get_by_label("Hide level 6");
         harness.get_by_label("Change target 6.7 My best");
 
-        // Settings, behind: the bell and the voice with the roles off, as
-        // there's a target of my own.
+        // Settings, behind: the bell and the voice with the roles off.
         click(&mut harness, "Close");
         platform::dispatch(Input::SetRoles(false));
         harness.state_mut().open(Page::Technical);
         harness.run_steps(5);
-        assert!(on(&harness, "Bell at each target"), "{}", case("the bell"));
-        assert!(on(&harness, "Say each target reached"));
+        assert!(
+            on(&harness, "Bell at each target and new PB"),
+            "{}",
+            case("the bell")
+        );
+        assert!(on(&harness, "Say each target and new PB"));
 
         // Deleted.
         harness.state_mut().open(Page::Settings);
@@ -226,6 +229,7 @@ fn targets_are_added_changed_and_deleted_in_the_levels() {
         click(&mut harness, "Close");
         harness.state_mut().open(Page::Technical);
         harness.run_steps(5);
-        assert!(harness.query_by_label("Bell at each target").is_none());
+        // (Still there with none: for a personal best.)
+        assert!(on(&harness, "Bell at each target and new PB"));
     }
 }

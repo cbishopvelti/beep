@@ -20,16 +20,17 @@
 //! start, each level's (two beeps), the end, each whole second of the
 //! countdown, and the end of each shuttle that is a UK police role's
 //! standard (a bell: [`Cue::Role`]; on other tests at the same level and
-//! shuttle, as the rings' labels are), each once, when the frame that
-//! passes it comes. One that comes more than [`LATE_S`] late (the app was
+//! shuttle, as the rings' labels are), or the runner's own target, or the
+//! one after the personal best on the test's type (the same bell), each
+//! once, when the frame that passes it comes. One that comes more than [`LATE_S`] late (the app was
 //! in the background) isn't played. With each level's cue from level 2 on
 //! comes what there is to say of it ([`NewLevel`]: its number, its speed,
 //! and the mean of the heart rates the watch sent over the level just
 //! finished, which the test keeps for that, a sum by level), dropped with
 //! its cue when that's late; [`NewLevel::words`] says it in Settings'
-//! "Say at each new level". With each bell come the roles whose standard it
-//! is ([`Reached`]), said ahead of a new level's words with Settings' "Say
-//! each role reached".
+//! "Say at each new level". With each bell come the targets reached there
+//! and whether it's a new personal best ([`Reached`]), said ahead of a new
+//! level's words with Settings' "Say each target and new PB".
 //!
 //! **In step with the watch.** The phone sends `beeptest-live` while the
 //! Test page shows or a test counts down or runs ([`Input::Page`], again
@@ -181,12 +182,12 @@ pub enum Cue {
 
 impl Cue {
     /// Whether the phone plays it with `settings`: a beep with Beep on the
-    /// phone, the bell with targets on the rings (the police roles' or the
-    /// runner's own) and Bell at each target (whether the phone beeps or
-    /// not: the watch may be doing the buzzing).
+    /// phone, the bell (a target completed, the personal best passed) with
+    /// Bell at each target (whether the phone beeps or not: the watch may
+    /// be doing the buzzing).
     pub fn plays(self, settings: &TestSettings) -> bool {
         match self {
-            Cue::Role | Cue::Bell => settings.has_targets() && settings.bell,
+            Cue::Role | Cue::Bell => settings.bell,
             // On a treadmill with its shuttle beeps off, each level's only.
             Cue::Shuttle => {
                 settings.beep && !(settings.treadmill() && settings.tm & link::TM_QUIET != 0)
@@ -245,27 +246,36 @@ impl NewLevel {
     }
 }
 
-/// A target completed during a test, with its bell ([`Cue::Role`]): the
-/// names of the targets there (the police roles' short names,
-/// `crate::police::Role::short`, and the runner's own), as the phone says
-/// it (`crate::platform::say`), before what's said of a level begun at the
+/// Targets completed during a test, or the personal best passed, with
+/// their bell ([`Cue::Role`]): the names of the targets there (the police
+/// roles' short names, `crate::police::Role::short`, and the runner's
+/// own), and whether the test just passed the runner's personal best on
+/// its type (one shuttle past it: a new best), as the phone says it
+/// (`crate::platform::say`), before what's said of a level begun at the
 /// same instant.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Reached {
     pub roles: Vec<String>,
+    pub pb: bool,
 }
 
+/// What the phone says as the test passes the personal best.
+pub const NEW_PB: &str = "New personal best.";
+
 impl Reached {
-    /// What the phone says with Settings' "Say each role reached" on: the
-    /// roles, the last two joined by "and" ("PSU level achieved.",
-    /// "Dog handler and Mounted level achieved.").
+    /// What the phone says with Settings' "Say each target reached" on:
+    /// the roles, the last two joined by "and" ("PSU level achieved.",
+    /// "Dog handler and Mounted level achieved."), then [`NEW_PB`] when
+    /// the personal best was passed.
     pub fn words(&self) -> String {
         let names = match self.roles.as_slice() {
-            [] => return String::new(),
-            [one] => one.to_string(),
-            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+            [] => None,
+            [one] => Some(one.to_string()),
+            [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
         };
-        format!("{names} level achieved.")
+        let roles = names.map(|n| format!("{n} level achieved."));
+        let pb = self.pb.then(|| NEW_PB.to_string());
+        roles.into_iter().chain(pb).collect::<Vec<_>>().join(" ")
     }
 }
 
@@ -295,14 +305,14 @@ pub fn sounds(cues: &[Cue], settings: &TestSettings) -> Vec<Cue> {
 }
 
 /// What the phone says at one instant of a test, as `settings` have it:
-/// the roles whose standard was just completed (with Say each role
-/// reached and the roles on the rings), then each level begun (Say at
-/// each new level), in one line, as each line said cuts short the one
-/// before. `None` when there's nothing to say.
+/// the targets just completed and a personal best passed (with Say each
+/// target reached), then each level begun (Say at each new level), in one
+/// line, as each line said cuts short the one before. `None` when there's
+/// nothing to say.
 pub fn words(reached: &[Reached], levels: &[NewLevel], settings: &TestSettings) -> Option<String> {
     let roles = reached
         .iter()
-        .filter(|_| settings.says_roles())
+        .filter(|_| settings.says_reached())
         .map(Reached::words);
     let levels = levels.iter().filter_map(|l| l.words(settings.say));
     let text: Vec<String> = roles.chain(levels).collect();
@@ -372,8 +382,8 @@ pub struct Out {
     pub cues: Vec<Cue>,
     /// What to say now, after the cues: each level begun.
     pub say: Vec<NewLevel>,
-    /// The roles' standards completed now, one with each [`Cue::Role`]:
-    /// said before [`Out::say`].
+    /// The targets completed and the personal best passed now, one with
+    /// each [`Cue::Role`]: said before [`Out::say`].
     pub reached: Vec<Reached>,
     /// The store changed (a result the phone ran alone was saved).
     pub changed: bool,
@@ -590,6 +600,10 @@ struct Test {
     /// The heart rates heard from the watch, by level (the first at 0):
     /// their sum and how many, for [`NewLevel::bpm`].
     rates: Vec<(u64, u32)>,
+    /// The boundary at which the test passes the personal best on its
+    /// type ([`pb_boundary`]), worked out for that type (the course, speeds
+    /// and treadmill setting can change as the watch's test is followed).
+    pb: Option<(crate::store::Kind, Option<usize>)>,
 }
 
 /// Lining the watch's test up with the phone's, for a test started on the
@@ -661,6 +675,7 @@ impl Test {
             wall_origin_ms: now.wall_ms + ((origin - now.mono) * 1000.0).round() as i64,
             boundaries: tables::boundaries(m, p),
             rates: Vec::new(),
+            pb: None,
         }
     }
 
@@ -760,12 +775,13 @@ impl Test {
     /// each level's from level 2 on what to say of it, and each target of
     /// `settings` completed; those more than [`LATE_S`] late are passed
     /// over.
-    fn cues(&mut self, now: f64, settings: &TestSettings, out: &mut Out) {
+    fn cues(&mut self, now: f64, store: &Store, settings: &TestSettings, out: &mut Out) {
         let t = self.t(now);
         let from = self.cue_t;
         if t <= from {
             return;
         }
+        let kind = (self.m, self.p, link::tm_kind(self.tm));
         let due = |at: f64| at > from && at <= t && t - at <= LATE_S;
         for k in (1..=link::MAX_COUNTDOWN).rev() {
             if due(-f64::from(k)) {
@@ -787,13 +803,31 @@ impl Test {
             out.cues.push(cue);
             // (Worked out only at a beep: the targets can change while the
             // test runs.)
-            if settings.has_targets()
-                && let Some((_, roles)) = role_boundaries(self.m, self.p, &settings.labels())
-                    .into_iter()
-                    .find(|(at, _)| *at == i)
-            {
+            let roles = settings
+                .has_targets()
+                .then(|| {
+                    role_boundaries(self.m, self.p, &settings.labels())
+                        .into_iter()
+                        .find(|(at, _)| *at == i)
+                })
+                .flatten()
+                .map(|(_, roles)| roles)
+                .unwrap_or_default();
+            // (And the personal best looked up at the first beep of a
+            // test of its type.)
+            let pb = match self.pb {
+                Some((k, at)) if k == kind => at,
+                _ => {
+                    let at = store
+                        .personal_best(kind)
+                        .and_then(|pb| pb_boundary(self.m, self.p, pb));
+                    self.pb = Some((kind, at));
+                    at
+                }
+            } == Some(i);
+            if !roles.is_empty() || pb {
                 out.cues.push(Cue::Role);
-                out.reached.push(Reached { roles });
+                out.reached.push(Reached { roles, pb });
             }
             if cue == Cue::Level && b.level >= 2 {
                 out.say.push(self.new_level(b.level));
@@ -1082,7 +1116,7 @@ impl Run {
                 test.follow_watch("no answer to a move");
             }
             let ended = ui.then(|| {
-                test.cues(now.mono, settings, out);
+                test.cues(now.mono, store, settings, out);
                 test.t(now.mono)
             });
             let length = tables::test_length(test.m, test.p);
@@ -1636,6 +1670,19 @@ fn role_boundaries(m: u32, p: Prog, labels: &[crate::targets::Label]) -> Vec<(us
         }
     }
     out
+}
+
+/// The boundary of an `m` metre test at speeds `p` at which it passes
+/// personal best `pb`: the end of the shuttle after it (a 9.4 is passed
+/// as 9.5 is completed; a 7.0, as 7.1 is). `None` with no shuttle after
+/// it, or no best (0.0).
+fn pb_boundary(m: u32, p: Prog, pb: Score) -> Option<usize> {
+    let tab = tables::shuttles(tables::course_for(m, p), p);
+    let i = (pb.level as usize).checked_sub(1)?;
+    let of = *tab.get(i)?;
+    let done = tab[..i].iter().sum::<u32>() + pb.shuttle.min(of);
+    let total: u32 = tab.iter().sum();
+    (done > 0 && done < total).then_some(done as usize + 1)
 }
 
 /// The name of the log of a test the phone ran alone that started at
@@ -2827,19 +2874,27 @@ mod tests {
         );
     }
 
-    /// What's said at an instant: the roles with Say each role reached and
-    /// the roles on the rings, then the level as Say at each new level has
+    /// What's said at an instant: the roles with Say each target and new
+    /// PB, then the level as Say at each new level has
     /// it, in one line.
     #[test]
     fn the_roles_reached_are_said_before_the_new_level() {
         let psu = Reached {
             roles: vec!["PSU".into()],
+            pb: false,
         };
         let two = Reached {
             roles: vec!["Dog handler".into(), "Mounted".into()],
+            pb: false,
         };
         assert_eq!(psu.words(), "PSU level achieved.");
         assert_eq!(two.words(), "Dog handler and Mounted level achieved.");
+        let pb = |roles: Vec<String>| Reached { roles, pb: true };
+        assert_eq!(pb(vec![]).words(), "New personal best.");
+        assert_eq!(
+            pb(vec!["PSU".into()]).words(),
+            "PSU level achieved. New personal best."
+        );
         let seven = NewLevel {
             level: 7,
             speed: "12.0".into(),
@@ -2863,8 +2918,7 @@ mod tests {
             super::words(std::slice::from_ref(&psu), &[], &on).as_deref(),
             Some("PSU level achieved.")
         );
-        // Say each role reached off, or the roles off the rings: the level
-        // alone.
+        // Say each target reached off: the level alone.
         let quiet = TestSettings {
             say: Say {
                 role: false,
@@ -2872,19 +2926,16 @@ mod tests {
             },
             ..on.clone()
         };
-        for s in [quiet, TestSettings::default()] {
-            assert_eq!(
-                super::words(std::slice::from_ref(&psu), std::slice::from_ref(&seven), &s)
-                    .as_deref(),
-                Some("Level 7. 12 kilometres an hour."),
-                "{s:?}"
-            );
-            assert_eq!(
-                super::words(std::slice::from_ref(&psu), &[], &s),
-                None,
-                "{s:?}"
-            );
-        }
+        assert_eq!(
+            super::words(
+                std::slice::from_ref(&psu),
+                std::slice::from_ref(&seven),
+                &quiet
+            )
+            .as_deref(),
+            Some("Level 7. 12 kilometres an hour.")
+        );
+        assert_eq!(super::words(std::slice::from_ref(&psu), &[], &quiet), None);
         // And the role alone with the new level's words all off.
         let roles_only = TestSettings {
             say: Say {
@@ -2899,10 +2950,19 @@ mod tests {
             super::words(&[two], &[seven], &roles_only).as_deref(),
             Some("Dog handler and Mounted level achieved.")
         );
+        // (With the roles off the rings too: a personal best is said.)
         assert!(
             roles_only.speaks()
-                && !TestSettings {
+                && TestSettings {
                     roles: false,
+                    ..roles_only.clone()
+                }
+                .speaks()
+                && !TestSettings {
+                    say: Say {
+                        role: false,
+                        ..roles_only.say
+                    },
                     ..roles_only
                 }
                 .speaks()
@@ -2958,13 +3018,108 @@ mod tests {
         t.go(Input::Start);
         let cues = t.frames(1003.0 + 300.0, 0.05);
         assert!(!cues.iter().any(|c| c.1 == Cue::Role));
+        // (The bell and the voice are for a personal best too.)
         let s = &t.settings;
-        assert!(!Cue::Role.plays(s) && !s.says_roles());
-        let with = TestSettings {
-            targets: vec![own(1, 1, "x")],
+        assert!(Cue::Role.plays(s) && s.says_reached());
+        let off = TestSettings {
+            bell: false,
             ..s.clone()
         };
-        assert!(Cue::Role.plays(&with) && with.says_roles());
+        assert!(!Cue::Role.plays(&off));
+    }
+
+    /// Passing the personal best on the test's type (one shuttle past it:
+    /// a new best) rings the bell and says so, roles on the rings or not,
+    /// once; a best on another type, or none, doesn't.
+    #[test]
+    fn passing_the_personal_best_rings_and_is_said() {
+        let p = Prog::STANDARD;
+        // A first test run alone to 3.2, saved: the best.
+        let mut t = T::new(false);
+        t.settings.roles = false;
+        t.go(Input::Start);
+        let after = |l, s| {
+            1003.0 + tables::level_start(20, l, p) + f64::from(s) * tables::shuttle_time(20, l, p)
+        };
+        let words = |t: &mut T, until: f64| {
+            let mut out = Vec::new();
+            while t.now < until {
+                t.now += 0.05;
+                let o = t.go(Input::Frame);
+                let bells = o.cues.iter().filter(|c| **c == Cue::Role).count();
+                assert_eq!(bells, o.reached.len(), "{o:?}");
+                out.extend(o.reached.iter().map(|r| (r.words(), t.now)));
+            }
+            out
+        };
+        assert!(words(&mut t, after(3, 2) + 0.5).is_empty(), "no best yet");
+        t.go(Input::Stop { cancel: false });
+        assert_eq!(
+            t.store.results()[0].score(),
+            Score {
+                level: 3,
+                shuttle: 2
+            }
+        );
+        assert_eq!(
+            t.store.personal_best((20, p, 0)),
+            Some(Score {
+                level: 3,
+                shuttle: 2
+            })
+        );
+        // The next: the bell as 3.3 is completed, not at 3.2.
+        let dir = t._dir;
+        let store = Store::open(dir.path()).unwrap();
+        let mut t = T::new(false);
+        (t._dir, t.store) = (dir, store);
+        t.settings.roles = false;
+        t.go(Input::Start);
+        let said = words(&mut t, after(5, 0));
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0].0, NEW_PB);
+        assert!(
+            said[0].1 >= after(3, 3) && said[0].1 < after(3, 3) + 0.06,
+            "{said:?}"
+        );
+        // With a target at the same point: one bell, both said.
+        let dir = t._dir;
+        let store = Store::open(dir.path()).unwrap();
+        let mut t = T::new(false);
+        (t._dir, t.store) = (dir, store);
+        t.settings.roles = false;
+        t.settings.targets = vec![crate::targets::Target::new(3, 3, "Mine").unwrap()];
+        t.go(Input::Start);
+        let said = words(&mut t, after(4, 0));
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0].0, "Mine level achieved. New personal best.");
+        // On another course: no best of its own, no bell.
+        let dir = t._dir;
+        let store = Store::open(dir.path()).unwrap();
+        let mut t = T::new(false);
+        (t._dir, t.store) = (dir, store);
+        (t.settings.m, t.settings.roles) = (15, false);
+        t.go(Input::Start);
+        let cues = t.frames(1003.0 + 300.0, 0.05);
+        assert!(!cues.iter().any(|c| c.1 == Cue::Role));
+    }
+
+    /// Where a test passes a personal best: one shuttle after it, a
+    /// level's end as the next level's 0; none past the test's last
+    /// shuttle, or with no best.
+    #[test]
+    fn a_personal_best_is_passed_a_shuttle_after_it() {
+        let p = Prog::STANDARD;
+        let tab = tables::shuttles(20, p);
+        let before = |l: usize| tab[..l - 1].iter().sum::<u32>() as usize;
+        let at = |level, shuttle| pb_boundary(20, p, Score { level, shuttle });
+        assert_eq!(at(9, 4), Some(before(9) + 5));
+        assert_eq!(at(7, 0), Some(before(7) + 1));
+        assert_eq!(at(1, 1), Some(2));
+        assert_eq!(at(0, 0), None);
+        let last = tab.len() as u32;
+        assert_eq!(at(last, tab[tab.len() - 1]), None);
+        assert_eq!(at(last + 1, 0), None);
     }
 
     #[test]
@@ -3097,8 +3252,10 @@ mod tests {
         assert!((roles[0] - 1003.1 - 215.71).abs() < 0.06, "{roles:?}");
     }
 
+    /// The bell plays with its switch on, roles on the rings or not (it
+    /// comes for the runner's own targets and a personal best too).
     #[test]
-    fn the_bell_plays_with_role_levels_and_its_switch_on() {
+    fn the_bell_plays_with_its_switch_on() {
         let set = |beep, roles, bell| TestSettings {
             beep,
             roles,
@@ -3109,16 +3266,15 @@ mod tests {
             for roles in [false, true] {
                 for bell in [false, true] {
                     let s = set(beep, roles, bell);
-                    assert_eq!(Cue::Role.plays(&s), roles && bell, "{s:?}");
+                    assert_eq!(Cue::Role.plays(&s), bell, "{s:?}");
                     for c in [Cue::Tick, Cue::Shuttle, Cue::Level, Cue::End] {
                         assert_eq!(c.plays(&s), beep, "{c:?} {s:?}");
                     }
                 }
             }
         }
-        // Off at first with the roles; the bell's own switch on.
-        let d = TestSettings::default();
-        assert!(!Cue::Role.plays(&d) && Cue::Role.plays(&TestSettings { roles: true, ..d }));
+        // On at first.
+        assert!(Cue::Role.plays(&TestSettings::default()));
     }
 
     /// A role's bell takes a shuttle's beep's place, on the beat, when it
@@ -3142,7 +3298,7 @@ mod tests {
                 sounds(&[Shuttle], &on),
                 if beep { &[Shuttle][..] } else { &[] }
             );
-            for off in [set(beep, false, true), set(beep, true, false)] {
+            for off in [set(beep, false, false), set(beep, true, false)] {
                 let want: &[Cue] = if beep { &[Shuttle] } else { &[] };
                 assert_eq!(sounds(&[Shuttle, Role], &off), want, "{off:?}");
             }

@@ -1,8 +1,8 @@
-//! Settings' "Say each role reached" (`egui_kittest`, no pixels, the demo
-//! data) on a 320 dp phone with text at 1.5 and on 411 dp: absent while
-//! Police role levels on the rings is off, there once the UK police test
-//! turns that on (on, at first), right under Bell at each role's level,
-//! inside the card. Switching it off is saved at once, sends the watch
+//! Settings' "Say each target and new PB" (`egui_kittest`, no pixels, the
+//! demo data) on a 320 dp phone with text at 1.5 and on 411 dp: there (on,
+//! at first) with Police role levels on the rings off, for a personal
+//! best, and once the UK police test turns that on, right under Bell at
+//! each target and new PB, inside the card. Switching it off is saved at once, sends the watch
 //! nothing, leaves the bell, the roles and Say at each new level as they
 //! were, and a new App reads it back. (What's said is `run.rs`'s own
 //! tests', and that it's said `tests/platform_say_role.rs`'.) A file of
@@ -16,8 +16,8 @@ use beep_android::{health, platform, ui};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
-const SAY: &str = "Say each target reached";
-const BELL: &str = "Bell at each target";
+const SAY: &str = "Say each target and new PB";
+const BELL: &str = "Bell at each target and new PB";
 const ROLES: &str = "Police role levels on the rings";
 const POLICE: &str = "UK police (15 m)";
 
@@ -57,8 +57,8 @@ fn say_each_role_reached() {
         platform::dispatch(Input::SetRoles(false));
         let mut h = harness(width);
 
-        // Not there with the roles off.
-        assert!(h.query_by_label(SAY).is_none(), "{}", case("standard"));
+        // There with the roles off: a personal best is said too.
+        assert!(on(&h, SAY), "{}", case("standard"));
         // There, on, once the police test is chosen: right under the bell,
         // inside the card.
         h.state_mut().open(Page::Settings);
@@ -105,10 +105,10 @@ fn say_each_role_reached() {
         h.run_steps(3);
         assert!(store.test_settings().say.role && on(&h, SAY));
 
-        // The roles off the rings: gone, its setting kept.
+        // The roles off the rings: still there, as it was.
         h.get_by_label(ROLES).click();
         h.run_steps(3);
-        assert!(h.query_by_label(SAY).is_none(), "{}", case("roles off"));
+        assert!(on(&h, SAY), "{}", case("roles off"));
         assert!(store.test_settings().say.role);
         drop(h);
     }

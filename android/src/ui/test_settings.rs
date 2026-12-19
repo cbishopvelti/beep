@@ -38,9 +38,9 @@
 //!   reached so far, with the number that gives ("(level 7)"). The phone's alone, like Beep on the
 //!   phone: saved at once with `Input::SetRing`, never sent to the watch.
 //! - **Police role levels on the rings** (`ui/roles.rs`), with any speeds
-//!   (choosing the UK police test turns it on), and under it, while it's
-//!   on, **Bell at each target** and **Say each target reached** (also with
-//!   targets of the runner's own).
+//!   (choosing the UK police test turns it on), and under it **Bell at
+//!   each target and new PB** and **Say each target and new PB** (the
+//!   roles', the runner's own, and passing the personal best).
 //! - **Record GPS speed** (the watch's).
 //!
 //! A stepper's taps are gathered for [`HOLD_S`] after the last before
@@ -590,8 +590,7 @@ pub(super) fn technical(app: &mut App, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = 8.0;
         ring = ring_row(ui, stored.ring, best);
         let view = &mut app.view.settings;
-        let own = !view.targets.is_empty();
-        super::roles::row(ui, p, &mut view.roles, &mut view.bell, &mut view.say, own);
+        super::roles::row(ui, p, &mut view.roles, &mut view.bell, &mut view.say);
     });
     if beep_changed {
         platform::dispatch(Input::SetTest {
