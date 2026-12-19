@@ -7,7 +7,7 @@
 //! (the roles' and the runner's own, the Levels pop-up's: `crate::targets`)
 //! and as it passes the personal best (`crate::run::Cue::Role`), whether
 //! the phone beeps or not, and "Say each target and new PB", on at first,
-//! for the phone to say them ("PSU level achieved.", "New personal best.":
+//! for the phone to say them ("PSU level achieved.", "Personal best passed.":
 //! `crate::run::Reached`). Choosing the UK police test turns the first on (`crate::sync`); it
 //! can be turned on with any other speeds too, where the standards are at
 //! the same level and shuttle of that test's table, a guide only. The

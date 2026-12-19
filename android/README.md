@@ -569,8 +569,8 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
   its own track, so neither cuts the other short.
 - **Passing the personal best** (the purple PB line on the whole-test ring: the best result of
   the test type being run, its course, speeds and treadmill setting, `Store::personal_best`)
-  rings the same bell, with the same switch, one shuttle after it (a 9.4 is passed as 9.5 is
-  completed, a new best), with targets or none; a target at that point shares its bell. With
+  rings the same bell, with the same switch, as the test passes it: as its shuttle is completed,
+  where the ring's fill crosses the PB line (9.4 completed for a 9.4), with targets or none; a target at that point shares its bell. With
   no result of the type yet there is none to pass. Looked up at the first beep after the test
   begins (or its type changes, following the watch's test), so a result saved meanwhile
   counts from the next test.
@@ -591,7 +591,7 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
   Settings' "Say each target and new PB" (on at first) is on, the phone says the
   targets at that point: "PSU level achieved.", "Dog handler and Mounted level achieved.", "My
   best level achieved." (`run::Reached`, the roles' short names and the runner's own), then
-  "New personal best." as the test passes it (`run::NEW_PB`). Where a standard
+  "Personal best passed." as the test passes it (`run::PB_PASSED`). Where a standard
   falls on a level's last shuttle it's said in the same line as the new level, first: "Cyclist
   level achieved. Level 6. ..." (`run::words`), so neither cuts the other short. The voice is
   got ready for a test with this on alone too (`TestSettings::speaks`). In `test.json`'s `say`
@@ -813,7 +813,7 @@ What to check first on a phone, in this order (the app's logcat, [above](#buildi
    nothing, logging it once, and the test going on as ever. **Not yet on a phone** either: the
    roles said as each standard is reached ("PSU level achieved."), after the bell, with "Say each
    target and new PB" on, and not with it or Police role levels on the rings off; the bell and
-   "New personal best." one shuttle past the PB line.
+   "Personal best passed." as the ring crosses the PB line.
 9. **Share TCX and Share CSV**: the share sheet opens and the file arrives whole in another app
    (Strava, Drive, a mail).
 10. **The direct link** (Settings): the permission requests on Android 12 and later (and location on
