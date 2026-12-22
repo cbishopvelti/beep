@@ -45,13 +45,29 @@ pub(crate) fn step_level(r: &TestResult, s: Score, dir: i32) -> Score {
     tables::clamp_score(m, Score { level, ..s }, p)
 }
 
-/// `s` a shuttle up or down within its level (none at level 0).
+/// `s` a shuttle up or down (none at level 0): past a level's last it's
+/// the next level's 0 (its last shuttle is that, `7.0` for `6.10`), and
+/// down from a level's 0 the level before's last but one.
 pub(crate) fn step_shuttle(r: &TestResult, s: Score, dir: i32) -> Score {
     if s.level == 0 {
         return s;
     }
+    let (m, p) = (r.entry.m, r.entry.p);
+    let (lo, hi) = tables::shuttle_range(m, s.level, p);
+    let top = tables::top_score(m, p);
+    if dir > 0 && s.shuttle >= hi && s.level < top.level {
+        return Score {
+            level: s.level + 1,
+            shuttle: 0,
+        };
+    }
+    if dir < 0 && s.shuttle <= lo && s.level > 1 {
+        let level = s.level - 1;
+        let (_, hi) = tables::shuttle_range(m, level, p);
+        return Score { level, shuttle: hi };
+    }
     let shuttle = s.shuttle.saturating_add_signed(dir);
-    tables::clamp_score(r.entry.m, Score { shuttle, ..s }, r.entry.p)
+    tables::clamp_score(m, Score { shuttle, ..s }, p)
 }
 
 /// The shuttles in `s`'s level on `r`'s test (0 at level 0).
@@ -102,6 +118,7 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
                 s = step_level(&r, s, dir);
             }
             let n = in_level(&r, s);
+            let (lo, _) = tables::shuttle_range(r.entry.m, s.level, r.entry.p);
             let dir = levels::big_stepper(
                 ui,
                 &if s.level == 0 {
@@ -110,8 +127,11 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
                     format!("Shuttle, of {n} in level {}", s.level)
                 },
                 &s.shuttle.to_string(),
-                ("Shuttle down", s.level > 0 && s.shuttle > 1),
-                ("Shuttle up", s.level > 0 && s.shuttle < n),
+                (
+                    "Shuttle down",
+                    s.level > 1 || s.level == 1 && s.shuttle > lo,
+                ),
+                ("Shuttle up", s.level > 0 && s != top),
             );
             if dir != 0 {
                 s = step_shuttle(&r, s, dir);
@@ -172,9 +192,12 @@ mod tests {
                 dur: 400,
                 max: 180,
                 avg: 150,
+                late: None,
+                tm: 0,
             },
             log: LogState::Complete,
             edited: None,
+            note: String::new(),
         }
     }
 
@@ -182,27 +205,36 @@ mod tests {
     fn the_steppers_stay_within_the_results_own_test() {
         let r = result(20, Prog::STANDARD, at(8, 1));
         assert_eq!(step_level(&r, at(8, 1), -1), at(7, 1));
-        // Level 8 has 11 shuttles, level 7 has 10: the shuttle comes down.
-        assert_eq!(step_level(&r, at(8, 11), -1), at(7, 10));
+        // Level 8 has 11 shuttles, level 7 has 10: the shuttle comes down,
+        // to 7.9, 7.10 being 8.0.
+        assert_eq!(step_level(&r, at(8, 10), -1), at(7, 9));
+        assert_eq!(step_level(&r, at(8, 0), -1), at(7, 0));
         assert_eq!(step_level(&r, at(1, 3), -1), at(0, 0));
+        assert_eq!(step_level(&r, at(2, 0), -1), at(1, 1));
         assert_eq!(step_level(&r, at(0, 0), 1), at(1, 1));
         assert_eq!(step_level(&r, at(0, 0), -1), at(0, 0));
         assert_eq!(step_level(&r, at(21, 16), 1), at(21, 16));
-        assert_eq!(step_level(&r, at(20, 16), 1), at(21, 16));
+        assert_eq!(step_level(&r, at(20, 15), 1), at(21, 15));
         assert_eq!(step_shuttle(&r, at(7, 3), 1), at(7, 4));
-        assert_eq!(step_shuttle(&r, at(7, 1), -1), at(7, 1));
-        assert_eq!(step_shuttle(&r, at(7, 10), 1), at(7, 10), "level 7 has 10");
+        assert_eq!(step_shuttle(&r, at(7, 1), -1), at(7, 0));
+        assert_eq!(step_shuttle(&r, at(7, 9), 1), at(8, 0), "level 7 has 10");
+        assert_eq!(step_shuttle(&r, at(8, 0), -1), at(7, 9));
+        assert_eq!(step_shuttle(&r, at(1, 1), -1), at(1, 1));
+        assert_eq!(step_shuttle(&r, at(1, 6), 1), at(2, 0), "level 1 has 7");
+        assert_eq!(step_shuttle(&r, at(21, 16), 1), at(21, 16));
+        assert_eq!(step_shuttle(&r, at(21, 15), 1), at(21, 16));
         assert_eq!(step_shuttle(&r, at(0, 0), 1), at(0, 0));
-        // The police test: 13 levels, its last 12 shuttles.
+        // The police test: 17 levels, its last 14 shuttles.
         let r = result(15, Prog::POLICE, at(9, 2));
-        assert_eq!(step_level(&r, at(13, 12), 1), at(13, 12));
-        assert_eq!(step_shuttle(&r, at(13, 12), 1), at(13, 12));
-        assert_eq!(step_level(&r, at(12, 12), 1), at(13, 12));
-        // A custom table: level 2 is one shuttle.
+        assert_eq!(step_level(&r, at(17, 14), 1), at(17, 14));
+        assert_eq!(step_shuttle(&r, at(17, 14), 1), at(17, 14));
+        assert_eq!(step_level(&r, at(16, 12), 1), at(17, 12));
+        // A custom table: level 2 is one shuttle, so only 2.0 (2.1 is 3.0).
         let t = Prog::parse_text("t12x2;14.4x1;18x2").unwrap();
-        let r = result(10, t, at(2, 1));
-        assert_eq!(step_level(&r, at(1, 2), 1), at(2, 1));
-        assert_eq!(step_shuttle(&r, at(2, 1), 1), at(2, 1));
+        let r = result(10, t, at(2, 0));
+        assert_eq!(step_level(&r, at(1, 1), 1), at(2, 0));
+        assert_eq!(step_shuttle(&r, at(2, 0), 1), at(3, 0));
+        assert_eq!(step_shuttle(&r, at(3, 0), -1), at(2, 0));
         assert_eq!(step_level(&r, at(3, 2), 1), at(3, 2));
         assert_eq!(in_level(&r, at(3, 1)), 2);
     }

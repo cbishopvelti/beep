@@ -9,7 +9,9 @@
 //! - **Speeds**: the watch's presets in order of speed ("8, 9" is the
 //!   standard test, then "8, 8.5", "8.5, 9", "8.5, 9.5"), the
 //!   UK police 15 m test ([`POLICE_CHIP`]: it fixes Distance at 15 m,
-//!   shown with why, until another Speeds frees it), or Custom with two
+//!   shown with why, until another Speeds frees it; under it the switch
+//!   [`PRINTED`], the College's printed times for levels 1 to 5 instead of
+//!   its recording's, preset 5), or Custom with two
 //!   steppers, **Starting speed** ([`START`]) and **Increase per level**
 //!   ([`INC`]). Under them, what that gives in a line ("21 levels, 8.5 to
 //!   18.5 km/h, 22 min"; for the police test, that 5.4 is the standard for
@@ -20,17 +22,26 @@
 //!   min") and, as the two steppers would mean nothing, **Start again from
 //!   a starting speed** takes their place (it asks first: the edited
 //!   levels go, [`start_again`]).
-//! - **Record GPS speed** (the watch's) and **Beep on the phone**, and
-//!   under it **Say at each new level** (`ui/say.rs`): three switches, the
-//!   phone's alone.
-//! - **Levels on the test ring** ([`ring_row`]): how many levels the Test
-//!   page's innermost ring shows, 1 to 21 (10 at first), or below 1
-//!   **My best**, the highest level reached so far, with the number that
-//!   gives beside it ("My best (7)"). The phone's alone, like Beep on the
+//! - **Treadmill** ([`treadmill`]: Fixed incline, or each level's own with
+//!   braking, its effort, air resistance and body weight; Shuttle beeps)
+//!   and **Auto stop** with its two switches.
+//!
+//! What changes how a test sounds, shows or is recorded but not the test
+//! itself (Chris: "Sounds, ring levels ... don't effect the test
+//! parameters") is on Technical settings ([`technical`]):
+//!
+//! - **Beep on the phone**, and under it **Say at each new level**
+//!   (`ui/say.rs`): three switches, the phone's alone.
+//! - **Test ring levels** ([`ring_row`]): how many levels the Test
+//!   page's innermost ring shows, 1 to 21 (10 at first) in a box to type
+//!   into or step, or with its switch on, **my best**, the highest level
+//!   reached so far, with the number that gives ("(level 7)"). The phone's alone, like Beep on the
 //!   phone: saved at once with `Input::SetRing`, never sent to the watch.
 //! - **Police role levels on the rings** (`ui/roles.rs`), with any speeds
-//!   (choosing the UK police test turns it on), and under it, while it's
-//!   on, **Bell at each role's level**.
+//!   (choosing the UK police test turns it on), and under it **Bell at
+//!   each target and new PB** and **Say each target and new PB** (the
+//!   roles', the runner's own, and passing the personal best).
+//! - **Record GPS speed** (the watch's).
 //!
 //! A stepper's taps are gathered for [`HOLD_S`] after the last before
 //! they're dispatched (or when the page is left), so ten taps send the
@@ -45,6 +56,7 @@
 use super::chip::{self, Choice};
 use super::{App, Dialog, card, dialog, toggle};
 use super::{levels, status};
+use crate::link;
 use crate::platform;
 use crate::store::{Pending, RingLevels, TestSettings, WatchState};
 use crate::sync::Input;
@@ -60,6 +72,18 @@ pub const INC: (f64, f64, f64) = (0.0, 2.0, 0.25);
 pub const HOLD_S: f64 = 0.7;
 /// The police test's chip.
 pub const POLICE_CHIP: &str = "UK police (15 m)";
+
+/// The police test's switch: on, the College's printed times for levels 1
+/// to 5 ([`Prog::POLICE_DOC`]); off, its recording's ([`Prog::POLICE`]).
+pub const PRINTED: &str = "Printed times for levels 1 to 5, not the recording's";
+
+/// The presets the Speeds chips show, in [`tables::SHOWN`]'s order: the
+/// police test once, its printed times being its switch.
+fn chip_presets() -> impl Iterator<Item = u32> {
+    tables::SHOWN
+        .into_iter()
+        .filter(|&i| i != tables::POLICE_DOC)
+}
 /// Other's course, and Custom's speeds, when none was chosen before.
 const OTHER_FIRST: u32 = 25;
 const CUSTOM_FIRST: (f64, f64) = (8.5, 0.25);
@@ -73,6 +97,10 @@ pub const START_AGAIN: &str = "Start again from a starting speed";
 pub(crate) struct State {
     draft_m: Option<u32>,
     draft_p: Option<Prog>,
+    /// The Treadmill setting with the Incline or Body weight stepped or
+    /// typed, and Auto stop stepped, not yet dispatched.
+    draft_tm: Option<u32>,
+    draft_miss: Option<u8>,
     /// When the last stepper tap was (egui's time).
     at: f64,
     other_m: Option<u32>,
@@ -91,10 +119,19 @@ impl State {
                 beep: None,
             });
         }
+        if let Some(tm) = self.draft_tm.take() {
+            platform::dispatch(Input::SetTreadmill(tm));
+        }
+        if let Some(miss) = self.draft_miss.take() {
+            platform::dispatch(Input::SetMiss(miss));
+        }
     }
 
     fn held(&self) -> bool {
-        self.draft_m.is_some() || self.draft_p.is_some()
+        self.draft_m.is_some()
+            || self.draft_p.is_some()
+            || self.draft_tm.is_some()
+            || self.draft_miss.is_some()
     }
 }
 
@@ -114,9 +151,8 @@ pub(crate) fn step(v: f64, dir: i32, (lo, hi, step): (f64, f64, f64)) -> f64 {
 /// ([`tables::SHOWN`], by speed): "8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5",
 /// [`POLICE_CHIP`]. Custom comes after them.
 pub fn speeds_chips() -> Vec<String> {
-    tables::SHOWN
-        .iter()
-        .map(|&i| match Prog::Preset(i) {
+    chip_presets()
+        .map(|i| match Prog::Preset(i) {
             p if p.is_police() => POLICE_CHIP.to_string(),
             p => p.short(),
         })
@@ -126,16 +162,21 @@ pub fn speeds_chips() -> Vec<String> {
 /// What isn't on the watch yet, for the line that says so: "The distance
 /// and speeds", or `None` when everything is.
 pub(crate) fn pending_words(p: Pending) -> Option<String> {
-    let names: Vec<&str> = [(p.m, "distance"), (p.p, "speeds"), (p.gps, "GPS setting")]
-        .into_iter()
-        .filter_map(|(on, name)| on.then_some(name))
-        .collect();
+    let names: Vec<&str> = [
+        (p.m, "distance"),
+        (p.p, "speeds"),
+        (p.gps, "GPS setting"),
+        (p.miss, "Auto stop"),
+        (p.tm, "Treadmill setting"),
+        (p.late, "Auto stop's counting"),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect();
     let list = match names.as_slice() {
         [] => return None,
         [a] => (*a).to_string(),
-        [a, b] => format!("{a} and {b}"),
-        [a, b, c] => format!("{a}, {b} and {c}"),
-        _ => unreachable!(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
     Some(format!("The {list}"))
 }
@@ -201,12 +242,412 @@ pub(super) fn start_again_dialog(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+/// Auto stop: turn detection (the watch's, or the phone's on a test it runs
+/// alone) stops a test after `miss` beeps
+/// missed in a row (a stepper: Off, 1 to [`link::MAX_MISS`] late). The
+/// choice made, if one was.
+fn auto_stop(ui: &mut egui::Ui, set: &TestSettings, watch: &WatchState) -> Option<u8> {
+    let miss = set.miss;
+    let value = if miss == 0 {
+        "Off".to_string()
+    } else {
+        format!("{miss} late")
+    };
+    let dir = stepper(
+        ui,
+        "Auto stop",
+        &value,
+        ("Stop sooner", miss > 0),
+        ("Stop later", miss < link::MAX_MISS),
+    );
+    let chosen = (dir != 0)
+        .then(|| (i32::from(miss) + dir).clamp(0, i32::from(link::MAX_MISS)) as u8)
+        .filter(|&n| n != miss);
+    let n = match miss {
+        1 => "One late".to_string(),
+        n => format!("{n} late"),
+    };
+    let stops = if set.mw {
+        "The test isn't stopped: warnings only.".to_string()
+    } else if set.mt {
+        format!("{n} in the whole test stops it, scored to the last shuttle in time.")
+    } else {
+        format!("{n} in a row stops the test, scored to the last shuttle in time.")
+    };
+    let old = if watch.version.is_some() && watch.miss.is_none() {
+        " The watch needs Beep Test 0.0.15 for it: update it there."
+    } else if watch.version.is_some() && watch.mt.is_none() && (set.mt || set.mw) {
+        " The watch needs Beep Test 0.0.17 for warnings only and counting in the whole test: \
+         update it there."
+    } else {
+        ""
+    };
+    let words = if miss == 0 {
+        "Off: a test runs until you stop it.".to_string()
+    } else {
+        format!(
+            "The watch sees you turn at each end (with no watch, the phone does, in a pocket or \
+             armband). Late to turn for a beep: two short buzzes. {stops}{old}"
+        )
+    };
+    ui.add(egui::Label::new(RichText::new(words).small().weak()).wrap());
+    chosen
+}
+
+/// Settings' Treadmill switch and what it does, and while it's on, under
+/// it: the Incline stepper (each level's own, or a fixed one), and with
+/// each level's own its two options, braking (twice the work) and air
+/// resistance, with the body weight it goes by. `tm` is the setting
+/// (`link::TM_*`, the fixed incline and the weight); whether it changed,
+/// and if so whether by a switch (sent at once) or by the Incline's or
+/// Body weight's stepper or box (gathered, as the other steppers' taps).
+fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent> {
+    let bit = |tm: u32, b: u32| tm & b != 0;
+    let mut on = bit(*tm, link::TM_ON);
+    let mut changed = toggle::show(ui, &mut on, "Treadmill").changed();
+    let mut stepped = false;
+    ui.add(egui::Label::new(RichText::new(treadmill_words(on, watch)).small().weak()).wrap());
+    let (mut brake, mut air) = (bit(*tm, link::TM_BRAKE), bit(*tm, link::TM_AIR));
+    let mut brake_pct = link::tm_brake_share(*tm);
+    let mut fixed = link::tm_fixed(*tm);
+    let mut kg_set = None;
+    let mut beeps = !bit(*tm, link::TM_QUIET);
+    if on {
+        ui.indent("treadmill", |ui| {
+            // The last fixed incline, for when it's turned back on.
+            let last = ui.id().with("last fixed");
+            let mut is_fixed = fixed.is_some();
+            if toggle::show(ui, &mut is_fixed, FIXED).changed() {
+                fixed = if is_fixed {
+                    Some(ui.data(|d| d.get_temp::<u32>(last)).unwrap_or(FIRST_FIXED))
+                } else {
+                    None
+                };
+                changed = true;
+            }
+            if let Some(f) = fixed {
+                ui.data_mut(|d| d.insert_temp(last, f));
+                let incline = super::heart::Number {
+                    name: INCLINE,
+                    focus: false,
+                    value: Some(f),
+                    unit: "%",
+                    range: (0, link::MAX_FIXED),
+                    tenths: true,
+                    hint: "–",
+                };
+                let to = match super::heart::stepper(
+                    ui,
+                    "Incline",
+                    incline,
+                    ("Less incline", f > 0),
+                    ("More incline", f < link::MAX_FIXED),
+                ) {
+                    Some(super::heart::Change::By(d)) => Some(f.saturating_add_signed(d)),
+                    Some(super::heart::Change::To(n)) => Some(n),
+                    None => None,
+                };
+                if let Some(n) = to.map(|n| n.min(link::MAX_FIXED))
+                    && n != f
+                {
+                    fixed = Some(n);
+                    stepped = true;
+                }
+            }
+            if fixed.is_none() {
+                changed |= toggle::show(ui, &mut brake, BRAKE).changed();
+                if brake {
+                    let typed = super::heart::number_row(
+                        ui,
+                        "Braking effort",
+                        super::heart::Number::whole(BRAKE_SHARE, Some(brake_pct), "%", (0, 100)),
+                    );
+                    // 0 stays 0 (braking off, below); the rest in 5% steps.
+                    let typed = typed.map(|p| match p {
+                        0 => 0,
+                        p => link::tm_brake_share(link::with_brake_pct(0, p)),
+                    });
+                    if let Some(p) = typed
+                        && p != brake_pct
+                    {
+                        brake_pct = p;
+                        stepped = true;
+                    }
+                    ui.spacing_mut().slider_width = ui.available_width();
+                    let slider = egui::Slider::new(&mut brake_pct, 0..=100)
+                        .step_by(5.0)
+                        .show_value(false);
+                    let slider = ui.add(slider);
+                    slider.widget_info(|| {
+                        egui::WidgetInfo::slider(true, f64::from(brake_pct), BRAKE_SLIDER)
+                    });
+                    if slider.changed() {
+                        stepped = true;
+                    }
+                    // None of the braking: Count braking too goes off, and
+                    // comes back on at all of it.
+                    if brake_pct == 0 {
+                        brake = false;
+                        brake_pct = 100;
+                        changed = true;
+                    }
+                }
+                changed |= toggle::show(ui, &mut air, AIR).changed();
+                if air {
+                    let now = link::tm_kg(*tm);
+                    let weight = super::heart::Number {
+                        name: WEIGHT,
+                        focus: false,
+                        value: Some(now),
+                        unit: "kg",
+                        range: link::KG,
+                        tenths: false,
+                        hint: "–",
+                    };
+                    let to = match super::heart::stepper(
+                        ui,
+                        "Body weight",
+                        weight,
+                        ("Lighter", now > link::KG.0),
+                        ("Heavier", now < link::KG.1),
+                    ) {
+                        Some(super::heart::Change::By(d)) => Some(now.saturating_add_signed(d)),
+                        Some(super::heart::Change::To(kg)) => Some(kg),
+                        None => None,
+                    };
+                    if let Some(kg) = to.map(|kg| kg.clamp(link::KG.0, link::KG.1))
+                        && kg != now
+                    {
+                        kg_set = Some(kg);
+                        stepped = true;
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("Drag rises with speed, scaled to your weight.")
+                                .small()
+                                .weak(),
+                        )
+                        .wrap(),
+                    );
+                }
+            } else {
+                ui.add(
+                    egui::Label::new(RichText::new("Same at every level.").small().weak()).wrap(),
+                );
+            }
+            changed |= toggle::show(ui, &mut beeps, SHUTTLE_BEEPS).changed();
+            ui.add(
+                egui::Label::new(
+                    RichText::new(if beeps {
+                        "A beep or buzz each shuttle."
+                    } else {
+                        "Only each level's beeps and the targets' bells."
+                    })
+                    .small()
+                    .weak(),
+                )
+                .wrap(),
+            );
+        });
+    }
+    let flag = |v: bool, b: u32| if v { b } else { 0 };
+    let kept_kg = *tm % link::TM_QUIET - *tm % link::TM_KG;
+    let mut next = link::with_fixed(
+        kept_kg
+            | flag(on, link::TM_ON)
+            | flag(brake, link::TM_BRAKE)
+            | flag(air, link::TM_AIR)
+            | flag(!beeps, link::TM_QUIET),
+        fixed,
+    );
+    if let Some(kg) = kg_set {
+        next = link::with_kg(next, kg);
+    }
+    *tm = link::with_brake_pct(next, brake_pct);
+    if changed {
+        Some(Sent::Now)
+    } else if stepped {
+        Some(Sent::Held)
+    } else {
+        None
+    }
+}
+
+/// How a change goes to the engine: at once (a switch, a chip), or
+/// gathered for [`HOLD_S`] after the last (a stepper's taps, a box's
+/// keys), so the watch gets one `beeptest-set`, not one a tap.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Sent {
+    Now,
+    Held,
+}
+
+/// The treadmill's switch for a beep (and the watch's buzz) each shuttle.
+pub(crate) const SHUTTLE_BEEPS: &str = "Shuttle beeps";
+/// The switch between each level's own incline and a fixed one.
+pub(crate) const FIXED: &str = "Fixed incline";
+/// The fixed incline's box (tenths of a percent, a step of 0.1%).
+pub(crate) const INCLINE: &str = "Incline, %";
+/// The fixed incline the switch starts at, tenths of a percent.
+const FIRST_FIXED: u32 = 10;
+
+/// The Treadmill options' switches.
+pub(crate) const BRAKE: &str = "Count braking too (stopping takes work as well)";
+/// The braking's share, under it while it's on.
+pub(crate) const BRAKE_SHARE: &str = "Braking effort, %";
+/// The slider under it.
+pub(crate) const BRAKE_SLIDER: &str = "Braking effort slider";
+pub(crate) const AIR: &str = "Count air resistance";
+/// The body weight's box.
+pub(crate) const WEIGHT: &str = "Body weight, kg";
+
+/// What the Treadmill switch does, under it: with it on, what the test
+/// shows and that Auto stop is off; and whether the watch has it.
+fn treadmill_words(on: bool, watch: &WatchState) -> String {
+    let old = if watch.version.is_some() && watch.tm.is_none() {
+        " Needs Beep Test 0.0.16 on the watch."
+    } else {
+        ""
+    };
+    if on {
+        format!("Each level's incline matches the turns' work. No Auto stop.{old}")
+    } else {
+        format!("Run on a treadmill, with an incline per level.{old}")
+    }
+}
+
 /// Whether the watch's app is too old for `set` (a course other than 20 or
 /// 15 m, or custom speeds, before the live link; the police test before
 /// 0.0.8; a table before 0.0.10), so they stay on the phone.
 pub(crate) fn too_old(watch: &WatchState, set: &TestSettings) -> bool {
     watch.version.is_some() && !watch.takes(set.m, set.p)
 }
+
+/// Technical settings' part of the test's settings, what changes how a test
+/// sounds, shows and is recorded but not the test itself, each in a card
+/// under its heading: **Sounds** (Beep on the phone, Say at each new
+/// level), **Rings** (Test ring levels, Police role levels on the rings
+/// with the bell and the voice at each target), and **Recording** (Record
+/// GPS speed on the watch, and whether that isn't on the watch yet).
+/// The Sounds row about the notification a test shows while it runs.
+pub(crate) const NOTICE: &str = "Notification while a test runs";
+
+/// The "Beep test running" notification (`TestService`, which keeps a test
+/// beeping with the screen off): Shown or Hidden, as Android has it (from
+/// Android 13 it's hidden until the app may post notifications), and a
+/// button: Allow (Android's question the first time, else the app's
+/// notification settings) or, shown, Change (those settings).
+fn notice_row(ui: &mut egui::Ui) {
+    let shown = platform::notice_shown();
+    ui.add_space(4.0);
+    ui.add(egui::Label::new(NOTICE).wrap());
+    chip::row(ui, |ui| {
+        let (word, color) = if shown {
+            ("Shown", status::green_text(ui))
+        } else {
+            ("Hidden", status::amber_text(ui))
+        };
+        ui.label(RichText::new(word).small().color(color));
+        let label = if shown { "Change" } else { "Allow" };
+        if chip::show(ui, label, chip::Kind::Button).clicked() {
+            platform::allow_notice();
+        }
+    });
+    ui.add(
+        egui::Label::new(
+            RichText::new(
+                "A test keeps beeping with the screen off either way. The notification \
+                 shows it's running, and opens the app.",
+            )
+            .small()
+            .weak(),
+        )
+        .wrap(),
+    );
+}
+
+pub(super) fn technical(app: &mut App, ui: &mut egui::Ui) {
+    let stored = app.view.settings.clone();
+    let pending = app.view.pending;
+    let (m, p) = (stored.m, stored.p);
+    let mut beep = stored.beep;
+    let mut beep_changed = false;
+    super::section(ui, "Sounds");
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
+        super::say::rows(ui, &mut app.view.settings.say);
+        notice_row(ui);
+    });
+    ui.add_space(12.0);
+    // My best's levels, as the ring shows them (no more than the test has);
+    // none with no results yet.
+    let best = super::test::my_best(app.view.results.iter().map(|r| &r.entry), m, p)
+        .map(|b| b.min(tables::levels(p)));
+    let mut ring = None;
+    super::section(ui, "Rings");
+    card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        ring = ring_row(ui, stored.ring, best);
+        let view = &mut app.view.settings;
+        super::roles::row(ui, p, &mut view.roles, &mut view.bell, &mut view.say);
+    });
+    if beep_changed {
+        platform::dispatch(Input::SetTest {
+            m: None,
+            p: None,
+            gps: None,
+            beep: Some(beep),
+        });
+    }
+    if let Some(ring) = ring {
+        platform::dispatch(Input::SetRing(ring));
+        // Shown now, so a quick second tap steps on from it.
+        app.view.settings.ring = ring;
+    }
+    ui.add_space(12.0);
+    let mut gps = stored.gps;
+    let mut gps_changed = false;
+    super::section(ui, "Recording");
+    card(ui, |ui| {
+        gps_changed = toggle::show(ui, &mut gps, GPS).changed();
+        ui.add(
+            egui::Label::new(
+                RichText::new("The watch logs your speed from GPS through the test.")
+                    .small()
+                    .weak(),
+            )
+            .wrap(),
+        );
+    });
+    let mine = Pending {
+        gps: pending.gps,
+        ..Pending::default()
+    };
+    if let Some(what) = pending_words(mine) {
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!(
+                    "{what}: not on the watch yet. They go to it when it's connected."
+                ))
+                .small()
+                .color(status::amber_text(ui)),
+            )
+            .wrap(),
+        );
+    }
+    if gps_changed {
+        platform::dispatch(Input::SetTest {
+            m: None,
+            p: None,
+            gps: Some(gps),
+            beep: None,
+        });
+    }
+}
+
+/// GPS speed's switch, on Technical settings.
+pub(crate) const GPS: &str = "Record GPS speed on the watch";
 
 /// Draws the section (its heading is the page's).
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -221,7 +662,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
-    let stored = app.view.settings;
+    let stored = app.view.settings.clone();
     let pending = app.view.pending;
     let st = &mut app.test_settings;
     let m = st.draft_m.unwrap_or(stored.m);
@@ -234,20 +675,19 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut set_m = None;
     let mut set_p = None;
-    let mut gps = stored.gps;
-    let mut beep = stored.beep;
-    let (mut gps_changed, mut beep_changed) = (false, false);
+    let mut tm = st.draft_tm.unwrap_or(stored.tm);
+    let mut tm_changed = None;
+    // Auto stop as stepped, before it goes.
+    let shown = TestSettings {
+        miss: st.draft_miss.unwrap_or(stored.miss),
+        tm,
+        ..stored.clone()
+    };
+    let mut set_miss = None;
+    let (mut mt, mut mw) = (stored.mt, stored.mw);
+    let mut late_changed = false;
     let watch = app.view.watch.clone();
     let mut show_levels = false;
-    // My best's levels, as the ring shows them (no more than the test has).
-    let best = super::test::ring_levels(
-        RingLevels::Best,
-        app.view.results.iter().map(|r| &r.entry),
-        m,
-        p,
-    )
-    .min(tables::levels(p));
-    let mut ring = None;
     let mut ask_start_again = None;
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
@@ -292,12 +732,13 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.add_space(2.0);
         // Speeds: the presets in order of speed, then Custom.
+        let presets: Vec<u32> = chip_presets().collect();
         let mut chips: Vec<Choice> = speeds_chips()
             .into_iter()
-            .zip(tables::SHOWN)
-            .map(|(text, i)| Choice {
+            .zip(&presets)
+            .map(|(text, &i)| Choice {
                 text,
-                on: p == Prog::Preset(i),
+                on: p == Prog::Preset(i) || (i == tables::POLICE && p.is_police()),
             })
             .collect();
         chips.push(Choice {
@@ -305,13 +746,27 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             on: p.is_own(),
         });
         match chip::choices(ui, "Speeds", &chips) {
-            Some(i) if i < tables::SHOWN.len() => set_p = Prog::preset(tables::SHOWN[i]),
+            // (The police chip keeps the timing chosen.)
+            Some(i) if i < presets.len() && !(presets[i] == tables::POLICE && p.is_police()) => {
+                set_p = Prog::preset(presets[i])
+            }
+            Some(i) if i < presets.len() => {}
             Some(_) if !p.is_own() => {
                 set_p = st
                     .custom
                     .or_else(|| Prog::custom(CUSTOM_FIRST.0, CUSTOM_FIRST.1));
             }
             _ => {}
+        }
+        if p.is_police() {
+            let mut printed = p == Prog::POLICE_DOC;
+            if toggle::show(ui, &mut printed, PRINTED).changed() {
+                set_p = Some(if printed {
+                    Prog::POLICE_DOC
+                } else {
+                    Prog::POLICE
+                });
+            }
         }
         if let Prog::Custom { start, inc } = p {
             let dir = stepper(
@@ -365,24 +820,34 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             show_levels = levels::line_with_button(ui, words);
             if p.is_police() {
                 ui.add(
-                    egui::Label::new(RichText::new(levels::police_standard()).small().weak())
+                    egui::Label::new(RichText::new(levels::police_standard(p)).small().weak())
                         .wrap(),
                 );
             }
         });
         ui.add_space(2.0);
-        gps_changed = toggle::show(ui, &mut gps, "Record GPS speed on the watch").changed();
-        beep_changed = toggle::show(ui, &mut beep, "Beep on the phone").changed();
-        super::say::rows(ui, &mut app.view.settings.say);
-        ring = ring_row(ui, stored.ring, best);
-        let view = &mut app.view.settings;
-        super::roles::row(ui, p, &mut view.roles, &mut view.bell);
+        tm_changed = treadmill(ui, &mut tm, &watch);
+        // No turns on a treadmill: nothing for Auto stop to see.
+        if !shown.treadmill() {
+            set_miss = auto_stop(ui, &shown, &watch);
+            if shown.miss > 0 {
+                late_changed |=
+                    toggle::show(ui, &mut mw, "Warn only: never stop the test").changed();
+                // With warnings only too: it's what the late beeps shown
+                // count.
+                late_changed |=
+                    toggle::show(ui, &mut mt, "Count late beeps in the whole test").changed();
+            }
+        }
         // How it stands with the watch.
         let set = TestSettings { m, p, ..stored };
         if too_old(&watch, &set) {
             ui.add(
                 egui::Label::new(
-                    RichText::new(if p.is_police() {
+                    RichText::new(if p == Prog::POLICE_DOC {
+                        "The watch's Beep Test is too old for the police test's printed times: \
+                         update it to run them there. Until then they're the phone's alone."
+                    } else if p.is_police() {
                         "The watch's Beep Test is too old for the UK police test: update it to \
                          run it there. Until then it's the phone's alone."
                     } else if p.is_table() && watch.takes(m, Prog::STANDARD) {
@@ -430,20 +895,36 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         st.draft_m = None;
         st.draft_p = None;
     }
-    let gps = gps_changed.then_some(gps);
-    let beep = beep_changed.then_some(beep);
-    if set_m.is_some() || set_p.is_some() || gps.is_some() || beep.is_some() {
+    if set_m.is_some() || set_p.is_some() {
         platform::dispatch(Input::SetTest {
             m: set_m,
             p: set_p,
-            gps,
-            beep,
+            gps: None,
+            beep: None,
         });
     }
-    if let Some(ring) = ring {
-        platform::dispatch(Input::SetRing(ring));
-        // Shown now, so a quick second tap steps on from it.
-        app.view.settings.ring = ring;
+    match tm_changed {
+        Some(Sent::Now) => {
+            app.test_settings.draft_tm = None;
+            platform::dispatch(Input::SetTreadmill(tm));
+            // Shown now, as Auto stop is.
+            app.view.settings.tm = tm;
+        }
+        Some(Sent::Held) => {
+            app.test_settings.draft_tm = Some(tm);
+            app.test_settings.at = now;
+        }
+        None => {}
+    }
+    if late_changed {
+        platform::dispatch(Input::SetLate { mt, mw });
+        // Shown now, as Auto stop is.
+        (app.view.settings.mt, app.view.settings.mw) = (mt, mw);
+    }
+    if let Some(miss) = set_miss {
+        // Gathered as the other steppers' taps, and shown meanwhile.
+        app.test_settings.draft_miss = Some(miss);
+        app.test_settings.at = now;
     }
     if show_levels {
         if p.is_own() {
@@ -459,33 +940,56 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// Levels on the test ring: a stepper from My best (`best` levels) up to
-/// 21, and a word on what it is. The new setting, when it was stepped.
-fn ring_row(ui: &mut egui::Ui, ring: RingLevels, best: u32) -> Option<RingLevels> {
-    let value = match ring {
-        RingLevels::Best => format!("My best ({best})"),
-        RingLevels::Levels(n) => n.to_string(),
+/// Test ring levels: a My best switch (`best` levels), and with it
+/// off a number, 1 to 21, to step or type, and a word on what it is. The
+/// new setting, when it changed.
+fn ring_row(ui: &mut egui::Ui, ring: RingLevels, best: Option<u32>) -> Option<RingLevels> {
+    // The last number, for when My best is turned back off.
+    let last = ui.id().with("last ring levels");
+    let mut mine = ring == RingLevels::Best;
+    let mut next = ring;
+    let best = match best {
+        Some(b) => format!("level {b}"),
+        // The ring shows the first ten until there's one.
+        None => "no results yet".to_string(),
     };
-    let dir = stepper(
-        ui,
-        "Levels on the test ring",
-        &value,
-        ("Fewer levels", ring != RingLevels::Best),
-        ("More levels", ring != RingLevels::Levels(RingLevels::MAX)),
-    );
-    ui.add(
-        egui::Label::new(
-            RichText::new(
-                "How many levels the Test page's innermost ring shows: it adds one for each \
-                 level you get past them. My best: your highest level so far.",
+    if toggle::show(ui, &mut mine, format!("{MY_BEST} ({best})")).changed() {
+        next = if mine {
+            RingLevels::Best
+        } else {
+            RingLevels::Levels(
+                ui.data(|d| d.get_temp::<u32>(last))
+                    .unwrap_or(RingLevels::DEFAULT),
             )
-            .small()
-            .weak(),
-        )
-        .wrap(),
-    );
-    (dir != 0).then(|| ring.step(dir)).filter(|&r| r != ring)
+        };
+    }
+    if let RingLevels::Levels(n) = next {
+        ui.data_mut(|d| d.insert_temp(last, n));
+        let levels = super::heart::Number::whole(RING_BOX, Some(n), "", (1, RingLevels::MAX));
+        match super::heart::stepper(
+            ui,
+            RING,
+            levels,
+            ("Fewer levels", n > 1),
+            ("More levels", n < RingLevels::MAX),
+        ) {
+            Some(super::heart::Change::By(d)) => {
+                next = RingLevels::Levels(n.saturating_add_signed(d).clamp(1, RingLevels::MAX));
+            }
+            Some(super::heart::Change::To(t)) => {
+                next = RingLevels::Levels(t.clamp(1, RingLevels::MAX));
+            }
+            None => {}
+        }
+    }
+    ui.add(egui::Label::new(RichText::new("Grows as you pass it.").small().weak()).wrap());
+    (next != ring).then_some(next)
 }
+
+/// Test ring levels's row, its box, and its My best switch.
+pub(crate) const RING: &str = "Test ring levels";
+pub(crate) const RING_BOX: &str = "Levels shown";
+pub(crate) const MY_BEST: &str = "Test ring to my best";
 
 /// Distance while the police test is chosen: 15 m, not a choice, and why.
 fn fixed_distance(ui: &mut egui::Ui) {
@@ -650,14 +1154,21 @@ mod tests {
         let m = Pending { m: true, ..none };
         assert_eq!(pending_words(m).unwrap(), "The distance");
         let all = Pending {
+            late: false,
             m: true,
             p: true,
             gps: true,
+            miss: true,
+            tm: false,
         };
         assert_eq!(
             pending_words(all).unwrap(),
-            "The distance, speeds and GPS setting"
+            "The distance, speeds, GPS setting and Auto stop"
         );
+        let tm = Pending { tm: true, ..none };
+        assert_eq!(pending_words(tm).unwrap(), "The Treadmill setting");
+        let miss = Pending { miss: true, ..none };
+        assert_eq!(pending_words(miss).unwrap(), "The Auto stop");
     }
 
     #[test]

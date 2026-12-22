@@ -14,7 +14,7 @@ use egui_kittest::kittest::Queryable as _;
 use std::sync::{Arc, OnceLock};
 
 /// The menu's Settings row.
-const SETTINGS: &str = "⚙   Settings";
+const SETTINGS: &str = "🏃   Settings";
 
 /// The process's store, on the demo data: filled once, shared by the
 /// tests here.

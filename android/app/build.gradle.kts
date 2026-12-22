@@ -7,12 +7,22 @@ plugins {
     id("com.android.application")
 }
 
-// The version people see is Cargo.toml's (`version = "0.1.0"`), so the app and the APK agree.
-val cargoVersion: String = Regex("(?m)^version = \"([^\"]+)\"")
+// The version people see: Cargo.toml's major.minor and the build number, how many commits changed
+// the app (tools/build-number), e.g. 0.1.185. It goes up by itself with every such commit; a tree
+// with changes not committed yet gets the number their commit will. 0 where git can't say.
+val baseVersion: String = Regex("(?m)^version = \"(\\d+\\.\\d+)\\.")
     .find(rootProject.file("Cargo.toml").readText())!!.groupValues[1]
+val buildNumber: Int = try {
+    providers.exec {
+        commandLine("sh", rootProject.file("tools/build-number").path)
+    }.standardOutput.asText.get().trim().toInt()
+} catch (e: Exception) {
+    0
+}
 
-// Android won't install an APK over one with a higher versionCode, so the code is when it was built
-// (minutes since 2026): any newer build installs over an older one, whichever branch it's from.
+// Android won't install an APK over one with a higher versionCode, and builds of different
+// branches go back and forth in build number, so the code is when it was built instead (minutes
+// since 2026): any newer build installs over an older one, whichever branch it's from.
 val buildMinute: Int = ((System.currentTimeMillis() / 1000 - 1_767_225_600L) / 60).toInt()
 
 android {
@@ -25,7 +35,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = buildMinute
-        versionName = cargoVersion
+        versionName = "$baseVersion.$buildNumber"
     }
 
     compileOptions {
@@ -68,6 +78,12 @@ dependencies {
     // FileProvider, which hands the share sheet a content:// uri for an export (Share TCX, Share
     // CSV), called from Rust over JNI.
     implementation("androidx.core:core:1.13.1")
+    // Google's QR code scanner (its own camera screen, no camera permission), for signing in to a
+    // Beep server from its Phones page's QR code (Technical settings' Server).
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // The scanner pulls in kotlin-stdlib-jdk7/jdk8 1.6.21, whose classes clash with kotlin-stdlib
+    // 1.8.22 (checkDebugDuplicateClasses): the BOM keeps them all at one version.
+    implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.22"))
 }
 
 // Rust ABIs to build; override with -PrustTargets=arm64-v8a for a faster loop.
@@ -81,6 +97,8 @@ val cargoBuild by tasks.registering(Exec::class) {
     if (System.getenv("ANDROID_NDK_HOME") == null) {
         environment("ANDROID_NDK_HOME", android.ndkDirectory.absolutePath)
     }
+    // The Rust side shows the same version (build.rs).
+    environment("BEEP_BUILD", buildNumber.toString())
     val args = mutableListOf("cargo", "ndk", "-P", "26", "-o", "app/src/main/jniLibs")
     rustTargets.forEach { args += listOf("-t", it) }
     args += listOf("build", "--release", "--lib")

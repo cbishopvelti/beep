@@ -1,20 +1,18 @@
-//! The Watch page, as blink's Status page: rows with a dot, a name and a few
+//! The Status page's Watch box, as blink's Status page: rows with a dot, a name and a few
 //! words. Which way the watch is connected and how it's doing
 //! (`watch_ble::status().sentence(..)`: through Gadgetbridge, or the direct
 //! link's state), when it was last heard from and last synced
 //! (`health::last_seen` with `Link::Watch` and `Link::Synced`,
 //! `health::ago`), the watch app's version (`WatchState::version`), Sync
-//! now (`Input::SyncNow`) with what the sync is doing, and the watch's
-//! settings in a line: the test settings, which are the watch's too
-//! (course, speeds, GPS speed), saying what isn't on the watch yet, with a
-//! link to Settings' "Beep test", the one place they're set
-//! (`ui/test_settings.rs`).
+//! now (`Input::SyncNow`) with what the sync is doing. (The watch's
+//! settings are Settings', not here.)
 //!
 //! The Watch app row says which Beep Test the watch has (`state`'s `v`)
 //! and which this app carries (`crate::watch_app::carried`), with the
 //! button that sends it ([`update_offer`]: "Install Beep Test 0.0.7" when
 //! the watch has never said (or said something that isn't a version),
-//! "Update the watch app" when it has an older one, "Send it again" when it
+//! "Update the watch app" when it has an older one, "Reinstall Beep Test
+//! 0.0.7" when it
 //! has this one) and how that's going. The same button is in the words that
 //! say the watch didn't answer, on Results with no results yet, on the Test
 //! page and in Settings when the watch's app is too old for the live link
@@ -23,12 +21,11 @@
 //! Stop the update stops it.
 
 use super::status::{self, Dot};
-use super::{App, Page, card, chip, section, test_settings};
+use super::{App, chip};
 use crate::health::{self, Link};
 use crate::platform;
-use crate::store::{TestSettings, WatchState};
+use crate::store::WatchState;
 use crate::sync::{Input, Progress};
-use crate::tables;
 use crate::watch_app::{self, Update};
 use crate::watch_ble::{self, Status};
 use egui::RichText;
@@ -131,7 +128,7 @@ pub(crate) fn app_summary(have: Option<&str>, ours: &str, update: &Update) -> (D
 
 /// The button's words: "Install Beep Test 0.0.6" when the watch has never
 /// said which it has, "Update the watch app" when it has an older one,
-/// "Send it again" when it has this one. None while one is on its way, and
+/// "Reinstall Beep Test 0.0.6" when it has this one. None while one is on its way, and
 /// when the watch has a newer one than this app carries (it would go
 /// back).
 pub(crate) fn offer(have: Option<&str>, ours: &str, update: &Update) -> Option<String> {
@@ -141,7 +138,9 @@ pub(crate) fn offer(have: Option<&str>, ours: &str, update: &Update) -> Option<S
     match on_watch(have, update) {
         None => Some(format!("Install Beep Test {}", watch_app::shown(ours))),
         Some(h) if watch_app::newer(ours, h) => Some("Update the watch app".into()),
-        Some(h) if watch_app::same(ours, h) => Some("Send it again".into()),
+        Some(h) if watch_app::same(ours, h) => {
+            Some(format!("Reinstall Beep Test {}", watch_app::shown(ours)))
+        }
         Some(_) => None,
     }
 }
@@ -219,7 +218,31 @@ pub(crate) fn update_offer(ui: &mut egui::Ui, watch: &WatchState, again: bool) {
     }
 }
 
-/// Draws the page.
+/// The watch box's dot and words, from its rows': the first red, else the
+/// first amber; with none, green and when it last synced, or was last
+/// heard from, or how it's connected; grey when there's nothing yet.
+pub(crate) fn summary(
+    rows: &[(Dot, String)],
+    heard: Option<i64>,
+    synced: Option<i64>,
+    now: i64,
+) -> (Dot, String) {
+    if let Some(w) = status::worst(rows) {
+        return w.clone();
+    }
+    if let Some(t) = synced {
+        return (Dot::Green, format!("Synced {}", health::ago(t, now)));
+    }
+    if let Some(t) = heard {
+        return (Dot::Green, format!("Heard from {}", health::ago(t, now)));
+    }
+    match rows.iter().find(|r| r.0 == Dot::Green) {
+        Some(r) => r.clone(),
+        None => (Dot::Off, "Not heard from yet".into()),
+    }
+}
+
+/// Draws the Status page's Watch box: its rows and Sync watch.
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let now = health::now_s();
     let dir = app.store.dir().to_path_buf();
@@ -230,9 +253,35 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let heard = health::last_seen(&dir, Link::Watch);
     let synced = health::last_seen(&dir, Link::Synced);
 
-    card(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        let (dot, summary) = connection(direct, link, &progress);
+    let conn = connection(direct, link, &progress);
+    let heard_row = match heard {
+        Some(t) => (Dot::Green, health::ago(t, now)),
+        None => (Dot::Off, "Never".into()),
+    };
+    // When, with an amber dot while a sync is under way (what it's doing
+    // is under the rows, by Sync watch).
+    let synced_row = (
+        match synced {
+            _ if progress.active() => Dot::Amber,
+            Some(_) => Dot::Green,
+            None => Dot::Off,
+        },
+        synced.map_or_else(|| "Never".into(), |t| health::ago(t, now)),
+    );
+    let app_row = watch_app::carried().map(|ours| {
+        app_summary(
+            known_version(&watch),
+            &ours.version,
+            &platform::watch_app_update(),
+        )
+    });
+    let mut rows = vec![conn.clone(), heard_row.clone(), synced_row.clone()];
+    rows.extend(app_row.clone());
+    let (dot, words) = summary(&rows, heard, synced, now);
+
+    let mut switch = None;
+    status::boxed(ui, "Watch", dot, &words, |ui| {
+        let (dot, summary) = conn;
         status::row(
             ui,
             "Connection",
@@ -240,13 +289,27 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             &summary,
             dot == Dot::Red,
             |ui| {
+                // How the phone reaches the watch, to switch here as in
+                // Technical settings.
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Link").weak());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // Right to left: Direct last.
+                        if chip::choice(ui, "Direct", direct, chip::FILTER).clicked() && !direct {
+                            switch = Some(true);
+                        }
+                        if chip::choice(ui, "Gadgetbridge", !direct, chip::FILTER).clicked()
+                            && direct
+                        {
+                            switch = Some(false);
+                        }
+                    });
+                });
                 if direct {
                     let name = watch_ble::settings()
                         .watch
                         .map_or_else(|| "the watch".to_string(), |w| w.name);
                     ui.label(link.sentence(&name));
-                } else {
-                    status::fact(ui, "Link", "Through Gadgetbridge");
                 }
                 if progress == Progress::NoAnswer {
                     ui.label(no_answer_words(direct));
@@ -255,10 +318,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             },
         );
         status::line(ui);
-        let (dot, summary) = match heard {
-            Some(t) => (Dot::Green, health::ago(t, now)),
-            None => (Dot::Off, "Never".into()),
-        };
+        let (dot, summary) = heard_row;
         status::row(ui, "Last heard from", Some(dot), &summary, false, |ui| {
             status::fact(
                 ui,
@@ -267,14 +327,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             );
         });
         status::line(ui);
-        // When, with an amber dot while a sync is under way (what it's
-        // doing is under the card, by Sync watch).
-        let summary = synced.map_or_else(|| "Never".into(), |t| health::ago(t, now));
-        let dot = match synced {
-            _ if progress.active() => Dot::Amber,
-            Some(_) => Dot::Green,
-            None => Dot::Off,
-        };
+        let (dot, summary) = synced_row;
         status::row(ui, "Last synced", Some(dot), &summary, false, |ui| {
             status::fact(
                 ui,
@@ -286,32 +339,35 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 status::fact(ui, "Now", &words);
             }
         });
-        status::line(ui);
-        watch_app_row(ui, &watch, progress == Progress::NoAnswer);
-    });
-
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        if progress.active() {
-            super::spinner(ui);
+        if app_row.is_some() {
+            status::line(ui);
+            watch_app_row(ui, &watch, progress == Progress::NoAnswer);
         }
+
+        ui.add_space(8.0);
         let words = progress.words();
         if !words.is_empty() {
-            ui.label(RichText::new(words).weak());
+            ui.horizontal(|ui| {
+                if progress.active() {
+                    super::spinner(ui);
+                }
+                ui.label(RichText::new(words).weak());
+            });
+        }
+        // An update holds the sync back until it ends.
+        let updating = platform::watch_app_update().in_flight();
+        if ui
+            .add_enabled_ui(!updating, |ui| super::primary(ui, "Sync watch"))
+            .inner
+        {
+            platform::dispatch(Input::SyncNow);
         }
     });
-    // An update holds the sync back until it ends.
-    let updating = platform::watch_app_update().in_flight();
-    if ui
-        .add_enabled_ui(!updating, |ui| super::primary(ui, "Sync watch"))
-        .inner
+    if let Some(direct) = switch
+        && super::settings::set_direct(app, direct)
     {
-        platform::dispatch(Input::SyncNow);
+        super::settings::open_picker(app);
     }
-
-    ui.add_space(12.0);
-    section(ui, "The watch's settings");
-    settings_summary(app, ui, &watch);
 }
 
 /// The version the watch last said, unless it isn't one (junk, or empty):
@@ -337,19 +393,21 @@ fn watch_app_row(ui: &mut egui::Ui, watch: &WatchState, offered: bool) {
     let (dot, summary) = app_summary(have, &ours.version, &update);
     let wrong = matches!(dot, Dot::Amber | Dot::Red) || have.is_none();
     status::row(ui, "Watch app", Some(dot), &summary, wrong, |ui| {
+        // Each with when it was made: the watch only says its version, so
+        // its date is this repository's for that version, when it has one.
+        let dated = |v: &str| {
+            let shown = format!("Beep Test {}", watch_app::shown(v));
+            match watch_app::built_of(v) {
+                Some(t) => super::status_page::version_words(&shown, t),
+                None => shown,
+            }
+        };
         status::fact(
             ui,
             "On the watch",
-            &have.map_or_else(
-                || "not known yet".into(),
-                |v| format!("Beep Test {}", watch_app::shown(v)),
-            ),
+            &have.map_or_else(|| "not known yet".into(), dated),
         );
-        status::fact(
-            ui,
-            "In this app",
-            &format!("Beep Test {}", watch_app::shown(&ours.version)),
-        );
+        status::fact(ui, "In this app", &dated(&ours.version));
         if have.is_none() {
             ui.label(
                 RichText::new(format!(
@@ -372,83 +430,51 @@ fn watch_app_row(ui: &mut egui::Ui, watch: &WatchState, offered: bool) {
     });
 }
 
-/// The test settings, which are the watch's too, in a line: "20 m · 8.0,
-/// 9.0, 9.5... km/h · GPS speed off".
-pub(crate) fn settings_words(set: &TestSettings) -> String {
-    format!(
-        "{} m · {} · GPS speed {}",
-        set.m,
-        tables::speeds_text(set.p),
-        if set.gps { "on" } else { "off" }
-    )
-}
-
-/// The watch's settings in a line, what isn't on it yet, and the link to
-/// Settings, where they're changed.
-fn settings_summary(app: &mut App, ui: &mut egui::Ui, watch: &WatchState) {
-    let set = app.view.settings;
-    let pending = app.view.pending;
-    let mut change = false;
-    card(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        ui.add(egui::Label::new(settings_words(&set)).wrap());
-        if test_settings::too_old(watch, &set) {
-            ui.label(
-                RichText::new(
-                    "The watch's Beep Test is too old for this distance or these speeds: \
-                     update it to run them there.",
-                )
-                .small()
-                .color(status::amber_text(ui)),
-            );
-        } else if let Some(what) = test_settings::pending_words(pending) {
-            ui.label(
-                RichText::new(format!("{what}: not on the watch yet."))
-                    .small()
-                    .color(status::amber_text(ui)),
-            );
-        } else if watch.m.is_none() {
-            ui.label(
-                RichText::new("Not heard from the watch yet: they go to it when it syncs.")
-                    .small()
-                    .weak(),
-            );
-        }
-        change = chip::button(ui, "Change in Settings", 40.0).clicked();
-    });
-    if change {
-        app.open(Page::Settings);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_watchs_settings_read_as_a_line() {
-        let set = TestSettings::default();
+    fn the_watch_box_says_the_worst_row_or_when_it_last_synced() {
+        let now = 10_000;
+        let row = |d: Dot, w: &str| (d, w.to_string());
+        let fine = [
+            row(Dot::Off, "Through Gadgetbridge"),
+            row(Dot::Green, "1 min ago"),
+            row(Dot::Green, "3 min ago"),
+            row(Dot::Green, "Beep Test 0.0.23, up to date"),
+        ];
         assert_eq!(
-            settings_words(&set),
-            "20 m · 8.0, 9.0, 9.5... kmh · GPS speed off"
+            summary(&fine, Some(now - 60), Some(now - 180), now),
+            row(Dot::Green, "Synced 3 min ago")
         );
-        let set = TestSettings {
-            m: 18,
-            p: crate::tables::Prog::custom(8.5, 0.25).unwrap(),
-            gps: true,
-            ..set
-        };
         assert_eq!(
-            settings_words(&set),
-            "18 m · 8.5, 8.75, 9.0... kmh · GPS speed on"
+            summary(&fine, Some(now - 60), None, now),
+            row(Dot::Green, "Heard from 1 min ago")
         );
-        // The presets as the watch's Speeds menu says them (Settings'
-        // chips).
+        let direct = [
+            row(Dot::Green, "Connected directly"),
+            row(Dot::Off, "Never"),
+        ];
         assert_eq!(
-            (0..3)
-                .map(|i| crate::tables::Prog::Preset(i).short())
-                .collect::<Vec<_>>(),
-            ["8, 9", "8, 8.5", "8.5, 9.5"]
+            summary(&direct, None, None, now),
+            row(Dot::Green, "Connected directly")
+        );
+        assert_eq!(
+            summary(&[row(Dot::Off, "Never")], None, None, now),
+            row(Dot::Off, "Not heard from yet")
+        );
+        // Red before amber, wherever they are.
+        let mut bad = fine.to_vec();
+        bad[3] = row(Dot::Amber, "Update available");
+        assert_eq!(
+            summary(&bad, None, Some(now), now),
+            row(Dot::Amber, "Update available")
+        );
+        bad[0] = row(Dot::Red, "No answer");
+        assert_eq!(
+            summary(&bad, None, Some(now), now),
+            row(Dot::Red, "No answer")
         );
     }
 
@@ -504,7 +530,10 @@ mod tests {
             app_summary(Some("0.0.6"), "0.0.6", &none),
             (Dot::Green, "Beep Test 0.0.6, up to date".into())
         );
-        assert_eq!(offer(Some("0.0.6.0"), "0.0.6", &none), v("Send it again"));
+        assert_eq!(
+            offer(Some("0.0.6.0"), "0.0.6", &none),
+            v("Reinstall Beep Test 0.0.6")
+        );
         // Newer on the watch: nothing to send (it would go back).
         assert_eq!(
             app_summary(Some("0.0.7"), "0.0.6", &none),
@@ -530,7 +559,10 @@ mod tests {
             app_summary(None, "0.0.6", &installed),
             (Dot::Green, "Beep Test 0.0.6, up to date".into())
         );
-        assert_eq!(offer(Some("0.03"), "0.0.6", &installed), v("Send it again"));
+        assert_eq!(
+            offer(Some("0.03"), "0.0.6", &installed),
+            v("Reinstall Beep Test 0.0.6")
+        );
         // Failed: red, and it can go again.
         let failed = Update::Failed {
             version: "0.0.6".into(),
@@ -623,7 +655,10 @@ mod tests {
             app_summary(Some("0.05"), "0.0.5", &none),
             (Dot::Green, "Beep Test 0.0.5, up to date".into())
         );
-        assert_eq!(offer(Some("0.0.5"), "0.05", &none), v("Send it again"));
+        assert_eq!(
+            offer(Some("0.0.5"), "0.05", &none),
+            v("Reinstall Beep Test 0.0.5")
+        );
         assert_eq!(offer(None, "0.05", &none), v("Install Beep Test 0.0.5"));
         assert_eq!(
             app_summary(Some("0.07"), "0.0.6", &none),

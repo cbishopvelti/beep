@@ -68,17 +68,15 @@ fn a_test_beeps_keeps_the_screen_on_and_gets_frames() {
     platform::dispatch(Input::Test(run::Input::Stop { cancel: true }));
     assert!(!platform::screen_kept_on());
 
-    // The app kept running while a test is on (so that swiping it away
-    // stops it), and closing it stops the test: kept as the phone's result.
-    assert!(!platform::kept_running());
+    // Closing the app (swiped away) stops the test: kept as the phone's
+    // result, since it ran alone.
     platform::closing();
     assert!(store.results().is_empty(), "no test: nothing");
     platform::dispatch(Input::Test(run::Input::Start));
-    assert!(platform::kept_running());
     std::thread::sleep(std::time::Duration::from_millis(3100));
     platform::closing();
     assert!(!platform::test_active());
-    assert!(!platform::kept_running() && !platform::screen_kept_on());
+    assert!(!platform::screen_kept_on());
     assert_eq!(store.results().len(), 1);
     assert_eq!(platform::take_beeps(), [], "nothing played as it closes");
 }

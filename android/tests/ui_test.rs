@@ -190,22 +190,35 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     // (What the ring says to TalkBack. It has nothing written in it: the
     // level, the shuttle and the seconds are in the box under it.)
     // The level and the shuttle are one reading, "2.3", with the level's
-    // shuttles after it; the test's average heart rate is beside it, at
-    // the box's top right.
+    // shuttles after it; the distance and time beside it at the box's top
+    // right; under them the level's speed and the next level's; then the
+    // heart rate and the test's average heart rate (Chris, 17 Dec).
     let level = harness.get_by_label("Level").rect();
     harness.get_by_label("2.3/8");
     assert!(harness.query_by_label("Shuttle").is_none());
     harness.get_by_label_contains(" s to the beep");
+    let dist = harness.get_by_label("Distance · Time").rect();
+    assert!(
+        dist.left() > level.right() && dist.top() == level.top(),
+        "{dist:?} right of {level:?}"
+    );
+    let speed = harness.get_by_label("Speed").rect();
+    let next = harness.get_by_label("Next").rect();
+    assert!(
+        next.left() > speed.right() && next.top() == speed.top(),
+        "{next:?} right of {speed:?}"
+    );
+    assert!(level.bottom() < speed.top(), "{level:?} over {speed:?}");
+    let rate = harness.get_by_label("Heart rate").rect();
     let avg = harness.get_by_label("Avg bpm").rect();
     assert!(
-        avg.left() > level.right() && avg.top() == level.top(),
-        "{avg:?} right of {level:?}"
+        avg.left() > rate.right() && avg.top() == rate.top(),
+        "{avg:?} right of {rate:?}"
     );
-    let rate = harness.get_by_label("Heart rate").rect();
-    assert!(avg.bottom() < rate.top(), "{avg:?} over {rate:?}");
+    assert!(speed.bottom() < rate.top(), "{speed:?} over {rate:?}");
     harness.get_by_label("♥ 151 bpm");
     harness.get_by_label("9.0 kmh");
-    harness.get_by_label("Distance");
+    harness.get_by_label("9.5 kmh");
     // Cancel and Stop & save stay at the foot of the screen, side by side,
     // however long the page is over them.
     let screen = harness.ctx.content_rect();

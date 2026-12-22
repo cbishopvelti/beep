@@ -378,7 +378,7 @@
     </Track>
     <Notes>Level 2</Notes>
    </Lap>
-   <Notes>20m beep test result 1.7, 140 m</Notes>
+   <Notes>20m beep test result 2.0, 140 m</Notes>
    <Creator xsi:type="Device_t"><Name>Bangle.js Beep Test</Name><UnitId>0</UnitId><ProductID>0</ProductID><Version><VersionMajor>0</VersionMajor><VersionMinor>1</VersionMinor></Version></Creator>
   </Activity>
  </Activities>

@@ -26,17 +26,20 @@
 //!   through the zones' colours, the whole test's in one colour a zone),
 //!   and the whole test's ring is as high as the heart rate was, with the zones' boundaries dotted across
 //!   it (`ui/heart.rs`) and its levels' numbers along its inner edge,
-//!   under all that. It shows Settings' "Levels on the test ring"
+//!   under all that. It shows Settings' "Test ring levels"
 //!   (10, or My best: [`ring_levels`]) and grows a segment for each level
 //!   past them, up to the test's own count. Nothing is written in the
 //!   middle: the box under the rings has the level and the shuttle as one
 //!   ("2.8", the level's shuttles small after it, "/10", and the seconds to
-//!   the beep under it) with the test's average heart rate beside it, the
-//!   heart rate (from the watch, "--" without one), the level's speed (and
-//!   the watch's GPS speed beside it when it records it and has a fix), the
+//!   the beep under it) with the level's speed beside it (and the watch's
+//!   GPS speed under it when it records it and has a fix; on a treadmill
+//!   the incline), the heart rate (from the watch, "--" without one) with
+//!   the test's average heart rate beside it, the
 //!   test's lowest and highest heart rate, the distance and the time; Stop
 //!   & save, and Cancel, which asks first.
-//! - **Done**: the score, the distance and time, "See the result" (once the
+//! - **Done**: nothing in the middle (the roles' spokes have it all), and
+//!   in the box the score, large ("7.10", "level 7, shuttle 10" under it),
+//!   the distance and time, "See the result" (once the
 //!   result is on the phone: at once for a test the phone ran alone, after
 //!   the sync for the watch's) and "New test". A test that ended on the
 //!   watch while the phone wasn't hearing it has no score until the
@@ -45,6 +48,15 @@
 //!
 //! Ready and counting down, the whole test's ring is its levels, empty;
 //! done, it is the levels reached.
+//!
+//! In every state, the runner's personal best on the test type set (its
+//! course, speeds and treadmill setting: [`personal_best`], Results' Best)
+//! is marked on the whole test's ring where the fill is when the test
+//! reaches it, in purple: a thick tick across the ring, and "PB 9.4"
+//! inside it as a spoke, as a role's standard is, among theirs when they're on
+//! (`ring_text::pb_mark`). It turns green once the test reaches it (done,
+//! by the score). A best past the levels the ring shows appears when the
+//! ring grows to its level.
 //!
 //! With Settings' "Police role levels on the rings" on (with any test; it
 //! goes on by itself when the UK police test is chosen), the police roles'
@@ -80,7 +92,7 @@ use crate::platform;
 use crate::run::{self, Finished, Phase, Snapshot, WatchLine};
 use crate::store::{Entry, RingLevels};
 use crate::sync::Input;
-use crate::tables::{self, Prog};
+use crate::tables::{self, Prog, Score};
 use egui::{Color32, FontFamily, FontId, Pos2, RichText, Sense, Shape, Stroke, Vec2};
 use std::f32::consts::TAU;
 
@@ -131,10 +143,54 @@ pub(crate) fn ring_size(width: f32) -> f32 {
     width.clamp(120.0, RING_MAX)
 }
 
-/// The test's course and speeds: "20 m · 8.0, 9.0, 9.5... km/h".
-pub(crate) fn test_words(m: u32, p: Prog, gps: bool) -> String {
+/// The test's course and speeds: "20 m · 8.0, 9.0, 9.5... km/h", and
+/// " · Treadmill" on one.
+pub(crate) fn test_words(m: u32, p: Prog, gps: bool, tm: bool) -> String {
     let gps = if gps { " · GPS speed" } else { "" };
-    format!("{m} m · {}{gps}", tables::speeds_text(p))
+    let tm = if tm { " · Treadmill" } else { "" };
+    format!("{m} m · {}{gps}{tm}", tables::speeds_text(p))
+}
+
+/// Treadmill mode: level `level`'s speed and incline, what to set the
+/// treadmill to: "8.0 kmh · 1.3%".
+pub(crate) fn treadmill_words(s: &Snapshot, level: u32) -> String {
+    format!(
+        "{} kmh · {}",
+        tables::speed_text_for(tables::speed(level, s.p), s.p),
+        tables::incline_text(tables::incline(s.m, level, s.p, s.tm))
+    )
+}
+
+/// While a level runs (not the test's last): the next level, whose speed
+/// (and on a treadmill incline) to set at its beeps.
+pub(crate) fn next_level(s: &Snapshot) -> Option<u32> {
+    (s.phase == Phase::Running && s.level < level_count(s)).then_some(s.level + 1)
+}
+
+/// A level's incline under its speed, as large as the heart rate's
+/// percentage.
+fn incline_line(ui: &mut egui::Ui, s: &Snapshot, level: u32) {
+    ui.vertical_centered(|ui| {
+        let mut job = egui::text::LayoutJob::default();
+        let color = ui.visuals().strong_text_color();
+        job.append(
+            &tables::incline_text(tables::incline(s.m, level, s.p, s.tm)),
+            0.0,
+            egui::TextFormat::simple(medium(22.0), color),
+        );
+        job.append(
+            "  incline",
+            0.0,
+            egui::TextFormat::simple(FontId::proportional(13.0 * text_scale()), color),
+        );
+        job.halign = egui::Align::Center;
+        ui.add(egui::Label::new(job).wrap());
+    });
+}
+
+/// The levels the test has.
+fn level_count(s: &Snapshot) -> u32 {
+    tables::shuttles(s.m, s.p).len() as u32
 }
 
 /// What the line about the watch says, and its dot.
@@ -263,7 +319,7 @@ pub(crate) fn segments(s: &Snapshot) -> (u32, u32, f32) {
 }
 
 /// How many levels the whole test's ring shows before the test passes them
-/// (Settings' "Levels on the test ring"): the number set, or for My best
+/// (Settings' "Test ring levels"): the number set, or for My best
 /// the highest level reached so far ([`my_best`] on `results`, for a test
 /// on an `m` metre course at speeds `p`), 10 with no results.
 pub(crate) fn ring_levels<'a>(
@@ -328,6 +384,14 @@ pub(crate) fn level_segments(s: &Snapshot, n: u32) -> (u32, u32, f32) {
     }
 }
 
+/// The runner's personal best on the test `s` shows: the score of the best
+/// result (`View::bests`, an edited score's) of its type, its course,
+/// speeds and treadmill setting (`Entry::kind`), as Results' Best is.
+pub(crate) fn personal_best(view: &super::View, s: &Snapshot) -> Option<Score> {
+    let f = view.bests.get(&(s.m, s.p, crate::link::tm_kind(s.tm)))?;
+    Some(view.result(f)?.score())
+}
+
 /// Draws the page.
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let s = platform::test_snapshot(&app.view.watch, &app.view.settings);
@@ -353,12 +417,22 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         // The rings' colours: the heart rate through the test, as a
         // percentage of the runner's own (`ui/heart.rs`).
         let (trail, heart) = (&app.heart.trail, &app.view.heart);
-        let roles = app.view.settings.roles;
+        let labels = app.view.settings.labels();
         let pulse = Pulse {
             percent: &|t| trail.percent_at(heart, t),
             zones: heart.max.is_some(),
+            heard: trail.heard() && heart.max.is_some(),
+            top: super::heart::band_top(trail.peak_percent(heart)),
         };
-        rings(ui, &s, n, s.phase == Phase::Ready && settled, roles, &pulse)
+        let pb = personal_best(&app.view, &s);
+        rings(
+            ui,
+            &s,
+            n,
+            s.phase == Phase::Ready && settled,
+            (&labels, pb),
+            &pulse,
+        )
     };
     ui.add_space(8.0);
     match s.phase {
@@ -451,7 +525,10 @@ fn ready(app: &mut App, ui: &mut egui::Ui, s: &Snapshot) {
         if change {
             app.open(Page::Settings);
         }
-        if super::levels::line_with_button(ui, RichText::new(test_words(s.m, s.p, s.gps))) {
+        if super::levels::line_with_button(
+            ui,
+            RichText::new(test_words(s.m, s.p, s.gps, s.treadmill())),
+        ) {
             app.show_levels(s.m, s.p);
         }
         status::line(ui);
@@ -464,7 +541,7 @@ fn ready(app: &mut App, ui: &mut egui::Ui, s: &Snapshot) {
 
 /// The test's course and speeds.
 fn test_line(ui: &mut egui::Ui, s: &Snapshot) {
-    ui.add(egui::Label::new(test_words(s.m, s.p, s.gps)).wrap());
+    ui.add(egui::Label::new(test_words(s.m, s.p, s.gps, s.treadmill())).wrap());
 }
 
 /// The line about the watch: a dot and a few words.
@@ -487,22 +564,23 @@ fn watch_line(ui: &mut egui::Ui, s: &Snapshot) {
     });
 }
 
-/// A zone beside the percentage: "Zone 4 · Hard" ("Below zone 1" under it).
+/// A zone beside the percentage: "Zone 4" ("Below zone 1" under it).
 pub(crate) fn zone_words(zone: u8) -> String {
     if zone == 0 {
         "Below zone 1".into()
     } else {
-        format!("Zone {zone} · {}", crate::heart::zone_name(zone))
+        format!("Zone {zone}")
     }
 }
 
 /// The level and the shuttle as one ("2.8", with the level's shuttles
 /// small and grey after it, "/10", and the seconds to the beep under it),
-/// which the rings draw but don't say, and beside it the test's average
-/// heart rate so far; then the heart rate (with its percentage and zone,
-/// once Settings has a maximum) and the speed, all large; then the test's
-/// lowest and highest heart rate (`stats`; each rate in its zone's colour),
-/// then the distance and the time.
+/// which the rings draw but don't say, and beside it the distance with the
+/// time under it; then the level's speed and the next level's (on a
+/// treadmill each with its incline); then the heart rate (with its
+/// percentage and zone, once Settings has a maximum) and the test's
+/// average heart rate so far, its lowest and highest under it (`stats`)
+/// (Chris, 17 Dec).
 fn readings(
     ui: &mut egui::Ui,
     s: &Snapshot,
@@ -536,16 +614,66 @@ fn readings(
             cols[0].vertical_centered(|ui| {
                 ui.label(RichText::new(beep_words(s.left)).small().weak());
             });
-            let (value, color) = rate(&cols[1], stats.map(|s| s.avg));
+            // Top right: how far and for how long, the distance large and
+            // the time under it.
             reading(
                 &mut cols[1],
                 Reading {
-                    name: "Avg bpm",
-                    value: &value,
-                    color,
+                    name: "Distance · Time",
+                    value: &s.dist.to_string(),
+                    unit: " m",
                     ..Default::default()
                 },
             );
+            cols[1].vertical_centered(|ui| {
+                ui.label(RichText::new(super::duration(s.t)).font(medium(22.0)));
+            });
+        });
+        ui.add_space(6.0);
+        // The level's speed and the next level's, side by side; on a
+        // treadmill each with its incline under it.
+        ui.columns(2, |cols| {
+            let speed = tables::speed_text_for(s.speed, s.p);
+            reading(
+                &mut cols[0],
+                Reading {
+                    name: "Speed",
+                    value: &speed,
+                    unit: " kmh",
+                    ..Default::default()
+                },
+            );
+            if s.treadmill() {
+                incline_line(&mut cols[0], s, s.level);
+            }
+            if let Some(g) = s.gps_speed {
+                cols[0].vertical_centered(|ui| {
+                    ui.label(RichText::new(format!("GPS {g:.1} kmh")).small().weak());
+                });
+            }
+            let next = next_level(s);
+            let next_speed = next.map_or_else(
+                || "--".to_string(),
+                |l| tables::speed_text_for(tables::speed(l, s.p), s.p),
+            );
+            reading(
+                &mut cols[1],
+                Reading {
+                    name: "Next",
+                    value: &next_speed,
+                    unit: " kmh",
+                    ..Default::default()
+                },
+            );
+            if s.treadmill() {
+                match next {
+                    Some(l) => incline_line(&mut cols[1], s, l),
+                    // Its room kept on the last level.
+                    None => {
+                        cols[1].label(RichText::new(" ").font(medium(22.0)));
+                    }
+                }
+            }
         });
         ui.add_space(6.0);
         ui.columns(2, |cols| {
@@ -583,39 +711,83 @@ fn readings(
                     ui.add(egui::Label::new(job).wrap());
                 });
             }
-            let speed = tables::speed_text_for(s.speed, s.p);
+            let (value, color) = rate(&cols[1], stats.map(|s| s.avg));
             reading(
                 &mut cols[1],
                 Reading {
-                    name: "Speed",
-                    value: &speed,
-                    unit: " kmh",
+                    name: "Avg bpm",
+                    value: &value,
+                    color,
                     ..Default::default()
                 },
             );
-            if let Some(g) = s.gps_speed {
-                cols[1].vertical_centered(|ui| {
-                    ui.label(RichText::new(format!("GPS {g:.1} kmh")).small().weak());
-                });
-            }
+            // Its min under it in blue and its max in red.
+            cols[1].vertical_centered(|ui| {
+                let mut job = egui::text::LayoutJob::default();
+                let small = FontId::proportional(13.0 * text_scale());
+                for (i, (name, bpm, color)) in [
+                    ("min", stats.map(|s| s.min), MIN_BLUE),
+                    ("max", stats.map(|s| s.max), RED),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let (value, _) = rate(ui, bpm);
+                    let format = egui::TextFormat::simple(small.clone(), color);
+                    job.append(if i == 0 { "" } else { "  ·  " }, 0.0, format.clone());
+                    job.append(&format!("{name} {value}"), 0.0, format);
+                }
+                job.halign = egui::Align::Center;
+                ui.add(egui::Label::new(job).wrap());
+            });
         });
-        ui.add_space(6.0);
-        ui.columns(2, |cols| {
-            let rates = [
-                ("Min bpm", stats.map(|s| s.min)),
-                ("Max bpm", stats.map(|s| s.max)),
-            ];
-            for (col, (name, bpm)) in cols.iter_mut().zip(rates) {
-                let (value, color) = rate(col, bpm);
-                small_reading(col, name, &value, color);
-            }
-        });
-        ui.add_space(6.0);
-        ui.columns(2, |cols| {
-            small_reading(&mut cols[0], "Distance", &format!("{} m", s.dist), None);
-            small_reading(&mut cols[1], "Time", &super::duration(s.t), None);
-        });
+        let words = if s.off_you {
+            Some(("Phone isn't on you: Auto stop is off".to_string(), false))
+        } else {
+            late_words(s.late)
+        };
+        if let Some(words) = words {
+            ui.add_space(4.0);
+            ui.vertical_centered(|ui| {
+                let text = RichText::new(words.0);
+                ui.add(
+                    egui::Label::new(if words.1 {
+                        text.color(RED).strong()
+                    } else {
+                        text.small().weak()
+                    })
+                    .wrap(),
+                );
+            });
+        }
     });
+}
+
+/// Turn detection on the Test page (the watch's, or the phone's on a test
+/// it runs alone): late for beeps (and so marked: in a row, or in the
+/// whole test), or turning in time, with the number that stops the test
+/// or "warnings only"; nothing while it can't tell the runner's turns, or
+/// with it off.
+pub(crate) fn late_words(late: Option<run::Late>) -> Option<(String, bool)> {
+    let run::Late { x, of, mt, mw } = late?;
+    Some(match (x > 0, mw, mt) {
+        (true, true, true) => (
+            format!("Late for the beep: {x} in the test · warning only"),
+            true,
+        ),
+        (true, true, false) => (
+            format!("Late for the beep: {x} in a row · warning only"),
+            true,
+        ),
+        (false, true, _) => ("Turning in time · warnings only".to_string(), false),
+        (true, false, true) => (format!("Late turns: {x} of {of} in the test"), true),
+        (false, false, true) => (
+            format!("Turning in time · stops after {of} late in the test"),
+            false,
+        ),
+        (true, false, false) => (format!("Late for the beep: {x} of {of}"), true),
+        (false, false, false) => (format!("Turning in time · stops after {of} late"), false),
+    })
 }
 
 /// How high the running test's heart rate graph is, points.
@@ -725,19 +897,6 @@ fn reading(ui: &mut egui::Ui, r: Reading<'_>) {
     });
 }
 
-/// A smaller reading: what it is, its value under it (in `color`, or the
-/// page's text colour).
-fn small_reading(ui: &mut egui::Ui, name: &str, value: &str, color: Option<Color32>) {
-    ui.vertical_centered(|ui| {
-        ui.label(RichText::new(name).small().weak());
-        let value = RichText::new(value).font(medium(22.0));
-        ui.label(match color {
-            Some(color) => value.color(color),
-            None => value,
-        });
-    });
-}
-
 /// Done: the result, and where it is.
 fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
     let Some(r) = s.result.clone() else {
@@ -746,9 +905,30 @@ fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
         }
         return;
     };
+    // Auto stop ended it: the phone's, or the watch's (with its result).
+    let late = r.late.or_else(|| {
+        r.f.as_deref()
+            .and_then(|f| app.view.result(f))
+            .and_then(|res| res.entry.late)
+    });
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.spacing_mut().interact_size.y = 22.0;
+        // The score, large, as the level is while it runs: the rings'
+        // middle is left to the police roles' names.
+        let (score, under) = done_score(&r);
+        reading(
+            ui,
+            Reading {
+                name: "Done",
+                value: &score,
+                ..Default::default()
+            },
+        );
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(under).small().weak());
+        });
+        ui.add_space(6.0);
         // (How far it got isn't known until the watch's result comes.)
         if !r.unheard {
             status::fact(ui, "Distance", &format!("{} m", r.dist));
@@ -766,6 +946,9 @@ fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
                 "Last level's speed",
                 &format!("{} kmh", tables::speed_text_for(s.speed, s.p)),
             );
+        }
+        if let Some(late) = late {
+            status::fact(ui, "Stopped", &super::result::late_words(late));
         }
     });
     let here = r.f.as_deref().is_some_and(|f| app.view.result(f).is_some());
@@ -824,6 +1007,9 @@ pub(crate) fn done_words(r: &Finished, here: bool) -> (String, bool) {
 }
 
 /// The whole test's ring while a test runs with no heart rate to colour it.
+/// The lowest heart rate's colour under the average.
+const MIN_BLUE: Color32 = Color32::from_rgb(0x3b, 0x82, 0xf6);
+
 const VIOLET: Color32 = Color32::from_rgb(0x9b, 0x6c, 0xf2);
 
 /// The rings' own colours, outside in (the level's, the shuttle's, the
@@ -849,12 +1035,22 @@ pub(crate) struct Pulse<'a> {
     /// Whether the runner has a maximum, so the zones mean something: the
     /// whole test's ring has their lines across it while a test runs.
     pub zones: bool,
+    /// Whether any heart rate was heard through the test: then the whole
+    /// test's ring is low where none was ([`Fill::at`]), and it keeps the
+    /// heart rate once the test is done.
+    pub heard: bool,
+    /// The heart rate at the whole test's ring's top, as a percentage of
+    /// the maximum: 100%, or the test's highest once it's past that
+    /// ([`super::heart::band_top`]).
+    pub top: f32,
 }
 
 /// The rings, as wide as the page allows, centred, the whole test's showing
-/// `n` levels or more ([`level_segments`]), with the police roles'
-/// standards on them when `roles` (Settings' "Police role levels on the
-/// rings"), with any test, and the runner's heart (`pulse`) in their
+/// `n` levels or more ([`level_segments`]), with the targets `labels` on
+/// them (the police roles' standards with Settings' "Police role levels on
+/// the rings", and the runner's own: `crate::targets`), with any test, the
+/// runner's personal best `pb` on the whole test's ring
+/// ([`personal_best`]), and the runner's heart (`pulse`) in their
 /// colours and the whole test's height while it runs: true when the ring
 /// was tapped while `tappable` (ready: the ring is Start).
 fn rings(
@@ -862,7 +1058,7 @@ fn rings(
     s: &Snapshot,
     n: u32,
     tappable: bool,
-    roles: bool,
+    (labels, pb): (&[crate::targets::Label], Option<Score>),
     pulse: &Pulse<'_>,
 ) -> bool {
     let d = ring_size(ui.available_width());
@@ -908,13 +1104,24 @@ fn rings(
     // was heard: `at` is when the part at a fraction of a turn was. The
     // whole test's ring (`band`) is in one colour a zone, where the other
     // two blend from zone to zone, and as high as the heart rate.
+    // Once it's done, the whole test's ring keeps the heart rate it was
+    // run at (the other two show only the last shuttle and level).
     let running = s.phase == Phase::Running;
+    let traced = |band: bool| running || (band && s.phase == Phase::Done && pulse.heard);
     // (`plain`: the ring's own colour, where no heart rate gives one.)
+    let fill_of = |at: f64, band: bool, plain: Color32| {
+        Fill::at(
+            (pulse.percent)(at),
+            band.then_some(pulse.top),
+            pulse.heard,
+            plain,
+        )
+    };
     let progress =
         |ring: (f32, f32, bool), a0: f32, a1: f32, plain: Color32, at: &dyn Fn(f32) -> f64| {
             let (r, w, band) = ring;
-            if running {
-                let fill_at = |turn: f32| Some(Fill::of((pulse.percent)(at(turn))?, band));
+            if traced(band) {
+                let fill_at = |turn: f32| fill_of(at(turn), band, plain);
                 super::heart::arc(&painter, c, r, a0, a1, w, plain, fill_at);
             } else {
                 arc(&painter, c, r, a0, a1, w, plain, false);
@@ -998,7 +1205,7 @@ fn rings(
             font: &spoke,
             avoid: &avoid,
         };
-        ring_text::place(roles, s, outer, inner, &measure, &middle)
+        ring_text::place(labels, s, pb, outer, inner, &measure, &middle)
     };
     // Each segment's number, where no label or label's tick is: the
     // shuttles' on the outer ring, the levels' on the innermost.
@@ -1057,15 +1264,16 @@ fn rings(
         let filled = seg.filled(i, fill, closed);
         if filled <= seg.ends(i, closed).0 || turn > filled {
             track
-        } else if running {
+        } else if traced(band) {
             let (a0, a1) = seg.bounds(i);
             let (from, long) = span(i);
             let at = from + f64::from((turn - a0) / (a1 - a0)) * long;
-            let Some(percent) = (pulse.percent)(at) else {
+            let Some(fill) = fill_of(at, band, plain) else {
                 return plain;
             };
-            let fill = Fill::of(percent, band);
-            if fill.share + 1e-3 >= reach {
+            if fill.share <= 1e-3 {
+                track
+            } else if fill.share + 1e-3 >= reach {
                 fill.color
             } else {
                 let both = ring_text::PLAIN_INK.on(&[fill.color, track]);
@@ -1140,8 +1348,8 @@ fn rings(
     // inside it, so none of its gaps is closed.
     paint(inner, true, test_color, test_fill, &test_span, &[]);
     // Where the zones begin, across it, while the heart rate draws it.
-    if running && pulse.zones {
-        super::heart::zone_lines(&painter, c, inner.r, inner.w, text);
+    if traced(true) && pulse.zones {
+        super::heart::zone_lines(&painter, c, (inner.r, inner.w), pulse.top, text);
     }
     // (The numbers reach as high as a thin ring is.)
     let numbers_reach = g.w / g.w_test;
@@ -1174,7 +1382,10 @@ fn rings(
         spoke_size,
         &|t| under(inner, true, test_color, test_fill, &test_span, &[], 1.0, t),
         (text, weak),
-        status::green_text(ui),
+        (
+            status::green_text(ui),
+            ring_text::PURPLE_TEXT.on(&[visuals.panel_fill]),
+        ),
     );
     // In the middle.
     for (at, galley) in middle {
@@ -1251,7 +1462,11 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
         Phase::Ready => vec![
             line("Start".into(), -0.02, 0.17, true, false),
             line(
-                format!("level 1 · {} kmh", tables::speed_text_for(s.speed, s.p)),
+                if s.treadmill() {
+                    format!("level 1 · {}", treadmill_words(s, 1))
+                } else {
+                    format!("level 1 · {} kmh", tables::speed_text_for(s.speed, s.p))
+                },
                 0.13,
                 0.055,
                 false,
@@ -1272,26 +1487,36 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
                     false,
                 )
             },
-        ],
+        ]
+        .into_iter()
+        // On a treadmill, what to set it to for level 1.
+        .chain(
+            s.treadmill()
+                .then(|| line(treadmill_words(s, 1), 0.24, 0.055, false, true)),
+        )
+        .collect(),
         // Nothing while it runs: the rings are the picture, and the level,
         // the shuttle and the seconds are in the box under them
         // (`readings`).
         Phase::Running => Vec::new(),
-        Phase::Done => {
-            let (score, under) = match &s.result {
-                Some(r) if r.unheard => ("--".to_string(), "on the watch".to_string()),
-                Some(r) => (
-                    r.score.text(),
-                    format!("level {}, shuttle {}", r.score.level, r.score.shuttle),
-                ),
-                None => ("Done".to_string(), String::new()),
-            };
-            vec![
-                line("Done".into(), -0.19, 0.07, false, true),
-                line(score, 0.0, 0.22, true, false),
-                line(under, 0.16, 0.055, false, true),
-            ]
-        }
+        // Nothing done either: the score is in the box under the rings
+        // (`done`), so the police roles' spokes have the whole middle, as
+        // while it ran (Chris, 14 Dec: the score cut their names short).
+        Phase::Done => Vec::new(),
+    }
+}
+
+/// The score Done shows at the top of its box, and the words under it:
+/// "7.10" and "level 7, shuttle 10", or "--" and "on the watch" for a test
+/// that ended there while the phone wasn't hearing it.
+pub(crate) fn done_score(r: &Finished) -> (String, String) {
+    if r.unheard {
+        ("--".into(), "on the watch".into())
+    } else {
+        (
+            r.score.text(),
+            format!("level {}, shuttle {}", r.score.level, r.score.shuttle),
+        )
     }
 }
 
@@ -1323,8 +1548,8 @@ pub(crate) struct Geometry {
 /// The rings for a ring `d` across: the level's and the shuttle's of one
 /// width (3 points at the least), the whole test's wide (never thinner
 /// than them), with a narrow gap between them (2 points at the least), and
-/// room enough inside that the text in the middle (Start, the countdown,
-/// the score) keeps its size.
+/// room enough inside that the text in the middle (Start, the countdown)
+/// keeps its size.
 pub(crate) fn geometry(d: f32) -> Geometry {
     let w = (d * RING_W).round().max(3.0);
     let w_test = (d * TEST_RING_W).round().max(w);
@@ -1425,6 +1650,7 @@ mod tests {
 
     fn snap(phase: Phase) -> Snapshot {
         Snapshot {
+            off_you: false,
             phase,
             watch: WatchLine::InStep,
             m: 20,
@@ -1444,9 +1670,64 @@ mod tests {
             total: 9,
             bpm: Some(150),
             gps_speed: None,
+            late: None,
             result: None,
             cancelled_on_watch: false,
+            tm: 0,
         }
+    }
+
+    /// Turn detection's line: warnings only counts in a row or in the
+    /// whole test as Settings has it, and says which.
+    #[test]
+    fn late_words_say_how_they_count() {
+        let late = |x, mt, mw| late_words(Some(run::Late { x, of: 2, mt, mw })).unwrap().0;
+        assert_eq!(
+            late(2, false, true),
+            "Late for the beep: 2 in a row · warning only"
+        );
+        assert_eq!(
+            late(2, true, true),
+            "Late for the beep: 2 in the test · warning only"
+        );
+        assert_eq!(late(1, true, false), "Late turns: 1 of 2 in the test");
+        assert_eq!(late(1, false, false), "Late for the beep: 1 of 2");
+    }
+
+    /// The next level shows from the start of each level, on a treadmill
+    /// or not.
+    #[test]
+    fn the_next_level_shows_all_through_a_level() {
+        let tm = crate::link::TM_ON | crate::link::DEFAULT_TM;
+        let at = |shuttle| {
+            next_level(&Snapshot {
+                phase: Phase::Running,
+                tm,
+                level: 2,
+                shuttle,
+                shuttles: 8,
+                ..snap(Phase::Running)
+            })
+        };
+        assert_eq!(at(0), Some(3));
+        assert_eq!(at(7), Some(3));
+        // Off a treadmill too, but not past the last level, nor once
+        // it's over.
+        assert_eq!(
+            next_level(&Snapshot {
+                tm: 0,
+                ..snap(Phase::Running)
+            }),
+            Some(3)
+        );
+        assert_eq!(
+            next_level(&Snapshot {
+                level: 21,
+                ..snap(Phase::Running)
+            }),
+            None
+        );
+        assert_eq!(next_level(&snap(Phase::Done)), None);
     }
 
     #[test]
@@ -1576,6 +1857,8 @@ mod tests {
         };
         let done = |score: Score, unheard| Snapshot {
             result: Some(Finished {
+                late: None,
+                tm: 0,
                 m: 15,
                 p: Prog::POLICE,
                 score,
@@ -1680,6 +1963,8 @@ mod tests {
             left: 120.0,
             speed: 25.0,
             result: Some(Finished {
+                late: None,
+                tm: 0,
                 m: 15,
                 p: Prog::STANDARD,
                 score: Score {
@@ -1760,7 +2045,57 @@ mod tests {
             dur: 0,
             max: 0,
             avg: 0,
+            late: None,
+            tm: 0,
         }
+    }
+
+    #[test]
+    fn the_personal_best_is_the_best_of_the_test_type_being_run() {
+        use crate::store::{LogState, TestResult};
+        let result = |m, p, l, tm| TestResult {
+            entry: Entry {
+                f: format!("beeptest.{m}.{l}.{tm}.csv"),
+                tm,
+                ..entry(m, p, l)
+            },
+            log: LogState::Complete,
+            edited: None,
+            note: String::new(),
+        };
+        let results = vec![
+            result(20, Prog::STANDARD, 9, 0),
+            result(20, Prog::STANDARD, 12, crate::link::TM_ON),
+            result(15, Prog::POLICE, 6, 0),
+        ];
+        let bests = results
+            .iter()
+            .map(|r| (r.entry.kind(), r.entry.f.clone()))
+            .collect();
+        let view = super::super::View {
+            results,
+            bests,
+            ..Default::default()
+        };
+        let pb = |m, p, tm| {
+            personal_best(
+                &view,
+                &Snapshot {
+                    m,
+                    p,
+                    tm,
+                    ..snap(Phase::Ready)
+                },
+            )
+        };
+        let score = |level| Some(Score { level, shuttle: 3 });
+        assert_eq!(pb(20, Prog::STANDARD, 0), score(9));
+        // On a treadmill: its own, not the one between two lines.
+        assert_eq!(pb(20, Prog::STANDARD, crate::link::TM_ON), score(12));
+        assert_eq!(pb(15, Prog::POLICE, 0), score(6));
+        // A type never run: none (not another type's).
+        assert_eq!(pb(15, Prog::STANDARD, 0), None);
+        assert_eq!(pb(20, Prog::Preset(1), 0), None);
     }
 
     #[test]
@@ -1814,14 +2149,14 @@ mod tests {
         assert_eq!(at(11, 10), 11);
         assert_eq!(at(15, 10), 15);
         assert_eq!(at(3, 1), 3);
-        // Never more than the test has: 21, the police test's 13.
+        // Never more than the test has: 21, the police test's 17.
         assert_eq!(at(5, 25), 21);
         let police = Snapshot {
             p: Prog::POLICE,
             m: 15,
             ..snap(Phase::Running)
         };
-        assert_eq!(level_segments(&police, 21).0, 13);
+        assert_eq!(level_segments(&police, 21).0, 17);
         assert_eq!(level_segments(&police, 10).0, 10);
         // Custom speeds: their table's count.
         let custom = Prog::custom(8.5, 0.25).unwrap();
@@ -1866,7 +2201,7 @@ mod tests {
                 },
                 21
             ),
-            (13, 0, 0.0)
+            (17, 0, 0.0)
         );
         // Done: what was reached. 12.4 with 10 set: 12 levels, 11 run,
         // 4 of the 12th's 11 shuttles.
@@ -1918,7 +2253,7 @@ mod tests {
             // have them, and each zone has a couple of points of its
             // height at the least on a phone.
             assert_eq!(g.r_test_numbers, g.room + g.w / 2.0);
-            let zone = g.w_test * (1.0 - super::super::heart::BAND_BASE) / 5.0;
+            let zone = g.w_test / 5.0;
             assert!(d < 288.0 || zone >= 4.0, "{d}: {zone}");
             // 21 segments of the whole test's ring: each a good deal longer
             // than the gap between them.
@@ -1941,6 +2276,8 @@ mod tests {
     #[test]
     fn done_says_where_the_result_is() {
         let r = Finished {
+            late: None,
+            tm: 0,
             m: 20,
             p: Prog::STANDARD,
             score: Score {
@@ -1989,13 +2326,27 @@ mod tests {
             ..snap(Phase::Done)
         };
         assert_eq!(ring_label(&s, 10), "Done: ended on the watch");
-        assert_eq!(centre(&s)[1].text, "--");
+        assert!(centre(&s).is_empty());
+        let unheard = s.result.unwrap();
+        assert_eq!(done_score(&unheard), ("--".into(), "on the watch".into()));
+        let r = Finished {
+            score: Score {
+                level: 7,
+                shuttle: 10,
+            },
+            unheard: false,
+            ..unheard
+        };
+        assert_eq!(
+            done_score(&r),
+            ("7.10".into(), "level 7, shuttle 10".into())
+        );
     }
 
     #[test]
     fn the_words_for_the_test_and_the_watch() {
         assert_eq!(
-            test_words(18, Prog::custom(8.5, 0.25).unwrap(), true),
+            test_words(18, Prog::custom(8.5, 0.25).unwrap(), true, false),
             "18 m · 8.5, 8.75, 9.0... kmh · GPS speed"
         );
         assert_eq!(watch_words(WatchLine::InStep, true).0, Dot::Green);

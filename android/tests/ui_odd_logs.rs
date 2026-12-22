@@ -29,6 +29,8 @@ fn entry(f: &str, t_s: i64) -> Entry {
         dur: 10,
         max: 120,
         avg: 100,
+        late: None,
+        tm: 0,
     }
 }
 

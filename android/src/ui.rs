@@ -19,7 +19,7 @@
 //!   sync), and its settings in a line, with a link to Settings.
 //! - **Settings** (`ui/settings.rs`): the test's settings ("Beep test",
 //!   `ui/test_settings.rs`: distance, speeds, GPS speed, Beep on the phone,
-//!   Levels on the test ring, Police role levels on the rings), the heart rate
+//!   Test ring levels, Police role levels on the rings), the heart rate
 //!   ("Heart rate", `ui/heart.rs`), the theme, the direct link with its
 //!   picker, the app's version.
 //!
@@ -89,6 +89,7 @@ pub mod demo;
 mod dialog;
 mod heart;
 mod levels;
+pub mod progress;
 mod pull;
 mod result;
 mod result_edit;
@@ -96,8 +97,11 @@ mod results;
 mod ring_text;
 mod roles;
 mod say;
+mod server;
 mod settings;
 mod status;
+mod status_page;
+mod technical;
 mod test;
 mod test_settings;
 mod toggle;
@@ -113,35 +117,50 @@ pub enum Page {
     Results,
     /// A result, by its log's file name.
     Result(String),
+    /// Results' progress chart on a page of its own.
+    Progress,
     /// The phone's beep test.
     Test,
-    Watch,
+    /// How the watch and this app are doing (it was the Watch page).
+    Status,
     Settings,
+    /// Technical settings, in the menu after Settings.
+    Technical,
 }
 
 impl Page {
     /// The pages the menu offers, in order, Test first: the page the app
-    /// opens on (a result opens from Results).
-    pub const MENU: [Page; 4] = [Page::Test, Page::Results, Page::Watch, Page::Settings];
+    /// opens on (a result opens from Results); Status under Settings,
+    /// above Technical settings (Chris, 2026-12-17).
+    pub const MENU: [Page; 5] = [
+        Page::Test,
+        Page::Results,
+        Page::Settings,
+        Page::Status,
+        Page::Technical,
+    ];
 
     /// What the header and the menu call it.
     pub fn title(&self) -> &'static str {
         match self {
             Page::Results => "Results",
             Page::Result(_) => "Result",
+            Page::Progress => "Progress",
             Page::Test => "Test",
-            Page::Watch => "Watch",
+            Page::Status => "Status",
             Page::Settings => "Settings",
+            Page::Technical => "Technical settings",
         }
     }
 
     /// The menu's icon for it.
     fn icon(&self) -> &'static str {
         match self {
-            Page::Results | Page::Result(_) => "🏆",
+            Page::Results | Page::Result(_) | Page::Progress => "🏆",
             Page::Test => "⏱",
-            Page::Watch => "⌚",
-            Page::Settings => "⚙",
+            Page::Status => "🚦",
+            Page::Settings => "🏃",
+            Page::Technical => "🔧",
         }
     }
 }
@@ -178,13 +197,17 @@ pub(crate) enum Dialog {
     Picker { since: Instant, scanning: bool },
     /// Every level of the test `p` on `m` m (`ui/levels.rs`), from
     /// Settings' or the Test page's Levels button: `editable` from
-    /// Settings' with Speeds on Custom, and the level `editing` in the
-    /// level editor on top, while one is.
+    /// Settings' with Speeds on Custom, the level whose row is `open` to
+    /// show its targets, the level `editing` in the level editor on top,
+    /// while one is, and the target being added or changed in the target
+    /// editor (`target`), while one is.
     Levels {
         m: u32,
         p: crate::tables::Prog,
         editable: bool,
+        open: Option<u32>,
         editing: Option<levels::Editing>,
+        target: Option<levels::TargetEdit>,
     },
     /// "Start again from a starting speed?", for Settings' table of the
     /// user's own (`ui/test_settings.rs`).
@@ -192,6 +215,12 @@ pub(crate) enum Dialog {
     /// "Update your maximum heart rate?": a test saw a rate past the one in
     /// Settings (`ui/heart.rs`).
     Heart(crate::heart::Suggest),
+    /// "Delete <server>?", for the saved server with this id
+    /// (`ui/server.rs`).
+    DeleteServer(u64),
+    /// "Sign in to <address>?", for a link that opened the app: the
+    /// server's address and the code (`ui/server.rs`).
+    SignInLink(String, String),
 }
 
 /// What the pages show from the store, read again when
@@ -202,7 +231,7 @@ pub(crate) struct View {
     pub results: Vec<TestResult>,
     /// The best result on each course and speed progression: (course in
     /// m, `p`) to its log's name.
-    pub bests: BTreeMap<(u32, crate::tables::Prog), String>,
+    pub bests: BTreeMap<crate::store::Kind, String>,
     pub watch: WatchState,
     /// The test settings, and which aren't on the watch yet.
     pub settings: TestSettings,
@@ -242,7 +271,7 @@ impl View {
 
     /// Whether `r` is the best on its course and speed progression.
     pub fn is_best(&self, r: &TestResult) -> bool {
-        self.bests.get(&(r.entry.m, r.entry.p)) == Some(&r.entry.f)
+        self.bests.get(&r.entry.kind()) == Some(&r.entry.f)
     }
 }
 
@@ -270,12 +299,20 @@ pub struct App {
     /// The result page's own state (the confidence option, what a share
     /// said).
     pub(crate) result: result::State,
+    /// Results' own state (the test type it shows, the progress chart's
+    /// range and the dot picked on it).
+    pub(crate) results: results::State,
+    /// The open result was opened from the progress chart, so back goes
+    /// there.
+    from_progress: bool,
     /// The Test page's own state (when its state last changed).
     pub(crate) test: test::State,
     /// Settings' "Beep test" section's (stepper taps not sent yet).
     pub(crate) test_settings: test_settings::State,
     /// Settings' "Heart rate" section's (stepper taps not saved yet).
     pub(crate) heart: heart::State,
+    /// The servers' forms (on the Status page).
+    pub(crate) server: server::Form,
     /// What the engine was last told about the Test page showing.
     test_page: bool,
     pub(crate) themer: settings::Themer,
@@ -300,6 +337,12 @@ pub struct App {
     /// Scroll the page back to the top (after opening a page other than
     /// Results, which keeps its place: back from a result is where it was).
     to_top: bool,
+    /// How far down the page the screen reached on the last frame (points
+    /// from the page's top): the page is kept at least that long, so a
+    /// part that gets shorter (Fixed incline swapping Treadmill's options
+    /// for its box) doesn't pull what's above it down under the finger.
+    /// It lets go as the page is scrolled up; 0 for a page just opened.
+    floor: f32,
     /// The keyboard's height on the last frame (points), to scroll the
     /// field typed in into sight when it comes up.
     keyboard: f32,
@@ -317,9 +360,12 @@ impl App {
             view: View::default(),
             dialog: None,
             result: result::State::default(),
+            results: results::State::default(),
+            from_progress: false,
             test: test::State::default(),
             test_settings: test_settings::State::default(),
             heart: heart::State::default(),
+            server: server::Form::default(),
             test_page: false,
             themer,
             error: None,
@@ -333,13 +379,14 @@ impl App {
             last_tick: None,
             text_checked: None,
             to_top: false,
+            floor: 0.0,
             keyboard: 0.0,
             typing: None,
         }
     }
 
     /// Gives Settings' heart rate box `name` focus, as a tap would
-    /// ("Age", "Resting heart rate, bpm" or "Maximum heart rate, bpm"; the
+    /// ("Age", "Resting heart rate, bpm" or "Max heart rate, bpm"; the
     /// desktop's screenshots).
     pub fn focus_heart_box(&mut self, name: &'static str) {
         self.heart.focus = Some(name);
@@ -350,15 +397,60 @@ impl App {
         &self.page
     }
 
+    /// The test types Results shows (a course, speed progression and
+    /// treadmill setting each), in the order they were picked; none for
+    /// all of them.
+    pub fn results_filter(&self) -> &[crate::store::Kind] {
+        &self.results.filter
+    }
+
+    /// The dates the progress chart's page covers, and the result whose
+    /// dot was tapped there.
+    pub fn progress_state(&self) -> (progress::Range, Option<&str>) {
+        (self.results.range, self.results.picked.as_deref())
+    }
+
+    /// Shows test types `filter` on Results, none for all of them (the
+    /// desktop's screenshots).
+    pub fn set_results_filter(&mut self, filter: Vec<crate::store::Kind>) {
+        self.results.filter = filter;
+    }
+
+    /// Opens the progress chart's page over `range` with the newest result
+    /// picked, or none (the desktop's screenshots).
+    pub fn show_progress(&mut self, range: progress::Range, pick_newest: bool) {
+        self.open(Page::Progress);
+        self.results.range = range;
+        self.results.picked = if pick_newest {
+            self.store.results().first().map(|r| r.entry.f.clone())
+        } else {
+            None
+        };
+    }
+
     /// Opens `page` (and what it shows read again).
     pub fn open(&mut self, page: Page) {
         if page != self.page {
-            if self.page == Page::Settings {
+            if matches!(self.page, Page::Settings | Page::Technical) {
                 // The steppers' last taps go now, not after the page.
                 self.test_settings.flush();
                 self.heart.flush(&mut self.error, &self.store);
             }
+            // A server half added or edited is dropped as its page (Status,
+            // where the servers are) is left.
+            if self.page == Page::Status {
+                self.server.leave();
+            }
+            // A note being typed is saved as its page is left.
+            if let Page::Result(f) = &self.page {
+                let saved = self.view.result(f).map(|r| r.note.as_str());
+                self.result.save_note(f, saved);
+            }
+            if matches!(page, Page::Result(_)) {
+                self.from_progress = self.page == Page::Progress;
+            }
             self.to_top = page != Page::Results;
+            self.floor = 0.0;
             self.page = page;
             self.result = result::State::default();
             self.error = None;
@@ -370,6 +462,28 @@ impl App {
     /// Slides the menu out, as its button does.
     pub fn open_menu(&mut self) {
         self.menu_open = true;
+    }
+
+    /// Opens the Status page's servers with the saved server `id` in its edit
+    /// form, or the add form when `None` (the desktop's screenshots; its
+    /// Edit and Add a server do the same).
+    pub fn edit_server(&mut self, id: Option<u64>) {
+        self.open(Page::Status);
+        server::edit_form(self, id);
+    }
+
+    /// Asks "Delete <server>?" for the saved server `id` (the desktop's
+    /// screenshots; its Delete does the same).
+    pub fn ask_delete_server(&mut self, id: u64) {
+        self.open(Page::Status);
+        self.dialog = Some(Dialog::DeleteServer(id));
+    }
+
+    /// Asks "Sync with <address>?", as a link that opened the app does (the
+    /// desktop's screenshots).
+    pub fn ask_sign_in_link(&mut self, address: &str, code: &str) {
+        self.open(Page::Status);
+        self.dialog = Some(Dialog::SignInLink(address.into(), code.into()));
     }
 
     /// Asks "Delete this result?" for the open result (the desktop's
@@ -410,7 +524,9 @@ impl App {
             m,
             p,
             editable: false,
+            open: None,
             editing: None,
+            target: None,
         });
     }
 
@@ -421,7 +537,9 @@ impl App {
             m,
             p,
             editable: true,
+            open: None,
             editing: None,
+            target: None,
         });
     }
 
@@ -433,9 +551,12 @@ impl App {
             m,
             p,
             editable: true,
+            open,
             editing,
+            ..
         }) = &mut self.dialog
         {
+            *open = Some(level);
             let Some(mut e) = levels::Editing::level(*m, *p, level) else {
                 return;
             };
@@ -443,6 +564,38 @@ impl App {
                 e.step_shuttles(more.signum());
             }
             *editing = Some(e);
+        }
+    }
+
+    /// Opens `level`'s row of the levels showing, to its targets (the
+    /// desktop's screenshots use it; a tap on the row does the same).
+    pub fn open_level(&mut self, level: u32) {
+        if let Some(Dialog::Levels { open, .. }) = &mut self.dialog {
+            *open = Some(level);
+        }
+    }
+
+    /// Opens the target editor on the levels showing (the desktop's
+    /// screenshots use it; Add a target and a tap on a target do the
+    /// same): on the runner's own target `index`, or with `None` a new one
+    /// on `level` named `name`.
+    pub fn edit_target(&mut self, level: u32, index: Option<usize>, name: &str) {
+        let own = self.view.settings.targets.clone();
+        if let Some(Dialog::Levels {
+            m, p, open, target, ..
+        }) = &mut self.dialog
+        {
+            let t = match index {
+                Some(i) => levels::TargetEdit::change(&own, i),
+                None => Some(levels::TargetEdit {
+                    name: name.to_string(),
+                    ..levels::TargetEdit::add(*m, *p, level)
+                }),
+            };
+            if let Some(t) = t {
+                *open = Some(t.level);
+                *target = Some(t);
+            }
         }
     }
 
@@ -457,7 +610,7 @@ impl App {
         } else {
             match self.page {
                 Page::Test => None,
-                Page::Result(_) => Some(Back::ToResults),
+                Page::Result(_) | Page::Progress => Some(Back::ToResults),
                 _ => Some(Back::ToTest),
             }
         }
@@ -469,22 +622,35 @@ impl App {
         match self.back_step() {
             Some(Back::Menu) => self.menu_open = false,
             Some(Back::Dialog) => self.close_dialog(),
-            Some(Back::ToResults) => self.open(Page::Results),
+            Some(Back::ToResults) => self.open(self.up()),
             Some(Back::ToTest) => self.open(Page::Test),
             None => return false,
         }
         true
     }
 
+    /// Where back goes from a result or the progress chart: the chart, for
+    /// a result opened from it, else Results.
+    fn up(&self) -> Page {
+        if matches!(self.page, Page::Result(_)) && self.from_progress {
+            Page::Progress
+        } else {
+            Page::Results
+        }
+    }
+
     pub(crate) fn close_dialog(&mut self) {
         if let Some(Dialog::Picker { scanning: true, .. }) = self.dialog {
             platform::scan_watches(false);
         }
-        // The level editor goes back to the levels, its change dropped.
-        if let Some(Dialog::Levels { editing, .. }) = &mut self.dialog
-            && editing.is_some()
+        // The level editor and the target editor go back to the levels,
+        // their change dropped.
+        if let Some(Dialog::Levels {
+            editing, target, ..
+        }) = &mut self.dialog
+            && (editing.is_some() || target.is_some())
         {
-            *editing = None;
+            (*editing, *target) = (None, None);
             return;
         }
         self.dialog = None;
@@ -531,6 +697,7 @@ impl App {
                 p,
                 editable: true,
                 editing,
+                ..
             }) = &mut self.dialog
                 && (*m, *p) != (s.m, s.p)
             {
@@ -568,6 +735,8 @@ impl App {
                 set_text_sizes(ctx, scale);
             }
         }
+        // A QR code from the scanner, or one whose page opened the app.
+        server::take_link(self);
         if !self.opened {
             self.opened = true;
             platform::dispatch(Input::Opened);
@@ -579,6 +748,12 @@ impl App {
         }
         // A test counting down or running: its clock and cues every frame.
         if platform::test_active() {
+            // The phone's sensors' readings first (its turn detection, on
+            // a test it runs alone), then the frame.
+            let readings = platform::take_motion();
+            if !readings.is_empty() {
+                platform::dispatch(Input::Test(crate::run::Input::Motion(readings)));
+            }
             platform::dispatch(Input::Test(crate::run::Input::Frame));
             ctx.request_repaint();
         }
@@ -634,7 +809,7 @@ impl App {
             .show_separator_line(false)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if matches!(self.page, Page::Result(_)) {
+                    if matches!(self.page, Page::Result(_) | Page::Progress) {
                         go_back = back_arrow(ui).on_hover_text("Back").clicked();
                     } else {
                         let r = hamburger(ui).on_hover_text("Menu");
@@ -654,7 +829,7 @@ impl App {
                 });
             });
         if go_back {
-            self.open(Page::Results);
+            self.open(self.up());
             self.reload();
         }
         if covered > 0.0 {
@@ -678,7 +853,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 // Pull down to sync where Sync watch is, while it's on.
-                let may_sync = matches!(self.page, Page::Results | Page::Watch)
+                let may_sync = matches!(self.page, Page::Results | Page::Status)
                     && !self.menu_open
                     && self.dialog.is_none()
                     && !platform::watch_app_update().in_flight();
@@ -695,7 +870,9 @@ impl App {
                     .auto_shrink([false, false]);
                 if std::mem::take(&mut self.to_top) {
                     scroll = scroll.vertical_scroll_offset(0.0);
+                    self.floor = 0.0;
                 }
+                let floor = self.floor;
                 let scrolled = scroll.show(ui, |ui| {
                     ui.add_space(8.0);
                     if let Some(pull) = pull {
@@ -710,21 +887,33 @@ impl App {
                     match self.page.clone() {
                         Page::Results => results::show(self, ui),
                         Page::Result(f) => result::show(self, ui, &f),
+                        Page::Progress => progress::show(self, ui),
                         Page::Test => test::show(self, ui),
-                        Page::Watch => watch::show(self, ui),
+                        Page::Status => status_page::show(self, ui),
                         Page::Settings => settings::show(self, ui),
+                        Page::Technical => technical::show(self, ui),
                     }
                     // Clear of the navigation bar at the end.
                     ui.add_space(24.0 + below);
+                    // No shorter than what the screen showed last frame:
+                    // scrolled to the end, a part getting shorter would
+                    // otherwise move the page down by as much.
+                    let short = floor - ui.min_rect().height();
+                    if short > 0.0 {
+                        ui.add_space(short);
+                    }
                     let typing = self.typing.map(|(_, ime)| ime);
                     if reveal && let Some(ime) = ctx.output(|o| o.ime).or(typing) {
                         ui.scroll_to_rect(ime.rect.expand(12.0), None);
                     }
                 });
                 self.pull.scrolled(scrolled.state.offset.y);
+                self.floor = scrolled.state.offset.y + scrolled.inner_rect.height();
             });
         dialog::set_bottom(ctx, bottom);
         result::delete_dialog(self, ctx);
+        server::delete_dialog(self, ctx);
+        server::link_dialog(self, ctx);
         result_edit::dialog(self, ctx);
         test::cancel_dialog(self, ctx);
         settings::picker(self, ctx);
@@ -871,7 +1060,8 @@ impl App {
                         ui.add_space(16.0);
                         for page in Page::MENU {
                             let on = self.page == page
-                                || (page == Page::Results && matches!(self.page, Page::Result(_)));
+                                || (page == Page::Results
+                                    && matches!(self.page, Page::Result(_) | Page::Progress));
                             let text = RichText::new(format!("{}   {}", page.icon(), page.title()))
                                 .size(18.0 * text_scale());
                             let text = if on {
@@ -1243,7 +1433,7 @@ mod tests {
         assert!(app.back());
         assert_eq!(app.page, Page::Results);
 
-        for page in [Page::Results, Page::Watch, Page::Settings] {
+        for page in [Page::Results, Page::Status, Page::Settings, Page::Technical] {
             app.open(page);
             assert_eq!(app.back_step(), Some(Back::ToTest));
             assert!(app.back());

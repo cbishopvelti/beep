@@ -39,7 +39,7 @@ test("button on the start screen opens the menu and never starts a test", async 
   await open(h);
   press(h, 150);
   assert.eq(h.eval("view"), "menu");
-  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "GPS speed", "Results", "Exit"]);
+  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "GPS speed", "Treadmill", "Auto stop", "Count late", "Results", "Exit"]);
   assert(!h.eval(`${BT}.active()`));
   assert.eq(h.eval("MENU.Course.format(MENU.Course.value)"), "20m");
   assert.eq(h.eval("MENU.Course.max"), 1, "only 20m and 15m");
@@ -121,8 +121,8 @@ test("course, speeds and GPS choices are remembered and used", async h => {
   press(h, 150);
   assert.eq(h.eval("MENU.Speeds.value"), 0, "standard speeds by default");
   // in order of speed, not of p: 8.5, 9 (p 4) before 8.5, 9.5 (p 2)
-  assert.eq(h.eval("[0,1,2,3,4].map(MENU.Speeds.format)"), ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", "Police 15m"]);
-  assert.eq(h.eval("MENU.Speeds.max"), 4);
+  assert.eq(h.eval("[0,1,2,3,4,5].map(MENU.Speeds.format)"), ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", "Police 15m", "Police doc"]);
+  assert.eq(h.eval("MENU.Speeds.max"), 5);
   h.tx('MENU.Course.onchange(1);MENU.Speeds.onchange(3);MENU["GPS speed"].onchange(true)');
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, p: 2, gps: true });
   await h.load("beeptest.app.js");
@@ -137,6 +137,163 @@ test("course, speeds and GPS choices are remembered and used", async h => {
   await h.wait(3100);
   assert.eq(h.eval(`[${BT}.status().m,${BT}.status().gps,${BT}.status().p,${BT}.status().speed]`), [15, true, 2, 8.5]);
   assert.eq(h.eval("GPS_USERS"), { beeptest: 1 });
+});
+
+test("Auto stop: 2 late by default, Off, Warn only or 1 to 5 in the menu, remembered and used; the running screen says LATE; the result says it stopped", async h => {
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval('[MENU["Auto stop"].value,MENU["Auto stop"].min,MENU["Auto stop"].max]'), [3, 0, 6]);
+  assert.eq(h.eval('[0,1,2,3,6].map(MENU["Auto stop"].format)'), ["Off", "Warn only", "1 late", "2 late", "5 late"]);
+  h.tx('MENU["Auto stop"].onchange(4)');
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").miss'), 3);
+  await h.load("beeptest.app.js");
+  spyMenu(h);
+  h.tx("showMenu()");
+  assert.eq(h.eval('MENU["Auto stop"].value'), 4);
+  h.tx('MENU["Start test"]()');
+  await h.wait(3100);
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.state.json",1).ms'), 3);
+  assert.eq(h.eval("MAG_USERS"), { beeptest: 1 });
+  // a beep missed: the line under the bars says so, in place of the course
+  h.tx(`${BT}.status=(function(o){return function(){var s=o();s.turn={of:3,x:1,ok:true};return s}})(${BT}.status)`);
+  spyDraw(h);
+  h.tx("drawRun()");
+  assert(h.eval("DRAWN").some(d => /^LATE 1\/3  \d+\.\ds$/.test(d)), "LATE 1/3: " + h.eval("DRAWN"));
+  h.tx("showResult({t:Date.now(),m:20,p:0,l:4,s:2,d:500,dur:260,max:0,avg:0,late:3},showReady)");
+  assert(h.eval("DRAWN").includes("stopped: 3 late  (20m)"), h.eval("DRAWN"));
+  h.tx(`${BT}.cancel()`);
+  // Off: no compass
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{miss:0})');
+  await h.load("beeptest.app.js");
+  h.tx("startCountdown()");
+  await h.wait(3100);
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.state.json",1).ms'), 0);
+  assert.eq(h.eval("MAG_USERS"), {});
+});
+
+test("Auto stop: Warn only and Count late in the test, remembered and passed to the test; LATE without a limit when warning only", async h => {
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval('[MENU["Count late"].value,MENU["Count late"].format(false),MENU["Count late"].format(true)]'), [false, "In a row", "Whole test"]);
+  h.tx('MENU["Count late"].onchange(true)');
+  h.tx('MENU["Auto stop"].onchange(1)');
+  assert.eq(h.eval('(function(s){return [s.miss,s.mw,s.mt]})(require("Storage").readJSON("beeptest.settings.json"))'), [2, true, true]);
+  await h.load("beeptest.app.js");
+  spyMenu(h);
+  h.tx("showMenu()");
+  assert.eq(h.eval('[MENU["Auto stop"].value,MENU["Count late"].value]'), [1, true]);
+  h.tx('MENU["Start test"]()');
+  await h.wait(3100);
+  assert.eq(h.eval('(function(s){return [s.ms,s.mw,s.mt]})(require("Storage").readJSON("beeptest.state.json",1))'), [2, 1, 1]);
+  h.tx(`${BT}.status=(function(o){return function(){var s=o();s.turn={of:2,x:3,ok:true,mw:true};return s}})(${BT}.status)`);
+  spyDraw(h);
+  h.tx("drawRun()");
+  assert(h.eval("DRAWN").some(d => /^LATE 3  \d+\.\ds$/.test(d)), "LATE 3: " + h.eval("DRAWN"));
+  h.tx(`${BT}.cancel()`);
+  // back to a number: no longer warnings only
+  h.tx("showMenu()");
+  h.tx('MENU["Auto stop"].onchange(3)');
+  assert.eq(h.eval('(function(s){return [s.miss,s.mw]})(require("Storage").readJSON("beeptest.settings.json"))'), [2, undefined]);
+  h.tx('MENU["Auto stop"].onchange(0)');
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").miss'), 0);
+});
+
+test("the menu: Auto stop and Count late hidden on a treadmill, Count late with Auto stop off; built again as they change, and when the phone changes a setting", async h => {
+  await open(h);
+  press(h, 150);
+  const items = ["Start test", "Course", "Speeds", "GPS speed", "Treadmill"];
+  h.tx('MENU["Auto stop"].onchange(0)');
+  await h.wait(100);
+  assert.eq(menuItems(h), items.concat(["Auto stop", "Results", "Exit"]), "no Count late with Auto stop off");
+  assert.eq(h.eval("MENU[''].selected"), 5, "Auto stop still chosen");
+  h.tx('MENU["Auto stop"].onchange(3)');
+  await h.wait(100);
+  assert.eq(menuItems(h), items.concat(["Auto stop", "Count late", "Results", "Exit"]));
+  h.tx('MENU.Treadmill.onchange(true)');
+  await h.wait(100);
+  assert.eq(menuItems(h), items.concat(["Results", "Exit"]), "nothing to see turns on a treadmill");
+  assert.eq(h.eval("MENU[''].selected"), 4, "Treadmill still chosen");
+  // the phone turns it off: the menu shows it at once
+  await h.connect();
+  await h.gb({ t: "beeptest-set", tm: 6, m: 15 });
+  await h.wait(100);
+  assert.eq(h.eval("view"), "menu");
+  assert.eq(menuItems(h), items.concat(["Auto stop", "Count late", "Results", "Exit"]));
+  assert.eq([h.eval("MENU.Treadmill.value"), h.eval("MENU.Course.format(MENU.Course.value)")], [false, "15m"]);
+});
+
+test("Treadmill: off by default, remembered; the start screen says it, the countdown says level 1's speed and incline, the running screen the incline and the next level's on its last shuttle; no compass; the result says so", async h => {
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval('MENU.Treadmill.value'), false);
+  h.tx('MENU.Treadmill.onchange(true)');
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").tm'), 7, "on, with braking and air until the phone says");
+  await h.load("beeptest.app.js");
+  spyMenu(h);
+  spyDraw(h);
+  h.tx("showReady()");
+  assert(h.eval("DRAWN").includes("Treadmill"), h.eval("DRAWN"));
+  h.tx("showMenu()");
+  assert.eq(h.eval('MENU.Treadmill.value'), true);
+  h.tx('MENU["Start test"]()');
+  await h.wait(100);
+  h.tx("DRAWN=[];drawRun()");
+  assert(h.eval("DRAWN").includes("8.0km/h 2.7%"), "countdown: " + h.eval("DRAWN"));
+  await h.wait(3100);
+  const st = h.eval('require("Storage").readJSON("beeptest.state.json",1)');
+  assert.eq([st.tm, st.ms], [7, 0], "Auto stop 2 (the default) is off on a treadmill");
+  assert.eq(h.eval("MAG_USERS"), {});
+  h.tx("DRAWN=[];drawRun()");
+  assert(h.eval("DRAWN").includes("2.7% incline"), "running: " + h.eval("DRAWN"));
+  assert(h.eval("DRAWN").some(d => /^0:0\d  0m$/.test(d)), "the distance by the time: " + h.eval("DRAWN"));
+  // the level's last shuttle: what to set for the next one
+  h.tx(`${BT}.cancel()`);
+  h.tx(`${BT}.start(20,{tm:true,start:Date.now()-${Math.round(timeAt(h, 20, 1, 6) * 1000 + 500)}})`);
+  h.tx("DRAWN=[];drawRun()");
+  assert(h.eval("DRAWN").some(d => /^NEXT 9\.0km\/h 3\.4% \ds$/.test(d)), "next: " + h.eval("DRAWN"));
+  assert(h.eval("DRAWN").includes("2.7% incline"), h.eval("DRAWN"));
+  const res = h.eval(`${BT}.stop(false)`);
+  assert.eq(res.tm, 7);
+  h.tx("DRAWN=[]");
+  h.tx(`showResult(${JSON.stringify(res)},showReady)`);
+  assert(h.eval("DRAWN").includes("on a treadmill  (20m)"), h.eval("DRAWN"));
+  h.tx("showReady()");
+  assert(h.eval("DRAWN").includes("Last: 1.6 (20m tm)"), h.eval("DRAWN"));
+  // the phone's options: neither braking nor air, the restart's alone
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{tm:1})');
+  await h.load("beeptest.app.js");
+  spyMenu(h);
+  h.tx("startCountdown()");
+  await h.wait(100);
+  spyDraw(h);
+  h.tx("drawRun()");
+  assert(h.eval("DRAWN").includes("8.0km/h 1.3%"), "countdown: " + h.eval("DRAWN"));
+  h.tx(`${BT}.cancel()`);
+  // off in the menu keeps the options
+  h.tx("showMenu()");
+  h.tx('MENU.Treadmill.onchange(false)');
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").tm'), 0);
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{tm:5})');
+  await h.load("beeptest.app.js");
+  spyMenu(h);
+  h.tx("showMenu()");
+  h.tx('MENU.Treadmill.onchange(false)');
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").tm'), 4);
+  // a fixed 2.5% and a weight from the phone: the countdown says it, and the menu keeps both
+  const fixed = 7 + 8 * 26 + 2048 * 80;
+  h.tx(`require("Storage").writeJSON("beeptest.settings.json",{tm:${fixed}})`);
+  await h.load("beeptest.app.js");
+  spyMenu(h);
+  h.tx("startCountdown()");
+  await h.wait(100);
+  spyDraw(h);
+  h.tx("drawRun()");
+  assert(h.eval("DRAWN").includes("8.0km/h 2.5%"), "countdown: " + h.eval("DRAWN"));
+  h.tx(`${BT}.cancel()`);
+  h.tx("showMenu()");
+  h.tx('MENU.Treadmill.onchange(false)');
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").tm'), fixed - 1);
+  assert.eq(h.errors, []);
 });
 
 test("button during the countdown cancels it", async h => {
@@ -338,15 +495,15 @@ test("menu: Course offers the custom course after 20m and 15m, Speeds the custom
   press(h, 150);
   assert.eq(h.eval("[MENU.Course.max,MENU.Course.value,MENU.Course.format(MENU.Course.value)]"), [2, 2, "18m"]);
   assert.eq(h.eval("[0,1,2].map(MENU.Course.format)"), ["20m", "15m", "18m"]);
-  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value]"), [5, 5]);
-  assert.eq(h.eval("[0,1,2,3,4,5].map(MENU.Speeds.format)"), ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", "Police 15m", "8.5 +0.25"]);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value]"), [6, 6]);
+  assert.eq(h.eval("[0,1,2,3,4,5,6].map(MENU.Speeds.format)"), ["8, 9", "8, 8.5", "8.5, 9", "8.5, 9.5", "Police 15m", "Police doc", "8.5 +0.25"]);
   // a standard course and speeds chosen: the custom ones stay on offer
   h.tx("MENU.Course.onchange(0);MENU.Speeds.onchange(1)");
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, cm: 18, p: 1, cp: [8.5, 0.25] });
   await open(h);
   press(h, 150);
-  assert.eq(h.eval("[MENU.Course.max,MENU.Course.value,MENU.Speeds.max,MENU.Speeds.value]"), [2, 0, 5, 1]);
-  h.tx("MENU.Course.onchange(2);MENU.Speeds.onchange(5)");
+  assert.eq(h.eval("[MENU.Course.max,MENU.Course.value,MENU.Speeds.max,MENU.Speeds.value]"), [2, 0, 6, 1]);
+  h.tx("MENU.Course.onchange(2);MENU.Speeds.onchange(6)");
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), CUSTOM);
 });
 
@@ -354,7 +511,7 @@ test("menu: no custom course or speeds until the phone sets them", async h => {
   h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:15,p:2,cm:20,cp:[99,0]})');
   await open(h);
   press(h, 150);
-  assert.eq(h.eval("[MENU.Course.max,MENU.Speeds.max]"), [1, 4]);
+  assert.eq(h.eval("[MENU.Course.max,MENU.Speeds.max]"), [1, 5]);
 });
 
 test("a custom course and speeds: the start screen, countdown, running screen and result say them", async h => {
@@ -403,7 +560,7 @@ test("menu: 8.5, 9 is third in Speeds, between 8, 8.5 and 8.5, 9.5, and any cour
   await open(h);
   press(h, 150);
   assert.eq(h.eval("[MENU.Course.format(MENU.Course.value),MENU.Speeds.value,MENU.Speeds.format(MENU.Speeds.value),MENU.Speeds.max]"),
-    ["18m", 2, "8.5, 9", 5]);
+    ["18m", 2, "8.5, 9", 6]);
   h.tx("MENU.Speeds.value=1;MENU.Speeds.onchange(1);MENU.Speeds.value=2;MENU.Speeds.onchange(2)");
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 18, cm: 18, p: 4, cp: [8.5, 0.25] });
 });
@@ -477,6 +634,17 @@ test("menu: Speeds offers the police test, which sets Course to 15m; another cou
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 18, cm: 18, p: 0, cp: [8.5, 0.25] });
 });
 
+test("menu: Speeds offers the police test on its printed times next, also on 15m only", async h => {
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("MENU.Speeds.format(5)"), "Police doc");
+  assert(h.eval('g.setFont("12x20").stringWidth("Speeds")+g.stringWidth("Police doc")') <= 176 - 12, "fits the menu's row");
+  h.tx("MENU.Speeds.value=5;MENU.Speeds.onchange(5)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, p: 5 });
+  h.tx("MENU.Course.value=0;MENU.Course.onchange(0)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, p: 0 });
+});
+
 test("the police test: the start screen, countdown, running screen and result say it", async h => {
   // a settings file with it on another course is on 15m
   h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:20,p:3})');
@@ -492,17 +660,17 @@ test("the police test: the start screen, countdown, running screen and result sa
   assert.eq(h.eval(`[${BT}.status().m,${BT}.status().p]`), [15, 3]);
   h.tx("DRAWN=[];drawRun()");
   drawn = h.eval("DRAWN");
-  for (const s of ["1", "2/7", "7.8", "km/h", "15m"]) assert(drawn.includes(s), `running, level 1: ${s}: ${drawn}`);
+  for (const s of ["1", "2/7", "7.9", "km/h", "15m"]) assert(drawn.includes(s), `running, level 1: ${s}: ${drawn}`);
   h.tx(`${BT}.cancel()`);
-  // level 5 (9 shuttles of 5.5 s, 9.8 km/h): 5.4 is the standard for officers
+  // level 5 (9 shuttles of 5.47 s, 9.9 km/h): 5.4 is the standard for officers
   startAgo(h, 15, timeAt(h, 15, 5, 3, 3) + 1, { p: 3 });
   await open(h);
   spyDraw(h);
   h.tx("drawRun()");
   drawn = h.eval("DRAWN");
-  for (const s of ["5", "4/9", "9.8", "510m"]) assert(drawn.includes(s), `running, level 5: ${s}: ${drawn}`);
+  for (const s of ["5", "4/9", "9.9", "510m"]) assert(drawn.includes(s), `running, level 5: ${s}: ${drawn}`);
   h.tx("BARS=[];bar=function(x1,y1,x2,y2,a,b,c){BARS.push([b,c])};drawRun()");
-  assert.near(h.eval("BARS")[1][0], (3 + 1 / 5.5) / 9, 0.02, "the level bar: shuttle 4 of 9");
+  assert.near(h.eval("BARS")[1][0], (3 + 1 / 5.47) / 9, 0.02, "the level bar: shuttle 4 of 9");
   await h.wait(5000);
   press(h, 150);
   h.tx('DRAWN=[];MENU["Stop & save"]()');
@@ -527,7 +695,7 @@ test("menu: Speeds offers a custom table the phone set as Table, after the prese
   h.tx(`require("Storage").writeJSON("beeptest.settings.json",${JSON.stringify(TABLE)})`);
   await open(h);
   press(h, 150);
-  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value,MENU.Speeds.format(MENU.Speeds.value)]"), [5, 5, "Table"]);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value,MENU.Speeds.format(MENU.Speeds.value)]"), [6, 6, "Table"]);
   assert(h.eval('g.setFont("12x20").stringWidth("Speeds")+g.stringWidth("Table")') <= 176 - 12, "fits the menu's row");
   // a preset and the police test chosen: the table stays on offer, as it was
   h.tx("MENU.Speeds.value=1;MENU.Speeds.onchange(1)");
@@ -536,9 +704,9 @@ test("menu: Speeds offers a custom table the phone set as Table, after the prese
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 15, cm: 18, p: 3, cp: TABLES.T21 });
   await open(h);
   press(h, 150);
-  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.format(5)]"), [5, "Table"]);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.format(6)]"), [6, "Table"]);
   // back to it, and any course keeps it (a table runs on any course)
-  h.tx("MENU.Speeds.value=5;MENU.Speeds.onchange(5);MENU.Course.value=2;MENU.Course.onchange(2)");
+  h.tx("MENU.Speeds.value=6;MENU.Speeds.onchange(6);MENU.Course.value=2;MENU.Course.onchange(2)");
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), TABLE);
   h.tx("MENU.Course.value=0;MENU.Course.onchange(0)");
   assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json")'), { m: 20, cm: 18, p: TABLES.T21, cp: TABLES.T21 });
@@ -546,7 +714,7 @@ test("menu: Speeds offers a custom table the phone set as Table, after the prese
   h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:20,p:"t8.50x7",cp:"t8.5x7;"})');
   await open(h);
   press(h, 150);
-  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value]"), [4, 0]);
+  assert.eq(h.eval("[MENU.Speeds.max,MENU.Speeds.value]"), [5, 0]);
 });
 
 test("a custom table: the start screen, countdown, running screen, result and Results say it", async h => {

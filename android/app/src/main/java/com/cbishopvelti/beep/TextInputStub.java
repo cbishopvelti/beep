@@ -38,7 +38,7 @@ public final class TextInputStub extends View {
     private static TextInputStub view;
 
     /** What the field holds: src/ime.rs's Field. */
-    private static final int TEXT = 0, NUMBER = 1;
+    private static final int TEXT = 0, NUMBER = 1, DECIMAL = 2;
 
     private int generation;
     private int field = TEXT;
@@ -151,10 +151,12 @@ public final class TextInputStub extends View {
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo info) {
-        if (field == NUMBER) {
-            // The number pad, whose Done key comes as Enter: the field
-            // takes what was typed and the keyboard goes.
-            info.inputType = InputType.TYPE_CLASS_NUMBER;
+        if (field == NUMBER || field == DECIMAL) {
+            // The number pad (with its point for a decimal), whose Done key
+            // comes as Enter: the field takes what was typed and the
+            // keyboard goes.
+            info.inputType = InputType.TYPE_CLASS_NUMBER
+                    | (field == DECIMAL ? InputType.TYPE_NUMBER_FLAG_DECIMAL : 0);
             info.imeOptions = EditorInfo.IME_ACTION_DONE
                     | EditorInfo.IME_FLAG_NO_FULLSCREEN
                     | EditorInfo.IME_FLAG_NO_EXTRACT_UI;

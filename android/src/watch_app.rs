@@ -136,6 +136,33 @@ impl Payload {
     }
 }
 
+/// When the watch app this app carries was made, Unix seconds (0 when the
+/// build couldn't say): `build.rs`'s `BEEP_WATCH_APP_BUILT`.
+pub fn built() -> i64 {
+    env!("BEEP_WATCH_APP_BUILT").parse().unwrap_or(0)
+}
+
+/// When watch app `version` was made, Unix seconds: this app's own from
+/// [`built`], any other this repository has carried from `build.rs`'s
+/// `BEEP_WATCH_APP_HISTORY`. None for one it never carried (a build from
+/// the App Loader, say) or when the build couldn't say.
+pub fn built_of(version: &str) -> Option<i64> {
+    if carried().is_some_and(|ours| same(version, &ours.version)) && built() > 0 {
+        return Some(built());
+    }
+    history(env!("BEEP_WATCH_APP_HISTORY"), version)
+}
+
+/// `version`'s time in a `0.0.23=1797503456,…` history: the latest of any
+/// that are the same version ([`same`]).
+fn history(list: &str, version: &str) -> Option<i64> {
+    list.split(',')
+        .filter_map(|e| e.split_once('='))
+        .filter(|(v, _)| same(v, version))
+        .filter_map(|(_, t)| t.parse::<i64>().ok())
+        .max()
+}
+
 /// The update this app carries; None only if `src/watch-app.json` were
 /// broken (a test checks it isn't).
 pub fn carried() -> Option<&'static Payload> {
@@ -601,6 +628,18 @@ mod tests {
 
     fn texts(o: &Output) -> Vec<&str> {
         o.texts.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn a_version_is_dated_from_the_history() {
+        let list = "0.0.22=100,0.0.23=300,0.0.5=50,0.0.23=200";
+        assert_eq!(history(list, "0.0.23"), Some(300));
+        assert_eq!(history(list, "0.05"), Some(50));
+        assert_eq!(history(list, "0.0.9"), None);
+        assert_eq!(history("", "0.0.23"), None);
+        // This app's own, from BEEP_WATCH_APP_BUILT.
+        let ours = &carried().unwrap().version;
+        assert_eq!(built_of(ours), Some(built()));
     }
 
     #[test]

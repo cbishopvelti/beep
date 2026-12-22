@@ -141,6 +141,8 @@ pub fn test_log(
         dur: t_end.round() as u32,
         max: hr_max,
         avg,
+        late: None,
+        tm: 0,
     };
     (text, entry)
 }
@@ -221,8 +223,19 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         table: crate::watch_app::newer(version, "0.0.9"),
         // Edited scores, with 0.0.11.
         edit: crate::watch_app::newer(version, "0.0.10"),
+        // Moving a test's start to the phone's, with 0.0.14.
+        shift: crate::watch_app::newer(version, "0.0.13"),
+        // Turn detection (Auto stop), with 0.0.15.
+        miss: crate::watch_app::newer(version, "0.0.14").then_some(crate::link::DEFAULT_MISS),
         run: running.then(|| format!("beeptest.{}.csv", now_s - 95)),
+        // Saying which of the phone's changes it has taken, with 0.0.25.
+        sn: crate::watch_app::newer(version, "0.0.24").then(String::new),
         heard: Some(now_s - 240),
+        // Treadmill mode, with 0.0.16.
+        tm: crate::watch_app::newer(version, "0.0.15").then_some(crate::link::DEFAULT_TM),
+        // How Auto stop counts, with 0.0.17.
+        mt: crate::watch_app::newer(version, "0.0.16").then_some(false),
+        mw: crate::watch_app::newer(version, "0.0.16").then_some(false),
     })?;
     health::seen(dir, Link::Watch, now_s - 240);
     health::seen(dir, Link::Synced, now_s - 26 * 3600);

@@ -1,0 +1,100 @@
+defmodule Beep.ResultsTest do
+  use Beep.DataCase, async: true
+
+  import Beep.AccountsFixtures
+
+  alias Beep.Results
+
+  @entry %{
+    "f" => "beeptest.1765880000.csv",
+    "t" => 1_765_880_000_123,
+    "m" => 20,
+    "p" => 0,
+    "l" => 9,
+    "s" => 4,
+    "d" => 1480,
+    "dur" => 543,
+    "max" => 187,
+    "avg" => 160
+  }
+
+  test "a result's id is made from the account and its log's name, the same each time" do
+    owner = "0b0c6a8e-3f2d-4b7e-9a51-2a1f3c4d5e6f"
+    id = Results.id(owner, "beeptest.1765880000.csv")
+
+    assert id == Results.id(String.upcase(owner), "beeptest.1765880000.csv")
+    assert id != Results.id(owner, "beeptest.1765880001.csv")
+    assert id != Results.id(Ecto.UUID.generate(), "beeptest.1765880000.csv")
+    # A version 8 UUID (RFC 9562), variant 10.
+    assert <<_::binary-size(14), "8", _::binary-size(4), v, _::binary>> = id
+    assert v in ~c"89ab"
+
+    # The phone's server::result_id makes the same (its test in android/src/server.rs checks this one).
+    assert id == "6fb0fdf2-b5fd-8a47-a487-4fa9be58ecdf"
+  end
+
+  test "lists the user's results newest first, with edits, notes and the speeds in words" do
+    user = user_fixture()
+    other = user_fixture()
+
+    Results.put(user.id, @entry, note: "Windy", edit: {9, 6})
+
+    Results.put(
+      user.id,
+      %{
+        @entry
+        | "f" => "beepphone.1765990000.csv",
+          "t" => 1_765_990_000_000,
+          "p" => 3,
+          "m" => 15,
+          "max" => 0,
+          "avg" => 0
+      }
+    )
+
+    Results.put(other.id, @entry)
+
+    assert [phone, watch] = Results.list(user.id)
+
+    assert %{score: "9.6", recorded: "9.4", note: "Windy", course: 20, distance: 1480} = watch
+    assert watch.speeds == "8.0, 9.0, 9.5... km/h"
+    assert watch.avg == 160 and watch.max == 187
+    refute watch.on_phone
+
+    assert %{on_phone: true, speeds: "UK police test", avg: nil, max: nil, recorded: nil} = phone
+  end
+
+  test "a result deleted here is marked deleted, its log dropped, and gone from the list" do
+    user = user_fixture()
+    r = Results.put(user.id, @entry, log: "t,hr\n0,90\n")
+
+    assert {:error, :not_found} = Results.delete(user_fixture().id, r.id)
+    assert :ok = Results.delete(user.id, r.id)
+    assert Results.list(user.id) == []
+
+    row = Repo.get!(Results.Result, r.id)
+    assert row.deleted and row.log == nil
+    assert {:error, :not_found} = Results.delete(user.id, r.id)
+  end
+
+  test "the police test on the printed times is said in words" do
+    user = user_fixture()
+    Results.put(user.id, %{@entry | "m" => 15, "p" => 5})
+    assert [%{speeds: "UK police test, printed times"}] = Results.list(user.id)
+  end
+
+  test "custom speeds and tables are said in words" do
+    user = user_fixture()
+    Results.put(user.id, %{@entry | "p" => [8.5, 0.25]})
+
+    Results.put(user.id, %{
+      @entry
+      | "f" => "beeptest.1.csv",
+        "t" => 1,
+        "p" => "t8.5x7;9x8;9.5x8;10x9"
+    })
+
+    assert [%{speeds: "8.5, 8.75, 9.0... km/h"}, %{speeds: "Custom table, 8.5, 9.0, 9.5... km/h"}] =
+             Results.list(user.id)
+  end
+end

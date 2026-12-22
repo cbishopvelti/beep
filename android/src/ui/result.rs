@@ -4,6 +4,8 @@
 //! and, once it's edited, "Edited. Recorded: 8.1" and Back to the recorded
 //! score (`Input::Edit`; the log and what's drawn from it are as
 //! recorded);
+//! Notes, a box to type a note in (the phone's alone, `Input::Note`:
+//! saved when the box is left, the page is, or a file is shared);
 //! the heart rate over the test (`beeplog::hr_series`) with the levels
 //! marked; a row per level (`beeplog::level_rows`: time, average and max
 //! heart rate, GPS speed when recorded); Share TCX and Share CSV
@@ -18,7 +20,7 @@ use super::{App, Dialog, Page, card, chart, dialog, medium, section, status, tog
 use crate::beeplog::{self, LevelRow, Log};
 use crate::health;
 use crate::platform;
-use crate::store::{Export, LogState, TestResult};
+use crate::store::{self, Export, LogState, TestResult};
 use crate::sync::{Input, Progress};
 use egui::{Color32, RichText};
 
@@ -33,6 +35,12 @@ pub(crate) struct State {
     pub leave_out_low: bool,
     /// What the last share said.
     pub said: Option<Said>,
+    /// The note as typed, while it's being typed and until it's saved
+    /// ([`State::save_note`]).
+    pub note: Option<String>,
+    /// The keyboard came up for the note's box: when it goes (Back puts it
+    /// away), the box is left, and the note saved.
+    pub keyboard_up: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +52,20 @@ pub(crate) enum Said {
 }
 
 impl State {
+    /// Saves the note being typed on result `f` (whose note is `saved`,
+    /// `None` when it's gone), when it's changed.
+    pub(crate) fn save_note(&mut self, f: &str, saved: Option<&str>) {
+        let Some(typed) = self.note.take() else {
+            return;
+        };
+        if saved.is_some_and(|saved| store::tidy_note(&typed) != saved) {
+            platform::dispatch(Input::Note {
+                f: f.to_string(),
+                note: typed,
+            });
+        }
+    }
+
     fn min_confidence(&self) -> f64 {
         if self.leave_out_low {
             LOW_CONFIDENCE
@@ -139,6 +161,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, f: &str) {
         None => {}
     }
     ui.add_space(8.0);
+    note_box(app, ui, &r);
+    ui.add_space(8.0);
     let fetching =
         matches!(platform::progress(), Progress::Logs { f: ref now, .. } if *now == r.entry.f);
     match (missing_words(r.log, fetching), &app.view.log) {
@@ -164,6 +188,60 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, f: &str) {
     if super::secondary(ui, "Delete this result", Some(super::RED)) {
         app.dialog = Some(Dialog::Delete(f.to_string()));
     }
+}
+
+/// What the empty note box says.
+pub(crate) const NOTE_HINT: &str = "How it went: the floor, the weather, how you felt";
+
+/// Notes: a box for the result's note, as tall as what's in it (three lines
+/// at the least). What's typed is kept on the page ([`State::note`]) and
+/// saved when the box is left.
+fn note_box(app: &mut App, ui: &mut egui::Ui, r: &TestResult) {
+    let f = &r.entry.f;
+    section(ui, "Notes");
+    card(ui, |ui| {
+        let id = ui.make_persistent_id(("note", f));
+        let mut text = app.result.note.clone().unwrap_or_else(|| r.note.clone());
+        let out = egui::TextEdit::multiline(&mut text)
+            .id(id)
+            .desired_width(f32::INFINITY)
+            .desired_rows(3)
+            .char_limit(store::NOTE_MAX)
+            .hint_text(NOTE_HINT)
+            .margin(egui::Margin::symmetric(6, 6))
+            .show(ui);
+        let response = out.response;
+        // An outline, so it reads as a box to type into on either theme:
+        // the accent while it has focus (as Settings' heart rate boxes).
+        let stroke = if response.has_focus() {
+            egui::Stroke::new(1.5_f32, super::ACCENT)
+        } else {
+            egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color().gamma_multiply(0.6))
+        };
+        ui.painter().rect_stroke(
+            response.rect,
+            ui.visuals().widgets.inactive.corner_radius,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+        response.widget_info(|| egui::WidgetInfo {
+            label: Some("Notes".to_owned()),
+            ..egui::WidgetInfo::text_edit(ui.is_enabled(), &text, &text, NOTE_HINT)
+        });
+        if response.has_focus() || response.changed() {
+            app.result.note = Some(text);
+        }
+        // The keyboard put away (Back, on the phone) leaves the box too.
+        let keyboard = crate::ime::keyboard_px() > 0.0;
+        if response.has_focus() && app.result.keyboard_up && !keyboard {
+            response.surrender_focus();
+            app.result.save_note(f, Some(&r.note));
+        }
+        app.result.keyboard_up = response.has_focus() && keyboard;
+        if response.lost_focus() {
+            app.result.save_note(f, Some(&r.note));
+        }
+    });
 }
 
 /// What the summary's buttons ask for.
@@ -224,6 +302,12 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool, watch_edit: bool) -> O
             };
             status::fact(ui, label, speeds);
         }
+        if let Some(late) = e.late {
+            status::fact(ui, "Stopped", &late_words(late));
+        }
+        if e.treadmill() {
+            status::fact(ui, "Run on", &treadmill_fact(e.tm));
+        }
         status::fact(ui, "Distance", &format!("{} m", e.d));
         status::fact(ui, "Time", &super::duration(f64::from(e.dur)));
         status::fact(
@@ -239,6 +323,15 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool, watch_edit: bool) -> O
         );
     });
     act
+}
+
+/// Why a test turn detection stopped ended: "by Auto stop, 2 beeps late"
+/// (in a row, or in the whole test).
+pub(crate) fn late_words(late: u32) -> String {
+    match late {
+        1 => "by Auto stop, a beep late".to_string(),
+        n => format!("by Auto stop, {n} beeps late"),
+    }
 }
 
 /// The score large, the course after it, and Edit at the right; the
@@ -339,6 +432,9 @@ fn with_log(app: &mut App, ui: &mut egui::Ui, log: &Log, f: &str) {
             .weak(),
         );
         if let Some(kind) = shared {
+            // The note as typed goes in the TCX.
+            let saved = app.view.result(f).map(|r| r.note.clone());
+            app.result.save_note(f, saved.as_deref());
             app.result.said = share(app, f, kind, min_conf);
         }
         match &app.result.said {
@@ -579,6 +675,30 @@ pub(crate) fn column_widths(gps: bool) -> Vec<f32> {
     }
 }
 
+/// Where a result goes from when it's deleted: one run on the phone
+/// (`on_phone`) was never on the watch; with a server signed in to
+/// (`server`), it goes from there, and so from the other phones.
+fn delete_words(on_phone: bool, server: bool) -> &'static str {
+    match (on_phone, server) {
+        (true, false) => {
+            "It goes from this phone now, with its log (the watch never had it). \
+             There's no undo."
+        }
+        (false, false) => {
+            "It goes from this phone now, with its heart rate log, and from the watch at \
+             the next sync. There's no undo."
+        }
+        (true, true) => {
+            "It goes from this phone now, with its log, and from the server and your other \
+             phones at the next sync. There's no undo."
+        }
+        (false, true) => {
+            "It goes from this phone now, with its heart rate log, and from the watch, the \
+             server and your other phones at the next sync. There's no undo."
+        }
+    }
+}
+
 /// The confirm before Delete: there's no undo.
 pub(super) fn delete_dialog(app: &mut App, ctx: &egui::Context) {
     let Some(Dialog::Delete(f)) = app.dialog.clone() else {
@@ -586,21 +706,15 @@ pub(super) fn delete_dialog(app: &mut App, ctx: &egui::Context) {
     };
     let mut delete = false;
     let mut cancel = false;
-    let on_phone = crate::link::is_phone_log_name(&f);
+    let words = delete_words(
+        crate::link::is_phone_log_name(&f),
+        crate::server::load(&app.store).is_some(),
+    );
     let modal = dialog::modal(ctx, "delete_result").show(ctx, |ui| {
         dialog::begin(ui);
         dialog::title(ui, "Delete this result?");
         ui.add_space(4.0);
-        dialog::text(
-            ui,
-            if on_phone {
-                "It goes from this phone now, with its log (the watch never had it). \
-                 There's no undo."
-            } else {
-                "It goes from this phone now, with its heart rate log, and from the watch at \
-                 the next sync. There's no undo."
-            },
-        );
+        dialog::text(ui, words);
         dialog::actions(ui, |ui| {
             delete = dialog::button(ui, "Delete", Some(super::RED));
             cancel = dialog::button(ui, "Cancel", None);
@@ -613,6 +727,25 @@ pub(super) fn delete_dialog(app: &mut App, ctx: &egui::Context) {
     } else if cancel || modal.should_close() {
         app.dialog = None;
     }
+}
+
+/// The result page's "Run on" for a test on a treadmill with setting `tm`:
+/// "a treadmill at 2.0% throughout", or at each level's incline and what
+/// it counted.
+pub(crate) fn treadmill_fact(tm: u32) -> String {
+    use crate::link;
+    if let Some(f) = link::tm_fixed(tm) {
+        return format!("a treadmill at {:.1}% throughout", f64::from(f) / 10.0);
+    }
+    let air = format!("air resistance for {} kg", link::tm_kg(tm));
+    let braking = super::results::braking(tm);
+    let counted = match (braking, tm & link::TM_AIR != 0) {
+        (Some(b), true) => format!("speeding up, {b} and {air}"),
+        (Some(b), false) => format!("speeding up and {b}"),
+        (None, true) => format!("speeding up and {air}"),
+        (None, false) => "speeding up".into(),
+    };
+    format!("a treadmill, each level's incline counting {counted}")
 }
 
 #[cfg(test)]

@@ -8,8 +8,8 @@ use beep_android::tables::Prog;
 use beep_android::ui::{App, Page};
 use beep_android::{health, platform, ui};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
-use std::sync::{Arc, OnceLock};
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// The process's store, on the demo data: filled once, shared by the
 /// tests here (which each leave alone what the other looks at).
@@ -21,6 +21,15 @@ fn store() -> Arc<Store> {
         dir
     });
     platform::open(dir.path()).unwrap()
+}
+
+/// Held by a test that deletes a result, and by one that counts them all:
+/// the tests run at once, on the one store, and a count taken while
+/// another test deletes is one off. (A test that fails while holding it
+/// leaves it poisoned: the others carry on.)
+fn the_whole_list() -> MutexGuard<'static, ()> {
+    static LIST: Mutex<()> = Mutex::new(());
+    LIST.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn harness() -> (Arc<Store>, Harness<'static, App>) {
@@ -36,6 +45,7 @@ fn harness() -> (Arc<Store>, Harness<'static, App>) {
 
 #[test]
 fn open_a_result_share_it_go_back_and_delete_one() {
+    let _list = the_whole_list();
     let (store, mut harness) = harness();
     // The first frame asked the watch.
     assert!(platform::progress().active() || !platform::progress().words().is_empty());
@@ -189,7 +199,7 @@ fn a_result_on_other_speeds_says_them_and_has_its_own_best() {
     assert_eq!(fast.len(), 2);
     let best = fast.iter().max_by_key(|r| r.entry.d).unwrap();
     assert_eq!(
-        store.bests().get(&(20, Prog::Preset(2))),
+        store.bests().get(&(20, Prog::Preset(2), 0)),
         Some(&best.entry.f),
         "{:?}",
         store.bests()
@@ -203,7 +213,7 @@ fn a_result_on_other_speeds_says_them_and_has_its_own_best() {
     assert_eq!(harness.state().page(), &Page::Result(best.entry.f.clone()));
     harness.get_by_label("Speeds");
     harness.get_by_label("8.5, 9.5, 10.0... kmh");
-    harness.get_by_label("★ Best");
+    harness.get_by_label("★ PB");
 }
 
 #[test]
@@ -260,31 +270,49 @@ fn back_from_a_result_is_where_the_list_was() {
     }
 }
 
+/// Whether the chip `label` is the one chosen.
+fn on(harness: &Harness<'_, App>, label: &str) -> bool {
+    harness.get_by_label(label).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+}
+
 #[test]
-fn the_progress_legend_keeps_clear_of_its_units_on_a_narrow_screen() {
+fn the_test_type_chips_are_the_key_and_filter_the_results() {
+    let _list = the_whole_list();
     let store = store();
-    // Each course and speed progression the chart has a line for.
-    let mut labels: Vec<String> = Vec::new();
+    // Each course and speed progression the chart has dots for.
+    let mut types: Vec<(u32, Prog, u32)> = Vec::new();
     for r in store.results() {
-        let e = &r.entry;
-        let label = if e.p == Prog::STANDARD {
-            format!("{} m", e.m)
-        } else {
-            format!("{} m, {}", e.m, beep_android::tables::speeds_text(e.p))
-        };
-        if !labels.contains(&label) {
-            labels.push(label);
+        if !types.contains(&r.entry.kind()) {
+            types.push(r.entry.kind());
         }
     }
-    assert!(labels.len() >= 3, "{labels:?}");
+    assert!(types.len() >= 3, "{types:?}");
+    let label = |(m, p, _): (u32, Prog, u32)| {
+        if p == Prog::STANDARD {
+            format!("{m} m")
+        } else {
+            format!("{m} m · {}", p.short())
+        }
+    };
+    let cards = |harness: &Harness<'_, App>| {
+        harness
+            .query_all_by_label_contains("Result ")
+            .filter(|n| {
+                n.accesskit_node()
+                    .label()
+                    .is_some_and(|l| l.starts_with("Result "))
+            })
+            .count()
+    };
     for width in [411.0, 320.0] {
         let mut app = App::new(store.clone());
         app.open(Page::Results);
         let mut harness = Harness::builder()
-            .with_size([width, 1200.0])
+            .with_size([width, 2400.0])
             .build_state(|ctx, app: &mut App| app.show(ctx), app);
         harness.run_steps(3);
-        let units = harness.get_by_label("shuttles").rect();
+        assert_eq!(cards(&harness), store.results().len());
+        let units = harness.get_by_label("level").rect();
         assert!(units.right() <= width, "{width}: {units:?}");
         // By the heading, which keeps its height.
         let heading = harness.get_by_label("Progress").rect();
@@ -292,26 +320,100 @@ fn the_progress_legend_keeps_clear_of_its_units_on_a_narrow_screen() {
             units.top() < heading.bottom() && heading.top() < units.bottom(),
             "{width}: {units:?} beside {heading:?}"
         );
-        let mut tops = Vec::new();
-        for label in &labels {
-            let item = harness.get_by_label(label).rect();
-            tops.push(item.top());
+        // The chips, inside the screen and above the chart; no key under
+        // it (the chips are the key).
+        let mut chips = vec!["All".to_string()];
+        chips.extend(types.iter().map(|&t| label(t)));
+        for text in &chips {
+            let chip = harness.get_by_label(text).rect();
             assert!(
-                item.left() >= 0.0 && item.right() <= width,
-                "{width}: {label} at {item:?}"
+                chip.left() >= 0.0 && chip.right() <= width,
+                "{width}: {text} at {chip:?}"
             );
-            // One line: an item's words aren't split from its colour.
-            assert!(item.height() < 24.0, "{width}: {label} at {item:?}");
             assert!(
-                !item.intersects(units),
-                "{width}: {label} at {item:?} runs into shuttles at {units:?}"
+                chip.bottom() <= heading.top(),
+                "{width}: {text} at {chip:?}"
             );
+            // Small chips, so the row takes little of the page.
+            assert!(chip.height() <= 30.5, "{width}: {text} at {chip:?}");
         }
-        // Lines of the legend a line apart, not a touch's height.
-        tops.sort_by(f32::total_cmp);
-        for pair in tops.windows(2) {
-            let gap = pair[1] - pair[0];
-            assert!(gap < 26.0, "{width}: lines {gap} apart");
+        assert!(on(&harness, "All"));
+        assert!(
+            harness
+                .query_by_label(&format!(
+                    "20 m, {}",
+                    beep_android::tables::speeds_text(Prog::Preset(2))
+                ))
+                .is_none(),
+            "{width}: the old key"
+        );
+        // A type: its results alone, each card of that type; tapped
+        // again, all of them.
+        let of_type = |ts: &[(u32, Prog, u32)]| {
+            store
+                .results()
+                .iter()
+                .filter(|r| ts.contains(&r.entry.kind()))
+                .count()
+        };
+        for &t in &types {
+            harness.get_by_label(&label(t)).click();
+            harness.run_steps(3);
+            assert_eq!(harness.state().results_filter(), &[t]);
+            assert!(on(&harness, &label(t)));
+            assert!(!on(&harness, "All"));
+            assert_eq!(cards(&harness), of_type(&[t]), "{width}: {t:?}");
+            // The chart while the type has two or more.
+            assert_eq!(
+                harness.query_by_label("Progress").is_some(),
+                of_type(&[t]) >= 2,
+                "{width}: {t:?}"
+            );
+            harness.get_by_label(&label(t)).click();
+            harness.run_steps(3);
+            assert!(harness.state().results_filter().is_empty());
+            assert!(on(&harness, "All"));
+            assert_eq!(cards(&harness), store.results().len());
         }
+        // Two at once: both lit, both types' results, chart and cards.
+        let two = [types[0], types[1]];
+        for &t in &two {
+            harness.get_by_label(&label(t)).click();
+            harness.run_steps(3);
+        }
+        assert_eq!(harness.state().results_filter(), &two);
+        for &t in &two {
+            assert!(on(&harness, &label(t)), "{width}: {t:?}");
+        }
+        assert!(!on(&harness, &label(types[2])));
+        assert!(!on(&harness, "All"));
+        assert_eq!(cards(&harness), of_type(&two), "{width}");
+        assert!(harness.query_by_label("Progress").is_some());
+        // Kept going to a page and back.
+        harness.state_mut().open(Page::Settings);
+        harness.run_steps(3);
+        harness.state_mut().open(Page::Results);
+        harness.run_steps(3);
+        assert_eq!(harness.state().results_filter(), &two);
+        // One taken off: the other alone.
+        harness.get_by_label(&label(two[0])).click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().results_filter(), &[two[1]]);
+        assert_eq!(cards(&harness), of_type(&[two[1]]), "{width}");
+        // Every type lit is All.
+        for &t in types.iter().filter(|&&t| t != two[1]) {
+            harness.get_by_label(&label(t)).click();
+            harness.run_steps(3);
+        }
+        assert!(harness.state().results_filter().is_empty());
+        assert!(on(&harness, "All"));
+        assert_eq!(cards(&harness), store.results().len());
+        // All, from some picked.
+        harness.get_by_label(&label(types[1])).click();
+        harness.run_steps(3);
+        harness.get_by_label("All").click();
+        harness.run_steps(3);
+        assert!(harness.state().results_filter().is_empty());
+        assert_eq!(cards(&harness), store.results().len());
     }
 }

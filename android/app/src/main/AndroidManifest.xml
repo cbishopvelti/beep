@@ -18,10 +18,19 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <!-- TestService: the app kept running while a test counts down or runs. -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- The phone's test beeping with the screen off (TestService): a
+         media playback foreground service while it runs, holding a
+         partial wake lock. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Syncing results with a Beep server (the Servers page), when
+         the phone is signed in to one. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The Status page's Update: the server's build, through Android's
+         installer (which asks first). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Gadgetbridge sends the watch's lines; let the app see it on Android 11+.
          And the text to speech engine that says each new level of a test
@@ -79,18 +88,12 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
-        <!-- Keeps the app running while a test counts down or runs, so that
-             swiping it away in Recents closes it in order: the test is
-             stopped, on the watch too (onTaskRemoved), instead of the
-             process just ending and the watch running on alone. -->
+        <!-- Keeps the phone's test beeping with the screen off or the app
+             in the background, while it counts down or runs. -->
         <service
             android:name=".TestService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="A timed fitness test in progress, kept in step with a smartwatch: closing the app stops it on the watch too." />
-        </service>
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- Starts WatchService again after a reboot or an app update, when
              the direct link is on. -->
@@ -112,5 +115,27 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Fetch the QR code scanner (the Servers page) with the
+             app, rather than on the first scan. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
+
+        <!-- What a server's Phones page QR code opens when the phone's
+             camera reads it: its page links to beep://link?... -->
+        <activity
+            android:name=".LinkActivity"
+            android:exported="true"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="beep" android:host="link" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

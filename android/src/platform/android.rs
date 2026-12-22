@@ -23,10 +23,11 @@
 //!   once and kept, on the media volume), [`say`] says a new level
 //!   (`Beeper.say`, text to speech on the media volume once the cues just
 //!   played are over; [`ready_voice`], `Beeper.voice`, starts the engine as
-//!   the test starts; [`hush`], `Beeper.hush`, as the app leaves the
-//!   screen) and [`keep_screen_on`] sets the window's
+//!   the test starts) and [`keep_screen_on`] sets the window's
 //!   `FLAG_KEEP_SCREEN_ON` (`Beeper.screen`, on the UI thread; it also
-//!   points the volume keys at the media volume while it's on).
+//!   points the volume keys at the media volume while it's on, and runs
+//!   `TestService`, which keeps the process and the CPU going with the
+//!   screen off, for the test clock in `platform/mod.rs`).
 //! - `WatchReceiver`'s broadcast:
 //!   [`Java_com_cbishopvelti_beep_WatchReceiver_nativeWatch`] reads the
 //!   extras named in [`crate::link::EXTRAS`] and passes them to
@@ -371,6 +372,10 @@ fn granted(env: &mut JNIEnv, ctx: &JObject, permission: &str) -> JResult<bool> {
 /// Gadgetbridge's, and the link syncs again once it's up
 /// ([`crate::sync::Input::LinkConnected`]).
 pub fn send_line(line: &str) {
+    // (Short lines only: not the watch app's update.)
+    if line.len() <= 200 {
+        log::info!("to watch: {}", line.trim());
+    }
     if crate::watch_ble::direct() && ble::send(line) {
         return;
     }
@@ -537,6 +542,83 @@ fn share(env: &mut JNIEnv, ctx: &JObject, path: &Path, mime: &str) -> JResult<()
     Ok(())
 }
 
+// --- Installing an update -------------------------------------------------
+
+/// Hands the APK at `path` (in the store's `updates/`) to Android's
+/// installer: `ACTION_VIEW` on a `content://` uri from the app's
+/// `FileProvider`, as a package archive. Android asks before installing it
+/// over this app (and, the first time, to let Beep Test install apps).
+pub fn install_apk(path: &Path) -> Result<(), String> {
+    let Some(jvm) = JVM.get() else {
+        return Err("The app isn't ready to install it yet.".into());
+    };
+    let mut env = jvm
+        .vm
+        .attach_current_thread_permanently()
+        .map_err(|e| format!("Couldn't install it ({e})."))?;
+    let r = env.with_local_frame(32, |env| install(env, jvm.ctx.as_obj(), path));
+    r.map_err(|e| {
+        let thrown = take_exception(&mut env);
+        log::error!("install {}: {e} {thrown:?}", path.display());
+        "The phone couldn't open its installer.".to_string()
+    })
+}
+
+fn install(env: &mut JNIEnv, ctx: &JObject, path: &Path) -> JResult<()> {
+    let path = env.new_string(path.to_string_lossy())?;
+    let file = env.new_object(
+        "java/io/File",
+        "(Ljava/lang/String;)V",
+        &[JValue::Object(&path)],
+    )?;
+    let provider = app_class(env, ctx, "androidx.core.content.FileProvider")?;
+    let authority = env.new_string(FILES_AUTHORITY)?;
+    let uri = env
+        .call_static_method(
+            &provider,
+            "getUriForFile",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Landroid/net/Uri;",
+            &[
+                JValue::Object(ctx),
+                JValue::Object(&authority),
+                JValue::Object(&file),
+            ],
+        )?
+        .l()?;
+    let action = env.new_string("android.intent.action.VIEW")?;
+    let intent = env.new_object(
+        "android/content/Intent",
+        "(Ljava/lang/String;)V",
+        &[JValue::Object(&action)],
+    )?;
+    let mime = env.new_string("application/vnd.android.package-archive")?;
+    env.call_method(
+        &intent,
+        "setDataAndType",
+        "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
+        &[JValue::Object(&uri), JValue::Object(&mime)],
+    )?;
+    env.call_method(
+        &intent,
+        "addFlags",
+        "(I)Landroid/content/Intent;",
+        &[JValue::Int(
+            FLAG_GRANT_READ_URI_PERMISSION | FLAG_ACTIVITY_NEW_TASK,
+        )],
+    )?;
+    let from = match activity() {
+        Some(activity) => env.new_local_ref(activity.as_obj())?,
+        None => env.new_local_ref(ctx)?,
+    };
+    env.call_method(
+        &from,
+        "startActivity",
+        "(Landroid/content/Intent;)V",
+        &[JValue::Object(&intent)],
+    )?;
+    Ok(())
+}
+
 // --- The look --------------------------------------------------------------
 
 /// Whether the phone is set to dark mode (`Configuration.uiMode`).
@@ -574,6 +656,8 @@ pub fn beep(cue: crate::run::Cue) {
         Cue::Level => 2,
         Cue::End => 3,
         Cue::Role => 4,
+        Cue::Late => 5,
+        Cue::Bell => 6,
     };
     with_env(
         |env, ctx| {
@@ -583,6 +667,74 @@ pub fn beep(cue: crate::run::Cue) {
         },
         "beep",
     );
+}
+
+/// Starts the phone's motion sensors or stops them (`Motion.start` /
+/// `Motion.stop`): a test it runs alone with Auto stop on
+/// (`crate::turns`).
+pub fn motion_sensors(on: bool) {
+    with_env(
+        |env, ctx| {
+            let motion = app_class(env, ctx, &format!("{PKG}.Motion"))?;
+            if on {
+                env.call_static_method(
+                    &motion,
+                    "start",
+                    "(Landroid/content/Context;)V",
+                    &[JValue::Object(ctx)],
+                )?;
+            } else {
+                env.call_static_method(&motion, "stop", "()V", &[])?;
+            }
+            Ok(())
+        },
+        "motion sensors",
+    );
+}
+
+/// The motion sensors' readings since the last call (`Motion.take`: its
+/// clock now, then 6 numbers a reading: when, by `elapsedRealtimeNanos`'s
+/// clock in s; 0 for the rotation vector or 1 for the accelerometer; and
+/// its values), timed on [`super::mono_s`]'s clock.
+pub fn take_motion() -> Vec<crate::turns::Motion> {
+    use crate::turns::Motion;
+    let mut raw: Vec<f64> = Vec::new();
+    let mono = super::mono_s();
+    with_env(
+        |env, ctx| {
+            let motion = app_class(env, ctx, &format!("{PKG}.Motion"))?;
+            let a = env.call_static_method(&motion, "take", "()[D", &[])?.l()?;
+            if a.is_null() {
+                return Ok(());
+            }
+            let a = jni::objects::JDoubleArray::from(a);
+            let n = env.get_array_length(&a)? as usize;
+            raw.resize(n, 0.0);
+            env.get_double_array_region(&a, 0, &mut raw)?;
+            Ok(())
+        },
+        "motion readings",
+    );
+    let Some((&now, rest)) = raw.split_first() else {
+        return Vec::new();
+    };
+    rest.chunks_exact(6)
+        .filter_map(|r| {
+            // (Both clocks are CLOCK_BOOTTIME's: only the start differs.)
+            let t = mono - (now - r[0]);
+            match r[1] as i32 {
+                0 => Some(Motion::Turn {
+                    t,
+                    q: [r[2], r[3], r[4], r[5]],
+                }),
+                1 => Some(Motion::Accel {
+                    t,
+                    a: [r[2], r[3], r[4]],
+                }),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// Says `text` (a new level, `crate::run::NewLevel::words`): `Beeper.say`,
@@ -624,19 +776,6 @@ pub fn ready_voice() {
     );
 }
 
-/// The app has left the screen: what the test was about to say, or is
-/// saying, isn't said (`Beeper.hush`), as its cues stop with the frames.
-pub fn hush() {
-    with_env(
-        |env, ctx| {
-            let beeper = app_class(env, ctx, &format!("{PKG}.Beeper"))?;
-            env.call_static_method(&beeper, "hush", "()V", &[])?;
-            Ok(())
-        },
-        "hush the voice",
-    );
-}
-
 /// Keeps the screen on while a test counts down or runs, or lets it go off
 /// again: `Beeper.screen` (the window's `FLAG_KEEP_SCREEN_ON`, on the UI
 /// thread). Off also lets the tones and the voice go.
@@ -659,53 +798,48 @@ pub fn keep_screen_on(on: bool) {
     );
 }
 
-/// Keeps the app running while a test counts down or runs (`TestService`,
-/// a foreground service, with its notification), or lets it go. With it,
-/// swiping the app away in Recents doesn't end the process at once: the
-/// activity finishes and the service hears its task went, and each calls
-/// [`crate::platform::closing`], which stops the test, the watch's too.
-/// Android refuses to start it while the app is in the background (a test
-/// the watch started then): that's logged, and the test goes on without.
-pub fn keep_running(on: bool) {
+/// Whether Android shows the "Beep test running" notification
+/// (`Notices.shown`: notifications allowed, its channel not turned off).
+pub fn notice_shown() -> bool {
+    let mut out = true;
     with_env(
         |env, ctx| {
-            let class = app_class(env, ctx, &format!("{PKG}.TestService"))?;
-            let intent = env.new_object(
-                "android/content/Intent",
-                "(Landroid/content/Context;Ljava/lang/Class;)V",
-                &[JValue::Object(ctx), JValue::Object(&class)],
-            )?;
-            if on {
-                env.call_method(
-                    ctx,
-                    "startForegroundService",
-                    "(Landroid/content/Intent;)Landroid/content/ComponentName;",
-                    &[JValue::Object(&intent)],
-                )?;
-            } else {
-                env.call_method(
-                    ctx,
-                    "stopService",
-                    "(Landroid/content/Intent;)Z",
-                    &[JValue::Object(&intent)],
-                )?;
-            }
+            let notices = app_class(env, ctx, &format!("{PKG}.Notices"))?;
+            out = env
+                .call_static_method(
+                    &notices,
+                    "shown",
+                    "(Landroid/content/Context;)Z",
+                    &[JValue::Object(ctx)],
+                )?
+                .z()?;
             Ok(())
         },
-        if on {
-            "start the test service"
-        } else {
-            "stop the test service"
-        },
+        "notification shown",
     );
+    out
 }
 
-/// Waits, at most `max`, for the direct link to have written what it was
-/// given ([`ble::flush`]); Gadgetbridge's broadcast has gone once sent.
-pub fn flush_link(max: std::time::Duration) {
-    if crate::watch_ble::direct() {
-        ble::flush(max);
-    }
+/// Technical settings' button for that notification (`Notices.allow`):
+/// Android's question the first time, else the app's notification
+/// settings.
+pub fn allow_notice() {
+    let Some(activity) = activity() else {
+        return;
+    };
+    with_env(
+        |env, ctx| {
+            let notices = app_class(env, ctx, &format!("{PKG}.Notices"))?;
+            env.call_static_method(
+                &notices,
+                "allow",
+                "(Landroid/app/Activity;)V",
+                &[JValue::Object(activity.as_obj())],
+            )?;
+            Ok(())
+        },
+        "notification settings",
+    );
 }
 
 /// Back on the first page: the app goes to the background, as back does
@@ -856,6 +990,14 @@ pub fn font_scale() -> Option<f32> {
     out
 }
 
+/// Waits, at most `max`, for the direct link to have written what it was
+/// given ([`ble::flush`]); Gadgetbridge's broadcast has gone once sent.
+pub fn flush_link(max: std::time::Duration) {
+    if crate::watch_ble::direct() {
+        ble::flush(max);
+    }
+}
+
 // --- Notifications ---------------------------------------------------------
 
 /// A notification channel: its id, the name in the phone's settings, and
@@ -868,7 +1010,7 @@ struct Channel {
 
 /// Builds a notification in `channel` (made first: a service can start
 /// before the activity ever did) that opens the app when tapped.
-/// `WatchService`'s and `TestService`'s.
+/// `WatchService`'s is the only one.
 fn notification<'l>(
     env: &mut JNIEnv<'l>,
     ctx: &JObject,
@@ -1069,51 +1211,104 @@ pub extern "system" fn Java_com_cbishopvelti_beep_BootReceiver_nativeBoot<'l>(
     });
 }
 
-// --- The test, as the app closes ---------------------------------------------
+/// Opens Google's code scanner (Play services: its own camera screen, with
+/// no camera permission for the app). A QR code it reads comes back through
+/// `ScanStub.onSuccess` to [`Java_com_cbishopvelti_beep_ScanStub_nativeScanned`].
+pub fn scan_qr() {
+    let Some(activity) = activity() else {
+        return;
+    };
+    with_env(
+        |env, ctx| {
+            let scanning = app_class(
+                env,
+                ctx,
+                "com.google.mlkit.vision.codescanner.GmsBarcodeScanning",
+            )?;
+            let client = env
+                .call_static_method(
+                    &scanning,
+                    "getClient",
+                    "(Landroid/content/Context;)Lcom/google/mlkit/vision/codescanner/GmsBarcodeScanner;",
+                    &[JValue::Object(activity.as_obj())],
+                )?
+                .l()?;
+            let task = env
+                .call_method(
+                    &client,
+                    "startScan",
+                    "()Lcom/google/android/gms/tasks/Task;",
+                    &[],
+                )?
+                .l()?;
+            let stub_class = app_class(env, ctx, &format!("{PKG}.ScanStub"))?;
+            let stub = env.new_object(&stub_class, "()V", &[])?;
+            env.call_method(
+                &task,
+                "addOnSuccessListener",
+                "(Lcom/google/android/gms/tasks/OnSuccessListener;)Lcom/google/android/gms/tasks/Task;",
+                &[JValue::Object(&stub)],
+            )?;
+            Ok(())
+        },
+        "scan a QR code",
+    );
+}
 
-/// `TestService`'s notification's id (`WatchService`'s is 2).
-const TEST_NOTIFICATION: i32 = 3;
-
-/// `TestService` started ([`keep_running`]): into the foreground with its
-/// notification, at once (Android ends an app whose service doesn't), then
-/// stopped again if the test is already over.
+/// A QR code read by the scanner: kept for the UI, which signs in with it
+/// when it next draws ([`crate::server::take_link`]).
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_cbishopvelti_beep_TestService_nativeStarted<'l>(
+pub extern "system" fn Java_com_cbishopvelti_beep_ScanStub_nativeScanned<'l>(
     mut env: JNIEnv<'l>,
     _this: JObject<'l>,
-    service: JObject<'l>,
+    raw: JString<'l>,
 ) {
-    receive(&mut env, &service, "test service", |env| {
-        let channel = Channel {
-            id: "test",
-            name: "Test running",
-            // IMPORTANCE_LOW: an icon in the status bar, no sound.
-            importance: 2,
-        };
-        let n = notification(
-            env,
-            &service,
-            &channel,
-            "Beep test running",
-            "Closing Beep Test stops the test, on your watch too.",
-        );
-        let r = n.and_then(|n| {
-            env.call_method(
-                &service,
-                "startForeground",
-                "(ILandroid/app/Notification;)V",
-                &[JValue::Int(TEST_NOTIFICATION), JValue::Object(&n)],
-            )
-            .map(|_| ())
-        });
-        let started = r.is_ok();
-        check(env, "test service", r);
-        if !started || !super::test_active() {
-            env.call_method(&service, "stopSelf", "()V", &[])?;
+    match env.get_string(&raw) {
+        Ok(raw) => {
+            crate::server::set_pending_link(&String::from(raw), crate::server::From::Scanner)
         }
-        Ok(())
-    });
+        Err(e) => log::error!("scan: {e}"),
+    }
 }
+
+/// A Phones page QR code read by the phone's camera opened its page, which
+/// opened `beep://link?...` (`LinkActivity`): kept for the UI, which
+/// asks before it signs in, as any page can have such a link. `LinkActivity` then brings `MainActivity` up, in this process.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_LinkActivity_nativeLink<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    context: JObject<'l>,
+    url: JString<'l>,
+) {
+    init_logging();
+    let r = init(&mut env, &context);
+    check(&mut env, "init", r);
+    match env.get_string(&url) {
+        Ok(url) => crate::server::set_pending_link(&String::from(url), crate::server::From::Link),
+        Err(e) => log::error!("link: {e}"),
+    }
+}
+
+/// The phone's model (`Build.MODEL`), which the server's Phones page shows
+/// for it ([`crate::server`]).
+pub fn device_name() -> String {
+    let mut out = None;
+    with_env(
+        |env, _| {
+            let model = env
+                .get_static_field("android/os/Build", "MODEL", "Ljava/lang/String;")?
+                .l()?;
+            out = Some(String::from(env.get_string(&JString::from(model))?));
+            Ok(())
+        },
+        "device name",
+    );
+    out.filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Android phone".into())
+}
+
+// --- The test, as the app closes ---------------------------------------------
 
 /// The app is closing: `MainActivity` finishing (just before it ends the
 /// process), or `TestService` hearing the app's task was swiped away. Both
@@ -1128,7 +1323,7 @@ fn closing(what: &str) {
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_cbishopvelti_beep_TestService_nativeClosing<'l>(
     _env: JNIEnv<'l>,
-    _this: JObject<'l>,
+    _class: JClass<'l>,
 ) {
     closing("test service closing");
 }

@@ -70,13 +70,25 @@ function history() {
 
 /* The settings as the app reads them: m a course (default 20; 15 for the
    police test), p a progression (default 0, the standard speeds; a custom
-   table as its string), gps; and cm and cp, the last custom course and
+   table as its string), gps, miss, mt and mw (Auto stop counts late
+   beeps in the whole test, and warns only: true or false), tm (treadmill
+   mode: lib.js tmSet);
+   and cm and cp, the last custom course and
    speeds set, which the app's menu offers again. */
 function settings() {
   var s = S.readJSON(SETTINGS, 1) || {}, b = require("beeptest");
   s.p = b.prog(s.p) || 0;
   s.m = b.courseFor(s.m, s.p);
+  s.miss = b.misses(s.miss);
+  s.tm = b.tmSet(s.tm);
+  s.mt = s.mt === true;
+  s.mw = s.mw === true;
   return s;
+}
+
+// A beeptest-set's sn: up to 20 digits (else undefined)
+function tag(sn) {
+  return typeof sn == "string" && sn.length <= 20 && /^\d+$/.test(sn) ? sn : undefined;
 }
 
 function synced() {
@@ -104,9 +116,18 @@ function tombstones() {
    so the phone can tell its answer from a state sent unasked, live "1":
    this watch app has the live link (beeptest-live and the rest), police
    "1": it has the UK police 15m test (p 3), and presets: how many presets
-   it has (p 0 to presets - 1; "5" from 0.0.9), and table "1": it takes a
+   it has (p 0 to presets - 1; "5" from 0.0.9, "6" from 0.0.24), and table "1": it takes a
    custom table, "t8.5x7;9x8" (from 0.0.10), and edit "1": it keeps a
-   score edited on the phone (beeptest-edit, from 0.0.11). A preset p is left out until
+   score edited on the phone (beeptest-edit, from 0.0.11), and shift "1":
+   it takes beeptest-shift (from 0.0.14), and miss: the auto stop
+   setting (turn detection: beeps missed in a row that stop a test, "0"
+   off, "1" to "5"; from 0.0.15), and tm: treadmill mode (lib.js tmSet:
+   1 on, 2 the incline counts braking, 4 it adds air resistance, a fixed incline and the body weight, added
+   up, as lib.js tmSet; from 0.0.16, and its presence says the app has it), and mt and mw: Auto stop counts late beeps in the
+   whole test, and only warns ("1" or "0"; from 0.0.17, the same), and sn: the sn of the last
+   beeptest-set taken that had one (digits; "" before the first; from 0.0.25, and its presence
+   says the app has it), so the phone can tell which of its changes the settings here already
+   include. A preset p is left out until
    a phone has said it knows it (beeptest-sync's presets, or police for p
    3), and a table until one has said table 1: a phone app from before it
    refuses a whole state with a p it doesn't know, and one without p reads
@@ -130,7 +151,13 @@ function state(n) {
     police: "1",
     presets: String(b.PROGS.length),
     table: "1",
-    edit: "1"
+    edit: "1",
+    shift: "1",
+    miss: String(s.miss),
+    tm: String(s.tm),
+    mt: s.mt ? "1" : "0",
+    mw: s.mw ? "1" : "0",
+    sn: tag(s.sn) || ""
   });
 }
 
@@ -253,7 +280,9 @@ function whole(x) {
    before, plus es, times the course). Without l and s, or with the
    recorded ones, the edit is taken off. A score that result's own test
    can't have is refused: 0.0, or a level from 1 to its last and from 1 to
-   that level's shuttles (the scores lib.js result() gives). So is a
+   that level's shuttles (the scores lib.js result() gave before 0.0.19;
+   the phone still sends a level run to its end as its last shuttle, not
+   the next level's 0, so a watch from before takes it). So is a
    result the history hasn't got (the running test's isn't in it yet).
    Taken while a test runs, as a delete is. No answer: the beeptest-sync
    the phone sends after it answers state, with the new history's hist. */
@@ -287,27 +316,36 @@ function edit(e) {
   Bangle.emit("beeptest", { type: "edit", data: { f: f } });
 }
 
-/* The course (5 to 100 m), GPS speed and speed progression (an index
+/* The course (5 to 100 m), GPS speed, auto stop (miss, 0 to 5; mt and mw,
+   true or false: late beeps counted in the whole test, warnings only),
+   treadmill mode (tm, as lib.js tmSet) and speed progression (an index
    into the engine's PROGS: speeds, the police test, a custom [start, inc]
    or a custom table, "t8.5x7;9x8")
    chosen on the phone, saved and shown by the app if it's open (a
    "beeptest" event "settings"). Each one that isn't valid is left as it
    was. The police test is on 15m: with it the course is 15m, and another
    course on its own (as the app's Course) is the standard speeds. A custom
-   course or speeds are kept as cm and cp too, for the app's menu. */
+   course or speeds are kept as cm and cp too, for the app's menu. sn, the
+   phone's name for this change (digits), is kept with them: state says
+   the last one, so the phone knows this change is in what state says. */
 function save(e) {
   var s = S.readJSON(SETTINGS, 1) || {}, b = require("beeptest");
   var m = b.course(e.m), p = b.prog(e.p);
   if (m) {
     s.m = m;
-    if (m != 15 && m != 20 && p !== b.POLICE) s.cm = m;
+    if (m != 15 && m != 20 && !b.isPolice(p)) s.cm = m;
   }
   if (typeof e.gps == "boolean") s.gps = e.gps;
+  if (e.miss !== undefined && b.misses(e.miss) === e.miss) s.miss = e.miss;
+  if (e.tm !== undefined && e.tm !== true && b.tmSet(e.tm) === e.tm) s.tm = e.tm;
+  if (typeof e.mt == "boolean") s.mt = e.mt;
+  if (typeof e.mw == "boolean") s.mw = e.mw;
   if (p !== undefined) {
     s.p = p;
     if (typeof p != "number") s.cp = p;
-  } else if (m && m != 15 && s.p === b.POLICE) s.p = 0;
-  if (s.p === b.POLICE) s.m = 15;
+  } else if (m && m != 15 && b.isPolice(s.p)) s.p = 0;
+  if (b.isPolice(s.p)) s.m = 15;
+  if (tag(e.sn)) s.sn = e.sn;
   S.writeJSON(SETTINGS, s);
   Bangle.emit("beeptest", { type: "settings" });
 }
@@ -341,15 +379,25 @@ function fresh() {
 }
 
 /* The live event: the test counting down or running, or none ("idle"; with
-   the test that just ended, f, and how: end "saved" or "cancelled") */
-function liveEvent(end, f) {
+   the test that just ended, f, and how: end "saved" or "cancelled"). sh:
+   the answer to a beeptest-shift, on that one event ("<n>:<moved>").
+   Running, with turn detection on: miss, the test's auto stop setting
+   ("2"), late, the late beeps that count ("0"; "" while it can't tell
+   the runner's turns yet): in a row, or with mt "1" in the whole test, and
+   mw "1": warnings only. Without it, all "". tm: on a treadmill (no
+   turn detection then), its setting ("1", "7": tmSet's), else "". */
+function liveEvent(end, f, sh) {
+  // (t to the nearest hundredth, and never "-0.00": toFixed alone cuts)
   var i = require("beeptest").info();
-  if (!i) return send({ event: "live", st: "idle", f: f || "", end: end || "" });
+  if (!i) return send({ event: "live", st: "idle", f: f || "", end: end || "", sh: sh });
   if (live) live.run = getTime();
   send({
     event: "live", st: "run", f: i.f, m: String(i.m), p: require("beeptest").progText(i.p),
-    gps: i.gps ? "true" : "false", t: i.t.toFixed(2), bpm: String(Math.round(i.bpm) || 0),
-    gs: i.gps && !isNaN(i.gs) ? i.gs.toFixed(1) : ""
+    gps: i.gps ? "true" : "false", t: (Math.round(i.t * 100) / 100 || 0).toFixed(2), bpm: String(Math.round(i.bpm) || 0),
+    gs: i.gps && !isNaN(i.gs) ? i.gs.toFixed(1) : "", sh: sh,
+    miss: i.turn ? String(i.turn.of) : "", late: i.turn && i.turn.ok ? String(i.turn.x) : "",
+    tm: i.tm ? String(i.tm) : "",
+    mt: i.turn && i.turn.mt ? "1" : "", mw: i.turn && i.turn.mw ? "1" : ""
   });
 }
 
@@ -378,7 +426,8 @@ function onTest(e) {
     if (live.t) clearTimeout(live.t);
     live.t = undefined;
     tick();
-  } else if (e.type == "done") liveEvent("saved", e.data.f);
+  } else if (e.type == "miss") liveEvent(); // a beep reached late: shown on the phone now
+  else if (e.type == "done") liveEvent("saved", e.data.f);
   else if (e.type == "cancel") liveEvent("cancelled", e.data && e.data.f);
 }
 
@@ -417,8 +466,27 @@ function start(e) {
   }
   if (!(typeof cd == "number" && cd == Math.floor(cd) && cd >= 0 && cd <= 10)) cd = 3;
   var s = settings();
-  b.start(s.m, { gps: !!s.gps, p: s.p, start: (getTime() + cd) * 1000 });
+  b.start(s.m, { gps: !!s.gps, p: s.p, ms: s.miss, mt: s.mt, mw: s.mw, tm: s.tm, start: (getTime() + cd) * 1000 });
   if (global.__FILE__ != "beeptest.app.js") setTimeout(function () { load("beeptest.app.js"); }, 300);
+}
+
+/* beeptest-shift: move the start of the test counting down by d seconds
+   (-2 to 2; less than 0 is sooner), so it starts when the phone's does:
+   the phone works d out from how long its beeptest-start took to be
+   answered. Answered at once with live, whose sh is "<n>:<d as moved>",
+   n being this message's (a whole number, 0 to 999; else 0): "1:-0.08",
+   or "1:0" when nothing was moved (no test, one already started or about
+   to, a d out of range). The second's live goes on from this one. */
+function shift(e) {
+  var b = require("beeptest"), n = e.n, d = e.d;
+  liveOn();
+  if (!(typeof n == "number" && n == Math.floor(n) && n >= 0 && n <= 999)) n = 0;
+  var moved = b.shift(d);
+  liveEvent(undefined, undefined, n + ":" + (moved ? d.toFixed(2) : "0"));
+  if (!b.active()) return;
+  if (live.t) clearTimeout(live.t);
+  live.t = undefined;
+  tick();
 }
 
 /* beeptest-stop: stop and save the test (in its countdown, cancel it), or
@@ -452,6 +520,7 @@ function msg(e) {
   else if (e.t == "beeptest-live") liveMsg(e.on);
   else if (e.t == "beeptest-start") start(e);
   else if (e.t == "beeptest-stop") stopTest(e);
+  else if (e.t == "beeptest-shift") shift(e);
   else if (e.t == "beeptest-edit") edit(e);
 }
 

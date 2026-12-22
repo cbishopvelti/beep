@@ -19,6 +19,47 @@ test("tables: 8.0 then 9.0 km/h, +0.5 a level, about a minute each", async h => 
     }
 });
 
+test("incline (treadmill mode): the slope whose climb over a shuttle takes the kinetic energy a turn restarts, v^2 / (2 g L); twice that counting braking; the air's drag as a slope for the body weight; or a fixed one", async h => {
+  // worked out here: sin a = v^2 / (2 g L), the grade 100 tan a (braking: v^2 / (g L);
+  // air: + 100 x 1/2 rho CdA v^2 / (kg g), rho 1.225, CdA 0.4, 70 kg unless the setting says)
+  const air = (v, kg) => 100 * 0.5 * 1.225 * 0.4 * v * v / ((kg || 70) * 9.80665);
+  const grade = (kmh, L, f) => { const v = kmh / 3.6, x = v * v / (2 * 9.80665 * L) * (f & 2 ? 2 : 1); return 100 * x / Math.sqrt(1 - x * x) + (f & 4 ? air(v, Math.floor(f / 2048)) : 0); };
+  const inc = (m, l, p, f) => h.eval(`${BT}.incline(${m},${l},${JSON.stringify(p)},${f || 0})`);
+  for (const f of [1, 3, 5, 7, 7 + 2048 * 55, 5 + 2048 * 120])
+    assert.near(inc(20, 3, 0, f), grade(9.5, 20, f), 1e-9, "options " + f);
+  assert.eq([1, 3, 5, 7].map(f => inc(20, 1, 0, f).toFixed(1)), ["1.3", "2.5", "1.4", "2.7"]);
+  assert.eq([5, 7, 7 + 2048 * 55, 7 + 2048 * 90].map(f => inc(20, 21, 0, f).toFixed(1)), ["7.7", "14.5", "14.8", "14.3"]);
+  // a fixed incline (8 x (1 + tenths of a percent)): that at every level, whatever the options
+  assert.eq([1, 21].map(l => inc(20, l, 0, 7 + 8 * 26).toFixed(1)), ["2.5", "2.5"]);
+  assert.eq(inc(20, 9, 0, 1 + 8).toFixed(1), "0.0");
+  assert.eq(h.eval(`[${BT}.tmFixed(7), ${BT}.tmFixed(7 + 8 * 26), ${BT}.tmKg(7), ${BT}.tmKg(7 + 2048 * 82)]`), [null, 25, 70, 82]);
+  for (const [m, l, p, kmh] of [[20, 1, 0, 8], [20, 2, 0, 9], [20, 21, 0, 18.5], [15, 1, 0, 8], [18, 3, 4, 9.5], [20, 2, [10, 1], 11]])
+    assert.near(inc(m, l, p), grade(kmh, m), 1e-9, `${m}m level ${l} of ${JSON.stringify(p)}`);
+  // the police test: its table's seconds a shuttle, always on 15m
+  assert.near(inc(20, 5, 3), grade(15 * 3.6 / 5.47, 15), 1e-9);
+  // a custom table's own speeds
+  assert.near(inc(20, 2, "t8.5x7;9x8"), grade(9, 20), 1e-9);
+  // the screens' one decimal: 1.3% at the standard test's start, 6.7% at its end
+  assert.eq([inc(20, 1, 0).toFixed(1), inc(20, 21, 0).toFixed(1), inc(15, 21, 0).toFixed(1)], ["1.3", "6.7", "9.0"]);
+  // the setting: options, a fixed incline to 15% and a weight of 30 to 200 kg; true is on with
+  // braking and air, anything else 6 (off, with them)
+  assert.eq(h.eval(`[0,1,7,true,8,7+8*151,7+8*152,7+2048*30,7+2048*200,7+2048*29,7+2048*201,-1,1.5,"1",undefined].map(${BT}.tmSet)`),
+    [0, 1, 7, 7, 8, 1215, 6, 61447, 409607, 6, 6, 6, 6, 6, 6]);
+  // with the shuttle buzz off (2^19), the weight below it still read
+  const Q = 524288;
+  assert.eq(h.eval(`[${Q + 7},${Q + 7 + 2048 * 80},${Q + 7 + 2048 * 29},${21 * 2 * Q + 5}].map(${BT}.tmSet)`), [Q + 7, Q + 7 + 2048 * 80, 6, 6]);
+  assert.eq(h.eval(`[${BT}.tmKg(${Q + 7 + 2048 * 80}), ${BT}.tmKg(${Q + 7})]`), [80, 70]);
+  assert.near(inc(20, 21, 0, Q + 7 + 2048 * 80), inc(20, 21, 0, 7 + 2048 * 80), 1e-12, "the bit leaves the incline as it is");
+  // a share of the braking (2^20 x 5% steps, with TM_BRAKE): 1 + share times the restart's
+  const B = 1048576;
+  const share = (kmh, L, s) => { const v = kmh / 3.6, x = v * v / (2 * 9.80665 * L) * (1 + s); return 100 * x / Math.sqrt(1 - x * x); };
+  assert.near(inc(20, 10, 0, 3 + 10 * B), share(13, 20, 0.5), 1e-9, "half");
+  assert.near(inc(20, 10, 0, 3 + 19 * B), share(13, 20, 0.95), 1e-9, "95%");
+  assert.near(inc(20, 10, 0, 3), share(13, 20, 1), 1e-9, "all, as ever");
+  assert.eq(h.eval(`[3 + 10 * ${B}, 3, 1, 1 + 10 * ${B}].map(${BT}.tmBrake)`), [50, 100, 0, 0]);
+  assert.eq(h.eval(`[${3 + 10 * B}, ${3 + 19 * B + Q}, ${3 + 20 * B}, ${1 + 10 * B}].map(${BT}.tmSet)`), [3 + 10 * B, 3 + 19 * B + Q, 6, 1 + 10 * B]);
+});
+
 test("other speed progressions: 8.0, 8.5, 9.0... and 8.5, 9.5, 10.0..., levels over a minute", async h => {
   const sp = p => h.eval(`[1,2,3,21].map(function(l){return ${BT}.speed(l,${p})})`);
   assert.eq(sp(1), [8, 8.5, 9, 18]);
@@ -76,6 +117,17 @@ test("cues: 1 buzz a shuttle, 3 at a new level, on the table's times", async h =
   assert.eq(h.eval(`${BT}.status().level`), 2);
 });
 
+test("cues on a treadmill with the shuttle buzz off (TM_QUIET): only each level's", async h => {
+  h.tx(`${BT}.start(20,{tm:${1 + 524288}})`);
+  spyBuzz(h);
+  const t0 = h.eval(`getTime()`);
+  await h.wait(64000);
+  const buzz = h.eval("BUZZ").map(([t, l]) => [Math.round((t - t0) * 100) / 100, l]);
+  assert.eq(buzz.filter(b => b[1] == 300).length, 0, JSON.stringify(buzz));
+  assert.eq(buzz.filter(b => b[1] == 250 && b[0] > 1).length, 3, "three buzzes for level 2");
+  h.tx(`${BT}.cancel()`);
+});
+
 test("stop: result is the last completed shuttle, saved with HR stats", async h => {
   startAgo(h, 20, timeAt(h, 20, 8, 5) + 2); // 2 s into shuttle 6 of level 8
   for (const bpm of [150, 160, 170]) { h.tx(`Bangle.emit("HRM",{bpm:${bpm},confidence:90})`); await h.wait(1000); }
@@ -89,6 +141,22 @@ test("stop: result is the last completed shuttle, saved with HR stats", async h 
   assert(/\nend,[\d.]+,8,5,1320,170,160\n$/.test(readFile(h, res.f)), "log ends with the result");
 });
 
+test("stop: the logs of results gone from the history (past the last 30) are kept, the newest 10 of them", async h => {
+  // 3 results' logs in the history, and 15 older ones that aren't
+  const names = [];
+  for (let i = 0; i < 18; i++) {
+    const f = `beeptest.${1700000000 + i * 1000}.csv`;
+    names.push(f);
+    h.tx(`require("Storage").open(${JSON.stringify(f)},"w").write("start\\n")`);
+  }
+  h.tx(`require("Storage").writeJSON("beeptest.json",${JSON.stringify(names.slice(15).reverse().map((f, i) => ({ t: i, m: 20, p: 0, l: 1, s: 1, d: 20, dur: 9, max: 0, avg: 0, f })))})`);
+  startAgo(h, 20, 20);
+  const res = h.eval(`${BT}.stop(false)`);
+  const left = h.eval('require("Storage").list(/^beeptest\\.\\d+\\.csv\\x01$/).map(function(n){return n.slice(0,-1)})').sort();
+  assert.eq(left, names.slice(5).concat([res.f]).sort(), "the 5 oldest not in the history erased");
+  assert.eq(hist(h).length, 4);
+});
+
 test("stop at a given time (when the button was pressed)", async h => {
   startAgo(h, 15, timeAt(h, 15, 3, 2) + 1);
   const at = h.eval(`${BT}.status().t`);
@@ -97,12 +165,19 @@ test("stop at a given time (when the button was pressed)", async h => {
   assert.eq([res.m, res.l, res.s, res.d], [15, 3, 2, (9 + 10 + 2) * 15]);
 });
 
-test("no shuttle completed: result 0.0; level done: previous level's last shuttle", async h => {
+test("no shuttle completed: result 0.0; level done: the next level reached, 2.0 not 1.7", async h => {
   h.tx(`${BT}.start(20)`);
   await h.wait(3000);
   assert.eq(h.eval(`(function(r){return [r.l,r.s]})(${BT}.stop(false))`), [0, 0]);
   startAgo(h, 20, timeAt(h, 20, 2, 0) + 1);
-  assert.eq(h.eval(`(function(r){return [r.l,r.s]})(${BT}.stop(false))`), [1, 7]);
+  assert.eq(h.eval(`(function(r){return [r.l,r.s]})(${BT}.stop(false))`), [2, 0]);
+});
+
+test("score: a level's last shuttle is the next level's 0, for older results and edits", async h => {
+  assert.eq(h.eval(`[${BT}.score(20, 0, 1, 7), ${BT}.score(20, 0, 1, 6), ${BT}.score(20, 0, 2, 0), ${BT}.score(20, 0, 21, 16), ${BT}.score(20, 0, 0, 0), ${BT}.score(undefined, undefined, 7, 10)]`),
+    ["2.0", "1.6", "2.0", "21.16", "0.0", "8.0"]);
+  assert.eq(h.eval(`[${BT}.score(18, 3, 2, 8), ${BT}.score(10, "t8.5x7;9x8", 1, 7), ${BT}.score(10, "t8.5x7;9x8", 2, 8)]`),
+    ["3.0", "2.0", "2.8"]);
 });
 
 test("finishing level 21 ends the test with 21.16", async h => {
@@ -186,7 +261,7 @@ test("a full storage doesn't stop the cues or leave the test stuck", async h => 
   assert.eq(h.eval(`${BT}.status().level`), 2);
   assert(h.eval("BUZZ.length") >= 8, "cues: " + h.eval("BUZZ.length"));
   const res = h.eval(`${BT}.stop(false)`);
-  assert.eq([res.l, res.s], [1, 7]);
+  assert.eq([res.l, res.s], [2, 0]);
   assert(!h.eval(`${BT}.active()`));
   assert.eq(h.eval('require("Storage").read("beeptest.state.json")===undefined'), true);
   h.errors.length = 0; // the logged "full" errors are expected
@@ -232,7 +307,7 @@ test("the phone setting the clock mid-test doesn't move the test", async h => {
   assert.eq(h.eval("BUZZ.filter(function(b){return b[1]==300}).length"), 6, "every shuttle cued once");
   const st = h.eval('require("Storage").readJSON("beeptest.state.json")');
   const res = h.eval(`${BT}.stop(false)`);
-  assert.eq([res.l, res.s], [1, 7]);
+  assert.eq([res.l, res.s], [2, 0]);
   assert.eq(h.eval("setTime.toString()"), fake, "setTime put back");
   const log = BeepLog.parse(readFile(h, res.f));
   assert.near(log.startMs, res.t, 1, "export uses the corrected start");
@@ -298,8 +373,8 @@ test("courses and speeds: what's valid, and the text form", async h => {
   assert.eq([5, 18, 100].map(course), [5, 18, 100]);
   assert.eq([4, 101, 17.5, "18", null, -20].map(course), [null, null, null, null, null, null]);
   const prog = p => h.eval(`${BT}.prog(${JSON.stringify(p)})`);
-  assert.eq([0, 1, 2, 3, 4].map(prog), [0, 1, 2, 3, 4], "3: the UK police test, 4: 8.5, 9.0, 9.5...");
-  assert.eq([5, -1, 1.5, 3.5, "1", "3", "4", true, null].map(prog), [null, null, null, null, null, null, null, null, null]);
+  assert.eq([0, 1, 2, 3, 4, 5].map(prog), [0, 1, 2, 3, 4, 5], "3: the UK police test, 4: 8.5, 9.0, 9.5..., 5: police, printed");
+  assert.eq([6, -1, 1.5, 3.5, "1", "3", "4", true, null].map(prog), [null, null, null, null, null, null, null, null, null]);
   assert.eq(prog([8.5, 0.25]), [8.5, 0.25]);
   assert.eq(prog([8.504, 0.255]), [8.5, 0.26], "rounded to 2 decimals");
   assert.eq(prog([2.996, 0]), [3, 0], "rounded, then checked");
@@ -453,8 +528,8 @@ test("custom table: one level, and 21 (the most)", async h => {
   assert.eq(atT(h, 18, 1e9, T21).slice(3), [true, 21, 99]);
   // level 2 is one shuttle: 1.1 from its start to level 3's
   assert.eq(atT(h, 18, at[1] + 0.001, T21).slice(0, 2), [2, 0]);
-  assert.eq(atT(h, 18, at[2] - 0.001, T21), [2, 0, 7, false, 1, 7], "2.0 is the end of level 1");
-  assert.eq(atT(h, 18, at[2] + 0.001, T21), [3, 0, 8, false, 2, 1], "level 3 began: 2.1");
+  assert.eq(atT(h, 18, at[2] - 0.001, T21), [2, 0, 7, false, 2, 0], "the end of level 1 is 2.0");
+  assert.eq(atT(h, 18, at[2] + 0.001, T21), [3, 0, 8, false, 3, 0], "level 3 began: 3.0");
 });
 
 test("custom table: what's valid (only its own form), and the text form", async h => {
@@ -609,10 +684,10 @@ test("custom table: run to its end after the last level, every cue on the table'
 // ---------- the UK police 15 m test (progression 3) ----------
 
 /* Its table, written out here rather than read from lib.js: [shuttles,
-   seconds a shuttle] for levels 1 to 13. 1 to 5 are the College of
-   Policing's timings, 6 to 13 the commonly published 15 m table. */
-const POLICE = [[7, 6.9], [8, 6.4], [8, 6.1], [8, 5.6], [9, 5.5], [9, 5.13], [10, 4.97], [10, 4.78], [10, 4.59],
-  [11, 4.39], [11, 4.16], [12, 3.92], [12, 3.85]];
+   seconds a shuttle] for levels 1 to 17, timed from the College of
+   Policing's own recording. */
+const POLICE = [[7, 6.826], [8, 6.429], [8, 6.075], [8, 5.752], [9, 5.47], [9, 5.213], [10, 4.976], [10, 4.757],
+  [10, 4.561], [11, 4.377], [11, 4.21], [12, 4.049], [12, 3.907], [13, 3.777], [13, 3.648], [13, 3.534], [14, 3.42]];
 /* When each level starts, and the end (at[13]): the seconds added a
    shuttle at a time, as the engine adds them */
 const policeAt = (() => {
@@ -625,49 +700,50 @@ const policeAt = (() => {
 const policeAtT = (h, t, m) => h.eval(`(function(b){var p=b.position(${m || 15},${t},3),r=b.result(${m || 15},p,3);` +
   `return [p.level,p.shuttle,p.total,p.done,r.l,r.s]})(${BT})`);
 
-test("police test: 13 levels, each its own shuttles and seconds a shuttle, the speed from them", async h => {
+test("police test: 17 levels, each its own shuttles and seconds a shuttle, the speed from them", async h => {
   assert.eq(h.eval(`${BT}.shuttles(15,3)`), POLICE.map(r => r[0]));
-  assert.eq(h.eval(`[1,2,3,4,5,6,7,8,9,10,11,12,13].map(function(l){return ${BT}.shuttleTime(15,l,3)})`), POLICE.map(r => r[1]));
-  h.eval(`[1,2,3,4,5,6,7,8,9,10,11,12,13].map(function(l){return ${BT}.speed(l,3)})`)
+  assert.eq(h.eval(`[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].map(function(l){return ${BT}.shuttleTime(15,l,3)})`), POLICE.map(r => r[1]));
+  h.eval(`[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].map(function(l){return ${BT}.speed(l,3)})`)
     .forEach((v, i) => assert.near(v, 15 * 3.6 / POLICE[i][1], 1e-9, "level " + (i + 1) + "'s km/h"));
-  assert.near(h.eval(`${BT}.speed(1,3)`), 7.83, 0.005, "7.8 km/h at level 1");
-  assert.eq(h.eval(`${BT}.position(15,1e9,3).total`), 125, "125 shuttles in all");
-  for (let l = 1; l <= 13; l++) {
+  assert.near(h.eval(`${BT}.speed(1,3)`), 7.91, 0.005, "7.9 km/h at level 1");
+  assert.eq(h.eval(`${BT}.position(15,1e9,3).total`), 178, "178 shuttles in all");
+  for (let l = 1; l <= 17; l++) {
     // each level starts where the table says, on its first shuttle
     assert.eq(policeAtT(h, policeAt[l - 1] + 0.001).slice(0, 2), [l, 0], "level " + l);
-    const next = l < 13 ? timeAt(h, 15, l + 1, 0, 3) : timeAt(h, 15, 13, 12, 3); // (there's no level 14)
+    const next = l < 17 ? timeAt(h, 15, l + 1, 0, 3) : timeAt(h, 15, 17, 14, 3); // (there's no level 18)
     assert.near(next - timeAt(h, 15, l, 0, 3), POLICE[l - 1][0] * POLICE[l - 1][1], 1e-9, "level " + l + "'s length");
   }
   // always 15 m: any course, or none, is the same test
   for (const m of [20, 18, 5, 100, "undefined"]) {
     assert.eq(h.eval(`${BT}.shuttles(${m},3)`), POLICE.map(r => r[0]), m + " m");
     assert.eq(policeAtT(h, 300.5, m), policeAtT(h, 300.5), m + " m");
-    assert.eq(h.eval(`${BT}.shuttleTime(${m},5,3)`), 5.5);
+    assert.eq(h.eval(`${BT}.shuttleTime(${m},5,3)`), 5.47);
   }
   assert.eq(h.eval(`[${BT}.courseFor(20,3),${BT}.courseFor(18,0),${BT}.courseFor(17.5,0),${BT}.courseFor(18,[8,0.5])]`), [15, 18, 20, 18]);
   // the other progressions are as they were
   assert.eq(h.eval(`${BT}.shuttles(15,0)`), h.eval(`${BT}.TESTS[15]`));
 });
 
-test("police test: 5.4 (35 shuttles, 525 m) at 215.1 s, and the end after level 13", async h => {
-  assert.near(policeAt[4] + 4 * 5.5, 215.1, 1e-9, "7*6.9 + 8*6.4 + 8*6.1 + 8*5.6 + 4*5.5");
-  assert.eq(policeAtT(h, 215.09), [5, 3, 34, false, 5, 3]);
-  const at54 = policeAtT(h, 215.1);
-  assert.eq(at54, [5, 4, 35, false, 5, 4], "5.4 at 215.1 s");
+test("police test: 5.4 (35 shuttles, 525 m) at 215.71 s, and the end after level 17", async h => {
+  const t54 = policeAt[4] + 4 * 5.47;
+  assert.near(t54, 215.71, 1e-9, "7*6.826 + 8*6.429 + 8*6.075 + 8*5.752 + 4*5.47");
+  assert.eq(policeAtT(h, t54 - 0.01), [5, 3, 34, false, 5, 3]);
+  const at54 = policeAtT(h, t54 + 0.001);
+  assert.eq(at54, [5, 4, 35, false, 5, 4], "5.4 at 215.71 s");
   assert.eq(at54[2] * 15, 525, "525 m");
-  // the end: 13.12, 125 shuttles, 1875 m, at about 10:19
-  const end = policeAt[13];
-  assert.near(end, 619.46, 1e-6);
-  assert.eq(policeAtT(h, end - 0.01), [13, 11, 124, false, 13, 11]);
-  assert.eq(policeAtT(h, end + 0.01), [13, 12, 125, true, 13, 12]);
-  assert.eq(policeAtT(h, 1e9), [13, 12, 125, true, 13, 12]);
+  // the end: 17.14, 178 shuttles, 2670 m, at about 13:33
+  const end = policeAt[17];
+  assert.near(end, 813.193, 1e-6);
+  assert.eq(policeAtT(h, end - 0.01), [17, 13, 177, false, 17, 13]);
+  assert.eq(policeAtT(h, end + 0.01), [17, 14, 178, true, 17, 14]);
+  assert.eq(policeAtT(h, 1e9), [17, 14, 178, true, 17, 14]);
   assert.near(h.eval(`${BT}.position(15,1e9,3).nextAt`), end, 1e-9);
 });
 
 test("police test: the result where it's stopped", async h => {
   // [seconds in, result, distance]
-  for (const [t, l, s, d] of [[5, 0, 0, 0], [7, 1, 1, 15], [48.4, 1, 7, 105], [100, 2, 8, 225], [215.2, 5, 4, 525],
-    [400, 9, 2, 1065], [600, 13, 6, 1785]]) {
+  for (const [t, l, s, d] of [[5, 0, 0, 0], [7, 1, 1, 15], [48.4, 2, 0, 105], [100, 3, 0, 225], [216, 5, 4, 525],
+    [400, 9, 2, 1065], [600, 13, 6, 1785], [800, 17, 10, 2610]]) {
     startAgo(h, 15, t, { p: 3 });
     const res = h.eval(`${BT}.stop(false)`);
     assert.eq([res.m, res.p, res.l, res.s, res.d], [15, 3, l, s, d], t + " s in");
@@ -675,7 +751,21 @@ test("police test: the result where it's stopped", async h => {
   }
 });
 
-test("police test: a full run on an 18 m setting, on 15 m by the table, ends 13.12 by itself", async h => {
+test("police test on the College's printed times (p 5): levels 1 to 5 its table's, the rest the recording's, 5.4 at 215.1 s", async h => {
+  const printed = [6.9, 6.4, 6.1, 5.6, 5.5].concat(POLICE.slice(5).map(r => r[1]));
+  assert.eq(h.eval(`${BT}.shuttles(18,5)`), POLICE.map(r => r[0]), "the same shuttles, on 15 m");
+  assert.eq(h.eval(`[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].map(function(l){return ${BT}.shuttleTime(20,l,5)})`), printed);
+  assert.eq(h.eval(`[${BT}.courseFor(20,5),${BT}.isPolice(5),${BT}.isPolice(3),${BT}.isPolice(4)]`), [15, true, true, false]);
+  const at = (t) => h.eval(`(function(b){var p=b.position(15,${t},5);return [p.level,p.shuttle,p.total,p.done]})(${BT})`);
+  assert.eq(at(215.09), [5, 3, 34, false]);
+  assert.eq(at(215.11), [5, 4, 35, false], "5.4 at 215.1 s (3:35)");
+  assert.eq(at(1e9), [17, 14, 178, true]);
+  startAgo(h, 15, 216, { p: 5 });
+  const res = h.eval(`${BT}.stop(false)`);
+  assert.eq([res.m, res.p, res.l, res.s, res.d], [15, 5, 5, 4, 525]);
+});
+
+test("police test: a full run on an 18 m setting, on 15 m by the table, ends 17.14 by itself", async h => {
   spyBuzz(h);
   const t0 = h.eval("getTime()");
   h.tx(`${BT}.start(18,{p:3})`);
@@ -684,29 +774,29 @@ test("police test: a full run on an 18 m setting, on 15 m by the table, ends 13.
   assert(/^start,\d+,-?\d+,15,3$/.test(readFile(h, st.file).split("\n")[0]), "the start line: " + readFile(h, st.file).split("\n")[0]);
   let s = h.eval(`${BT}.status()`);
   assert.eq([s.m, s.p, s.level, s.shuttle, s.shuttles], [15, 3, 1, 0, 7]);
-  assert.near(s.speed, 54 / 6.9, 1e-9);
-  assert.near(s.dur, 6.9, 1e-9, "the shuttle's time from the table");
+  assert.near(s.speed, 54 / 6.826, 1e-9);
+  assert.near(s.dur, 6.826, 1e-9, "the shuttle's time from the table");
   const i = h.eval(`${BT}.info()`);
   assert.eq([i.m, i.p], [15, 3]);
-  await h.wait(Math.round((policeAt[4] + 4 * 5.5) * 1000) + 100);
+  await h.wait(Math.round((policeAt[4] + 4 * 5.47) * 1000) + 100);
   s = h.eval(`${BT}.status()`);
-  assert.eq([s.level, s.shuttle, s.total, s.dist, s.shuttles], [5, 4, 35, 525, 9], "5.4 at 215.1 s");
+  assert.eq([s.level, s.shuttle, s.total, s.dist, s.shuttles], [5, 4, 35, 525, 9], "5.4 at 215.71 s");
   assert(h.eval(`${BT}.active()`));
-  await h.wait(Math.round((policeAt[13] - policeAt[4] - 22) * 1000) + 2000);
-  assert(!h.eval(`${BT}.active()`), "it ended after level 13");
+  await h.wait(Math.round((policeAt[17] - policeAt[4] - 4 * 5.47) * 1000) + 2000);
+  assert(!h.eval(`${BT}.active()`), "it ended after level 17");
   const res = hist(h)[0];
-  assert.eq([res.m, res.p, res.l, res.s, res.d, res.dur], [15, 3, 13, 12, 1875, 619]);
+  assert.eq([res.m, res.p, res.l, res.s, res.d, res.dur], [15, 3, 17, 14, 2670, 813]);
   // the cues on the table's times: three at each level (and the start), one a shuttle
   const buzz = h.eval("BUZZ").map(([t, l]) => [t - t0, l]);
   const level = buzz.filter(b => b[1] == 250).map(b => b[0]);
-  assert.eq(level.length, 13 * 3, "three buzzes at each of the 13 levels");
-  for (let l = 1; l <= 13; l++) assert.near(level[(l - 1) * 3], policeAt[l - 1], 0.05, "level " + l);
-  assert.eq(buzz.filter(b => b[1] == 300).length, 125 - 13, "a buzz for every other shuttle");
+  assert.eq(level.length, 17 * 3, "three buzzes at each of the 17 levels");
+  for (let l = 1; l <= 17; l++) assert.near(level[(l - 1) * 3], policeAt[l - 1], 0.05, "level " + l);
+  assert.eq(buzz.filter(b => b[1] == 300).length, 178 - 17, "a buzz for every other shuttle");
   // the log: every level, the end line
   const log = BeepLog.parse(readFile(h, res.f));
   assert.eq([...new Set(log.samples.map(x => x.level))], POLICE.map((_, i) => i + 1));
-  assert.eq([log.course, log.end.level, log.end.shuttle, log.end.dist], [15, 13, 12, 1875]);
-  assert.near(log.end.t, policeAt[13], 0.06);
+  assert.eq([log.course, log.end.level, log.end.shuttle, log.end.dist], [15, 17, 14, 2670]);
+  assert.near(log.end.t, policeAt[17], 0.06);
 });
 
 // ---------- a start in the future: the countdown ----------

@@ -40,17 +40,19 @@
 //! plays the cues it returns ([`beep`], the beeps when the test settings'
 //! "Beep on the phone" is on, the police roles' bell when "Role levels on
 //! the rings" and "Bell at each role's level" are: `run::Cue::plays`), then
-//! says what Settings' "Say at each new level" has of each level begun
-//! ([`say`], `run::NewLevel::words`), and keeps the screen on while a test
-//! counts down or runs ([`keep_screen_on`]), and the app running with it
-//! ([`keep_running`]: closing the app then stops the test, the watch's
-//! too, through [`closing`]), getting the voice ready as it
-//! starts when any of those three is on ([`ready_voice`]: it goes with the
-//! tones once the test is over). The cues and what's said come only from
-//! the UI's frames, so only while the app is on screen; a line still
-//! waiting for its cues to end, or being said, is dropped as the test ends
-//! (`Beeper.screen` off) or the app leaves the screen (on Android,
-//! `android/ui_loop.rs`'s `suspended`, `Beeper.hush`). The test's lines (`beeptest-live`, `-start`,
+//! says, in one line, the roles whose standard was just reached with "Say
+//! each role reached" (`run::Reached::words`) and what Settings' "Say at
+//! each new level" has of each level begun ([`say`],
+//! `run::NewLevel::words`), and keeps the screen on while a test counts
+//! down or runs ([`keep_screen_on`]), getting the voice ready as it starts
+//! when any of those is on ([`ready_voice`], `TestSettings::speaks`: it goes with the
+//! tones once the test is over). The cues and what's said come from the
+//! frames: the UI's while it draws, and on Android the test clock's
+//! ([`start_test_clock`]) once those stop, with the screen off or the app
+//! in the background, so the test beeps on (`TestService`, started with
+//! the screen kept on, keeps the process and the CPU going meanwhile). A
+//! line still waiting for its cues to end, or being said, is dropped as
+//! the test ends (`Beeper.screen` off). The test's lines (`beeptest-live`, `-start`,
 //! `-stop`) are held back during an update like the sync's: the test goes
 //! on, by the phone's clock.
 //!
@@ -63,7 +65,7 @@
 //! whichever thread the input came on.
 
 use crate::link::{self, WatchEvent};
-use crate::run::{Clock, Snapshot};
+use crate::run::{self, Clock, Snapshot};
 use crate::store::{Store, TestSettings, WatchState};
 use crate::sync::{Engine, Input, Output, Progress};
 use crate::watch_app::{self, Update, Updater};
@@ -84,6 +86,11 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 static REPAINT: Mutex<Option<egui::Context>> = Mutex::new(None);
 /// Whether [`keep_screen_on`] was last told on.
 static SCREEN_ON: AtomicBool = AtomicBool::new(false);
+/// What [`motion_sensors`] was last told.
+static MOTION_ON: AtomicBool = AtomicBool::new(false);
+/// When the last test frame was dispatched, from the UI or the test clock
+/// ([`mono_s`], as `f64` bits).
+static LAST_FRAME: AtomicU64 = AtomicU64::new(0);
 
 /// The process's one store, opened on `files_dir` the first time (the
 /// activity and the broadcast receivers run in the same process and share
@@ -114,7 +121,12 @@ pub fn dispatch(input: Input) {
     let Some(store) = store() else {
         return log::error!("input before the store opened: {input:?}");
     };
-    let (changed, cues, said, active) = {
+    // The app opened or asked to sync: the server too, if signed in to one.
+    let server = matches!(input, Input::Opened | Input::SyncNow);
+    if matches!(input, Input::Test(run::Input::Frame)) {
+        LAST_FRAME.store(mono_s().to_bits(), Ordering::Relaxed);
+    }
+    let (changed, cues, said, reached, active, motion) = {
         let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
         let engine = engine.get_or_insert_with(Engine::new);
         let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -148,11 +160,13 @@ pub fn dispatch(input: Input) {
         let mut changed = false;
         let mut cues = Vec::new();
         let mut said = Vec::new();
+        let mut reached = Vec::new();
         if !(updating && only_asks) {
             let output = engine.handle_at(&store, input, clock);
             changed = send(&output, updating);
             cues = output.cues;
             said = output.say;
+            reached = output.reached;
         }
         // The update is over: sync (any round started meanwhile had its
         // lines held back), unless it installed and the watch's own state
@@ -163,38 +177,56 @@ pub fn dispatch(input: Input) {
         if sync && !updating && !(installed && engine.progress().active()) {
             changed |= send(&engine.handle_at(&store, Input::SyncNow, clock), false);
         }
-        (changed, cues, said, engine.test_active())
+        (
+            changed,
+            cues,
+            said,
+            reached,
+            engine.test_active(),
+            engine.wants_motion(),
+        )
     };
     if changed {
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
-    if !cues.is_empty() || !said.is_empty() {
+    // Results that changed go to the server too, after a test rather than
+    // during it.
+    if (server || changed) && !active {
+        crate::server::sync_soon(&store);
+    }
+    if !cues.is_empty() || !said.is_empty() || !reached.is_empty() {
         let settings = store.test_settings();
-        for cue in cues.into_iter().filter(|c| c.plays(&settings)) {
+        for cue in run::sounds(&cues, &settings) {
             beep(cue);
         }
         // After the beeps: the voice waits for them to finish.
-        for text in said.iter().filter_map(|l| l.words(settings.say)) {
+        if let Some(text) = run::words(&reached, &said, &settings) {
             say(&text);
         }
     }
     if SCREEN_ON.swap(active, Ordering::Relaxed) != active {
-        if active && store.test_settings().say.any() {
+        if active && store.test_settings().speaks() {
             ready_voice();
         }
         keep_screen_on(active);
-        keep_running(active);
+        #[cfg(target_os = "android")]
+        if active {
+            start_test_clock();
+        }
+    }
+    if MOTION_ON.swap(motion, Ordering::Relaxed) != motion {
+        motion_sensors(motion);
     }
     repaint();
 }
 
-/// The app is being closed (swiped away in Recents; on Android the
-/// activity finishing, or `TestService` hearing its task was removed): a
-/// test counting down or running ends as Stop & save ends it, and so does
-/// the watch's in step with it ([`crate::run::Input::Closed`]), so the
-/// watch doesn't run on alone. Then waits (at most [`CLOSING_WAIT`]) for
-/// the direct link to have written the line, since the process ends next.
-/// Nothing with no test.
+/// The app is being closed (swiped away in Recents; on Android
+/// `MainActivity` finishing, or `TestService` hearing its task was
+/// removed): a test counting down or running ends as Stop & save ends it,
+/// and so does the watch's in step with it ([`crate::run::Input::Closed`]),
+/// so the watch doesn't run on alone. Then waits (at most
+/// [`CLOSING_WAIT`]) for the direct link to have written the line, since
+/// the process ends next. Nothing with no test.
 pub fn closing() {
     if !test_active() {
         return;
@@ -224,6 +256,63 @@ pub fn test_active() -> bool {
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .is_some_and(Engine::test_active)
+}
+
+/// How long the test clock sleeps between looks.
+#[cfg(target_os = "android")]
+const CLOCK_EVERY: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// The UI's frames count as stopped after this long without one, s (it
+/// draws one every 16 ms or so while a test runs on screen).
+#[cfg(target_os = "android")]
+const FRAMES_GONE_S: f64 = 0.05;
+
+/// The test clock is running.
+#[cfg(target_os = "android")]
+static CLOCK_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Starts the test clock, unless it's running: a thread that, while a
+/// test counts down or runs, gives it the frames (and the motion sensors'
+/// readings) the UI stops giving when the screen goes off or the app goes
+/// to the background, so its cues still play and its levels are still
+/// said. While the UI draws, it leaves the frames to it.
+#[cfg(target_os = "android")]
+fn start_test_clock() {
+    if CLOCK_RUNNING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("test clock".into())
+        .spawn(test_clock);
+    if let Err(e) = spawned {
+        CLOCK_RUNNING.store(false, Ordering::Release);
+        log::error!("can't start the test clock: {e}");
+    }
+}
+
+#[cfg(target_os = "android")]
+fn test_clock() {
+    loop {
+        std::thread::sleep(CLOCK_EVERY);
+        if !test_active() {
+            CLOCK_RUNNING.store(false, Ordering::Release);
+            // A test that started meanwhile found this one still running
+            // and left the frames to it.
+            if test_active() && !CLOCK_RUNNING.swap(true, Ordering::AcqRel) {
+                continue;
+            }
+            return;
+        }
+        let last = f64::from_bits(LAST_FRAME.load(Ordering::Relaxed));
+        // The last frame, the UI's or this one's.
+        if mono_s() - last >= FRAMES_GONE_S {
+            let readings = take_motion();
+            if !readings.is_empty() {
+                dispatch(Input::Test(run::Input::Motion(readings)));
+            }
+            dispatch(Input::Test(run::Input::Frame));
+        }
+    }
 }
 
 /// Sends the engine's lines, unless an update is on its way (then they're
@@ -297,7 +386,25 @@ pub fn watch_app_update() -> Update {
 /// logged and dropped if refused.
 pub fn from_watch(extras: &BTreeMap<String, String>) {
     match link::parse_event(extras) {
-        Ok(event) => dispatch(Input::Watch(event)),
+        Ok(event) => {
+            // The settings a `state` says, beside the lines sent
+            // (`send_line`): what a setting that won't stay put went by.
+            if let WatchEvent::State(s) = &event {
+                log::info!(
+                    "watch state: m {} p {:?} gps {} miss {:?} tm {:?} mt {:?} mw {:?} n {:?} sn {:?}",
+                    s.m,
+                    s.p,
+                    s.gps,
+                    s.miss,
+                    s.tm,
+                    s.mt,
+                    s.mw,
+                    s.n,
+                    s.sn
+                );
+            }
+            dispatch(Input::Watch(event))
+        }
         Err(why) => log::warn!("watch event refused: {why}"),
     }
 }
@@ -362,7 +469,27 @@ pub fn now_ms() -> i64 {
 pub fn mono_s() -> f64 {
     static START: OnceLock<f64> = OnceLock::new();
     let now = boot_s();
-    now - *START.get_or_init(|| now)
+    (now - *START.get_or_init(|| now)) * fast()
+}
+
+/// The desktop's `BEEP_FAST`: its clock runs that many times as fast (for
+/// screenshots of a test well under way). 1 on the phone.
+fn fast() -> f64 {
+    #[cfg(not(target_os = "android"))]
+    {
+        static FAST: OnceLock<f64> = OnceLock::new();
+        *FAST.get_or_init(|| {
+            std::env::var("BEEP_FAST")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .filter(|&f: &f64| f > 0.0)
+                .unwrap_or(1.0)
+        })
+    }
+    #[cfg(target_os = "android")]
+    {
+        1.0
+    }
 }
 
 /// `CLOCK_BOOTTIME`, seconds: monotonic, and counting suspend (a Linux
@@ -395,10 +522,20 @@ pub const HAS_BLUETOOTH: bool = cfg!(target_os = "android");
 
 #[cfg(target_os = "android")]
 pub use android::{
-    beep, density, flush_link, font_scale, keep_running, keep_screen_on, keep_watch,
-    keyboard_wanted, leave, light_bars, nav_bar_px, ready_voice, restart_keyboard, say, send_line,
-    share_file, status_bar_px, system_dark,
+    allow_notice, beep, density, device_name, flush_link, font_scale, install_apk, keep_screen_on,
+    keep_watch, keyboard_wanted, leave, light_bars, motion_sensors, nav_bar_px, notice_shown,
+    ready_voice, restart_keyboard, say, scan_qr, send_line, share_file, status_bar_px, system_dark,
+    take_motion,
 };
+
+/// Whether [`scan_qr`] does anything here: the phone has Google's code
+/// scanner, the desktop has no camera to scan with.
+pub const CAN_SCAN: bool = cfg!(target_os = "android");
+
+/// Opens the camera to scan a server's QR code (Android only): what it
+/// reads goes to [`crate::server::set_pending_link`].
+#[cfg(not(target_os = "android"))]
+pub fn scan_qr() {}
 
 #[cfg(target_os = "android")]
 pub use android::ble::{
@@ -527,6 +664,12 @@ pub fn voice_ready() -> bool {
 /// tones and the voice go). [`dispatch`] calls it when a test starts
 /// counting down and when it's over. The desktop logs it;
 /// [`screen_kept_on`] says the last.
+/// Waits, at most `max`, for the lines sent to have gone (Android: the
+/// direct link's writes; Gadgetbridge's broadcast has gone once sent). The
+/// desktop has nothing to wait for.
+#[cfg(not(target_os = "android"))]
+pub fn flush_link(_max: std::time::Duration) {}
+
 #[cfg(not(target_os = "android"))]
 pub fn keep_screen_on(on: bool) {
     log::info!("screen kept on: {on}");
@@ -539,37 +682,56 @@ pub fn keep_screen_on(on: bool) {
 #[cfg(not(target_os = "android"))]
 static KEPT_ON: AtomicBool = AtomicBool::new(false);
 
+/// Starts the phone's motion sensors (the rotation vector and the
+/// accelerometer), or stops them: a test the phone runs alone with Auto
+/// stop on ([`crate::turns`]). [`dispatch`] calls it as that starts and
+/// ends. The desktop has none: it can pretend a runner carries it
+/// (`BEEP_PHONE_RUNNER`, [`take_motion`]).
+#[cfg(not(target_os = "android"))]
+pub fn motion_sensors(on: bool) {
+    log::info!("motion sensors: {on}");
+    *DESK_MOTION.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// The desktop's pretend runner: when its readings got to, mono s.
+#[cfg(not(target_os = "android"))]
+static DESK_MOTION: Mutex<Option<f64>> = Mutex::new(None);
+
+/// The sensors' readings since the last call (the UI's frame passes them
+/// on: `crate::run::Input::Motion`), oldest first, timed on [`mono_s`]'s
+/// clock. The desktop, with `BEEP_PHONE_RUNNER` set, pretends a runner has
+/// the phone ([`crate::turns::pretend`]: `late` for one who's late from
+/// the 6th beep on, `still` for the phone left on the floor, anything else
+/// one who turns in time).
+#[cfg(not(target_os = "android"))]
+pub fn take_motion() -> Vec<crate::turns::Motion> {
+    let Ok(how) = std::env::var("BEEP_PHONE_RUNNER") else {
+        return Vec::new();
+    };
+    if !MOTION_ON.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+    let snap = test_snapshot(&WatchState::default(), &TestSettings::default());
+    let now = mono_s();
+    let mut last = DESK_MOTION.lock().unwrap_or_else(|e| e.into_inner());
+    let from = last.unwrap_or(now - 0.1).max(now - 5.0);
+    *last = Some(now);
+    let mut out = Vec::new();
+    let mut at = from + 0.02;
+    while at <= now {
+        // (the snapshot's `t` is now's)
+        let t = snap.t - (now - at);
+        out.extend(crate::turns::pretend(&how, snap.m, snap.p, t, at));
+        at += 0.02;
+    }
+    out
+}
+
 /// What [`keep_screen_on`] was last told (the desktop only, for the tests).
 #[cfg(not(target_os = "android"))]
 pub fn screen_kept_on() -> bool {
     KEPT_ON.load(Ordering::Relaxed)
 }
-
-/// Keeps the app running while a test counts down or runs, or lets it go
-/// (Android: `TestService`, a foreground service, so that swiping the app
-/// away in Recents closes it in order, through [`closing`], and doesn't
-/// just end the process). [`dispatch`] calls it with [`keep_screen_on`].
-/// The desktop logs it; [`kept_running`] says the last.
-#[cfg(not(target_os = "android"))]
-pub fn keep_running(on: bool) {
-    log::info!("kept running: {on}");
-    KEPT_RUNNING.store(on, Ordering::Relaxed);
-}
-
-#[cfg(not(target_os = "android"))]
-static KEPT_RUNNING: AtomicBool = AtomicBool::new(false);
-
-/// What [`keep_running`] was last told (the desktop only, for the tests).
-#[cfg(not(target_os = "android"))]
-pub fn kept_running() -> bool {
-    KEPT_RUNNING.load(Ordering::Relaxed)
-}
-
-/// Waits, at most `max`, for the lines sent to have gone (Android: the
-/// direct link's writes; Gadgetbridge's broadcast has gone once sent). The
-/// desktop has nothing to wait for.
-#[cfg(not(target_os = "android"))]
-pub fn flush_link(_max: std::time::Duration) {}
 
 /// Offers the file at `path` (in the store's `exports/`) to other apps
 /// with the share sheet (Android, through the `FileProvider`). On the
@@ -577,6 +739,15 @@ pub fn flush_link(_max: std::time::Duration) {}
 #[cfg(not(target_os = "android"))]
 pub fn share_file(path: &Path, mime: &str) -> Result<(), String> {
     log::info!("share: {} ({mime}) is left in exports/", path.display());
+    Ok(())
+}
+
+/// Hands the APK at `path` (in the store's `updates/`) to Android's
+/// installer, which asks before installing it over this app. The desktop
+/// has nothing to install it on: it's logged and left there.
+#[cfg(not(target_os = "android"))]
+pub fn install_apk(path: &Path) -> Result<(), String> {
+    log::info!("install: {} is left in updates/", path.display());
     Ok(())
 }
 
@@ -618,6 +789,40 @@ pub fn location_off() -> bool {
 /// Asks for "Nearby devices" (Android only).
 #[cfg(not(target_os = "android"))]
 pub fn request_bluetooth() {}
+
+/// Whether Android shows the "Beep test running" notification while a
+/// test runs (`TestService`'s): Technical settings says so. The desktop
+/// has none to show: shown, unless `BEEP_NOTICE=off` pretends otherwise.
+#[cfg(not(target_os = "android"))]
+pub fn notice_shown() -> bool {
+    std::env::var("BEEP_NOTICE").as_deref() != Ok("off")
+}
+
+/// Technical settings' button for that notification: Android asks to
+/// allow notifications, or opens the app's notification settings. The
+/// desktop counts it ([`notice_asked`]).
+#[cfg(not(target_os = "android"))]
+pub fn allow_notice() {
+    log::info!("notification settings");
+    NOTICE_ASKED.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "android"))]
+static NOTICE_ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// How many times [`allow_notice`] was called (the desktop only, for the
+/// tests).
+#[cfg(not(target_os = "android"))]
+pub fn notice_asked() -> u64 {
+    NOTICE_ASKED.load(Ordering::Relaxed)
+}
+
+/// The name a server's Phones page shows for this device: the phone's
+/// model on Android.
+#[cfg(not(target_os = "android"))]
+pub fn device_name() -> String {
+    "Beep Test on the desktop".into()
+}
 
 /// Whether the system is in dark mode, where the app can ask: on the
 /// desktop egui follows the system itself.

@@ -20,14 +20,17 @@
 //! start, each level's (two beeps), the end, each whole second of the
 //! countdown, and the end of each shuttle that is a UK police role's
 //! standard (a bell: [`Cue::Role`]; on other tests at the same level and
-//! shuttle, as the rings' labels are), each once, when the frame that
-//! passes it comes. One that comes more than [`LATE_S`] late (the app was
+//! shuttle, as the rings' labels are), or the runner's own target, or the
+//! personal best's on the test's type (the same bell), each
+//! once, when the frame that passes it comes. One that comes more than [`LATE_S`] late (the app was
 //! in the background) isn't played. With each level's cue from level 2 on
 //! comes what there is to say of it ([`NewLevel`]: its number, its speed,
 //! and the mean of the heart rates the watch sent over the level just
 //! finished, which the test keeps for that, a sum by level), dropped with
 //! its cue when that's late; [`NewLevel::words`] says it in Settings'
-//! "Say at each new level".
+//! "Say at each new level". With each bell come the targets reached there
+//! and whether it passes the personal best ([`Reached`]), said ahead of a new
+//! level's words with Settings' "Say each target and new PB".
 //!
 //! **In step with the watch.** The phone sends `beeptest-live` while the
 //! Test page shows or a test counts down or runs ([`Input::Page`], again
@@ -36,16 +39,22 @@
 //! second with `t`, the seconds since its start when it was sent. The
 //! phone puts the test's start at `received - t`, and keeps the earliest
 //! such estimate for that test (its log's name `f`): the least delayed
-//! message. Heart rate and GPS speed are shown as last heard, and blank
+//! message. The page's clock never jumps to a new estimate: it runs at
+//! most [`SLEW`] faster or slower until it's there (a move over
+//! [`SLEW_MAX_S`] is made at once). Heart rate and GPS speed are shown as last heard, and blank
 //! after [`READING_S`] without one. No `live` for [`LOST_S`] is "lost the
 //! watch": the phone carries on by its own timeline without heart rate,
 //! and picks up again when the watch is heard.
 //!
 //! - **Starting from the phone**: Start begins the countdown at once (the
 //!   start [`COUNTDOWN_S`] from now) and sends `beeptest-start` to a watch
-//!   whose last `state` had `live`. The watch's first `live` for a test
+//!   whose last `state` had `live`. With a watch that takes
+//!   `beeptest-shift` (`state`'s `shift`) the test keeps the phone's time,
+//!   and the watch is asked to move its start to it ([`Align`]); if that
+//!   can't be done the phone follows the watch after all. With an older
+//!   watch app, the watch's first `live` for a test
 //!   (while waiting, any) moves the start to the watch's (a shift of the
-//!   link's delay, during the countdown). No `live` with a test in
+//!   link's delay, during the countdown, caught up with at [`SLEW`]). No `live` with a test in
 //!   [`JOIN_WAIT_S`] (no watch, an older watch app, the link down): the
 //!   phone runs the test alone, and sends `beeptest-stop` with `cancel`, so
 //!   a `beeptest-start` that reaches the watch late doesn't leave a test
@@ -92,6 +101,7 @@
 use crate::link::{self, Ended, Live, LiveRun};
 use crate::store::{Entry, Say, Store, TestSettings, WatchState};
 use crate::tables::{self, Boundary, Prog, Score};
+use crate::turns::{Motion, OnYou, Turned, Turns};
 
 /// How often `beeptest-live` goes again while the Test page shows, s.
 pub const LIVE_REPEAT_S: f64 = 5.0;
@@ -113,6 +123,33 @@ pub const UI_GONE_S: f64 = 3.0;
 const ASKED_WINDOW_S: (f64, f64) = (-2.0, JOIN_WAIT_S + 5.0);
 /// The countdown of a test started on the phone, s.
 pub const COUNTDOWN_S: f64 = link::COUNTDOWN as f64;
+/// How fast the page's clock catches up with a better idea of when the
+/// test starts (the watch's answer to Start, a `live` that came quicker
+/// than the ones before): it runs at most this much faster or slower than
+/// real time until it's there, so the rings never jump (the countdown's
+/// whole ring is only 3 s): seconds moved per second.
+pub const SLEW: f64 = 0.5;
+/// A move bigger than this is made at once, s (as when the phone was
+/// asleep: the rings would take too long to catch up).
+pub const SLEW_MAX_S: f64 = 1.5;
+/// The phone keeps its own time for a test it started when the watch can
+/// move its start ([`Align`]): it asks for a move when the middle of where
+/// the watch's start can be is further than this from its own, s.
+pub const SHIFT_NEAR_S: f64 = 0.03;
+/// The most `beeptest-shift` a test sends.
+pub const SHIFTS: u32 = 3;
+/// None is sent later than this before the start, s (the watch moves
+/// nothing once it has started).
+pub const SHIFT_BEFORE_S: f64 = 0.5;
+/// How long an answer to one is waited for, s.
+pub const SHIFT_WAIT_S: f64 = 2.0;
+/// Once no more is to be sent: with the middle of where the watch's start
+/// can be still further than this from the phone's (a move it didn't make,
+/// an answer that came too late for one), the phone follows the watch
+/// after all, s.
+pub const SHIFT_FAR_S: f64 = 0.1;
+/// A `live`'s `t` has 2 decimals: it can be this far from what it was, s.
+const T_ROUND_S: f64 = 0.005;
 /// How many tests that ended here are remembered, so the watch's `live`
 /// for one (sent before it heard the stop) doesn't bring it back.
 const ENDED: usize = 8;
@@ -128,23 +165,36 @@ pub enum Cue {
     Level,
     /// The end of the test: one long beep.
     End,
+    /// A beep reached late (the phone's own turn detection, on a test it
+    /// runs alone: [`crate::turns`]): two short, low beeps.
+    Late,
     /// A shuttle that is a police role's standard completed
     /// (`crate::police`; on another test than the police test, the same
     /// level and shuttle, or the level's end for one past its shuttles): a
     /// bell, once a standard however many
     /// roles share it. It comes with that instant's shuttle or level cue,
-    /// after it.
+    /// after it. With a shuttle's it's played in the beep's place, at once
+    /// ([`Cue::Bell`], [`sounds`]); with a level's two beeps, after them.
     Role,
+    /// A role's bell in a shuttle's beep's place, on the beat (not after
+    /// the beep): what [`sounds`] makes of a [`Cue::Shuttle`] and the
+    /// [`Cue::Role`] that comes with it, when the bell plays. Never in
+    /// [`Out::cues`].
+    Bell,
 }
 
 impl Cue {
     /// Whether the phone plays it with `settings`: a beep with Beep on the
-    /// phone, the bell with Police role levels on the rings and Bell at each
-    /// role's level (whether the phone beeps or not: the watch may be
-    /// doing the buzzing).
+    /// phone, the bell (a target completed, the personal best passed) with
+    /// Bell at each target (whether the phone beeps or not: the watch may
+    /// be doing the buzzing).
     pub fn plays(self, settings: &TestSettings) -> bool {
         match self {
-            Cue::Role => settings.roles && settings.bell,
+            Cue::Role | Cue::Bell => settings.bell,
+            // On a treadmill with its shuttle beeps off, each level's only.
+            Cue::Shuttle => {
+                settings.beep && !(settings.treadmill() && settings.tm & link::TM_QUIET != 0)
+            }
             _ => settings.beep,
         }
     }
@@ -164,14 +214,19 @@ pub struct NewLevel {
     /// nearest bpm; `None` when none was (the phone alone, the watch lost,
     /// no reading).
     pub bpm: Option<u32>,
+    /// On a treadmill, its incline as the Test page shows it, without the
+    /// percent sign ("4.2"; [`tables::incline`], with the setting's
+    /// options); `None` off one.
+    pub incline: Option<String>,
 }
 
 impl NewLevel {
     /// What the phone says, with Settings' "Say at each new level" `say`:
     /// the parts switched on, in order, as short sentences ("Level 6. 11.5
     /// kilometres an hour. Heart rate 152."), a whole-number speed without
-    /// ".0", the heart rate left out when there's none. `None` when nothing
-    /// is left to say.
+    /// ".0", the heart rate left out when there's none. On a treadmill the
+    /// incline goes with the speed ("11.5 kilometres an hour. Incline 4.1
+    /// percent."). `None` when nothing is left to say.
     pub fn words(&self, say: Say) -> Option<String> {
         let mut parts = Vec::new();
         if say.level {
@@ -180,6 +235,10 @@ impl NewLevel {
         if say.speed {
             let speed = self.speed.strip_suffix(".0").unwrap_or(&self.speed);
             parts.push(format!("{speed} kilometres an hour."));
+            if let Some(incline) = &self.incline {
+                let incline = incline.strip_suffix(".0").unwrap_or(incline);
+                parts.push(format!("Incline {incline} percent."));
+            }
         }
         if say.bpm
             && let Some(bpm) = self.bpm
@@ -188,6 +247,80 @@ impl NewLevel {
         }
         (!parts.is_empty()).then(|| parts.join(" "))
     }
+}
+
+/// Targets completed during a test, or the personal best passed, with
+/// their bell ([`Cue::Role`]): the names of the targets there (the police
+/// roles' short names, `crate::police::Role::short`, and the runner's
+/// own), and whether the test just passed the runner's personal best on
+/// its type (as its shuttle is completed: the ring's fill crosses the
+/// PB line), as the phone says it
+/// (`crate::platform::say`), before what's said of a level begun at the
+/// same instant.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Reached {
+    pub roles: Vec<String>,
+    pub pb: bool,
+}
+
+/// What the phone says as the test passes the personal best.
+pub const PB_PASSED: &str = "Personal best passed.";
+
+impl Reached {
+    /// What the phone says with Settings' "Say each target reached" on:
+    /// the roles, the last two joined by "and" ("PSU level achieved.",
+    /// "Dog handler and Mounted level achieved."), then [`PB_PASSED`] when
+    /// the personal best was passed.
+    pub fn words(&self) -> String {
+        let names = match self.roles.as_slice() {
+            [] => None,
+            [one] => Some(one.to_string()),
+            [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
+        };
+        let roles = names.map(|n| format!("{n} level achieved."));
+        let pb = self.pb.then(|| PB_PASSED.to_string());
+        roles.into_iter().chain(pb).collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// The sounds the phone plays for `cues` (one instant's, in order), as
+/// `settings` have them: each that [`Cue::plays`], except that a shuttle's
+/// beep followed by a role's bell that plays is the bell alone, in the
+/// beep's place ([`Cue::Bell`]), whether the phone beeps or not. A level's
+/// two beeps keep the bell after them.
+pub fn sounds(cues: &[Cue], settings: &TestSettings) -> Vec<Cue> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cues.len() {
+        if cues[i] == Cue::Shuttle
+            && cues.get(i + 1) == Some(&Cue::Role)
+            && Cue::Role.plays(settings)
+        {
+            out.push(Cue::Bell);
+            i += 2;
+            continue;
+        }
+        if cues[i].plays(settings) {
+            out.push(cues[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// What the phone says at one instant of a test, as `settings` have it:
+/// the targets just completed and a personal best passed (with Say each
+/// target reached), then each level begun (Say at each new level), in one
+/// line, as each line said cuts short the one before. `None` when there's
+/// nothing to say.
+pub fn words(reached: &[Reached], levels: &[NewLevel], settings: &TestSettings) -> Option<String> {
+    let roles = reached
+        .iter()
+        .filter(|_| settings.says_reached())
+        .map(Reached::words);
+    let levels = levels.iter().filter_map(|l| l.words(settings.say));
+    let text: Vec<String> = roles.chain(levels).collect();
+    (!text.is_empty()).then(|| text.join(" "))
 }
 
 /// The time, as the engine is given it.
@@ -201,7 +334,7 @@ pub struct Clock {
 }
 
 /// What the test is told (through `crate::sync::Input`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Input {
     /// Start pressed: a test of the phone's settings.
     Start,
@@ -215,6 +348,10 @@ pub enum Input {
     Live(Live),
     /// The UI's frame, or the sync's tick: the cues, the waits, the end.
     Frame,
+    /// The phone's sensors' readings since the last frame (the UI's, just
+    /// before it): its turn detection, on a test it runs alone
+    /// ([`Run::wants_motion`]).
+    Motion(Vec<Motion>),
     /// The direct link to the watch connected (`true`) or dropped.
     Link(bool),
     /// The watch's `state` came: `run`, the test it's counting down or
@@ -234,7 +371,12 @@ impl Input {
     fn is_ui(&self) -> bool {
         matches!(
             self,
-            Input::Start | Input::Stop { .. } | Input::New | Input::Page(_) | Input::Frame
+            Input::Start
+                | Input::Stop { .. }
+                | Input::New
+                | Input::Page(_)
+                | Input::Frame
+                | Input::Motion(_)
         )
     }
 }
@@ -248,6 +390,9 @@ pub struct Out {
     pub cues: Vec<Cue>,
     /// What to say now, after the cues: each level begun.
     pub say: Vec<NewLevel>,
+    /// The targets completed and the personal best passed now, one with
+    /// each [`Cue::Role`]: said before [`Out::say`].
+    pub reached: Vec<Reached>,
     /// The store changed (a result the phone ran alone was saved).
     pub changed: bool,
 }
@@ -307,6 +452,25 @@ pub struct Finished {
     /// `dist` and `dur` are 0 until the watch's result comes with the
     /// sync, and then they're the watch's.
     pub unheard: bool,
+    /// The phone's turn detection stopped it, after this many beeps in a
+    /// row reached late (a test it ran alone).
+    pub late: Option<u32>,
+    /// The treadmill setting it ran on (0 off one), as the snapshot's
+    /// `tm`: what Done says of it, whatever Settings has since.
+    pub tm: u32,
+}
+
+/// Turn detection's count, as the Test page shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Late {
+    /// The late beeps that count: in a row, or with `mt` in the whole test.
+    pub x: u8,
+    /// How many stop the test.
+    pub of: u8,
+    /// Counted in the whole test, not in a row.
+    pub mt: bool,
+    /// Warnings only: the test isn't stopped.
+    pub mw: bool,
 }
 
 /// Everything the Test page draws, at one moment.
@@ -351,6 +515,17 @@ pub struct Snapshot {
     /// GPS speed as last heard, km/h, when the test records it and there
     /// was a fix in the last [`READING_S`].
     pub gps_speed: Option<f64>,
+    /// The watch's turn detection (Auto stop), while it can tell the
+    /// runner's turns. On a test the phone runs alone, the phone's own.
+    pub late: Option<Late>,
+    /// A test the phone runs alone with Auto stop on, and the phone has
+    /// been still a while: it isn't on the runner, and can't see turns.
+    pub off_you: bool,
+    /// On a treadmill (ready: the phone's setting), the treadmill
+    /// setting ([`link::TM_ON`] and its options; 0 off one): the page
+    /// shows the level's incline ([`tables::incline`]), and the next
+    /// level's on a level's last shuttle.
+    pub tm: u32,
     /// When done.
     pub result: Option<Finished>,
     /// Ready, because the test followed was cancelled on the watch (or
@@ -359,6 +534,11 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// On a treadmill.
+    pub fn treadmill(&self) -> bool {
+        self.tm & link::TM_ON != 0
+    }
+
     /// Counting down or running: the screen stays on, every frame is drawn
     /// and the cues play.
     pub fn active(&self) -> bool {
@@ -382,8 +562,18 @@ struct Test {
     m: u32,
     p: Prog,
     gps: bool,
-    /// When `t` is 0, mono s.
+    /// When `t` is 0, mono s: the best idea of it so far. The page's
+    /// clock may still be catching up with it ([`Test::retime`]).
     origin: f64,
+    /// Catching up: the origin the clock had, and when (mono s) the origin
+    /// moved from it.
+    slew: Option<(f64, f64)>,
+    /// The phone keeps its own time, and lines the watch up with it.
+    /// `None`: it follows the watch's.
+    align: Option<Align>,
+    /// The next `live` says where the origin is (lining the watch up was
+    /// given up).
+    rejoin: bool,
     countdown: f64,
     with: With,
     from_phone: bool,
@@ -394,17 +584,66 @@ struct Test {
     /// The heart rate and when it was heard.
     bpm: Option<(u32, f64)>,
     gs: Option<(f64, f64)>,
+    /// The watch's turn detection, as its last `live` said (`None`: off,
+    /// or it can't tell the runner's turns yet).
+    late: Option<Late>,
+    /// Auto stop's setting when it started (0 off, and on a treadmill),
+    /// and how it counts (in the whole test, warnings only).
+    ms: u8,
+    mt: bool,
+    mw: bool,
+    /// On a treadmill, the treadmill setting (0 off one): no turns (so
+    /// no turn detection), the incline shown with its options.
+    tm: u32,
+    /// The phone's own turn detection: running alone with Auto stop on.
+    turns: Option<Turns>,
+    /// It stopped it: scored to this `t` (just past the last beep reached
+    /// in time), after this many late.
+    scored_to: Option<(f64, u8)>,
     /// The cues up to this `t` are done.
     cue_t: f64,
     /// The wall clock at `t` 0, Unix ms (a test run alone is dated by it).
     wall_origin_ms: i64,
     boundaries: Vec<Boundary>,
-    /// Which of them end a shuttle that is a role's standard
-    /// ([`role_boundaries`]).
-    roles: Vec<usize>,
     /// The heart rates heard from the watch, by level (the first at 0):
     /// their sum and how many, for [`NewLevel::bpm`].
     rates: Vec<(u64, u32)>,
+    /// The boundary at which the test passes the personal best on its
+    /// type ([`pb_boundary`]), worked out for that type (the course, speeds
+    /// and treadmill setting can change as the watch's test is followed).
+    pb: Option<(crate::store::Kind, Option<usize>)>,
+}
+
+/// Lining the watch's test up with the phone's, for a test started on the
+/// phone with a watch that takes `beeptest-shift`: the phone's clock is the
+/// test's, and the watch moves its start to it.
+///
+/// The phone can't see the watch's clock, only when its messages come. A
+/// message the watch answers bounds the watch's start both ways: the
+/// answer's `t` was read after the phone sent and before the phone heard,
+/// so the start is between `sent - t` and `heard - t`. (`beeptest-start`
+/// is one: the watch starts its countdown when it comes, so no sooner than
+/// the phone's.) Any other `live` bounds it above. The phone asks for a
+/// move of the middle of that to its own start, the answer narrows it
+/// again, and so on, at most [`SHIFTS`] times, until the middle is within
+/// [`SHIFT_NEAR_S`] or the start is [`SHIFT_BEFORE_S`] away. That leaves
+/// the two starts within half the difference between the link's delay one
+/// way and the other, where following the watch is late by the whole delay
+/// of its quickest message. If the middle is still [`SHIFT_FAR_S`] off
+/// when no more can be asked, or an answer doesn't come in
+/// [`SHIFT_WAIT_S`], the phone follows the watch instead
+/// ([`Test::follow_watch`]).
+#[derive(Debug, Clone, PartialEq)]
+struct Align {
+    /// The watch's start is no sooner than this, mono s (as of the last
+    /// move it answered).
+    lo: f64,
+    /// And no later than this.
+    hi: f64,
+    /// The move asked for and not answered yet: its `n`, and when it went.
+    asked: Option<(u32, f64)>,
+    /// How many were asked for.
+    sent: u32,
 }
 
 /// What the phone knows of a test that ended on the watch unheard
@@ -423,6 +662,9 @@ impl Test {
             p,
             gps,
             origin,
+            slew: None,
+            align: None,
+            rejoin: false,
             countdown: COUNTDOWN_S,
             with,
             from_phone: false,
@@ -430,16 +672,95 @@ impl Test {
             heard: None,
             bpm: None,
             gs: None,
+            late: None,
+            ms: 0,
+            tm: 0,
+            mt: false,
+            mw: false,
+            turns: None,
+            scored_to: None,
             cue_t: now.mono - origin,
             wall_origin_ms: now.wall_ms + ((origin - now.mono) * 1000.0).round() as i64,
             boundaries: tables::boundaries(m, p),
-            roles: role_boundaries(m, p),
             rates: Vec::new(),
+            pb: None,
         }
     }
 
+    /// Seconds into the test at `now` (mono s), negative counting down:
+    /// by the origin the clock has reached ([`Test::shown_origin`]).
     fn t(&self, now: f64) -> f64 {
-        now - self.origin
+        now - self.shown_origin(now)
+    }
+
+    /// The origin the clock has at `now`: the origin, or on its way there
+    /// at [`SLEW`], so `t` goes on at between half and one and a half
+    /// times real time and never jumps.
+    fn shown_origin(&self, now: f64) -> f64 {
+        let Some((from, at)) = self.slew else {
+            return self.origin;
+        };
+        let moved = SLEW * (now - at).max(0.0);
+        if from > self.origin {
+            (from - moved).max(self.origin)
+        } else {
+            (from + moved).min(self.origin)
+        }
+    }
+
+    /// A better idea of the origin, at `now`: the clock catches up with it
+    /// ([`Test::shown_origin`]), unless it's more than [`SLEW_MAX_S`] off.
+    fn retime(&mut self, origin: f64, now: f64) {
+        let shown = self.shown_origin(now);
+        self.slew = ((origin - shown).abs() <= SLEW_MAX_S).then_some((shown, now));
+        self.origin = origin;
+    }
+
+    /// A `live` for the test while the phone keeps its own time
+    /// ([`Align`]): narrows where the watch's start is, and asks the watch
+    /// to move it when that's worth it; or gives it up
+    /// ([`Test::follow_watch`]).
+    fn line_up(&mut self, r: &LiveRun, now: f64, out: &mut Out) {
+        let Some(a) = &mut self.align else {
+            return;
+        };
+        match (r.sh, a.asked) {
+            (Some((n, moved)), Some((asked, at))) if n == asked => {
+                a.lo = (a.lo + moved).max(at - r.t - T_ROUND_S);
+                a.hi = (a.hi + moved).min(now - r.t + T_ROUND_S);
+                a.asked = None;
+            }
+            // A move the phone didn't ask for: where the start is now,
+            // it can't say.
+            (Some(_), _) => return self.follow_watch("a move it didn't ask for"),
+            // (One sent before a move asked for was made, if one is.)
+            (None, _) => a.hi = a.hi.min(now - r.t + T_ROUND_S),
+        }
+        if a.lo > a.hi {
+            return self.follow_watch("its times don't agree");
+        }
+        if a.asked.is_some() {
+            return;
+        }
+        // How late the watch's start is, as far as can be told.
+        let late = (a.lo + a.hi) / 2.0 - self.origin;
+        if late.abs() > SHIFT_NEAR_S && a.sent < SHIFTS && now - self.origin < -SHIFT_BEFORE_S {
+            a.sent += 1;
+            a.asked = Some((a.sent, now));
+            let d = ((-late * 100.0).round() / 100.0).clamp(-link::MAX_SHIFT_S, link::MAX_SHIFT_S);
+            log::info!("test: the watch's start is about {late:.2} s late: moving it");
+            out.lines.push(link::shift_line(d, a.sent));
+        } else if late.abs() > SHIFT_FAR_S {
+            self.follow_watch("its start can't be moved now");
+        }
+    }
+
+    /// Gives up lining the watch up with the phone (`why`, for the log):
+    /// the phone follows the watch's time from its next `live`.
+    fn follow_watch(&mut self, why: &str) {
+        log::info!("test: not lining the watch up ({why}): following it");
+        self.align = None;
+        self.rejoin = true;
     }
 
     fn following(&self) -> Option<&str> {
@@ -453,21 +774,22 @@ impl Test {
     fn set_course(&mut self, m: u32, p: Prog, gps: bool) {
         if (m, p) != (self.m, self.p) {
             self.boundaries = tables::boundaries(m, p);
-            self.roles = role_boundaries(m, p);
             self.rates.clear();
         }
         (self.m, self.p, self.gps) = (m, p, gps);
     }
 
     /// The cues from the last frame's `t` to `t` now, each once, and with
-    /// each level's from level 2 on what to say of it; those more than
-    /// [`LATE_S`] late are passed over.
-    fn cues(&mut self, now: f64, out: &mut Out) {
+    /// each level's from level 2 on what to say of it, and each target of
+    /// `settings` completed; those more than [`LATE_S`] late are passed
+    /// over.
+    fn cues(&mut self, now: f64, store: &Store, settings: &TestSettings, out: &mut Out) {
         let t = self.t(now);
         let from = self.cue_t;
         if t <= from {
             return;
         }
+        let kind = (self.m, self.p, link::tm_kind(self.tm));
         let due = |at: f64| at > from && at <= t && t - at <= LATE_S;
         for k in (1..=link::MAX_COUNTDOWN).rev() {
             if due(-f64::from(k)) {
@@ -487,8 +809,33 @@ impl Test {
                 _ => Cue::Shuttle,
             };
             out.cues.push(cue);
-            if self.roles.contains(&i) {
+            // (Worked out only at a beep: the targets can change while the
+            // test runs.)
+            let roles = settings
+                .has_targets()
+                .then(|| {
+                    role_boundaries(self.m, self.p, &settings.labels())
+                        .into_iter()
+                        .find(|(at, _)| *at == i)
+                })
+                .flatten()
+                .map(|(_, roles)| roles)
+                .unwrap_or_default();
+            // (And the personal best looked up at the first beep of a
+            // test of its type.)
+            let pb = match self.pb {
+                Some((k, at)) if k == kind => at,
+                _ => {
+                    let at = store
+                        .personal_best(kind)
+                        .and_then(|pb| pb_boundary(self.m, self.p, pb));
+                    self.pb = Some((kind, at));
+                    at
+                }
+            } == Some(i);
+            if !roles.is_empty() || pb {
                 out.cues.push(Cue::Role);
+                out.reached.push(Reached { roles, pb });
             }
             if cue == Cue::Level && b.level >= 2 {
                 out.say.push(self.new_level(b.level));
@@ -507,6 +854,11 @@ impl Test {
             level,
             speed: tables::speed_text_for(tables::speed(level, self.p), self.p),
             bpm,
+            incline: (self.tm != 0)
+                .then(|| tables::incline(self.m, level, self.p, self.tm))
+                // None to say when no slope can give it.
+                .filter(|v| v.is_finite())
+                .map(|v| format!("{v:.1}")),
         }
     }
 
@@ -531,7 +883,8 @@ impl Test {
             let pos = tables::position(self.m, 1e9, self.p);
             (pos.next_at, pos)
         } else {
-            (t, tables::position(self.m, t, self.p))
+            let at = self.scored_to.map_or(t, |s| s.0.min(t));
+            (t, tables::position(self.m, at, self.p))
         };
         Finished {
             m: self.m,
@@ -543,6 +896,20 @@ impl Test {
             on_phone,
             completed,
             unheard: false,
+            late: self
+                .scored_to
+                .filter(|_| !completed)
+                .map(|s| u32::from(s.1)),
+            tm: self.tm,
+        }
+    }
+
+    /// The phone runs it alone: its own turn detection, with Auto stop on.
+    fn detect(&mut self) {
+        if self.ms > 0 && self.turns.is_none() && matches!(self.with, With::Alone) {
+            let mut turns = Turns::new(self.m, self.p, self.ms);
+            (turns.mt, turns.mw) = (self.mt, self.mw);
+            self.turns = Some(turns);
         }
     }
 }
@@ -647,6 +1014,7 @@ impl Run {
             Input::WatchRun(run) => self.watch_run(store, run, now, &mut out),
             Input::Synced => self.synced(store),
             Input::Frame => {}
+            Input::Motion(readings) => self.motion(store, &readings, now, &mut out),
             Input::Link(up) => {
                 if up {
                     // The watch forgot the live link when the link
@@ -664,7 +1032,7 @@ impl Run {
                 }
             }
         }
-        self.frame(store, watch, now, ui, &mut out);
+        self.frame(store, watch, settings, now, ui, &mut out);
         if ui {
             // What came meanwhile from outside the UI, unless too late.
             let held: Vec<Cue> = std::mem::take(&mut self.held)
@@ -677,6 +1045,46 @@ impl Run {
             self.held.extend(out.cues.drain(..).map(|c| (now.mono, c)));
         }
         out
+    }
+
+    /// The phone's own turn detection wants its sensors' readings
+    /// ([`Input::Motion`]).
+    pub fn wants_motion(&self) -> bool {
+        matches!(&self.state, State::Test(t) if t.turns.is_some())
+    }
+
+    /// The sensors' readings: a beep reached late is cued, and Auto stop's
+    /// number of them in a row ends the test, scored to the last beep
+    /// reached in time (its time and log run to now, as the watch's).
+    fn motion(&mut self, store: &Store, readings: &[Motion], now: Clock, out: &mut Out) {
+        let State::Test(test) = &mut self.state else {
+            return;
+        };
+        let at: Vec<f64> = readings.iter().map(|r| test.t(r.t())).collect();
+        let Some(turns) = test.turns.as_mut() else {
+            return;
+        };
+        let mut stop = None;
+        for (r, t) in readings.iter().zip(at) {
+            match turns.motion(r, t) {
+                Some(Turned::Miss { x, k }) => {
+                    log::info!("test: late for beep {k} ({x} counted)");
+                    out.cues.push(Cue::Late);
+                }
+                Some(Turned::Stop { g }) => {
+                    stop = Some((turns.beep_at(g) + 0.001, turns.count()));
+                    break;
+                }
+                None => {}
+            }
+        }
+        if let Some(to) = stop {
+            log::info!("test: Auto stop, {} late", to.1);
+            test.scored_to = Some(to);
+            test.turns = None;
+            let t = test.t(now.mono);
+            self.end(store, t, false, out);
+        }
     }
 
     /// The app is on screen: the UI gave an input in the last
@@ -696,7 +1104,15 @@ impl Run {
     /// Every input ends here: the waits, and with the UI's (`ui`) the cues
     /// and the end of the test; the repeat of `beeptest-live`, and its off
     /// once nothing needs it.
-    fn frame(&mut self, store: &Store, watch: &WatchState, now: Clock, ui: bool, out: &mut Out) {
+    fn frame(
+        &mut self,
+        store: &Store,
+        watch: &WatchState,
+        settings: &TestSettings,
+        now: Clock,
+        ui: bool,
+        out: &mut Out,
+    ) {
         if let State::Test(test) = &mut self.state {
             let mut alone = None;
             if let With::Joining { since } = test.with
@@ -704,10 +1120,17 @@ impl Run {
             {
                 log::info!("test: no answer from the watch: running alone");
                 test.with = With::Alone;
+                test.align = None;
+                test.detect();
                 alone = Some(test.origin);
             }
+            if let Some((_, at)) = test.align.as_ref().and_then(|a| a.asked)
+                && now.mono - at >= SHIFT_WAIT_S
+            {
+                test.follow_watch("no answer to a move");
+            }
             let ended = ui.then(|| {
-                test.cues(now.mono, out);
+                test.cues(now.mono, store, settings, out);
                 test.t(now.mono)
             });
             let length = tables::test_length(test.m, test.p);
@@ -759,6 +1182,25 @@ impl Run {
         };
         let mut test = Test::new(m, p, gps, now.mono + COUNTDOWN_S, with, now);
         test.from_phone = true;
+        // On a treadmill there are no turns to see.
+        test.tm = if settings.treadmill() { settings.tm } else { 0 };
+        test.ms = if settings.treadmill() {
+            0
+        } else {
+            settings.miss.min(link::MAX_MISS)
+        };
+        (test.mt, test.mw) = (settings.mt, settings.mw);
+        test.detect();
+        // The phone's clock is the test's when the watch can move its
+        // start to it: the watch starts no sooner than the phone.
+        if watch.shift && matches!(test.with, With::Joining { .. }) {
+            test.align = Some(Align {
+                lo: test.origin,
+                hi: f64::INFINITY,
+                asked: None,
+                sent: 0,
+            });
+        }
         self.cancelled_on_watch = false;
         // The first second of the countdown plays now.
         test.cue_t -= 1e-6;
@@ -1023,15 +1465,20 @@ impl Run {
                 // Never taken over.
                 With::Alone => return,
                 With::Following { f } if *f == r.f => {
-                    if estimate < test.origin {
-                        test.origin = estimate;
+                    // (Not while the phone keeps its own time.)
+                    if test.align.is_none() && (test.rejoin || estimate < test.origin) {
+                        test.rejoin = false;
+                        test.retime(estimate, now.mono);
                     }
                     false
                 }
                 With::Joining { .. } => {
-                    // The watch's answer to Start: its timeline from now.
+                    // The watch's answer to Start: its timeline from now,
+                    // unless the watch is to move to the phone's.
                     log::info!("test: in step with the watch's {} (t {})", r.f, r.t);
-                    test.origin = estimate;
+                    if test.align.is_none() {
+                        test.retime(estimate, now.mono);
+                    }
                     test.anchored = true;
                     test.with = With::Following { f: r.f.clone() };
                     false
@@ -1060,10 +1507,30 @@ impl Run {
             return;
         };
         test.set_course(r.m, r.p, r.gps);
+        if can_live(watch) {
+            test.line_up(&r, now.mono, out);
+        } else if test.align.is_some() {
+            test.follow_watch("the watch app changed");
+        }
+        // Given up with this one: the watch's time from it.
+        if test.rejoin {
+            test.rejoin = false;
+            test.retime(estimate, now.mono);
+        }
         test.heard = Some(now.mono);
         test.heard_rate(r.bpm, r.t);
         test.bpm = Some((r.bpm, now.mono));
         test.gs = r.gs.map(|g| (g, now.mono));
+        test.late = r.miss.zip(r.late).map(|(of, x)| Late {
+            x,
+            of,
+            mt: r.mt,
+            mw: r.mw,
+        });
+        // The watch's treadmill mode, from one that has it.
+        if watch.tm.is_some() {
+            test.tm = r.tm;
+        }
     }
 
     /// What the Test page draws at `now` (mono s). `watch` and `settings`
@@ -1103,6 +1570,9 @@ impl Run {
             total: 0,
             bpm: None,
             gps_speed: None,
+            late: None,
+            off_you: false,
+            tm: if settings.treadmill() { settings.tm } else { 0 },
             result: None,
             cancelled_on_watch: false,
         };
@@ -1126,6 +1596,7 @@ impl Run {
                     speed: tables::speed(level, done.p),
                     dist: done.dist,
                     total: done.dist / done.m.max(1),
+                    tm: done.tm,
                     result: Some(done.clone()),
                     ..s
                 }
@@ -1148,6 +1619,7 @@ impl Run {
                     With::Alone => idle_line(WatchLine::Alone),
                 };
                 (s.m, s.p, s.gps) = (test.m, test.p, test.gps);
+                s.tm = test.tm;
                 s.anchored = test.anchored;
                 s.from_phone = test.from_phone;
                 s.t = t;
@@ -1174,6 +1646,16 @@ impl Run {
                     .gs
                     .filter(|&(_, at)| live && test.gps && recent(at))
                     .map(|(g, _)| g);
+                s.late = test.late.filter(|_| live);
+                if let Some(turns) = test.turns.as_ref().filter(|_| !live && t >= 0.0) {
+                    s.late = turns.sure().then_some(Late {
+                        x: turns.count(),
+                        of: turns.ms,
+                        mt: turns.mt,
+                        mw: turns.mw,
+                    });
+                    s.off_you = turns.on_you() == OnYou::No;
+                }
                 s
             }
         }
@@ -1181,23 +1663,41 @@ impl Run {
 }
 
 /// Which of [`tables::boundaries`] of a test on `m` m with speeds `p` end
-/// a shuttle that is a police role's standard (`crate::police::labels`,
-/// one a standard), with any speeds: on another test than the police
-/// test, the same level and shuttle of its table (the level's end for one
-/// past its shuttles), as the Test page's labels.
-fn role_boundaries(m: u32, p: Prog) -> Vec<usize> {
+/// a shuttle that is a target (`labels`, a point of the test each:
+/// `crate::targets::labels`), with any speeds: the same level and shuttle
+/// of its table (the level's end for one past its shuttles), as the Test
+/// page's labels. Each with the names of the targets there, in order:
+/// those of points that fall on the same boundary together.
+fn role_boundaries(m: u32, p: Prog, labels: &[crate::targets::Label]) -> Vec<(usize, Vec<String>)> {
     let tab = tables::shuttles(tables::course_for(m, p), p);
-    let mut out: Vec<usize> = crate::police::labels()
+    let mut out: Vec<(usize, Vec<String>)> = Vec::new();
+    for l in labels
         .iter()
         .filter(|l| l.level >= 1 && l.level as usize <= tab.len())
-        .map(|l| {
-            let i = l.level as usize - 1;
-            let before: u32 = tab[..i].iter().sum();
-            (before + l.shuttle.min(tab[i])) as usize
-        })
-        .collect();
-    out.dedup();
+    {
+        let i = l.level as usize - 1;
+        let before: u32 = tab[..i].iter().sum();
+        let at = (before + l.shuttle.min(tab[i])) as usize;
+        match out.last_mut() {
+            Some((last, names)) if *last == at => names.extend(l.names.iter().cloned()),
+            _ => out.push((at, l.names.clone())),
+        }
+    }
     out
+}
+
+/// The boundary of an `m` metre test at speeds `p` at which it passes
+/// personal best `pb`: its own shuttle's end, where the ring's fill
+/// crosses the PB line (a 9.4 as 9.4 is completed; a 7.0, as level 6
+/// ends). `None` for a best of the whole test (nothing past it), or none
+/// (0.0).
+fn pb_boundary(m: u32, p: Prog, pb: Score) -> Option<usize> {
+    let tab = tables::shuttles(tables::course_for(m, p), p);
+    let i = (pb.level as usize).checked_sub(1)?;
+    let of = *tab.get(i)?;
+    let done = tab[..i].iter().sum::<u32>() + pb.shuttle.min(of);
+    let total: u32 = tab.iter().sum();
+    (done > 0 && done < total).then_some(done as usize)
 }
 
 /// The name of the log of a test the phone ran alone that started at
@@ -1284,6 +1784,8 @@ pub fn phone_log(
         dur: end.round() as u32,
         max: 0,
         avg: 0,
+        late: done.late,
+        tm: 0,
     };
     (s, entry)
 }
@@ -1292,7 +1794,8 @@ pub fn phone_log(
 /// couldn't be written (logged).
 fn save_alone(store: &Store, test: &Test, done: &Finished) -> Option<String> {
     let tz = -crate::watch_ble::utc_offset(test.wall_origin_ms.div_euclid(1000)) / 60;
-    let (log, entry) = phone_log(test.m, test.p, test.wall_origin_ms, tz, done);
+    let (log, mut entry) = phone_log(test.m, test.p, test.wall_origin_ms, tz, done);
+    entry.tm = test.tm;
     match store.add_phone_result(&entry, &log) {
         Ok(()) => Some(entry.f),
         Err(e) => {
@@ -1331,7 +1834,11 @@ mod tests {
                     live,
                     ..WatchState::default()
                 },
-                settings: TestSettings::default(),
+                // The police roles on the rings: their bell's cues.
+                settings: TestSettings {
+                    roles: true,
+                    ..TestSettings::default()
+                },
                 now: 1000.0,
             }
         }
@@ -1373,6 +1880,8 @@ mod tests {
     /// A `live` for the watch's test `f`, `t` s in.
     fn live_of(f: &str, t: f64, bpm: u32) -> Input {
         Input::Live(Live::Run(LiveRun {
+            mt: false,
+            mw: false,
             f: f.into(),
             m: 20,
             p: Prog::STANDARD,
@@ -1380,6 +1889,10 @@ mod tests {
             t,
             bpm,
             gs: None,
+            sh: None,
+            miss: None,
+            late: None,
+            tm: 0,
         }))
     }
 
@@ -1397,25 +1910,375 @@ mod tests {
         );
         assert!(s.active() && s.from_phone && !s.anchored);
         // The watch's live 0.4 s later: its test started 2.9 s from its
-        // sending (the message took 0.3 s): the start moves 0.2 s later.
+        // sending (the message took 0.3 s): the start moves 0.3 s later.
+        // The page's clock doesn't jump back there: it runs at half speed
+        // until it's caught up, 0.6 s on.
         t.now += 0.4;
         t.go(run_event(-2.9, 0));
         let s = t.snap();
         assert!(s.anchored);
         assert_eq!(s.watch, WatchLine::InStep);
-        assert!((s.t - -2.9).abs() < 1e-9, "{}", s.t);
+        assert!((s.t - -2.6).abs() < 1e-9, "{}", s.t);
+        t.now += 0.3;
+        assert!((t.snap().t - -2.45).abs() < 1e-9, "{}", t.snap().t);
+        t.now += 0.3;
+        assert!((t.snap().t - -2.3).abs() < 1e-9, "{}", t.snap().t);
         // Later messages that took longer don't move it; one that took
-        // less does.
-        t.now += 1.0;
+        // less does (the clock catching up at one and a half times).
+        t.now += 0.4;
         t.go(run_event(-2.5, 0));
         assert!((t.snap().t - -1.9).abs() < 1e-9);
         t.now += 1.0;
         t.go(run_event(-0.85, 0));
-        assert!((t.snap().t - -0.85).abs() < 1e-9);
+        assert!((t.snap().t - -0.9).abs() < 1e-9);
+        t.now += 0.1;
+        assert!((t.snap().t - -0.75).abs() < 1e-9);
+        t.now += 0.1;
+        assert!((t.snap().t - -0.65).abs() < 1e-9);
         // Long after the join wait: still in step, not alone.
         t.frames(1005.0, 0.25);
         assert_eq!(t.snap().watch, WatchLine::InStep);
         assert_eq!(t.snap().phase, Phase::Running);
+    }
+
+    /// The countdown's ring drains its whole circle in 3 s: the watch's
+    /// answer and its `live` every second, each taking its own time to
+    /// come, never make it jump, either way.
+    #[test]
+    fn the_countdown_never_jumps() {
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        // The start line takes 0.35 s to reach the watch; its `live` every
+        // second (on its clock), each taking from 0.05 s to 0.8 s.
+        let watch_origin = 1000.35 + 3.0;
+        let delays = [0.8, 0.3, 0.05, 0.6, 0.1, 0.4];
+        let mut sent = (0..delays.len()).map(|k| (1000.45 + k as f64, delays[k]));
+        let mut next = sent.next();
+        let step = 1.0 / 60.0;
+        let mut last = t.snap().t;
+        while t.now < 1006.0 {
+            t.now += step;
+            while let Some((at, delay)) = next
+                && at + delay <= t.now
+            {
+                t.go(run_event(at - watch_origin, 0));
+                next = sent.next();
+            }
+            t.go(Input::Frame);
+            let now = t.snap().t;
+            let moved = now - last;
+            assert!(
+                moved >= step * (1.0 - SLEW) - 1e-9 && moved <= step * (1.0 + SLEW) + 1e-9,
+                "at {:.3}: {last:.3} to {now:.3}",
+                t.now
+            );
+            last = now;
+        }
+        // In step with the quickest message by then (0.05 s late, heard
+        // at the next frame).
+        let late = t.now - t.snap().t - watch_origin;
+        assert!((0.05..=0.05 + step).contains(&late), "{late}");
+    }
+
+    /// A move too big to catch up with is made at once.
+    #[test]
+    fn a_big_move_is_made_at_once() {
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        t.now += 0.5;
+        t.go(run_event(-0.5, 0));
+        // 2 s later than the phone's own start: at once.
+        assert!((t.snap().t - -0.5).abs() < 1e-9);
+    }
+
+    /// A `live` for the watch's test that answers `beeptest-shift` `n`:
+    /// it moved its start by `moved`.
+    fn shifted_event(t: f64, n: u32, moved: f64) -> Input {
+        Input::Live(Live::Run(LiveRun {
+            mt: false,
+            mw: false,
+            f: F.into(),
+            m: 20,
+            p: Prog::STANDARD,
+            gps: false,
+            t,
+            bpm: 0,
+            gs: None,
+            sh: Some((n, moved)),
+            miss: None,
+            late: None,
+            tm: 0,
+        }))
+    }
+
+    /// The phone with a watch that moves its start when asked (0.0.14).
+    fn shifting() -> T {
+        let mut t = T::new(true);
+        t.watch.shift = true;
+        t
+    }
+
+    /// With a watch that takes `beeptest-shift`, a test started on the
+    /// phone keeps the phone's time: the watch's `live` never moves it,
+    /// and the watch is asked to move its start to the phone's.
+    #[test]
+    fn a_test_started_on_the_phone_keeps_its_time_and_moves_the_watchs() {
+        let mut t = shifting();
+        let out = t.go(Input::Start);
+        assert_eq!(out.lines, [link::start_line(20, Prog::STANDARD, false, 3)]);
+        // The watch got the start 0.10 s on (its own start 3 s from
+        // then), and its live takes 0.05 s: its start is somewhere in the
+        // 0.155 s after the phone's (its `t` is rounded), so 0.08 s
+        // sooner puts it nearest.
+        t.now += 0.15;
+        let out = t.go(run_event(-3.0, 0));
+        assert_eq!(out.lines, [link::shift_line(-0.08, 1)]);
+        let s = t.snap();
+        assert!(s.anchored && s.from_phone);
+        assert_eq!(s.watch, WatchLine::InStep);
+        assert!((s.t - -2.85).abs() < 1e-9, "the phone's own: {}", s.t);
+        // The watch moved it (0.10 s after that was sent: 2.77 s to its
+        // start then), and that's near enough: nothing more is asked.
+        t.now += 0.15;
+        assert!(t.go(shifted_event(-2.77, 1, -0.08)).lines.is_empty());
+        assert!((t.snap().t - -2.7).abs() < 1e-9);
+        // Its live every second, late by whatever: the phone's time still.
+        for (at, late) in [(-2.0, 0.3), (-1.0, 0.02), (0.0, 0.2), (1.0, 0.01)] {
+            t.now = 1003.02 + at + late;
+            assert!(t.go(run_event(at, 70)).lines.is_empty());
+            let s = t.snap();
+            assert!((s.t - (t.now - 1003.0)).abs() < 1e-9, "{}", s.t);
+            assert_eq!((s.watch, s.bpm), (WatchLine::InStep, Some(70)));
+        }
+        assert_eq!(t.snap().phase, Phase::Running);
+    }
+
+    /// The watch, for the lining up: the phone's lines take `to` s to
+    /// reach it and its events `from` s to come back (each in turn, round
+    /// and round). It starts and moves its start as `sync.js` does, and
+    /// says `live` every second.
+    struct Watch {
+        to: Vec<f64>,
+        from: Vec<f64>,
+        sent: usize,
+        said: usize,
+        origin: Option<f64>,
+        tick: f64,
+        inbox: Vec<(f64, String)>,
+        outbox: Vec<(f64, Input)>,
+    }
+
+    impl Watch {
+        fn new(to: &[f64], from: &[f64]) -> Watch {
+            Watch {
+                to: to.to_vec(),
+                from: from.to_vec(),
+                sent: 0,
+                said: 0,
+                origin: None,
+                tick: f64::INFINITY,
+                inbox: Vec::new(),
+                outbox: Vec::new(),
+            }
+        }
+
+        /// The phone sent `line` at `now`.
+        fn hear(&mut self, now: f64, line: &str) {
+            let delay = self.to[self.sent % self.to.len()];
+            self.sent += 1;
+            self.inbox.push((now + delay, line.to_string()));
+        }
+
+        fn say(&mut self, at: f64, sh: Option<(u32, f64)>) {
+            let Some(origin) = self.origin else {
+                return;
+            };
+            let t = ((at - origin) * 100.0).round() / 100.0;
+            let delay = self.from[self.said % self.from.len()];
+            self.said += 1;
+            let event = match sh {
+                Some((n, moved)) => shifted_event(t, n, moved),
+                None => run_event(t, 0),
+            };
+            self.outbox.push((at + delay, event));
+        }
+
+        /// What the watch does up to `now`; its events that have reached
+        /// the phone by then, in the order it sent them.
+        fn run(&mut self, now: f64) -> Vec<Input> {
+            loop {
+                let line = self
+                    .inbox
+                    .iter()
+                    .position(|(at, _)| *at <= now && *at <= self.tick);
+                if let Some(i) = line {
+                    let (at, line) = self.inbox.remove(i);
+                    let json = line.trim().trim_start_matches("\u{10}GB(");
+                    let v: serde_json::Value =
+                        serde_json::from_str(json.trim_end_matches(')')).unwrap();
+                    match v["t"].as_str().unwrap() {
+                        "beeptest-start" => {
+                            self.origin = Some(at + v["cd"].as_f64().unwrap());
+                            self.say(at, None);
+                        }
+                        "beeptest-shift" => {
+                            let (d, n) = (v["d"].as_f64().unwrap(), v["n"].as_u64().unwrap());
+                            let t = at - self.origin.unwrap();
+                            let moved = if t < 0.0 && t - d < -0.05 { d } else { 0.0 };
+                            self.origin = Some(self.origin.unwrap() + moved);
+                            self.say(at, Some((n as u32, moved)));
+                        }
+                        _ => continue,
+                    }
+                    self.tick = at + 1.0;
+                } else if self.tick <= now {
+                    let at = self.tick;
+                    self.say(at, None);
+                    self.tick = at + 1.0;
+                } else {
+                    break;
+                }
+            }
+            let mut heard = Vec::new();
+            while let Some((at, _)) = self.outbox.first()
+                && *at <= now
+            {
+                heard.push(self.outbox.remove(0).1);
+            }
+            heard
+        }
+    }
+
+    /// The phone and that watch, a frame every 60th of a second for 6 s
+    /// from Start: where the watch's start ended up, and how many moves
+    /// were asked for. The phone's time is its own all through.
+    fn lined_up(to: &[f64], from: &[f64]) -> (f64, usize) {
+        let mut t = shifting();
+        let mut watch = Watch::new(to, from);
+        let mut moves = 0;
+        let mut lines = t.go(Input::Start).lines;
+        while t.now < 1006.0 {
+            for line in lines.drain(..) {
+                moves += usize::from(line.contains("beeptest-shift"));
+                watch.hear(t.now, &line);
+            }
+            t.now += 1.0 / 60.0;
+            for event in watch.run(t.now) {
+                lines.extend(t.go(event).lines);
+            }
+            lines.extend(t.go(Input::Frame).lines);
+            let s = t.snap();
+            assert!((s.t - (t.now - 1003.0)).abs() < 1e-9, "{}", s.t);
+            assert_ne!(s.watch, WatchLine::Alone);
+        }
+        (watch.origin.unwrap() - 1003.0, moves)
+    }
+
+    #[test]
+    fn the_watch_ends_up_within_half_the_links_difference() {
+        // The same delay both ways: one move, and the two start together
+        // (to the hundredth of a second a move has, and the frame the
+        // phone hears the watch in).
+        let (off, moves) = lined_up(&[0.1], &[0.1]);
+        assert!(off.abs() <= 0.02 && moves == 1, "{off} {moves}");
+        let (off, moves) = lined_up(&[0.4], &[0.4]);
+        assert!(off.abs() <= 0.02 && moves == 1, "{off} {moves}");
+        // Slower one way than the other: off by half the difference, as
+        // the phone can't tell which way is the slow one.
+        let (off, moves) = lined_up(&[0.3], &[0.05]);
+        assert!((off - 0.125).abs() <= 0.02 && moves == 1, "{off} {moves}");
+        let (off, moves) = lined_up(&[0.05], &[0.3]);
+        assert!((off + 0.125).abs() <= 0.02 && moves == 1, "{off} {moves}");
+        // Delays that vary: each answer narrows it, and another move
+        // follows when that shows the first was off.
+        let (off, moves) = lined_up(&[0.35, 0.05, 0.1], &[0.05, 0.3, 0.02]);
+        assert!(
+            off.abs() <= 0.06 && (1..=3).contains(&moves),
+            "{off} {moves}"
+        );
+        let (off, moves) = lined_up(&[0.05, 0.3, 0.2], &[0.4, 0.05, 0.05]);
+        assert!(
+            off.abs() <= 0.06 && (1..=3).contains(&moves),
+            "{off} {moves}"
+        );
+        // Hardly any delay: nothing to move.
+        let (off, moves) = lined_up(&[0.02], &[0.02]);
+        assert!(off.abs() <= 0.03 && moves == 0, "{off} {moves}");
+    }
+
+    /// A move the watch doesn't answer in 2 s: the phone can't know when
+    /// the watch starts, so it follows the watch's time after all.
+    #[test]
+    fn with_no_answer_to_a_move_the_phone_follows_the_watch() {
+        let mut t = shifting();
+        t.go(Input::Start);
+        t.now += 0.4;
+        assert_eq!(t.go(run_event(-3.0, 0)).lines, [link::shift_line(-0.2, 1)]);
+        // Its live go on as they were (it never got the move).
+        t.now = 1001.5;
+        assert!(t.go(run_event(-1.9, 0)).lines.is_empty());
+        assert!((t.snap().t - -1.5).abs() < 1e-9, "the phone's still");
+        t.frames(1002.5, 0.1);
+        t.now = 1002.5;
+        assert!(t.go(run_event(-0.9, 0)).lines.is_empty());
+        // The watch's start is 0.4 s after the phone's: the clock makes
+        // for it at half speed, and is there 0.8 s on.
+        assert!((t.snap().t - -0.5).abs() < 1e-9, "{}", t.snap().t);
+        t.now += 0.8;
+        assert!((t.snap().t - -0.1).abs() < 1e-9, "{}", t.snap().t);
+        // And from then a quicker live moves it, as with an older watch.
+        t.now = 1004.3;
+        t.go(run_event(1.0, 0));
+        t.now += 0.2;
+        assert!((t.snap().t - 1.2).abs() < 1e-9, "{}", t.snap().t);
+    }
+
+    /// A link too slow to line the watch up over (its answer to Start
+    /// took most of the countdown): the phone follows the watch at once.
+    #[test]
+    fn over_a_slow_link_the_phone_follows_the_watch() {
+        let mut t = shifting();
+        t.go(Input::Start);
+        t.now += 2.7;
+        assert!(t.go(run_event(-2.0, 0)).lines.is_empty());
+        // (More than `SLEW_MAX_S` off: at once.)
+        assert!((t.snap().t - -2.0).abs() < 1e-9, "{}", t.snap().t);
+        assert_eq!(t.snap().watch, WatchLine::InStep);
+    }
+
+    /// The watch says it moved nothing (its test had started): where its
+    /// start is, is as it was, and with that too far off to leave, the
+    /// phone follows it.
+    #[test]
+    fn a_move_the_watch_refuses_leaves_it_where_it_was() {
+        let mut t = shifting();
+        t.go(Input::Start);
+        t.now += 1.2;
+        assert_eq!(t.go(run_event(-3.0, 0)).lines, [link::shift_line(-0.6, 1)]);
+        t.now += 1.4;
+        // Too late for another (0.4 s to the phone's start), and the
+        // watch's start is some 0.6 s off: the phone follows it, its
+        // clock at half speed until it's there.
+        assert!(t.go(shifted_event(-1.8, 1, 0.0)).lines.is_empty());
+        assert!((t.snap().t - -0.4).abs() < 1e-9, "{}", t.snap().t);
+        t.now += 1.0;
+        assert!((t.snap().t - 0.1).abs() < 1e-9, "{}", t.snap().t);
+    }
+
+    /// An answer to a move the phone never asked for (another phone's,
+    /// say): the phone can't say where the watch's start is, and follows.
+    #[test]
+    fn a_move_not_asked_for_ends_the_lining_up() {
+        let mut t = shifting();
+        t.go(Input::Start);
+        t.now += 0.04;
+        assert!(t.go(run_event(-3.0, 0)).lines.is_empty(), "near enough");
+        t.now += 0.5;
+        assert!(t.go(shifted_event(-2.0, 7, 0.4)).lines.is_empty());
+        // Its start is 0.54 s sooner than the phone's: the clock catches
+        // up at one and a half times.
+        t.now += 0.2;
+        assert!((t.snap().t - -2.16).abs() < 1e-9, "{}", t.snap().t);
     }
 
     #[test]
@@ -1570,10 +2433,231 @@ mod tests {
         assert!(t.store.results().is_empty());
     }
 
+    /// Frames every 0.1 s until `until`, each after the readings of a
+    /// runner (`crate::turns::pretend`'s `how`) since the last: the cues
+    /// played.
+    fn frames_carried(t: &mut T, how: &str, until: f64) -> Vec<(f64, Cue)> {
+        let mut cues = Vec::new();
+        while t.now < until && t.run.active() {
+            let from = t.now;
+            t.now = (t.now + 0.1).min(until);
+            if t.run.wants_motion() {
+                let snap = t.snap();
+                let mut readings = Vec::new();
+                let mut at = from + 0.02;
+                while at <= t.now + 1e-9 {
+                    readings.extend(crate::turns::pretend(
+                        how,
+                        snap.m,
+                        snap.p,
+                        snap.t - (t.now - at),
+                        at,
+                    ));
+                    at += 0.02;
+                }
+                for c in t.go(Input::Motion(readings)).cues {
+                    cues.push((t.now, c));
+                }
+            }
+            for c in t.go(Input::Frame).cues {
+                cues.push((t.now, c));
+            }
+        }
+        cues
+    }
+
+    /// Auto stop on the phone alone: its sensors only while it runs a test
+    /// alone with Auto stop on; a runner late for a beep gets the late
+    /// cue, and one late for two in a row is stopped, scored to the last
+    /// beep made, kept with how many late; one turning in time, or a phone
+    /// left still (which the page says), is never stopped.
+    #[test]
+    fn the_phone_alone_stops_a_test_turned_late_for_twice() {
+        let mut t = T::new(false);
+        assert!(!t.run.wants_motion());
+        t.go(Input::Start);
+        assert!(t.run.wants_motion());
+        let cues = frames_carried(&mut t, "stop", 1003.0 + 120.0);
+        let late: Vec<f64> = cues
+            .iter()
+            .filter(|c| c.1 == Cue::Late)
+            .map(|c| c.0 - 1003.0)
+            .collect();
+        // Beep 6 (54 s: shuttles of 9 s at 8 km/h on 20 m) missed: one late
+        // cue, about 2 s after it; beep 7 (the level's, 63 s) stops it.
+        assert_eq!(late.len(), 1, "{cues:?}");
+        assert!((55.0..57.0).contains(&late[0]), "{late:?} {cues:?}");
+        assert_eq!(cues.last().unwrap().1, Cue::End);
+        let s = t.snap();
+        assert_eq!(s.phase, Phase::Done);
+        assert!(!t.run.wants_motion());
+        let done = s.result.unwrap();
+        assert_eq!(
+            (done.score.text(), done.dist, done.late),
+            ("1.5".to_string(), 100, Some(2))
+        );
+        // (Its time is to when it stopped.)
+        assert!((64.0..66.0).contains(&done.dur), "{}", done.dur);
+        let r = t.store.result(done.f.as_deref().unwrap()).unwrap();
+        assert_eq!((r.entry.l, r.entry.s, r.entry.late), (1, 5, Some(2)));
+
+        // In time: no late cue, no stop, and the page shows it turning in time.
+        let mut t = T::new(false);
+        t.go(Input::Start);
+        let cues = frames_carried(&mut t, "", 1003.0 + 120.0);
+        assert!(
+            cues.iter().all(|c| c.1 != Cue::Late && c.1 != Cue::End),
+            "{cues:?}"
+        );
+        let s = t.snap();
+        assert_eq!(
+            (s.phase, s.late, s.off_you),
+            (
+                Phase::Running,
+                Some(Late {
+                    x: 0,
+                    of: 2,
+                    mt: false,
+                    mw: false
+                }),
+                false
+            )
+        );
+
+        // Still: never stopped, and it says the phone isn't on the runner.
+        let mut t = T::new(false);
+        t.go(Input::Start);
+        let cues = frames_carried(&mut t, "still", 1003.0 + 120.0);
+        assert!(
+            cues.iter().all(|c| c.1 != Cue::Late && c.1 != Cue::End),
+            "{cues:?}"
+        );
+        let s = t.snap();
+        assert_eq!((s.phase, s.late, s.off_you), (Phase::Running, None, true));
+
+        // Auto stop off: no sensors.
+        let mut t = T::new(false);
+        t.settings.miss = 0;
+        t.go(Input::Start);
+        assert!(!t.run.wants_motion());
+        // With the watch: its detection, not the phone's.
+        let mut t = T::new(true);
+        t.go(Input::Start);
+        assert!(!t.run.wants_motion());
+    }
+
+    /// Counting late beeps in the whole test on the phone alone: two late
+    /// apart stop it, and it's kept with two late, not the one in a row.
+    #[test]
+    fn the_phone_alone_counting_in_the_whole_test_keeps_how_many() {
+        let mut t = T::new(false);
+        t.settings.mt = true;
+        t.go(Input::Start);
+        let cues = frames_carried(&mut t, "twice", 1003.0 + 150.0);
+        let late = cues.iter().filter(|c| c.1 == Cue::Late).count();
+        assert_eq!(late, 1, "the second stops it: {cues:?}");
+        assert_eq!(cues.last().unwrap().1, Cue::End);
+        let done = t.snap().result.unwrap();
+        assert_eq!(done.late, Some(2));
+        let r = t.store.result(done.f.as_deref().unwrap()).unwrap();
+        assert_eq!(r.entry.late, Some(2));
+    }
+
+    /// Auto stop's counting on the phone alone: warnings only never stop
+    /// it (a late cue each beep), and the page says so; and a watch's
+    /// `live` with `mt` shows counted in the whole test.
+    #[test]
+    fn the_phone_alone_warns_only_and_shows_the_watchs_counting() {
+        let mut t = T::new(false);
+        t.settings.mw = true;
+        t.go(Input::Start);
+        let cues = frames_carried(&mut t, "stop", 1003.0 + 120.0);
+        let late = cues.iter().filter(|c| c.1 == Cue::Late).count();
+        assert!(late >= 5, "a warning each beep: {cues:?}");
+        assert!(cues.iter().all(|c| c.1 != Cue::End), "never stopped");
+        let s = t.snap();
+        assert_eq!(s.phase, Phase::Running);
+        let l = s.late.unwrap();
+        assert!(l.mw && !l.mt && l.x as usize == late, "{l:?}");
+
+        // A test on the watch, counting in the whole test.
+        let mut t = T::new(true);
+        let Input::Live(Live::Run(r)) = live_of(F, 30.0, 120) else {
+            unreachable!()
+        };
+        t.go(Input::Live(Live::Run(LiveRun {
+            miss: Some(2),
+            late: Some(1),
+            mt: true,
+            ..r
+        })));
+        assert_eq!(
+            t.snap().late,
+            Some(Late {
+                x: 1,
+                of: 2,
+                mt: true,
+                mw: false
+            })
+        );
+    }
+
+    /// Treadmill mode: no turns, so no turn detection (the phone's
+    /// sensors stay off whatever Auto stop says); the page shows it, each
+    /// new level says its incline with its speed, and the result is kept
+    /// as run on a treadmill. A watch's test is one when its `live` says so.
+    #[test]
+    fn treadmill_mode_turns_auto_stop_off_and_says_the_incline() {
+        let mut t = T::new(false);
+        t.settings.tm = link::TM_ON | link::DEFAULT_TM;
+        assert!(t.snap().treadmill(), "ready: the setting");
+        t.go(Input::Start);
+        assert!(!t.run.wants_motion(), "Auto stop is 2, but no turns");
+        assert!(t.snap().treadmill());
+        // Level 2 begins at 7 shuttles of 9 s, 63 s in (3 s of countdown).
+        let mut said = Vec::new();
+        while t.now < 1000.0 + 3.0 + 63.5 {
+            t.now += 0.1;
+            said.extend(t.go(Input::Frame).say);
+        }
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0].incline.as_deref(), Some("3.4"));
+        assert_eq!(
+            said[0].words(Say::default()).as_deref(),
+            Some("Level 2. 9 kilometres an hour. Incline 3.4 percent.")
+        );
+        t.now += 10.0;
+        t.go(Input::Stop { cancel: false });
+        let kept = t.store.results();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            kept[0].entry.tm,
+            link::TM_ON | link::DEFAULT_TM,
+            "kept with its options"
+        );
+        // Off one: no incline said, and the sensors on as ever.
+        let mut t = T::new(false);
+        t.go(Input::Start);
+        assert!(t.run.wants_motion());
+        assert!(!t.snap().treadmill());
+        // The watch's test, from a watch app with treadmill mode: its live
+        // says.
+        let mut t = T::new(true);
+        t.watch.tm = Some(link::DEFAULT_TM);
+        t.go(Input::Live(Live::Run(LiveRun {
+            tm: 7,
+            ..match live_of(F, 5.0, 120) {
+                Input::Live(Live::Run(r)) => r,
+                _ => unreachable!(),
+            }
+        })));
+        assert!(t.snap().treadmill());
+    }
+
     /// The UK police test on the phone alone (a 0.0.7 watch hasn't got it:
     /// it isn't asked, and the page says it needs updating): its table's
     /// levels, shuttles and speeds, every cue on the table's times, the end
-    /// by itself after level 13, and the result kept as 13.12 on 15 m.
+    /// by itself after level 17, and the result kept as 17.14 on 15 m.
     #[test]
     fn the_police_test_runs_alone_by_its_table_to_its_end() {
         let mut t = T::new(true);
@@ -1584,7 +2668,7 @@ mod tests {
         let ready = t.snap();
         assert_eq!(
             (ready.m, ready.p, ready.level, ready.shuttles, ready.dur),
-            (15, Prog::POLICE, 1, 7, 6.9)
+            (15, Prog::POLICE, 1, 7, 6.826)
         );
         let out = t.go(Input::Start);
         assert!(
@@ -1595,7 +2679,7 @@ mod tests {
         // A watch with it would have been asked.
         let mut w = T::new(true);
         w.watch.presets = 4;
-        w.settings = t.settings;
+        w.settings = t.settings.clone();
         assert_eq!(
             w.snap().watch,
             WatchLine::NotConnected,
@@ -1605,31 +2689,31 @@ mod tests {
             w.go(Input::Start).lines,
             [link::start_line(15, Prog::POLICE, false, 3)]
         );
-        // Level 5, shuttle 5 of 9: 3 s past 5.4 (215.1 s).
+        // Level 5, shuttle 5 of 9: 3 s past 5.4 (215.71 s).
         let start = 1003.0;
-        let mut cues = t.frames(start + 218.1, 0.05);
+        let mut cues = t.frames(start + 218.71, 0.05);
         let s = t.snap();
         assert_eq!(
             (s.phase, s.level, s.shuttle, s.shuttles, s.total, s.dist),
             (Phase::Running, 5, 4, 9, 35, 525)
         );
-        assert_eq!(tables::speed_text_for(s.speed, s.p), "9.8");
+        assert_eq!(tables::speed_text_for(s.speed, s.p), "9.9");
         assert!(
-            (s.dur - 5.5).abs() < 1e-9 && (s.left - 2.5).abs() < 1e-6,
+            (s.dur - 5.47).abs() < 1e-9 && (s.left - 2.47).abs() < 1e-6,
             "{}",
             s.left
         );
-        // To the end, by itself: 619.46 s.
-        cues.extend(t.frames(start + 625.0, 0.05));
+        // To the end, by itself: 813.19 s.
+        cues.extend(t.frames(start + 820.0, 0.05));
         let s = t.snap();
         assert_eq!(s.phase, Phase::Done);
         let done = s.result.unwrap();
         assert!(done.on_phone && done.completed);
-        assert_eq!((done.score.text(), done.dist), ("13.12".to_string(), 1875));
-        // Every cue once, on the table's times: 13 levels, 125 shuttles.
+        assert_eq!((done.score.text(), done.dist), ("17.14".to_string(), 2670));
+        // Every cue once, on the table's times: 17 levels, 178 shuttles.
         let count = |c: Cue| cues.iter().filter(|(_, x)| *x == c).count();
-        assert_eq!(count(Cue::Level), 13);
-        assert_eq!(count(Cue::Shuttle), 125 - 13);
+        assert_eq!(count(Cue::Level), 17);
+        assert_eq!(count(Cue::Shuttle), 178 - 17);
         assert_eq!(count(Cue::End), 1);
         let levels: Vec<f64> = cues
             .iter()
@@ -1641,14 +2725,14 @@ mod tests {
             assert!((at - want).abs() < 0.06, "level {l} at {at}, not {want}");
         }
         let (end_at, _) = cues.iter().find(|(_, c)| *c == Cue::End).unwrap();
-        assert!((end_at - start - 619.46).abs() < 0.06, "{end_at}");
+        assert!((end_at - start - 813.193).abs() < 0.06, "{end_at}");
         // Kept, as a police test on 15 m, with a log the watch's format.
         let f = done.f.unwrap();
         let r = t.store.result(&f).unwrap();
         let e = &r.entry;
         assert_eq!(
             (e.m, e.p, e.l, e.s, e.d, e.dur),
-            (15, Prog::POLICE, 13, 12, 1875, 619)
+            (15, Prog::POLICE, 17, 14, 2670, 813)
         );
         let log = t.store.log(&f).unwrap();
         assert_eq!((log.course, log.progression), (15.0, Prog::POLICE));
@@ -1656,13 +2740,15 @@ mod tests {
         assert!(text.starts_with("start,") && text.lines().next().unwrap().ends_with(",15,3"));
         let levels_logged: std::collections::BTreeSet<u32> =
             log.samples.iter().map(|x| x.level as u32).collect();
-        assert_eq!(levels_logged, (1..=13).collect());
-        assert_eq!(e.total_shuttles(), 125);
+        assert_eq!(levels_logged, (1..=17).collect());
+        assert_eq!(e.total_shuttles(), 178);
     }
 
     /// A police test's live for the watch's test `f`, `t` s in.
     fn police_live(f: &str, t: f64) -> Input {
         Input::Live(Live::Run(LiveRun {
+            mt: false,
+            mw: false,
             f: f.into(),
             m: 15,
             p: Prog::POLICE,
@@ -1670,6 +2756,10 @@ mod tests {
             t,
             bpm: 150,
             gs: None,
+            sh: None,
+            miss: None,
+            late: None,
+            tm: 0,
         }))
     }
 
@@ -1694,11 +2784,11 @@ mod tests {
         t.settings.p = Prog::POLICE;
         t.go(Input::Start);
         let start = 1003.0;
-        // 5.4 is completed at 215.1 s: nothing up to just before it.
-        let before = t.frames(start + 215.05, 0.05);
+        // 5.4 is completed at 215.71 s: nothing up to just before it.
+        let before = t.frames(start + 215.66, 0.05);
         assert!(before.iter().all(|c| c.1 != Cue::Role), "{before:?}");
         let mut cues = before;
-        cues.extend(t.frames(start + 625.0, 0.05));
+        cues.extend(t.frames(start + 820.0, 0.05));
         let at: Vec<f64> = cues
             .iter()
             .filter(|c| c.1 == Cue::Role)
@@ -1706,7 +2796,7 @@ mod tests {
             .collect();
         let want = standards();
         assert_eq!(want.len(), 10);
-        assert!((want[0] - 215.1).abs() < 1e-9, "{}", want[0]);
+        assert!((want[0] - 215.71).abs() < 1e-9, "{}", want[0]);
         assert_eq!(at.len(), want.len(), "{at:?}");
         for (got, want) in at.iter().zip(&want) {
             assert!(got >= want && got - want < 0.06, "{got} for {want}");
@@ -1718,7 +2808,332 @@ mod tests {
         }
         // The shuttles' and levels' beeps are as they were.
         let count = |c: Cue| cues.iter().filter(|(_, x)| *x == c).count();
-        assert_eq!((count(Cue::Level), count(Cue::Shuttle)), (13, 125 - 13));
+        assert_eq!((count(Cue::Level), count(Cue::Shuttle)), (17, 178 - 17));
+    }
+
+    /// The roles said with each bell, run on the phone alone: one
+    /// [`Reached`] with each [`Cue::Role`], in the same frame, naming the
+    /// roles of that standard in order; nothing else.
+    #[test]
+    fn each_bell_comes_with_the_roles_it_is_for() {
+        let mut t = T::new(false);
+        t.settings.m = 15;
+        t.settings.p = Prog::POLICE;
+        t.go(Input::Start);
+        let mut reached = Vec::new();
+        while t.now < 1003.0 + 820.0 {
+            t.now += 0.05;
+            let out = t.go(Input::Frame);
+            let bells = out.cues.iter().filter(|c| **c == Cue::Role).count();
+            assert_eq!(bells, out.reached.len(), "{out:?}");
+            reached.extend(out.reached.into_iter().map(|r| r.roles));
+        }
+        let want: Vec<Vec<&str>> = vec![
+            vec!["Officer", "Marine unit", "CBRN", "Method of entry"],
+            vec!["Dog handler", "Mounted"],
+            vec!["Cyclist"],
+            vec!["PSU"],
+            vec!["Air support"],
+            vec!["Diver"],
+            vec!["Marine tactical"],
+            vec!["AFO"],
+            vec!["ARV"],
+            vec!["DI AFO"],
+        ];
+        assert_eq!(reached, want);
+    }
+
+    /// On a table whose levels are shorter than the standards' shuttles,
+    /// the standards past a level's end fall on its last shuttle, the next
+    /// level's start: one bell for them all, said before the new level.
+    #[test]
+    fn standards_past_a_levels_end_are_said_with_the_next_level() {
+        let p =
+            Prog::parse_text("t8x7;8.5x7;9x7;9.5x7;10x3;10.5x4;11x8;11.5x8;12x8;12.5x8").unwrap();
+        let mut t = T::new(false);
+        (t.settings.m, t.settings.p) = (20, p);
+        t.go(Input::Start);
+        let mut at_levels = Vec::new();
+        let mut alone = Vec::new();
+        while t.now < 1003.0 + tables::test_length(20, p) + 0.5 {
+            t.now += 0.05;
+            let out = t.go(Input::Frame);
+            for r in out.reached.iter().map(|r| r.words()) {
+                match out.say.first() {
+                    Some(l) => at_levels.push((r, l.level)),
+                    None => alone.push(r),
+                }
+            }
+        }
+        assert_eq!(
+            at_levels,
+            [
+                (
+                    "Officer, Marine unit, CBRN, Method of entry, Dog handler, Mounted and \
+                     Cyclist level achieved."
+                        .to_string(),
+                    6
+                ),
+                ("Air support and Diver level achieved.".to_string(), 7),
+            ]
+        );
+        assert_eq!(
+            alone,
+            [
+                "PSU level achieved.",
+                "Marine tactical level achieved.",
+                "AFO level achieved.",
+                "ARV level achieved.",
+                "DI AFO level achieved."
+            ]
+        );
+    }
+
+    /// What's said at an instant: the roles with Say each target and new
+    /// PB, then the level as Say at each new level has
+    /// it, in one line.
+    #[test]
+    fn the_roles_reached_are_said_before_the_new_level() {
+        let psu = Reached {
+            roles: vec!["PSU".into()],
+            pb: false,
+        };
+        let two = Reached {
+            roles: vec!["Dog handler".into(), "Mounted".into()],
+            pb: false,
+        };
+        assert_eq!(psu.words(), "PSU level achieved.");
+        assert_eq!(two.words(), "Dog handler and Mounted level achieved.");
+        let pb = |roles: Vec<String>| Reached { roles, pb: true };
+        assert_eq!(pb(vec![]).words(), "Personal best passed.");
+        assert_eq!(
+            pb(vec!["PSU".into()]).words(),
+            "PSU level achieved. Personal best passed."
+        );
+        let seven = NewLevel {
+            level: 7,
+            speed: "12.0".into(),
+            bpm: None,
+            incline: None,
+        };
+        let on = TestSettings {
+            roles: true,
+            ..TestSettings::default()
+        };
+        assert_eq!(
+            super::words(
+                std::slice::from_ref(&psu),
+                std::slice::from_ref(&seven),
+                &on
+            )
+            .as_deref(),
+            Some("PSU level achieved. Level 7. 12 kilometres an hour.")
+        );
+        assert_eq!(
+            super::words(std::slice::from_ref(&psu), &[], &on).as_deref(),
+            Some("PSU level achieved.")
+        );
+        // Say each target reached off: the level alone.
+        let quiet = TestSettings {
+            say: Say {
+                role: false,
+                ..Say::default()
+            },
+            ..on.clone()
+        };
+        assert_eq!(
+            super::words(
+                std::slice::from_ref(&psu),
+                std::slice::from_ref(&seven),
+                &quiet
+            )
+            .as_deref(),
+            Some("Level 7. 12 kilometres an hour.")
+        );
+        assert_eq!(super::words(std::slice::from_ref(&psu), &[], &quiet), None);
+        // And the role alone with the new level's words all off.
+        let roles_only = TestSettings {
+            say: Say {
+                level: false,
+                speed: false,
+                bpm: false,
+                role: true,
+            },
+            ..on
+        };
+        assert_eq!(
+            super::words(&[two], &[seven], &roles_only).as_deref(),
+            Some("Dog handler and Mounted level achieved.")
+        );
+        // (With the roles off the rings too: a personal best is said.)
+        assert!(
+            roles_only.speaks()
+                && TestSettings {
+                    roles: false,
+                    ..roles_only.clone()
+                }
+                .speaks()
+                && !TestSettings {
+                    say: Say {
+                        role: false,
+                        ..roles_only.say
+                    },
+                    ..roles_only
+                }
+                .speaks()
+        );
+    }
+
+    /// The runner's own targets ring the bell and are said as the police
+    /// roles' are, with any test, beside the roles at a point they share;
+    /// with no targets, no bell.
+    #[test]
+    fn the_runners_own_targets_ring_and_are_said() {
+        let own = |l, s, n| crate::targets::Target::new(l, s, n).unwrap();
+        let mut t = T::new(false);
+        t.settings.roles = false;
+        t.settings.targets = vec![own(2, 3, "Warm up"), own(5, 4, "Mine")];
+        t.go(Input::Start);
+        let mut reached = Vec::new();
+        while t.now < 1003.0 + tables::level_start(20, 6, Prog::STANDARD) {
+            t.now += 0.05;
+            let out = t.go(Input::Frame);
+            if out.cues.contains(&Cue::Role) {
+                reached.extend(out.reached.iter().map(Reached::words));
+            }
+        }
+        assert_eq!(reached, ["Warm up level achieved.", "Mine level achieved."]);
+        // At 2.3, on the beat: its shuttle's.
+        let at = tables::level_start(20, 2, Prog::STANDARD)
+            + 3.0 * tables::shuttle_time(20, 2, Prog::STANDARD);
+        let mut t = T::new(false);
+        t.settings.targets = vec![own(2, 3, "Warm up")];
+        t.settings.roles = false;
+        t.go(Input::Start);
+        t.frames(1003.0 + at - 0.5, 0.05);
+        t.now = 1003.0 + at + 0.01;
+        assert_eq!(t.go(Input::Frame).cues, [Cue::Shuttle, Cue::Role]);
+        // With the police roles: one bell at 5.4, both said.
+        let mut t = T::new(false);
+        (t.settings.m, t.settings.p) = (15, Prog::POLICE);
+        t.settings.targets = vec![own(5, 4, "Mine")];
+        t.go(Input::Start);
+        let mut words = Vec::new();
+        while t.now < 1003.0 + 216.0 {
+            t.now += 0.05;
+            words.extend(t.go(Input::Frame).reached.iter().map(Reached::words));
+        }
+        assert_eq!(
+            words,
+            ["Officer, Marine unit, CBRN, Method of entry and Mine level achieved."]
+        );
+        // No targets: no bell, nothing said.
+        let mut t = T::new(false);
+        (t.settings.m, t.settings.p, t.settings.roles) = (15, Prog::POLICE, false);
+        t.go(Input::Start);
+        let cues = t.frames(1003.0 + 300.0, 0.05);
+        assert!(!cues.iter().any(|c| c.1 == Cue::Role));
+        // (The bell and the voice are for a personal best too.)
+        let s = &t.settings;
+        assert!(Cue::Role.plays(s) && s.says_reached());
+        let off = TestSettings {
+            bell: false,
+            ..s.clone()
+        };
+        assert!(!Cue::Role.plays(&off));
+    }
+
+    /// Passing the personal best on the test's type (as its shuttle is
+    /// completed, where the ring crosses the PB line) rings the bell and says so, roles on the rings or not,
+    /// once; a best on another type, or none, doesn't.
+    #[test]
+    fn passing_the_personal_best_rings_and_is_said() {
+        let p = Prog::STANDARD;
+        // A first test run alone to 3.2, saved: the best.
+        let mut t = T::new(false);
+        t.settings.roles = false;
+        t.go(Input::Start);
+        let after = |l, s| {
+            1003.0 + tables::level_start(20, l, p) + f64::from(s) * tables::shuttle_time(20, l, p)
+        };
+        let words = |t: &mut T, until: f64| {
+            let mut out = Vec::new();
+            while t.now < until {
+                t.now += 0.05;
+                let o = t.go(Input::Frame);
+                let bells = o.cues.iter().filter(|c| **c == Cue::Role).count();
+                assert_eq!(bells, o.reached.len(), "{o:?}");
+                out.extend(o.reached.iter().map(|r| (r.words(), t.now)));
+            }
+            out
+        };
+        assert!(words(&mut t, after(3, 2) + 0.5).is_empty(), "no best yet");
+        t.go(Input::Stop { cancel: false });
+        assert_eq!(
+            t.store.results()[0].score(),
+            Score {
+                level: 3,
+                shuttle: 2
+            }
+        );
+        assert_eq!(
+            t.store.personal_best((20, p, 0)),
+            Some(Score {
+                level: 3,
+                shuttle: 2
+            })
+        );
+        // The next: the bell as 3.2 is completed, not before.
+        let dir = t._dir;
+        let store = Store::open(dir.path()).unwrap();
+        let mut t = T::new(false);
+        (t._dir, t.store) = (dir, store);
+        t.settings.roles = false;
+        t.go(Input::Start);
+        let said = words(&mut t, after(5, 0));
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0].0, PB_PASSED);
+        assert!(
+            said[0].1 >= after(3, 2) && said[0].1 < after(3, 2) + 0.06,
+            "{said:?}"
+        );
+        // With a target at the same point: one bell, both said.
+        let dir = t._dir;
+        let store = Store::open(dir.path()).unwrap();
+        let mut t = T::new(false);
+        (t._dir, t.store) = (dir, store);
+        t.settings.roles = false;
+        t.settings.targets = vec![crate::targets::Target::new(3, 2, "Mine").unwrap()];
+        t.go(Input::Start);
+        let said = words(&mut t, after(4, 0));
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0].0, "Mine level achieved. Personal best passed.");
+        // On another course: no best of its own, no bell.
+        let dir = t._dir;
+        let store = Store::open(dir.path()).unwrap();
+        let mut t = T::new(false);
+        (t._dir, t.store) = (dir, store);
+        (t.settings.m, t.settings.roles) = (15, false);
+        t.go(Input::Start);
+        let cues = t.frames(1003.0 + 300.0, 0.05);
+        assert!(!cues.iter().any(|c| c.1 == Cue::Role));
+    }
+
+    /// Where a test passes a personal best: its shuttle's end, a level's
+    /// end for the next level's 0; none for the whole test, or no best.
+    #[test]
+    fn a_personal_best_is_passed_a_shuttle_after_it() {
+        let p = Prog::STANDARD;
+        let tab = tables::shuttles(20, p);
+        let before = |l: usize| tab[..l - 1].iter().sum::<u32>() as usize;
+        let at = |level, shuttle| pb_boundary(20, p, Score { level, shuttle });
+        assert_eq!(at(9, 4), Some(before(9) + 4));
+        assert_eq!(at(7, 0), Some(before(7)));
+        assert_eq!(at(1, 1), Some(1));
+        assert_eq!(at(0, 0), None);
+        let last = tab.len() as u32;
+        assert_eq!(at(last, tab[tab.len() - 1]), None);
+        assert_eq!(at(last + 1, 0), None);
     }
 
     #[test]
@@ -1731,7 +3146,7 @@ mod tests {
             t.settings.p = Prog::POLICE;
             t.go(Input::Start);
             t.frames(1003.0 + 214.0, 0.05);
-            t.now = 1003.0 + 215.1 + late;
+            t.now = 1003.0 + 215.71 + late;
             let cues = t.go(Input::Frame).cues;
             let want: &[Cue] = if played {
                 &[Cue::Shuttle, Cue::Role]
@@ -1762,7 +3177,7 @@ mod tests {
                 t.frames(until, 1.0 / 60.0);
                 t.go(police_live(F, t.now - origin - 0.1));
             }
-            t.now = origin + 215.1 + late;
+            t.now = origin + 215.71 + late;
             let cues = t.go(Input::Frame).cues;
             let want: &[Cue] = if played {
                 &[Cue::Shuttle, Cue::Role]
@@ -1848,11 +3263,13 @@ mod tests {
             .map(|c| c.0)
             .collect();
         assert_eq!(roles.len(), 1, "{roles:?}");
-        assert!((roles[0] - 1003.1 - 215.1).abs() < 0.06, "{roles:?}");
+        assert!((roles[0] - 1003.1 - 215.71).abs() < 0.06, "{roles:?}");
     }
 
+    /// The bell plays with its switch on, roles on the rings or not (it
+    /// comes for the runner's own targets and a personal best too).
     #[test]
-    fn the_bell_plays_with_role_levels_and_its_switch_on() {
+    fn the_bell_plays_with_its_switch_on() {
         let set = |beep, roles, bell| TestSettings {
             beep,
             roles,
@@ -1863,21 +3280,70 @@ mod tests {
             for roles in [false, true] {
                 for bell in [false, true] {
                     let s = set(beep, roles, bell);
-                    assert_eq!(Cue::Role.plays(&s), roles && bell, "{s:?}");
+                    assert_eq!(Cue::Role.plays(&s), bell, "{s:?}");
                     for c in [Cue::Tick, Cue::Shuttle, Cue::Level, Cue::End] {
                         assert_eq!(c.plays(&s), beep, "{c:?} {s:?}");
                     }
                 }
             }
         }
-        // Off at first with the roles; the bell's own switch on.
-        let d = TestSettings::default();
-        assert!(!Cue::Role.plays(&d) && Cue::Role.plays(&TestSettings { roles: true, ..d }));
+        // On at first.
+        assert!(Cue::Role.plays(&TestSettings::default()));
+    }
+
+    /// A role's bell takes a shuttle's beep's place, on the beat, when it
+    /// plays (whether the phone beeps or not); a level's two beeps keep it
+    /// after them; without the bell, the beeps as they are.
+    #[test]
+    fn the_bell_rings_in_the_shuttles_beeps_place() {
+        let set = |beep, roles, bell| TestSettings {
+            beep,
+            roles,
+            bell,
+            ..TestSettings::default()
+        };
+        use Cue::*;
+        for beep in [false, true] {
+            let on = set(beep, true, true);
+            assert_eq!(sounds(&[Shuttle, Role], &on), [Bell], "{beep}");
+            let level: &[Cue] = if beep { &[Level, Role] } else { &[Role] };
+            assert_eq!(sounds(&[Level, Role], &on), level, "{beep}");
+            assert_eq!(
+                sounds(&[Shuttle], &on),
+                if beep { &[Shuttle][..] } else { &[] }
+            );
+            for off in [set(beep, false, false), set(beep, true, false)] {
+                let want: &[Cue] = if beep { &[Shuttle] } else { &[] };
+                assert_eq!(sounds(&[Shuttle, Role], &off), want, "{off:?}");
+            }
+        }
+        // The countdown's last tick and the start, the end: as they are.
+        let on = set(true, true, true);
+        assert_eq!(sounds(&[Tick, Level], &on), [Tick, Level]);
+        assert_eq!(sounds(&[End], &on), [End]);
+        // A treadmill with its shuttle beeps off: no shuttle's beep, the
+        // level's beeps and the bells as ever; off a treadmill the bit does
+        // nothing.
+        let quiet = TestSettings {
+            tm: link::TM_ON | link::TM_QUIET,
+            ..on.clone()
+        };
+        assert_eq!(sounds(&[Shuttle], &quiet), []);
+        assert_eq!(sounds(&[Shuttle, Role], &quiet), [Bell]);
+        assert_eq!(sounds(&[Level, Role], &quiet), [Level, Role]);
+        assert_eq!(sounds(&[Tick, Level], &quiet), [Tick, Level]);
+        let off = TestSettings {
+            tm: link::TM_QUIET,
+            ..on
+        };
+        assert_eq!(sounds(&[Shuttle], &off), [Shuttle]);
     }
 
     #[test]
     fn the_phones_log_is_the_watchs_format() {
         let done = Finished {
+            late: None,
+            tm: 0,
             m: 20,
             p: Prog::STANDARD,
             score: Score {
@@ -2397,6 +3863,8 @@ mod tests {
             dur: 85,
             max: 171,
             avg: 150,
+            late: None,
+            tm: 0,
         };
         t.store
             .merge_history(std::slice::from_ref(&e), link::Hist::default())
@@ -2479,6 +3947,7 @@ mod tests {
             level,
             speed: speed.into(),
             bpm: None,
+            incline: None,
         };
         assert_eq!(levels, [&want(2, "9.0"), &want(3, "9.5")]);
         for ((at, _), want) in said.iter().zip([63.0, 127.0]) {
@@ -2489,8 +3958,8 @@ mod tests {
         let mut t = T::new(false);
         (t.settings.m, t.settings.p) = (15, Prog::POLICE);
         t.go(Input::Start);
-        let said = frames_said(&mut t, 1003.0 + 625.0, 0.05);
-        assert_eq!(said.len(), 12);
+        let said = frames_said(&mut t, 1003.0 + 820.0, 0.05);
+        assert_eq!(said.len(), 16);
         for (l, (_, n)) in (2..).zip(&said) {
             let speed = tables::speed_text_for(tables::speed(l, Prog::POLICE), Prog::POLICE);
             assert_eq!((n.level, &n.speed, n.bpm), (l, &speed, None));
@@ -2654,6 +4123,7 @@ mod tests {
             level: 6,
             speed: speed.into(),
             bpm,
+            incline: None,
         };
         let all = Say::default();
         let words = |l: &NewLevel, say| l.words(say);
@@ -2714,6 +4184,7 @@ mod tests {
             level: false,
             speed: false,
             bpm: true,
+            role: true,
         };
         assert_eq!(words(&level("9.0", None), only_bpm), None);
         assert_eq!(

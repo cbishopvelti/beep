@@ -3,7 +3,8 @@
 //! custom speeds so every row shows): each row's chips, and each stepper's
 //! buttons and value, keep clear of its label and of each other, stacking
 //! under the label when they don't fit beside it, and stay inside the
-//! card; so do Say at each new level's three switches, under its title. The font scale goes past what the app takes (1.5, kept to 1.3). A
+//! card; so do Say at each new level's three switches, under its title, on
+//! Technical settings. The font scale goes past what the app takes (1.5, kept to 1.3). A
 //! file of its own: the text size comes from `BEEP_FONT_SCALE`, which is
 //! the process's.
 
@@ -50,9 +51,15 @@ fn settings_page(width: f32) -> Harness<'static, App> {
 /// none sticks out of the card.
 fn row_fits(harness: &Harness<'_, App>, label: &str, parts: &[&str], case: &str) {
     let l = harness.get_by_label(label).rect();
-    // The card's content: from the label's left to the switch's right (it
-    // takes the card's width).
-    let right = harness.get_by_label("Beep on the phone").rect().right();
+    // The card's content: from the label's left to a switch's right (it
+    // takes the card's width): Treadmill's on Settings, Beep on the
+    // phone's on Technical settings.
+    let right = harness
+        .query_by_label("Treadmill")
+        .or_else(|| harness.query_by_label("Beep on the phone"))
+        .unwrap()
+        .rect()
+        .right();
     let rects: Vec<_> = parts
         .iter()
         .map(|c| {
@@ -91,7 +98,7 @@ fn the_settings_rows_fit_on_small_phones_with_large_text() {
         // SAFETY: the only test in this process, and nothing else reads
         // the environment while it's set.
         unsafe { std::env::set_var("BEEP_FONT_SCALE", format!("{scale}")) };
-        let harness = settings_page(width);
+        let mut harness = settings_page(width);
         let case = format!("{width} wide, text at {scale}");
         row_fits(&harness, "Distance", &DISTANCE, &case);
         row_fits(&harness, "Speeds", &SPEEDS, &case);
@@ -113,15 +120,9 @@ fn the_settings_rows_fit_on_small_phones_with_large_text() {
             &["Smaller increase", "1.75 kmh", "Bigger increase"],
             &case,
         );
-        row_fits(
-            &harness,
-            "Say at each new level",
-            &["The level", "Its speed", "Heart rate over the last level"],
-            &case,
-        );
         // What they give, in a line that wraps inside the card, and the
         // Levels button beside it or under it, inside the card too.
-        let right = harness.get_by_label("Beep on the phone").rect().right();
+        let right = harness.get_by_label("Treadmill").rect().right();
         let line = harness
             .get_by_label_contains("21 levels, 12.5 to 47.5 kmh, ")
             .rect();
@@ -129,5 +130,14 @@ fn the_settings_rows_fit_on_small_phones_with_large_text() {
         assert!(line.right() <= right + 0.5, "{case}: {line:?}");
         assert!(levels.right() <= right + 0.5, "{case}: Levels {levels:?}");
         assert!(!line.intersects(levels), "{case}: {line:?} {levels:?}");
+        // Say at each new level, on Technical settings.
+        harness.state_mut().open(Page::Technical);
+        harness.run_steps(5);
+        row_fits(
+            &harness,
+            "Say at each new level",
+            &["The level", "Its speed", "Heart rate over the last level"],
+            &case,
+        );
     }
 }

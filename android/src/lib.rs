@@ -32,14 +32,33 @@ pub mod link;
 pub mod platform;
 pub mod police;
 pub mod run;
+pub mod server;
 pub mod store;
 pub mod sync;
 pub mod tables;
+pub mod targets;
+pub mod turns;
 pub mod ui;
 pub mod watch_app;
 pub mod watch_ble;
 
 use std::path::Path;
+
+/// The app's version: Cargo.toml's major.minor and the build number, how many
+/// commits changed the app (`build.rs`, `tools/build-number`), as `0.1.185`.
+/// The APK's versionName is the same.
+pub const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION_MAJOR"),
+    ".",
+    env!("CARGO_PKG_VERSION_MINOR"),
+    ".",
+    env!("BEEP_BUILD")
+);
+
+/// When the app was built, Unix seconds (`build.rs`).
+pub fn built() -> i64 {
+    env!("BEEP_BUILT").parse().unwrap_or(0)
+}
 
 /// Opens the store under `data_dir` (shared with the broadcast receivers,
 /// [`platform::open`]) and builds the app.

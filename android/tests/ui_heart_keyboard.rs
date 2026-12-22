@@ -11,7 +11,7 @@ use beep_android::{health, ime, platform, ui};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 
-const MAXIMUM: &str = "Maximum heart rate, bpm";
+const MAXIMUM: &str = "Max heart rate, bpm";
 
 /// The maximum's box.
 fn field<'h>(harness: &'h Harness<'_, App>) -> egui_kittest::Node<'h> {

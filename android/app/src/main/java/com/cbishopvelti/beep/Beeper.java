@@ -17,14 +17,16 @@ import java.util.Locale;
 /**
  * The phone's test, for src/platform/android.rs: the cues it plays
  * ({@link #play}), what it says at each new level ({@link #say}) and the
- * screen kept on while it runs ({@link #screen}).
+ * screen kept on while it runs ({@link #screen}), with {@link TestService}
+ * keeping it going should the screen go off anyway.
  *
  * Each cue's tone is made once, the first time it's played, into a static
  * AudioTrack on the media volume (no permission needed), and kept until the
  * test is over. Playing one rewinds only its own track, so a cue cuts its
  * own last one short and never another's: the police roles' bell, which
- * comes with a shuttle's or a level's beeps, rings over them, and its
- * samples start with silence so it's heard after them.
+ * comes with a level's beeps, rings over them, and its samples start with
+ * silence so it's heard after them. In a shuttle's beep's place it's a
+ * track of its own, the same bell without the silence, on the beat.
  * The Rust side decides when: a cue that's late is never played.
  *
  * The voice is Android's text to speech, made as a test starts
@@ -33,9 +35,9 @@ import java.util.Locale;
  * are over (the level's two beeps, and the bell when it comes with them),
  * a new one cutting one still being said short. Without a voice ready
  * (none installed, none for any language, still starting) nothing is
- * said, and that's logged once. The test ending ({@link #screen} off) or
- * the app leaving the screen ({@link #hush}) drops a line still waiting
- * and stops one being said, as the beeps stop with the app's frames.
+ * said, and that's logged once. The test ending ({@link #screen} off)
+ * drops a line still waiting and stops one being said. The screen going
+ * off or the app leaving it doesn't: the test beeps and speaks on.
  *
  * The engine's calls go to its own process and can take a while, so
  * they're made without the lock {@link #play} takes: a cue is never kept
@@ -76,8 +78,12 @@ public final class Beeper {
     /** What the line waiting to be said is posted under, on {@link #MAIN}. */
     private static final Object LINE = new Object();
 
-    /** By cue: 0 a countdown tick, 1 a shuttle, 2 a level, 3 the end, 4 a role's bell. */
-    private static final AudioTrack[] TRACKS = new AudioTrack[5];
+    /**
+     * By cue: 0 a countdown tick, 1 a shuttle, 2 a level, 3 the end, 4 a
+     * role's bell after a level's beeps, 5 a beep reached late, 6 a role's
+     * bell in a shuttle's beep's place.
+     */
+    private static final AudioTrack[] TRACKS = new AudioTrack[7];
     /** How long each cue's sound is, ms (once it's made). */
     private static final long[] LENGTHS = new long[TRACKS.length];
     /** What {@link #screen} was last told. */
@@ -225,14 +231,6 @@ public final class Beeper {
     }
 
     /**
-     * The app has left the screen (src/platform/android/ui_loop.rs): what
-     * the test was about to say, or is saying, isn't said.
-     */
-    public static void hush() {
-        MAIN.post(Beeper::silence);
-    }
-
-    /**
      * On the main thread, where lines are said: drops the line waiting and
      * stops the one being said.
      */
@@ -263,7 +261,9 @@ public final class Beeper {
      * Keeps the screen on (a test is counting down or running), or lets it
      * go off again, hushing the voice ({@link #silence}), and, a little later
      * (the end's tone has played), lets the tones and the voice go. While on,
-     * the volume keys set the media volume, which the cues play on.
+     * the volume keys set the media volume, which the cues play on, and
+     * {@link TestService} runs, so the test beeps on should the screen be
+     * turned off (the power button) or the app left.
      */
     public static void screen(final Activity activity, final boolean on) {
         synchronized (Beeper.class) {
@@ -273,7 +273,9 @@ public final class Beeper {
             if (on) {
                 activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 activity.setVolumeControlStream(AudioManager.STREAM_MUSIC);
+                TestService.start(activity);
             } else {
+                TestService.stop(activity);
                 activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 activity.setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE);
                 silence();
@@ -319,20 +321,24 @@ public final class Beeper {
             case 2: // A level (and the start): two.
                 return beeps(1000, LEVEL_BEEP_S, 2, LEVEL_GAP_S);
             case 4: // A role's standard reached: a bell, after the beeps.
-                return bell();
+                return bell(BELL_AFTER_S);
+            case 5: // A beep reached late: two short and low, unlike any beep.
+                return beeps(520, 0.1, 2, 0.08);
+            case 6: // A role's standard reached, in a shuttle's beep's place.
+                return bell(0);
             default: // The end: one long, lower.
                 return beeps(740, 0.9, 1, 0);
         }
     }
 
     /**
-     * The police roles' bell: after {@link #BELL_AFTER_S} of silence, two
+     * The police roles' bell: after {@code after} s of silence, two
      * rising notes, each struck (a fast rise) and dying away, with a quiet
      * partial {@link #BELL_PARTIAL} times its pitch that dies faster, so it
      * rings like a bell rather than beeps.
      */
-    private static short[] bell() {
-        int lead = (int) (BELL_AFTER_S * RATE);
+    private static short[] bell(double after) {
+        int lead = (int) (after * RATE);
         int step = (int) (BELL_STEP_S * RATE);
         int one = (int) (BELL_NOTE_S * RATE);
         double[] mix = new double[lead + step + one];

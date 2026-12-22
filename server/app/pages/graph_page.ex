@@ -1,0 +1,212 @@
+defmodule BeepWeb.GraphPage do
+  @moduledoc """
+  Your results over time: a dot a result, across by when and up by where its score is in levels,
+  coloured by test type, as the phone's Progress page (`BeepWeb.Graph` works it out). Above it,
+  the test type filter (`BeepWeb.ResultsFilter`, shared with Results) and the dates it covers:
+  chips for the last month, 3 months, 6 months, year or all of them, and From and To boxes for
+  any other. A dot clicked shows that result under the chart. It follows the phones' syncs
+  without a reload, as Results does.
+  """
+
+  use Hologram.Page
+
+  alias Beep.Results
+  alias BeepWeb.Graph
+  alias BeepWeb.ResultsFilter
+  alias BeepWeb.ResultsPage
+
+  route("/graph")
+
+  layout(BeepWeb.MainLayout, page_title: "Graph")
+
+  middleware(BeepWeb.RequireUser)
+
+  def init(_params, component, server) do
+    user = get_stash(server, :current_user)
+    list = Results.list(user.id)
+    {results, types} = ResultsPage.load(list)
+    filter = ResultsPage.saved_filter(server, types)
+    dates = get_session(server, :graph_dates) || %{}
+    range = if dates["range"] in range_keys(), do: dates["range"], else: "all"
+    from = dates["from"]
+    to = dates["to"]
+    chart = chart(list, filter, range, from, to)
+
+    component =
+      component
+      |> put_state(:results, results)
+      |> put_state(:types, types)
+      |> put_state(:filter, filter)
+      |> put_state(:ranges, for({key, label} <- Graph.ranges(), do: %{key: key, label: label}))
+      |> put_state(:range, range)
+      |> put_state(:from, chart.from)
+      |> put_state(:to, chart.to)
+      |> put_state(:chart, chart)
+      |> put_state(:picked, nil)
+      |> put_state(:seq, 0)
+
+    {component, put_subscription(server, Results.channel(user.id))}
+  end
+
+  defp range_keys, do: Enum.map(Graph.ranges(), &elem(&1, 0)) ++ ["custom"]
+
+  def template do
+    ~HOLO"""
+    <h1 class="text-2xl font-semibold">Graph</h1>
+    {%if @results == []}
+      <div id="no-results" class="mt-6 rounded-box border border-base-300 p-4">
+        <p>No results yet.</p>
+        <p class="mt-2 text-sm text-base-content/70">When your phones sync results here, they show on this graph over time.</p>
+      </div>
+    {%else}
+      <div class="mt-6"><ResultsFilter types={@types} filter={@filter} /></div>
+      <div id="range-filter" class="mt-3 flex flex-wrap items-center gap-1.5">
+        {%for r <- @ranges}
+          <button class={"range-chip " <> ResultsFilter.chip_class(@range == r.key)} data-range={r.key} aria-pressed={if @range == r.key do "true" else "false" end} $click={:range, range: r.key}>{r.label}</button>
+        {/for}
+        <div id="date-range" class={dates_class(@range == "custom")}>
+          <label for="date-from" class="text-base-content/70">From</label>
+          <input id="date-from" type="date" class="date-box" value={@from} max={@to} $change={:date, which: :from} />
+          <label for="date-to" class="text-base-content/70">to</label>
+          <input id="date-to" type="date" class="date-box" value={@to} min={@from} $change={:date, which: :to} />
+        </div>
+      </div>
+      <div class="mt-4 rounded-box border border-base-300 p-3">
+        <div class="flex items-baseline">
+          <span id="graph-count" class="font-semibold">{count_text(@chart.count)}</span>
+          <span class="ml-auto text-xs text-base-content/60">level</span>
+        </div>
+        <svg id="graph" class="mt-1 block h-auto w-full select-none" viewBox={"0 0 #{@chart.width} #{@chart.height}"} role="img" aria-label="Results over time, by level">
+          {%for t <- @chart.y_ticks}
+            <line x1={@chart.plot.left} x2={@chart.plot.right} y1={t.y} y2={t.y} stroke="currentColor" stroke-opacity="0.12" />
+            <text x={@chart.plot.left - 6} y={t.y + 4} text-anchor="end" font-size="13" fill="currentColor" fill-opacity="0.6">{t.label}</text>
+          {/for}
+          {%for t <- @chart.x_ticks}
+            <line x1={t.x} x2={t.x} y1={@chart.plot.bottom} y2={@chart.plot.bottom + 4} stroke="currentColor" stroke-opacity="0.4" />
+            <text x={t.x} y={@chart.plot.bottom + 18} text-anchor="middle" font-size="13" fill="currentColor" fill-opacity="0.6">{t.label}</text>
+          {/for}
+          <line x1={@chart.plot.left} x2={@chart.plot.right} y1={@chart.plot.bottom} y2={@chart.plot.bottom} stroke="currentColor" stroke-opacity="0.4" />
+          {%if @chart.count == 0}
+            <text id="graph-none" x={(@chart.plot.left + @chart.plot.right) / 2} y={(@chart.plot.top + @chart.plot.bottom) / 2} text-anchor="middle" font-size="14" fill="currentColor" fill-opacity="0.6">No results in these dates.</text>
+          {/if}
+          {%for d <- @chart.dots}
+            <circle class="graph-dot cursor-pointer" data-id={d.id} cx={d.x} cy={d.y} r={if @picked == d.id do 8 else 6 end} fill={d.color} stroke={if @picked == d.id do "currentColor" else "white" end} stroke-width="1.5" $click={:pick, id: d.id}><title>{d.title}</title></circle>
+          {/for}
+        </svg>
+        {%if length(@types) == 1}
+          <p class="mt-1 flex items-center gap-1.5 text-sm"><span class="inline-block size-2.5 rounded-full" style={"background-color: " <> hd(@types).color}></span>{hd(@types).label}</p>
+        {/if}
+      </div>
+      {%for r <- @results}
+        {%if r.id == @picked}
+          <div id="picked" class="mt-4 rounded-box border border-base-300 p-3">
+            <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span class="result-score text-2xl font-semibold tabular-nums">{r.score}</span>
+              {%if r.recorded}<span class="text-sm text-base-content/70">Edited · recorded {r.recorded}</span>{/if}
+              <span class="text-sm">{r.date}</span>
+              <button class="ml-auto btn btn-xs btn-ghost" $click={:pick, id: nil}>Close</button>
+            </div>
+            <p class="mt-1 flex items-center gap-1.5 text-sm text-base-content/70"><span class="inline-block size-2.5 shrink-0 rounded-full" style={"background-color: " <> r.color}></span>{r.test}</p>
+            <p class="text-sm">{r.facts}</p>
+            {%if r.note}<p class="mt-1 whitespace-pre-wrap text-sm italic">{r.note}</p>{/if}
+          </div>
+        {/if}
+      {/for}
+    {/if}
+    """
+  end
+
+  # The From and To boxes, one pill beside the chips, lit like a chip while they set the dates.
+  def dates_class(on) do
+    base =
+      "inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors"
+
+    if on,
+      do: base <> " border-primary bg-primary/10",
+      else: base <> " border-base-300 hover:border-base-content/40"
+  end
+
+  def count_text(1), do: "1 result"
+  def count_text(n), do: "#{n} results"
+
+  # A chip of the test type filter.
+  def action(:filter, %{key: key}, component) do
+    keys = Enum.map(component.state.types, & &1.key)
+    filter = ResultsFilter.tap(component.state.filter, key, keys)
+
+    component
+    |> put_state(:filter, filter)
+    |> redraw()
+  end
+
+  def action(:range, %{range: range}, component) do
+    component
+    |> put_state(:range, range)
+    |> redraw()
+  end
+
+  # A date typed or picked in From or To: the dates are those boxes' from then on.
+  def action(:date, %{which: which, event: %{value: value}}, component) do
+    component
+    |> put_state(which, if(value == "", do: nil, else: value))
+    |> put_state(:range, "custom")
+    |> redraw()
+  end
+
+  def action(:pick, %{id: id}, component), do: put_state(component, :picked, id)
+
+  # A phone synced, or a result was deleted.
+  def action(:results_changed, _params, component), do: redraw(component)
+
+  def action(:drawn, %{seq: seq} = params, component) do
+    # Only the last one asked for (clicks quicker than the server answers).
+    if seq == component.state.seq do
+      ids = Enum.map(params.chart.dots, & &1.id)
+
+      component
+      |> put_state(:results, params.results)
+      |> put_state(:types, params.types)
+      |> put_state(:filter, params.filter)
+      |> put_state(:chart, params.chart)
+      |> put_state(:from, params.chart.from)
+      |> put_state(:to, params.chart.to)
+      |> put_state(:picked, if(component.state.picked in ids, do: component.state.picked))
+    else
+      component
+    end
+  end
+
+  defp redraw(component) do
+    s = component.state
+    seq = s.seq + 1
+
+    component
+    |> put_state(:seq, seq)
+    |> put_command(:draw, seq: seq, filter: s.filter, range: s.range, from: s.from, to: s.to)
+  end
+
+  def command(:draw, params, server) do
+    user = get_stash(server, :current_user)
+    list = Results.list(user.id)
+    {results, types} = ResultsPage.load(list)
+    filter = ResultsFilter.keep(params.filter, Enum.map(types, & &1.key))
+    range = if params.range in range_keys(), do: params.range, else: "all"
+    chart = chart(list, filter, range, params.from, params.to)
+
+    server
+    |> ResultsPage.keep_filter(filter)
+    |> put_session(:graph_dates, %{"range" => range, "from" => params.from, "to" => params.to})
+    |> put_action(:drawn,
+      seq: params.seq,
+      results: results,
+      types: types,
+      filter: filter,
+      chart: chart
+    )
+  end
+
+  defp chart(list, filter, range, from, to) do
+    window = Graph.window(range, from, to, System.os_time(:second))
+    Graph.build(list, filter, window)
+  end
+end

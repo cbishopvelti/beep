@@ -2,7 +2,7 @@
 //! the demo data, on a small phone with large text (320 dp wide, the
 //! phone's font at 1.5) and at 411 dp and 1.0: Edit by the score opens the
 //! score editor, whose Level and Shuttle steppers stay within the result's
-//! own test (the standard test to 21.16, the UK police test to 13.12, a
+//! own test (the standard test to 21.16, the UK police test to 17.14, a
 //! custom table to its last level's last shuttle, 0.0 at the bottom of
 //! each) and bring the shuttle into a new level's; it says what the score
 //! gives and the recorded score. Cancel, the back key and a tap outside
@@ -119,6 +119,8 @@ fn phone_result(store: &Store, t: i64, m: u32, p: Prog, s: Score) -> String {
         dur: 300,
         max: 0,
         avg: 0,
+        late: None,
+        tm: 0,
     };
     let log = format!(
         "start,{},0,{m}\n0.0,0,0,1,0,0.0\n1.0,0,0,1,0,2.0\n",
@@ -147,7 +149,7 @@ fn a_results_score_is_edited_within_its_own_test() {
     let store = platform::open(dir.path()).unwrap();
     let police = phone_result(&store, now - 7200, 15, Prog::POLICE, at(9, 2));
     let table = Prog::parse_text("t12x2;14.4x1;18x2").unwrap();
-    let custom = phone_result(&store, now - 9000, 10, table, at(1, 2));
+    let custom = phone_result(&store, now - 9000, 10, table, at(1, 1));
     // The newest on 20 m at the standard speeds, with its log.
     let watch = store
         .results()
@@ -228,17 +230,33 @@ fn a_results_score_is_edited_within_its_own_test() {
         assert_eq!(all_the_way(&mut harness, "Level down", 25), 21);
         harness.get_by_label("0.0: 0 m");
         assert!(!on(&harness, "Shuttle up") && !on(&harness, "Shuttle down"));
-        // A level up from 0.0 is its first shuttle; a level down brings
-        // the shuttle into the level's: 8.11, then 7.10.
+        // A level up from 0.0 is its first shuttle. A level run to its end
+        // is the next level's 0: Shuttle goes from 8.1 down to 8.0 (7.10),
+        // then 7.9, and up from 8.10 to 9.0 (8.11); a level down brings the
+        // shuttle into the level's, 8.10 to 7.9.
         for _ in 0..8 {
             click(&mut harness, "Level up");
         }
-        harness.get_by_label(&gives(20, Prog::STANDARD, at(8, 1)));
-        assert!(!on(&harness, "Shuttle down"));
-        assert_eq!(all_the_way(&mut harness, "Shuttle up", 20), 10);
+        let std = |l, s| gives(20, Prog::STANDARD, at(l, s));
+        harness.get_by_label(&std(8, 1));
+        click(&mut harness, "Shuttle down");
+        harness.get_by_label(&std(8, 0));
+        click(&mut harness, "Shuttle down");
+        harness.get_by_label(&std(7, 9));
+        harness.get_by_label("Shuttle, of 10 in level 7");
+        click(&mut harness, "Shuttle up");
+        click(&mut harness, "Shuttle up");
+        harness.get_by_label(&std(8, 1));
+        for _ in 0..9 {
+            click(&mut harness, "Shuttle up");
+        }
+        harness.get_by_label(&std(8, 10));
         harness.get_by_label("Shuttle, of 11 in level 8");
+        click(&mut harness, "Shuttle up");
+        harness.get_by_label(&std(9, 0));
+        click(&mut harness, "Shuttle down");
         click(&mut harness, "Level down");
-        harness.get_by_label(&gives(20, Prog::STANDARD, at(7, 10)));
+        harness.get_by_label(&std(7, 9));
         harness.get_by_label("Shuttle, of 10 in level 7");
         click(&mut harness, "Cancel");
 
@@ -270,8 +288,13 @@ fn a_results_score_is_edited_within_its_own_test() {
             "The watch shows the recorded score until its Beep Test app is updated."
         });
         // Best goes by it: 21.16 is the best there can be.
-        assert_eq!(store.bests()[&(20, Prog::STANDARD)], f, "{}", case("Best"));
-        harness.get_by_label_contains("Best");
+        assert_eq!(
+            store.bests()[&(20, Prog::STANDARD, 0)],
+            f,
+            "{}",
+            case("Best")
+        );
+        harness.get_by_label_contains("★ PB");
         let edited = harness
             .get_by_label(&format!("Edited. Recorded: {}", rec.text()))
             .rect();
@@ -298,7 +321,7 @@ fn a_results_score_is_edited_within_its_own_test() {
         assert_eq!(store.result(&f).unwrap().edited, None);
         assert!(store.pending_edits().contains(&(f.clone(), None)));
 
-        // The police test's bounds: 13.12, on 15 m; Done on a test the
+        // The police test's bounds: 17.14, on 15 m; Done on a test the
         // phone ran alone is done (nothing for the watch).
         harness.state_mut().open(Page::Result(police.clone()));
         harness.run_steps(4);
@@ -306,13 +329,13 @@ fn a_results_score_is_edited_within_its_own_test() {
         harness.get_by_label(&gives(15, Prog::POLICE, at(9, 2)));
         all_the_way(&mut harness, "Level up", 15);
         all_the_way(&mut harness, "Shuttle up", 15);
-        harness.get_by_label("13.12: 1875 m");
+        harness.get_by_label("17.14: 2670 m");
         harness.get_by_label("Recorded: 9.2");
         fits(&harness, width, &case("the police test"));
         click(&mut harness, "Done");
         harness.run_steps(3);
         let r = store.result(&police).unwrap();
-        assert_eq!((r.score(), r.entry.d), (at(13, 12), 1875));
+        assert_eq!((r.score(), r.entry.d), (at(17, 14), 2670));
         assert!(!r.edited.unwrap().pending);
         assert!(store.pending_edits().iter().all(|(g, _)| g != &police));
         harness.get_by_label("Edited. Recorded: 9.2");
@@ -331,15 +354,19 @@ fn a_results_score_is_edited_within_its_own_test() {
         harness.state_mut().open(Page::Result(custom.clone()));
         harness.run_steps(4);
         click(&mut harness, "Edit");
+        // Level 2's one shuttle is 3.0: 2.0 is its only score.
         click(&mut harness, "Level up");
-        harness.get_by_label("2.1: 30 m");
-        assert!(!on(&harness, "Shuttle up") && !on(&harness, "Shuttle down"));
+        harness.get_by_label("2.0: 20 m");
+        click(&mut harness, "Shuttle up");
+        harness.get_by_label("3.0: 30 m");
+        click(&mut harness, "Shuttle down");
+        harness.get_by_label("2.0: 20 m");
         assert_eq!(all_the_way(&mut harness, "Level up", 5), 1);
-        assert_eq!(all_the_way(&mut harness, "Shuttle up", 5), 1);
+        assert_eq!(all_the_way(&mut harness, "Shuttle up", 5), 2);
         harness.get_by_label("3.2: 50 m");
         click(&mut harness, "Done");
         harness.run_steps(3);
         assert_eq!(store.result(&custom).unwrap().score(), at(3, 2));
-        harness.get_by_label("Edited. Recorded: 1.2");
+        harness.get_by_label("Edited. Recorded: 1.1");
     }
 }

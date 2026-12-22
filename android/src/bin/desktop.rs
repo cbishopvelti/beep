@@ -24,19 +24,22 @@
 //! **Screenshots**, for checking the pages without looking (under
 //! `xvfb-run` on a machine with no display):
 //!
-//! - `BEEP_PAGE`: the page to open: `results`, `result` (the newest with
+//! - `BEEP_PAGE`: the page to open: `results`, `progress` (Results' chart
+//!   on its own page), `progress-3m` (that over the last 3 months, the
+//!   newest result's dot tapped), `result` (the newest with
 //!   its log), `result-gps`, `result-arriving`, `result-nolog`, `delete`
 //!   (a result with Delete's confirm), `menu`, `watch`, `watch-app` (a
 //!   watch that has never said which Beep Test it has, with the button
 //!   that installs it), `watch-updating` (that, pressed), `test` (the Test
 //!   page: ready, or with `--running` the watch's test), `test-countdown`
 //!   (Start pressed, the watch answering), `test-done` (the watch's test
-//!   just saved), `settings`, `settings-custom` (an 18 m course and
+//!   just saved; with `BEEP_HEART`, its heart rate heard on the way), `settings`, `technical` (Technical settings), `servers` (the Servers page; `servers-edit`, `servers-add`, `servers-delete` and `servers-link` with a form, Delete's question or a sign-in link's open), `settings-custom` (an 18 m course and
 //!   custom speeds, 8.5 km/h and 0.25 more a level), `settings-preset4`
 //!   (8.5, 9.0, 9.5...), `settings-police` (the UK police test, which
-//!   fixes the distance at 15 m), `levels` (Settings with every level of
+//!   fixes the distance at 15 m; `settings-police-printed` on its printed
+//!   times), `levels` (Settings with every level of
 //!   the standard test on 20 m open), `levels-police` (the police
-//!   test's), `settings-table` (Settings with a table of the user's own: 8.5
+//!   test's; `levels-police-printed` on its printed times), `settings-table` (Settings with a table of the user's own: 8.5
 //!   km/h and 0.5 more a level on 20 m, level 2 given 4 more shuttles, on
 //!   a watch with tables, 0.0.10), `levels-table` (that, with its levels
 //!   open to edit), `level-edit` (custom speeds 8.5 +0.5 with their
@@ -47,18 +50,41 @@
 //!   past 5.4), `result-edit` (`result` with the score editor open, a
 //!   level down and two shuttles up from the recorded score, not yet
 //!   Done) or `result-edited` (`result` with that score saved, on a watch
-//!   that keeps edits, 0.0.11, not synced yet), or `settings-heart`
+//!   that keeps edits, 0.0.11, not synced yet), `result-note` (`result`
+//!   with a note saved on it, which Results then shows too), or `settings-heart`
 //!   (Settings with the maximum heart rate's box tapped: with
 //!   `BEEP_KEYBOARD=<px>`, a keyboard that tall is pretended).
+//! - `BEEP_TARGETS`: the runner's own targets, saved as the Levels pop-up
+//!   would: `9.5 My best;5.2 Warm up`. With a levels page, `BEEP_OPEN_LEVEL`
+//!   opens a level's row to its targets, and `BEEP_TARGET_EDIT` the target
+//!   editor: on a new target (`5 PB`: on level 5, named PB) or on one of
+//!   the runner's own (`#0`: the first).
 //! - `BEEP_HEART`: the runner's heart, saved as Settings would: an age
 //!   (`35`: both rates from it), or `min,max` (`60,150`: with the demo's
 //!   results past 150, the question whether to update it opens).
+//! - `BEEP_TREADMILL`: Settings' Treadmill turned on, as Settings would; a
+//!   number above 1 is the whole `tm` setting (its options too).
+//! - `BEEP_AUTO_STOP`: how Settings' Auto stop counts, as Settings would:
+//!   `test` (late beeps in the whole test) or `warn` (warnings only).
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
+//! - `BEEP_NOTICE=off`: Android hides the test's notification (Technical
+//!   settings says Hidden, with Allow).
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
-//! - `BEEP_SHOT`: a PNG to write a second after it opens, then it quits.
+//! - `BEEP_LATE`: the pretend watch's turn detection says this many beeps
+//!   late (in a row, or with `BEEP_AUTO_STOP` as it says; `0`: turning in
+//!   time; unset: it can't tell yet).
+//! - `BEEP_STATUS_OPEN`: the Status page's boxes to start open, by name
+//!   (`Watch,Servers`), or `all`; they start shut otherwise.
+//! - `BEEP_SHOT`: a PNG to write a second after it opens (`BEEP_SHOT_AFTER`
+//!   s), then it quits.
+//! - `BEEP_PAGE=test-phone`: a test started on the phone alone, with no
+//!   watch. `BEEP_PHONE_RUNNER` pretends a runner has the phone
+//!   (`beep_android::turns::pretend`: `late`, `stop`, `still`, or one in
+//!   time), and `BEEP_FAST=<n>` runs the phone's clock n times as fast, so
+//!   a minute of it is in a screenshot.
 //!
 //! ```sh
-//! BEEP_DATA=/tmp/beep-demo BEEP_PAGE=watch BEEP_THEME=dark BEEP_SHOT=watch-dark.png \
+//! BEEP_DATA=/tmp/beep-demo BEEP_PAGE=status BEEP_THEME=dark BEEP_SHOT=status-dark.png \
 //!   xvfb-run -a cargo run -- --demo
 //! ```
 
@@ -113,7 +139,12 @@ fn main() -> eframe::Result {
             let page = std::env::var("BEEP_PAGE").unwrap_or_default();
             open(&mut app, &store, &page);
             // The watch's side of the live link, for the Test page.
-            let fake = if page == "test-countdown" {
+            let fake = if page == "test-phone" {
+                // The phone alone: no watch (`BEEP_PHONE_RUNNER` pretends
+                // one has it, `BEEP_FAST` hurries it on).
+                platform::dispatch(Input::Test(run::Input::Start));
+                None
+            } else if page == "test-countdown" {
                 platform::dispatch(Input::Test(run::Input::Start));
                 let s = store.test_settings();
                 // The watch heard the start 0.1 s after it was sent.
@@ -156,6 +187,24 @@ fn main() -> eframe::Result {
             // of another: two shown in the same frame have no order).
             let later: Option<Later> = match page.as_str() {
                 "level-edit" => Some(Box::new(|app: &mut App| app.edit_level(2, 4))),
+                _ if std::env::var_os("BEEP_TARGET_EDIT").is_some() => {
+                    Some(Box::new(|app: &mut App| {
+                        let v = std::env::var("BEEP_TARGET_EDIT").unwrap_or_default();
+                        match v.strip_prefix('#').map(str::parse::<usize>) {
+                            Some(Ok(i)) => app.edit_target(0, Some(i), ""),
+                            _ => {
+                                let (level, name) = v.split_once(' ').unwrap_or((&v, ""));
+                                app.edit_target(level.parse().unwrap_or(1), None, name);
+                            }
+                        }
+                    }))
+                }
+                _ if std::env::var_os("BEEP_OPEN_LEVEL").is_some() => {
+                    Some(Box::new(|app: &mut App| {
+                        let level = std::env::var("BEEP_OPEN_LEVEL").unwrap_or_default();
+                        app.open_level(level.parse().unwrap_or(1));
+                    }))
+                }
                 "result-edit" => Some(Box::new(|app: &mut App| app.edit_score(-1, 2))),
                 _ => None,
             };
@@ -173,6 +222,34 @@ fn main() -> eframe::Result {
 
 /// Opens the page `BEEP_PAGE` names.
 fn open(app: &mut App, store: &Arc<Store>, page: &str) {
+    // The runner's own targets: "9.5 My best;5.2 Warm up".
+    if let Ok(list) = std::env::var("BEEP_TARGETS") {
+        let targets = list
+            .split(';')
+            .filter_map(|t| {
+                let (at, name) = t.trim().split_once(' ')?;
+                let (l, s) = at.split_once('.')?;
+                beep_android::targets::Target::new(l.parse().ok()?, s.parse().ok()?, name)
+            })
+            .collect();
+        platform::dispatch(Input::SetTargets(targets));
+    }
+    if let Some(tm) = std::env::var_os("BEEP_TREADMILL") {
+        let on = beep_android::link::DEFAULT_TM | beep_android::link::TM_ON;
+        let tm = tm.to_str().and_then(|t| t.parse().ok()).filter(|&t| t > 1);
+        platform::dispatch(Input::SetTreadmill(tm.unwrap_or(on)));
+    }
+    match std::env::var("BEEP_AUTO_STOP").as_deref() {
+        Ok("test") => platform::dispatch(Input::SetLate {
+            mt: true,
+            mw: false,
+        }),
+        Ok("warn") => platform::dispatch(Input::SetLate {
+            mt: false,
+            mw: true,
+        }),
+        _ => {}
+    }
     if let Ok(h) = std::env::var("BEEP_HEART") {
         use beep_android::heart::{self, Heart};
         let n = |s: &str| s.trim().parse::<u32>().ok();
@@ -198,7 +275,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         results.iter().find(|r| want(r)).map(|r| r.entry.f.clone())
     };
     let result = match page {
-        "result" | "delete" | "result-edit" | "result-edited" => {
+        "result" | "delete" | "result-edit" | "result-edited" | "result-note" => {
             find(&|r| r.log == LogState::Complete)
         }
         "result-gps" => find(&|r| gps(&r.entry.f)),
@@ -207,11 +284,19 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         _ => None,
     };
     match page {
-        "watch" => app.open(Page::Watch),
+        "status" | "watch" => app.open(Page::Status),
         "settings" => app.open(Page::Settings),
+        "technical" => app.open(Page::Technical),
+        "servers" => app.open(Page::Status),
+        // The Servers page with its second server's edit form open, the
+        // add form, or Delete's question about its first.
+        "servers-edit" => app.edit_server(Some(2)),
+        "servers-add" => app.edit_server(None),
+        "servers-delete" => app.ask_delete_server(1),
+        "servers-link" => app.ask_sign_in_link("http://beep.example.org", "WXYZ2345"),
         "settings-heart" => {
             app.open(Page::Settings);
-            app.focus_heart_box("Maximum heart rate, bpm");
+            app.focus_heart_box("Max heart rate, bpm");
         }
         "settings-custom" => {
             platform::dispatch(Input::SetTest {
@@ -231,10 +316,15 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             });
             app.open(Page::Settings);
         }
-        "settings-police" => {
+        "settings-police" | "settings-police-printed" => {
+            let p = if page == "settings-police" {
+                Prog::POLICE
+            } else {
+                Prog::POLICE_DOC
+            };
             platform::dispatch(Input::SetTest {
                 m: None,
-                p: Some(Prog::POLICE),
+                p: Some(p),
                 gps: None,
                 beep: None,
             });
@@ -242,11 +332,11 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         }
         // Settings with every level open: the standard test on 20 m, or the
         // UK police test.
-        "levels" | "levels-police" => {
-            let p = if page == "levels" {
-                Prog::STANDARD
-            } else {
-                Prog::POLICE
+        "levels" | "levels-police" | "levels-police-printed" => {
+            let p = match page {
+                "levels" => Prog::STANDARD,
+                "levels-police" => Prog::POLICE,
+                _ => Prog::POLICE_DOC,
             };
             platform::dispatch(Input::SetTest {
                 m: Some(20),
@@ -258,6 +348,21 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             app.show_levels(20, p);
         }
         "results" => app.open(Page::Results),
+        // Results showing the 15 m standard test's alone.
+        "results-15" => {
+            app.open(Page::Results);
+            app.set_results_filter(vec![(15, beep_android::tables::Prog::STANDARD, 0)]);
+        }
+        // Results showing two types, the 20 m and the 15 m standard tests'.
+        "results-two" => {
+            app.open(Page::Results);
+            let std = beep_android::tables::Prog::STANDARD;
+            app.set_results_filter(vec![(20, std, 0), (15, std, 0)]);
+        }
+        // The progress chart on its own page, over all the results, or
+        // the last 3 months with the newest one's dot tapped.
+        "progress" => app.show_progress(beep_android::ui::progress::Range::All, false),
+        "progress-3m" => app.show_progress(beep_android::ui::progress::Range::Months3, true),
         "menu" => {
             app.open(Page::Results);
             app.open_menu();
@@ -290,7 +395,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                 app.edit_levels(20, p);
             }
         }
-        "test" | "test-countdown" => app.open(Page::Test),
+        "test" | "test-countdown" | "test-phone" => app.open(Page::Test),
         // The UK police test, its roles' standards on the rings.
         "test-police" => {
             platform::dispatch(Input::SetTest {
@@ -308,6 +413,8 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                 let e = &r.entry;
                 let live = |live| platform::dispatch(Input::Watch(WatchEvent::Live(live)));
                 live(Live::Run(LiveRun {
+                    mt: false,
+                    mw: false,
                     f: e.f.clone(),
                     m: e.m,
                     p: e.p,
@@ -315,11 +422,20 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                     t: f64::from(e.dur) - 0.5,
                     bpm: e.max,
                     gs: None,
+                    sh: None,
+                    miss: None,
+                    late: None,
+                    tm: e.tm,
                 }));
                 live(Live::Idle {
                     f: Some(e.f.clone()),
                     end: Some(Ended::Saved),
                 });
+                // With the runner's heart set, the heart rate the page
+                // heard through it, which the whole test's ring keeps.
+                if std::env::var_os("BEEP_HEART").is_some() {
+                    app.demo_heart_trail(f64::from(e.dur), e.max);
+                }
             }
             app.open(Page::Test);
         }
@@ -331,7 +447,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                 version: None,
                 ..watch
             });
-            app.open(Page::Watch);
+            app.open(Page::Status);
             if page == "watch-updating" {
                 beep_android::platform::update_watch_app();
             }
@@ -374,6 +490,16 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         platform::dispatch(Input::Edit {
             f: r.entry.f.clone(),
             score: Some(up),
+        });
+    }
+    if page == "result-note"
+        && let Some(f) = &result
+    {
+        platform::dispatch(Input::Note {
+            f: f.clone(),
+            note: "Sports hall, a bit slippy by the far line.\nFelt strong to level 8, \
+                   then my calves went."
+                .into(),
         });
     }
     if let Some(f) = result {
@@ -422,6 +548,9 @@ impl FakeWatch {
             .unwrap_or_else(|| format!("beeptest.{}.csv", beep_android::health::now_s()));
         FakeWatch {
             run: Some(LiveRun {
+                // How its Auto stop counts, as the phone's Settings have it.
+                mt: store.test_settings().mt,
+                mw: store.test_settings().mw,
                 f,
                 m,
                 p,
@@ -429,6 +558,18 @@ impl FakeWatch {
                 t,
                 bpm: 0,
                 gs: None,
+                sh: None,
+                // Its turn detection: Auto stop as the phone's Settings
+                // have it, and `BEEP_LATE` beeps missed in a row (none:
+                // it can't tell the runner's turns yet).
+                // (None on a treadmill.)
+                miss: Some(store.test_settings().miss)
+                    .filter(|&n| n > 0 && !store.test_settings().treadmill()),
+                late: std::env::var("BEEP_LATE").ok().and_then(|v| v.parse().ok()),
+                // Treadmill mode as the phone's Settings have it.
+                tm: Some(store.test_settings())
+                    .filter(|s| s.treadmill())
+                    .map_or(0, |s| s.tm),
             }),
             origin: platform::mono_s() - t,
             next: 0.0,
@@ -506,7 +647,7 @@ impl eframe::App for Desktop {
                 eprintln!("can't write {}: {e}", path.display());
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        } else if !self.asked && self.started.elapsed() >= Duration::from_secs(1) {
+        } else if !self.asked && self.started.elapsed() >= shot_after() {
             self.asked = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         }
@@ -522,6 +663,15 @@ impl eframe::App for Desktop {
             raw_input.focused = true;
         }
     }
+}
+
+/// How long after it opens the screenshot is taken: `BEEP_SHOT_AFTER` s,
+/// or a second.
+fn shot_after() -> Duration {
+    std::env::var("BEEP_SHOT_AFTER")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .map_or(Duration::from_secs(1), Duration::from_secs_f64)
 }
 
 /// Writes `image` as an RGBA PNG: zlib with stored blocks, which every

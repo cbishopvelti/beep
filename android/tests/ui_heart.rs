@@ -90,7 +90,7 @@ fn set(dir: &std::path::Path, h: Heart) {
 
 const AGE: &str = "Age";
 const RESTING: &str = "Resting heart rate, bpm";
-const MAXIMUM: &str = "Maximum heart rate, bpm";
+const MAXIMUM: &str = "Max heart rate, bpm";
 
 /// What the box `name` holds.
 fn shown(harness: &Harness<'_, App>, name: &str) -> String {
@@ -214,7 +214,7 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         type_into(&mut harness, MAXIMUM, "191");
         assert_eq!(heart::load(&store).max, Some(191));
         // Inside the card, and nothing over anything.
-        let right = harness.get_by_label("Beep on the phone").rect().right();
+        let right = harness.get_by_label("Treadmill").rect().right();
         for name in ["Older", "Higher resting", "Higher maximum"] {
             let r = harness.get_by_label(name).rect();
             assert!(r.right() <= right + 0.5, "{}: {name} {r:?}", case("card"));
@@ -313,12 +313,11 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         harness.run_steps(4);
         harness.get_by_label("♥ 151 bpm");
         assert!(harness.query_by_label_contains("Zone").is_none());
-        // The test's heart rate so far, in the box: its average, lowest
-        // and highest (all 151 yet), and under the box its graph.
-        for name in ["Avg bpm", "Min bpm", "Max bpm"] {
-            harness.get_by_label(name);
-        }
-        assert_eq!(harness.query_all_by_label("151").count(), 3);
+        // The test's heart rate so far, in the box: its average, with its
+        // lowest and highest under it (all 151 yet), and under the box its graph.
+        harness.get_by_label("Avg bpm");
+        harness.get_by_label("151");
+        harness.get_by_label("min 151  ·  max 151");
         harness.get_by_label("Heart rate so far, bpm");
         // A maximum the demo's tests went past, set mid-test: the
         // percentage, and no pop-up over a running test.
@@ -332,7 +331,7 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         );
         harness.run_steps(4);
         harness.get_by_label("♥ 151 bpm");
-        harness.get_by_label("84%  Zone 4 · Hard");
+        harness.get_by_label("84%  Zone 4");
         assert!(
             harness.query_by_label(MAX_TITLE).is_none(),
             "{}",
@@ -341,13 +340,14 @@ fn the_age_the_rates_the_question_and_the_percentage() {
         nothing_overlaps(&harness, width, &case("the Test page"));
         live_run(&f, 90.0, 176);
         harness.run_steps(4);
-        harness.get_by_label("98%  Zone 5 · Maximum");
-        live_run(&f, 91.0, 80);
+        harness.get_by_label("98%  Zone 5");
+        // (More than run::SLEW_MAX_S on, so the page's clock moves there
+        // at once and the reading is a new sample.)
+        live_run(&f, 93.0, 80);
         harness.run_steps(4);
         harness.get_by_label("44%  Below zone 1");
         // The highest and the lowest heard; the average between them.
-        harness.get_by_label("176");
-        harness.get_by_label("80");
+        harness.get_by_label("min 80  ·  max 176");
         assert_eq!(harness.query_all_by_label("151").count(), 0);
         nothing_overlaps(&harness, width, &case("the Test page, below zone 1"));
         // The watch's test ends: back to ready, for the next size.

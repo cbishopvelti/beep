@@ -3,7 +3,7 @@
 //! wide, the phone's font at 1.5, past the 1.3 the app keeps to) and at
 //! 411 dp and 1.0: Settings' Levels button opens it, a row a level (21 for
 //! the standard test, 13 for the UK police test, its standard for officers
-//! marked) in seven columns, Lasts (how long each level takes) right of
+//! said under them) in seven columns, Lasts (how long each level takes) right of
 //! Time, that fit inside it, none over another, the headings
 //! short where the full ones don't fit; the Test page's Levels button
 //! opens it too. Close, the back key and a tap outside each shut it. The
@@ -64,12 +64,12 @@ fn leaves(harness: &Harness<'_, App>, title: &str) -> Vec<(String, Rect)> {
 }
 
 /// The table's lines, top first, each its cells left to right: the
-/// headings, then a row a level (the lines of seven; a row that can be
-/// tapped, `Change level 2`, is the row's own button, not a cell).
+/// headings, then a row a level (the lines of seven; a row's own button,
+/// `Show level 2`, is not a cell).
 fn table(harness: &Harness<'_, App>, title: &str) -> Vec<Vec<String>> {
     let mut lines: Vec<(f32, Vec<(f32, String)>)> = Vec::new();
     for (w, r) in leaves(harness, title) {
-        if w.starts_with("Change level ") {
+        if w.starts_with("Show level ") || w.starts_with("Hide level ") {
             continue;
         }
         let y = r.center().y;
@@ -118,7 +118,7 @@ fn fits(harness: &Harness<'_, App>, title: &str, width: f32, case: &str) {
     // (A row that can be tapped is a button under its cells.)
     let leaves: Vec<(String, Rect)> = leaves(harness, title)
         .into_iter()
-        .filter(|(w, _)| !w.starts_with("Change level "))
+        .filter(|(w, _)| !(w.starts_with("Show level ") || w.starts_with("Hide level ")))
         .collect();
     assert!(leaves.len() > 20, "{case}: {leaves:?}");
     for (i, (w, r)) in leaves.iter().enumerate() {
@@ -213,7 +213,9 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
             "{}",
             case("the last level")
         );
-        harness.get_by_label("Time and metres are by the end of each level.");
+        harness.get_by_label(
+            "Tap a level for its targets. Time and metres are by the end of each level.",
+        );
         fits(&harness, STANDARD, width, &case("the standard test"));
         // Close shuts it.
         harness.get_by_label("Close").click();
@@ -221,33 +223,33 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
         assert!(harness.query_by_label(STANDARD).is_none());
         assert_eq!(harness.state().back_step(), Some(Back::ToTest));
 
-        // The police test: its 13 levels, the standard for officers marked,
-        // and what the levels past it are. The back key shuts it.
+        // The police test: its 17 levels, the standard for officers, and
+        // what the levels past it are. The back key shuts it.
         harness.get_by_label("UK police (15 m)").click();
         harness.run_steps(3);
-        harness.get_by_label_contains("13 levels, 7.8 to 14.0 kmh, 10 min");
+        harness.get_by_label_contains("17 levels, 7.9 to 15.8 kmh, 14 min");
         harness.get_by_label("Levels").click();
         harness.run_steps(3);
         let rows = table(&harness, POLICE);
-        assert_eq!(rows.len(), 14, "{}: {rows:?}", case("13 rows"));
+        assert_eq!(rows.len(), 18, "{}: {rows:?}", case("17 rows"));
         assert_eq!(
             rows[1],
-            row(&["1", "7.8", "7", "6.9", "0:48", "0:48", "105"])
+            row(&["1", "7.9", "7", "6.8", "0:48", "0:48", "105"])
         );
         assert_eq!(
             rows[5],
-            row(&["★ 5", "9.8", "9", "5.5", "4:03", "0:50", "600"])
+            row(&["5", "9.9", "9", "5.5", "4:03", "0:49", "600"])
         );
         assert_eq!(
-            rows[13],
-            row(&["13", "14.0", "12", "3.9", "10:19", "0:46", "1875"])
+            rows[17],
+            row(&["17", "15.8", "14", "3.4", "13:33", "0:48", "2670"])
         );
         harness.get_by_label_contains(
-            "★ 5.4 (35 shuttles, 525 m, 3:35) is the standard for officers.",
+            "Tap a level for its targets. 5.4 (35 shuttles, 525 m, 3:36) is the standard for \
+             officers.",
         );
         harness.get_by_label_contains(
-            "Levels 6 and up are the table as it's commonly published, not the College of \
-             Policing's own figures.",
+            "The times are the College of Policing's own recording, to level 17.",
         );
         fits(&harness, POLICE, width, &case("the police test"));
         harness.key_press(egui::Key::BrowserBack);
@@ -314,7 +316,7 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
         "on the screen: {top} to {close}"
     );
     let note = harness
-        .get_by_label("Time and metres are by the end of each level.")
+        .get_by_label("Tap a level for its targets. Time and metres are by the end of each level.")
         .rect();
     let head = harness.get_by_label("Lvl").rect();
     let last = |h: &Harness<'_, App>| {
@@ -351,7 +353,7 @@ fn every_level_in_a_pop_up_on_small_and_large_text() {
     );
 
     // On Watch, where a pull down syncs: not with the pop-up open.
-    harness.state_mut().open(Page::Watch);
+    harness.state_mut().open(Page::Status);
     harness.run_steps(3);
     harness.state_mut().show_levels(20, Prog::STANDARD);
     harness.run_steps(3);

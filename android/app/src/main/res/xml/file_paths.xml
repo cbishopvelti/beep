@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- What the FileProvider may hand out: the exports the Result page writes
-     (Store::export, exports/ in the files directory), and nothing else. -->
+     (Store::export, exports/ in the files directory), and the server's
+     build the Status page's Update downloads (updates/, for the installer),
+     and nothing else. -->
 <paths>
     <files-path name="exports" path="exports/" />
+    <files-path name="updates" path="updates/" />
 </paths>

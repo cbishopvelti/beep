@@ -1,7 +1,7 @@
 //! Clicks through the menu, Watch and Settings headlessly (`egui_kittest`,
 //! no pixels), on the demo data: the menu has the Test page first, then Results;
-//! the Watch page says the watch's settings in a line, with the way to
-//! Settings' "Beep test", where they're changed: a change is the phone's at
+//! Status doesn't have the watch's settings (Settings' "Beep test" is
+//! where they're changed): a change is the phone's at
 //! once and goes to the watch, saying it isn't there yet until the watch's
 //! `state` has it; a change made on the watch becomes the phone's; custom
 //! speeds and another distance go as one `beeptest-set` after the
@@ -15,7 +15,7 @@
 use beep_android::store::Theme;
 use beep_android::tables::Prog;
 use beep_android::ui::{App, Page};
-use beep_android::{health, platform, ui, watch_app};
+use beep_android::{health, link, platform, ui, watch_app};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use std::collections::BTreeMap;
@@ -62,6 +62,8 @@ fn sets() -> Vec<String> {
     platform::take_sent()
         .into_iter()
         .filter(|l| l.contains("beeptest-set"))
+        // (The demo's watch says `sn`, so each is named: without it.)
+        .map(|l| link::untagged(&l))
         .collect()
 }
 
@@ -74,33 +76,50 @@ fn the_menu_the_watch_settings_and_the_theme() {
     let store = platform::open(dir.path()).unwrap();
     // A tap is three frames (over it, down, up): at 30 a second, two taps
     // come within the steppers' hold, as a finger's would.
+    // (Tall enough for Settings down to its theme, Treadmill included.)
     let mut harness = Harness::builder()
-        .with_size([411.0, 1600.0])
+        .with_size([411.0, 2000.0])
         .with_step_dt(1.0 / 30.0)
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store.clone()));
     harness.run_steps(3);
 
-    // The menu: Test, Results, Watch, Settings, in that order.
+    // The menu: Test, Results, Settings, Status, Technical settings, in that
+    // order.
     harness.get_by_label("Menu").click();
     harness.run_steps(15);
     let row = |h: &Harness<'_, App>, name: &str| h.get_by_label_contains(name).rect().top();
-    let tops: Vec<f32> = ["Test", "Results", "Watch", "Settings"]
-        .iter()
-        .map(|n| row(&harness, &format!("   {n}")))
-        .collect();
+    let tops: Vec<f32> = [
+        "Test",
+        "Results",
+        "Settings",
+        "Status",
+        "Technical settings",
+    ]
+    .iter()
+    .map(|n| row(&harness, &format!("   {n}")))
+    .collect();
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "{tops:?}");
-    harness.get_by_label_contains("   Watch").click();
+    harness.get_by_label_contains("   Status").click();
     harness.run_steps(15);
-    assert_eq!(harness.state().page(), &Page::Watch);
+    assert_eq!(harness.state().page(), &Page::Status);
+    // The Watch box starts shut: open it.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Watch")
+        .click();
+    harness.run_steps(3);
     // The watch has the Beep Test this app carries: the row is shut.
     let v = &watch_app::carried().unwrap().version;
     harness.get_by_label(&format!("Beep Test {v}, up to date"));
 
-    // Its settings in a line, and the way to change them.
-    harness.get_by_label("20 m · 8.0, 9.0, 9.5... kmh · GPS speed off");
-    assert!(harness.query_by_label("Course").is_none(), "no chips here");
-    harness.get_by_label("Change in Settings").click();
-    harness.run_steps(3);
+    // The watch's settings aren't here: they're Settings'.
+    assert!(harness.query_by_label("Change in Settings").is_none());
+    assert!(harness.query_by_label_contains(" m · ").is_none());
+    // (The menu slides shut first.)
+    harness.run_steps(30);
+    harness.get_by_label("Menu").click();
+    harness.run_steps(15);
+    harness.get_by_label_contains("   Settings").click();
+    harness.run_steps(15);
     assert_eq!(harness.state().page(), &Page::Settings);
     platform::take_sent();
 
@@ -127,7 +146,19 @@ fn the_menu_the_watch_settings_and_the_theme() {
     assert!(chosen(&harness, "20 m") && !chosen(&harness, "15 m"));
     assert_eq!(store.test_settings().m, 20);
 
-    // GPS speed, the same way.
+    // GPS speed, the same way, on Technical settings (from the menu; back
+    // goes to Test, as from the menu's other pages).
+    harness.get_by_label("Menu").click();
+    harness.run_steps(15);
+    harness
+        .get_by_label_contains("   Technical settings")
+        .click();
+    harness.run_steps(15);
+    assert_eq!(harness.state().page(), &Page::Technical);
+    assert!(
+        harness.query_by_label("15 m").is_none(),
+        "the test's are on Settings"
+    );
     harness
         .get_by_label("Record GPS speed on the watch")
         .click();
@@ -138,6 +169,16 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.run_steps(3);
     assert!(harness.query_by_label_contains(NOT_YET).is_none());
     assert!(store.test_settings().gps);
+    assert!(harness.state_mut().back());
+    harness.run_steps(3);
+    assert_eq!(harness.state().page(), &Page::Test);
+    harness.state_mut().open(Page::Settings);
+    harness.run_steps(3);
+    assert!(
+        harness
+            .query_by_label("Record GPS speed on the watch")
+            .is_none()
+    );
 
     // A preset's speeds, with what they give on the course in a line.
     harness.get_by_label("8.5, 9.5").click();
@@ -177,10 +218,9 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.get_by_label("Shorter").click();
     harness.step();
     // Left before the hold is over: it goes all the same.
-    harness.state_mut().open(Page::Watch);
+    harness.state_mut().open(Page::Status);
     harness.run_steps(3);
     assert_eq!(store.test_settings().m, 24);
-    harness.get_by_label("24 m · 9.5, 9.75, 10.0... kmh · GPS speed on");
     watch_says(&[("gps", "true"), ("m", "24"), ("p", "9.5+0.25")]);
     harness.run_steps(3);
     assert!(
@@ -247,7 +287,7 @@ fn the_menu_the_watch_settings_and_the_theme() {
 
     // A watch app version that isn't one: as if never said.
     watch_says(&[("v", "junk")]);
-    harness.state_mut().open(Page::Watch);
+    harness.state_mut().open(Page::Status);
     harness.run_steps(3);
     harness.get_by_label("Not known yet");
     harness.get_by_label("not known yet");
@@ -284,8 +324,9 @@ fn the_menu_the_watch_settings_and_the_theme() {
             .is_none()
     );
 
-    // Settings: the theme, kept.
-    harness.state_mut().open(Page::Settings);
+    // Technical settings: the theme, kept, and the App box with the
+    // version and when it was built.
+    harness.state_mut().open(Page::Technical);
     harness.run_steps(3);
     harness.get_by_label("Dark").click();
     harness.run_steps(3);
@@ -294,5 +335,12 @@ fn the_menu_the_watch_settings_and_the_theme() {
     harness.get_by_label("Light").click();
     harness.run_steps(3);
     assert_eq!(harness.ctx.theme(), egui::Theme::Light);
-    harness.get_by_label(&format!("Beep Test {}", env!("CARGO_PKG_VERSION")));
+    harness.get_by_label("Version");
+    harness.get_by_label(beep_android::VERSION);
+    harness.get_by_label("Built");
+    assert!(
+        beep_android::built() > 1_767_225_600,
+        "built in 2026 or later"
+    );
+    assert!(harness.query_by_label("Unknown").is_none());
 }

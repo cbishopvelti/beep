@@ -1,0 +1,46 @@
+<Layouts.app flash={@flash} current_scope={@current_scope}>
+  <div class="mx-auto max-w-sm">
+    <div class="text-center">
+      <.header>
+        Register for an account
+        <:subtitle>
+          Already registered?
+          <.link navigate={~p"/users/log-in"} class="font-semibold text-brand hover:underline">
+            Log in
+          </.link>
+          to your account now.
+        </:subtitle>
+      </.header>
+    </div>
+
+    <%= if @open do %>
+      <.form :let={f} for={@changeset} action={~p"/users/register"}>
+        <.input
+          field={f[:email]}
+          type="email"
+          label="Email"
+          autocomplete="username"
+          spellcheck="false"
+          required
+          phx-mounted={JS.focus()}
+        />
+        <.input
+          field={f[:password]}
+          type="password"
+          label="Password (12 characters or more)"
+          autocomplete="new-password"
+          required
+        />
+
+        <.button phx-disable-with="Creating account..." class="btn btn-primary w-full">
+          Create an account
+        </.button>
+      </.form>
+    <% else %>
+      <p id="registration-closed" class="mt-4 text-center">
+        This server isn't taking new accounts. Whoever runs it can open registration with
+        BEEP_OPEN_REGISTRATION=1.
+      </p>
+    <% end %>
+  </div>
+</Layouts.app>

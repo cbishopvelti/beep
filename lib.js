@@ -14,13 +14,14 @@ var HISTORY = "beeptest.json";
 //   2: 8.5, 9.5, 10.0...
 //   3: the UK police 15m test (POLICE): a table of its own, always 15m
 //   4: 8.5, 9.0, 9.5...
+//   5: the UK police 15m test on the College's printed times (POLICE_DOC)
 // or a custom one, [start, inc]: start km/h at level 1, inc more each level,
 // or a custom table, "t8.5x7;9x8": each level's km/h and shuttles (parseT).
 // Each level lasts about a minute, so shorter courses need more shuttles per level.
 // A preset keeps its index for good (results, logs and the phone have it):
 // a new one goes on the end, and PROGS.length is how many there are.
-var PROGS = [[8, 9], [8, 8.5], [8.5, 9.5], 0, [8.5, 9]];
-var LEVELS = 21, POLICE = 3;
+var PROGS = [[8, 9], [8, 8.5], [8.5, 9.5], 0, [8.5, 9], 0];
+var LEVELS = 21, POLICE = 3, POLICE_DOC = 5;
 // Shuttles per level for progression 0; the others are worked out from the speeds
 var TESTS = {
   // Standard 20m multistage fitness test (Leger / UK beep test)
@@ -28,15 +29,27 @@ var TESTS = {
   // 15m version, FitnessGram 15m PACER lap counts
   15: [9,10,11,12,12,13,13,14,14,15,15,16,17,17,18,18,19,19,20,20,21]
 };
-// The UK police 15m test, levels 1 to 13: shuttles (n) and seconds a
-// shuttle (s). 1 to 5 are the College of Policing's timings (5.4, 35
-// shuttles, 525m in 3:35, is the standard for officers); 6 to 13, past what
-// it publishes, are the commonly published 15m table. The one place on the
-// watch: make the fixtures again after a change (tests/fixtures/beeplog/make.js).
+// The UK police 15m test, levels 1 to 17: shuttles (n) and seconds a
+// shuttle (s), timed from the College of Policing's own recording
+// (assets.college.police.uk, "JRFT MSSR test_01.mp3"): each level's time
+// between the double beeps around it, over its shuttles. 5.4 (35 shuttles,
+// 525m, 3:36) is the standard for officers. The College's printed
+// table (levels 1 to 5: 6.9, 6.4, 6.1, 5.6, 5.5) rounds these, and its 5.6
+// for level 4 is the recording's 5.75. The one place on the watch: make the
+// fixtures again after a change (tests/fixtures/beeplog/make.js).
 var POLICE_T = {
-  n: [7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 12, 12],
-  s: [6.9, 6.4, 6.1, 5.6, 5.5, 5.13, 4.97, 4.78, 4.59, 4.39, 4.16, 3.92, 3.85]
+  n: [7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 12, 12, 13, 13, 13, 14],
+  s: [6.826, 6.429, 6.075, 5.752, 5.47, 5.213, 4.976, 4.757, 4.561, 4.377, 4.21, 4.049, 3.907, 3.777, 3.648, 3.534, 3.42]
 };
+// The same test on the College's printed times (POLICE_DOC, preset 5): its
+// table for levels 1 to 5 (Implementation guidance for fitness testing,
+// August 2021, page 9), which goes no further, then the recording's.
+var POLICE_DT = {
+  n: POLICE_T.n,
+  s: [6.9, 6.4, 6.1, 5.6, 5.5].concat(POLICE_T.s.slice(5))
+};
+// The police test's table for progression p (either timing), or undefined
+function polT(p) { return p === POLICE ? POLICE_T : p === POLICE_DOC ? POLICE_DT : undefined; }
 // A custom table (made on the phone): "t", then 1 to 21 levels joined
 // with ";", each <km/h>x<shuttles>, km/h 3 to 25 with at most 2 decimals
 // and shuttles 1 to 99, numbers as String() writes them ("t8.5x7;9x8").
@@ -73,25 +86,67 @@ function course(m) {
 // 5) or a custom table (its string), else undefined
 function prog(p) {
   if (typeof p == "string") return parseT(p) ? p : undefined;
-  if (typeof p == "number") return (PROGS[p] || p === POLICE) && p == Math.floor(p) ? p : undefined;
+  if (typeof p == "number") return (PROGS[p] || polT(p)) && p == Math.floor(p) ? p : undefined;
   if (!Array.isArray(p) || p.length != 2 || typeof p[0] != "number" || typeof p[1] != "number") return;
   var s = Math.round(p[0] * 100) / 100, i = Math.round(p[1] * 100) / 100 || 0; // (not -0)
   if (s >= 3 && s <= 25 && i >= 0 && i <= 5) return [s, i];
 }
 // The course a test with progression p runs on: 15m for the police test
-function courseFor(m, p) { return prog(p) === POLICE ? 15 : course(m) || 20; }
+function courseFor(m, p) { return polT(prog(p)) ? 15 : course(m) || 20; }
 // A progression as text, as the log's start line and the phone have it:
 // "0", "8.5+0.25", a table as itself
 function progText(p) { return p && typeof p == "object" ? p[0] + "+" + p[1] : String(p || 0); }
 function speed(l, p) { // km/h at level l of progression p
-  if (p === POLICE) return 15 * 3.6 / POLICE_T.s[l - 1];
+  if (polT(p)) return 15 * 3.6 / polT(p).s[l - 1];
   if (typeof p == "string") return parseT(p).v[l - 1];
   if (p && typeof p == "object") return p[0] + p[1] * (l - 1);
   var s = PROGS[p] || PROGS[0];
   return l == 1 ? s[0] : s[1] + 0.5 * (l - 2);
 }
 // seconds (the police test's are its table's)
-function shuttleTime(m, l, p) { return p === POLICE ? POLICE_T.s[l - 1] : m * 3.6 / speed(l, p); }
+function shuttleTime(m, l, p) { return polT(p) ? polT(p).s[l - 1] : m * 3.6 / speed(l, p); }
+// Treadmill mode: the incline (%) at level l on an m metre course with
+// progression p that takes the work the turns do. Each turn the runner
+// speeds up again from a stop: the kinetic energy 1/2 M v^2, once a
+// shuttle. Climbing a shuttle's length up a slope takes M g L sin(a), so
+// the slope that takes as much has sin(a) = v^2 / (2 g L) (the runner's
+// mass M drops out); a treadmill's incline is the grade, 100 tan(a).
+// Shown to one decimal. f, the treadmill setting (tmSet): TM_BRAKE counts
+// the stop as well (the muscles take the energy then too), so twice the
+// work; TM_AIR adds the air a treadmill runner doesn't push through, the
+// slope whose pull M g sin(a) is the drag 1/2 rho CdA v^2, for the body
+// weight in f (tmKg). A fixed incline in f (tmFixed) is that at every level.
+var G = 9.80665, RHO = 1.225, CDA = 0.4; // m/s^2, kg/m^3, m^2
+var TM_ON = 1, TM_BRAKE = 2, TM_AIR = 4, TM = 6; // TM: the options until chosen
+var TM_FIXED = 8, MAX_FIXED = 150, TM_KG = 2048, KG = 70, MIN_KG = 30, MAX_KG = 200;
+var TM_QUIET = 524288; // (2^19) no buzz each shuttle, only each level's
+var TM_BRAKES = 1048576, MAX_BRAKES = 19; // (2^20) x 5% steps of braking counted, 0 for all
+function incline(m, l, p, f) {
+  p = prog(p) || 0;
+  var v = speed(l, p) / 3.6, fx = tmFixed(f);
+  if (fx !== undefined) return fx / 10;
+  var x = Math.min(1, v * v / (2 * G * courseFor(m, p)) * (1 + tmBrake(f) / 100));
+  return x < 1 ? 100 * x / Math.sqrt(1 - x * x) + (f & TM_AIR ? air(v, tmKg(f)) : 0) : Infinity;
+}
+// Air resistance as a slope, %, at v m/s for kg
+function air(v, kg) { return 100 * RHO * CDA * v * v / (2 * kg * G); }
+// The treadmill setting's fixed incline, tenths of a percent (undefined:
+// each level's own) and body weight, kg
+function tmFixed(f) { var n = Math.floor(f % TM_KG / TM_FIXED); return n ? n - 1 : undefined; }
+function tmBrake(f) { return f & TM_BRAKE ? Math.floor(f / TM_BRAKES) * 5 || 100 : 0; }
+function tmKg(f) { return Math.floor(f % TM_QUIET / TM_KG) || KG; }
+// The treadmill setting: TM_ON (on), TM_BRAKE and TM_AIR added up, plus
+// TM_FIXED x (1 + a fixed incline in tenths of a percent, to MAX_FIXED;
+// 0 for each level's own), plus TM_KG x the body weight (MIN_KG to MAX_KG;
+// 0 for KG), plus TM_QUIET for no buzz each shuttle, plus TM_BRAKES x the
+// 5% steps of the braking TM_BRAKE counts (1 to MAX_BRAKES; 0 for all of
+// it; kept with TM_BRAKE off) (both 0.0.20); true is on with TM's options, anything else TM (off)
+function tmSet(v) {
+  if (v === true) return TM | TM_ON;
+  if (typeof v != "number" || v < 0 || v != Math.floor(v)) return TM;
+  var kg = Math.floor(v % TM_QUIET / TM_KG), b = Math.floor(v / TM_BRAKES);
+  return b <= MAX_BRAKES && Math.floor(v % TM_KG / TM_FIXED) <= MAX_FIXED + 1 && (!kg || kg >= MIN_KG && kg <= MAX_KG) ? v : TM;
+}
 // A course and progression's table: n, shuttles per level (TESTS for the
 // standard speeds on 20 or 15m, POLICE_T's for the police test, a custom
 // table's own; else the fewest that make a level last over a minute, the
@@ -104,7 +159,7 @@ function table(m, p) {
   m = courseFor(m, p);
   var k = m + "/" + p;
   if (made.k == k) return made;
-  var n = p === POLICE ? POLICE_T.n : typeof p == "string" ? parseT(p).n : !p && TESTS[m], at = [0], c = [0], t = 0, l, s, d;
+  var n = polT(p) ? polT(p).n : typeof p == "string" ? parseT(p).n : !p && TESTS[m], at = [0], c = [0], t = 0, l, s, d;
   if (!n) {
     n = [];
     for (l = 1; l <= LEVELS; l++) n.push(Math.floor(60 / shuttleTime(m, l, p)) + 1);
@@ -130,7 +185,7 @@ function counts(m, p) {
   p = prog(p) || 0;
   m = courseFor(m, p);
   if (made.k == m + "/" + p) return { m: m, n: made.n };
-  n = p === POLICE ? POLICE_T.n : !p && TESTS[m];
+  n = polT(p) ? polT(p).n : !p && TESTS[m];
   if (!n) {
     n = [];
     for (l = 1; l <= LEVELS; l++) n.push(Math.floor(60 / shuttleTime(m, l, p)) + 1);
@@ -157,12 +212,13 @@ function position(m, t, pr) {
   return { level: L, shuttle: tab[L - 1], total: T.c[L], shuttleStart: T.at[L], nextAt: T.at[L], done: true };
 }
 
-// The result is the last fully completed shuttle
+// The result is the last fully completed shuttle, a level run to its end
+// counting as the next level reached (7.0, not 6.9; the last level's end
+// stays its last shuttle, there being no level after it)
 function result(m, p, pr) {
   var tab = shuttles(m, pr);
   if (p.done) return { l: tab.length, s: tab[tab.length - 1] };
-  if (p.shuttle > 0) return { l: p.level, s: p.shuttle };
-  if (p.level > 1) return { l: p.level - 1, s: tab[p.level - 2] };
+  if (p.shuttle > 0 || p.level > 1) return { l: p.level, s: p.shuttle };
   return { l: 0, s: 0 };
 }
 
@@ -173,6 +229,7 @@ var log;         // StorageFile
 var hr = { bpm: 0, conf: 0 };
 var gps = { speed: NaN, lat: NaN, lon: NaN }; // speed km/h, NaN = no fix
 var tBeep, tLog;
+var quiet = 0;   // getTime() until which the motor buzzes (turns(): no compass then)
 var cueAt;       // when (s since the start) the next cue is due
 // If nothing ran the test for longer than this (the watch was off, or it
 // crashed), it ended when the log did, not when it was found again.
@@ -187,10 +244,12 @@ function named(f) { lastS = Math.max(lastS, parseInt(f.slice(9)) || 0); }
 // a short one each second of the countdown before it.
 // The motor is already at full power, so a longer buzz is the way to a stronger one.
 // The first buzz starts at once, before anything else the caller does.
-var SHUTTLE_BUZZ = 300, LEVEL_BUZZ = 250, GAP_BUZZ = 150, COUNT_BUZZ = 100; // ms
+// Two short ones say a beep was missed (turn detection).
+var SHUTTLE_BUZZ = 300, LEVEL_BUZZ = 250, GAP_BUZZ = 150, COUNT_BUZZ = 100, MISS_BUZZ = 100; // ms
 function cueShuttle() { cue(1, SHUTTLE_BUZZ); }
 function cueLevel() { cue(3, LEVEL_BUZZ); }
 function cue(n, len) {
+  hush(n * len + (n - 1) * GAP_BUZZ);
   var p = Bangle.buzz(len, 1);
   for (var i = 1; i < n; i++) {
     p = p.then(function () { return new Promise(function (r) { setTimeout(r, GAP_BUZZ); }); })
@@ -198,6 +257,11 @@ function cue(n, len) {
   }
   return p;
 }
+
+// The vibration motor is a spinning magnet: the compass readings while it
+// buzzes (and a little after), and those before, are left out of the turn
+// detection
+function hush(ms) { quiet = Math.max(quiet, getTime() + ms / 1000 + 0.1); }
 
 function onHRM(h) { hr.bpm = h.bpm; hr.conf = h.confidence; }
 function onGPS(f) {
@@ -229,7 +293,7 @@ function writeSample(t, p) {
 }
 
 function logTick() {
-  var t = now();
+  var t = Math.max(0, now()); // (the start's own can come a hair early)
   if (hr.bpm > 0) {
     st.hrSum += hr.bpm; st.hrN++;
     if (hr.bpm > st.hrMax) st.hrMax = hr.bpm;
@@ -252,6 +316,130 @@ function onSetTime(t) {
   try { S.writeJSON(STATE, st); } catch (e) { }
 }
 
+// ---------- turn detection ----------
+// With misses set (st.ms, 1 to 5; 0 is off), the compass tells when the
+// runner turns, and ms beeps in a row reached late (or not at all) stop the
+// test, as the test's rules have it (two in a row), its score the last
+// shuttle reached in time. st.mt: ms late in the whole test stop it, in a
+// row or not; st.mw: warnings only, a late beep is cued and the test goes
+// on. A turn is the body facing the other way: the
+// compass's reading (in the watch's own axes, averaged over a second, so
+// over a stride's arm swing) goes from where it is on the shuttles out to
+// where it is on those back. Those two are learnt as the test goes, from
+// the middle of each shuttle (where the runner must be running that way),
+// so it works whichever way the course lies and however the watch is
+// worn. Until they are far enough apart for the readings' spread (SURE),
+// no beep counts: a false stop is worse than none.
+// st.tn, kept with the state across app changes:
+//   a, b: the mean reading going out (odd shuttles) and back, na, nb: how
+//   many it's from; v: the readings' mean squared spread about them;
+//   sd: the side the runner is on (1 out, -1 back, 0 can't tell), fl: when
+//   they last turned, pc: when the last beep was checked (s from the
+//   start); k: the next beep to check (the shuttles done when it goes);
+//   x: beeps missed in a row; n: missed in all; g: the last made in time
+//   (shuttles done); lt: when the last averaged reading was, u: beeps up to
+//   this one went with no readings, so can't be told
+var MISS = 2;            // misses in a row that stop a test, unless set
+var BLK = 0.25, WIN = 4; // s in a block of readings, blocks averaged
+var LATE = 1.5;          // s after a beep the runner must have turned by (the middle of the average: about 2 s really)
+var SURE = 4;            // (half the gap between out and back)^2 / spread needed to tell
+var mag;                 // the readings: {t: when this block ends, c: its [x, y, z, n, start], w: the blocks}
+
+// A misses setting: 0 (off) to 5, else MISS
+function misses(v) { return typeof v == "number" && v >= 0 && v <= 5 && v == Math.floor(v) ? v : MISS; }
+
+function onMag(r) {
+  var t = getTime(), b = mag, s, i;
+  if (!st || !st.tn) return;
+  // (after a buzz, only what came after it: a turn during a level's cue
+  // is seen once the cue is over)
+  if (t < quiet) { mag = undefined; return; }
+  if (!b || t > b.t + 3) b = mag = { t: t + BLK, c: [0, 0, 0, 0, t], w: [] };
+  if (t >= b.t) {
+    if (b.c[3]) b.w.push(b.c);
+    if (b.w.length > WIN) b.w.shift();
+    b.c = [0, 0, 0, 0, t];
+    b.t = t + BLK;
+    if (b.w.length == WIN) {
+      s = [0, 0, 0, 0];
+      b.w.forEach(function (c) { for (i = 0; i < 4; i++) s[i] += c[i]; });
+      // (at the middle of the time they're from)
+      turns([s[0] / s[3], s[1] / s[3], s[2] / s[3]], (b.w[0][4] + t) / 2 - st.start);
+      if (!st) return; // (stopped)
+    }
+  }
+  b.c[0] += r.x; b.c[1] += r.y; b.c[2] += r.z; b.c[3]++;
+}
+
+// Whether the readings going out and back are far enough apart to tell
+function sure(T) {
+  var d2 = 0, i;
+  for (i = 0; i < 3; i++) d2 += (T.a[i] - T.b[i]) * (T.a[i] - T.b[i]);
+  return T.na >= 4 && T.nb >= 4 && d2 / 4 > SURE * T.v ? d2 : 0;
+}
+
+// The averaged reading v (x, y, z), from t s after the start
+function turns(v, t) {
+  var T = st.tn, p = position(st.m, t, st.p), out = p.total % 2 == 0, d2 = sure(T), q = 0, c, n, e = 0, i;
+  if (t < 0 || p.done) return;
+  // no readings for a while: a turn each way in it looks like none at all
+  if (t - T.lt > 3) T.u = position(st.m, t + 1, st.p).total;
+  T.lt = t;
+  if (!d2) T.sd = 0;
+  else {
+    // 1 out, -1 back; a turn once past 0.4 the other way
+    for (i = 0; i < 3; i++) q += (v[i] - (T.a[i] + T.b[i]) / 2) * (T.a[i] - T.b[i]);
+    q = q * 2 / d2;
+    if (q > 0.4 && T.sd != 1 || q < -0.4 && T.sd != -1) {
+      if (T.sd) T.fl = t;
+      T.sd = q > 0 ? 1 : -1;
+    }
+  }
+  // the middle of a shuttle, while the runner is keeping up
+  if (!T.x && t - p.shuttleStart > 1.5 && p.nextAt - t > 0.5) {
+    c = out ? T.a : T.b;
+    n = Math.min(40, out ? ++T.na : ++T.nb);
+    for (i = 0; i < 3; i++) { c[i] += (v[i] - c[i]) / n; e += (v[i] - c[i]) * (v[i] - c[i]); }
+    T.v += (e - T.v) / Math.min(T.na + T.nb, 40);
+  }
+  // each beep LATE s on: turned since the last, and facing the next shuttle's way?
+  p = position(st.m, t - LATE, st.p);
+  while (T.k <= p.total) {
+    if (!T.sd || T.k <= T.u) { T.x = 0; T.g = T.k; } // can't tell: as made
+    else if (T.sd == (T.k % 2 ? -1 : 1) && T.fl > T.pc) { T.x = 0; T.g = T.k; }
+    else {
+      T.x++; T.n = (T.n || 0) + 1;
+      if (!st.mw && (st.mt ? T.n : T.x) >= st.ms) return stop(false, undefined, T.g);
+      cue(2, MISS_BUZZ); emit("miss", { x: lateCount(), k: T.k });
+    }
+    T.pc = t;
+    T.k++;
+  }
+}
+
+// When the beep after the g-th shuttle went (s from the start)
+function beepAt(g) {
+  var T = table(st.m, st.p), l = 1;
+  while (l < T.n.length && T.c[l] < g) l++;
+  return T.at[l - 1] + (g - T.c[l - 1]) * shuttleTime(st.m, l, st.p);
+}
+
+// The late beeps that count: in the whole test with st.mt, else in a row
+function lateCount() { return st.mt ? st.tn.n || 0 : st.tn.x; }
+
+// The detector, as the app and the phone show it: the test's misses
+// setting (of), the late beeps that count (x: in a row, or with mt in the
+// whole test), whether it can tell turns yet (ok), and how they count (mt:
+// in the whole test, mw: warnings only, never stopping); none with it off
+function turnInfo() {
+  var T = st.tn;
+  if (!T) return;
+  var r = { of: st.ms, x: lateCount(), ok: !!T.sd };
+  if (st.mt) r.mt = true;
+  if (st.mw) r.mw = true;
+  return r;
+}
+
 function emit(type, data) { Bangle.emit("beeptest", { type: type, data: data }); }
 
 // Tell the Beep Test phone app, if it's connected (sync.js)
@@ -271,6 +459,7 @@ function countdown(k) {
   function due() {
     tBeep = undefined;
     if (k < 0) {
+      hush(COUNT_BUZZ);
       Bangle.buzz(COUNT_BUZZ, 1);
       countdown(k + 1);
     } else go();
@@ -290,17 +479,19 @@ function go() {
   if (st.alive < 0) { st.alive = 0; try { S.writeJSON(STATE, st); } catch (e) { } }
   logTick();
   tLog = setInterval(logTick, 1000);
-  schedule();
+  schedule(1);
   if (!arming) emit("go");
 }
 
 // Schedule the next beep (or, before the start, the next second of the
-// countdown). Called on start, on resume and after each beep.
-function schedule() {
+// countdown). Called on start, on resume and after each beep. started: from
+// the start itself, whose timer can fire a hair before 0 (a start moved by
+// the phone isn't on a whole millisecond): it's not the countdown's again.
+function schedule(started) {
   var t = now();
   // the next whole second; a start being set up is on one, less the time
   // the setting up took
-  if (t < 0) return countdown(Math.ceil(t - (arming ? 0.3 : 0.001)));
+  if (t < 0 && !started) return countdown(Math.ceil(t - (arming ? 0.3 : 0.001)));
   var p = position(st.m, t + 0.05, st.p);
   if (p.done) { stop(true); return; }
   cueAt = p.nextAt;
@@ -314,7 +505,8 @@ function schedule() {
       writeSample(p.nextAt, q);
       emit("level", q);
     } else {
-      cueShuttle();
+      // (a treadmill can do without one each shuttle)
+      if (!(st.tm & TM_QUIET)) cueShuttle();
       emit("shuttle", q);
     }
     schedule();
@@ -328,6 +520,12 @@ function run() {
   if (st.gps) {
     Bangle.on("GPS", onGPS);
     Bangle.setGPSPower(1, "beeptest");
+  }
+  if (st.ms) {
+    if (!st.tn) st.tn = { a: [0, 0, 0], b: [0, 0, 0], na: 0, nb: 0, v: 0, sd: 0, fl: -1, pc: 0, k: 1, x: 0, g: 0 };
+    mag = undefined;
+    Bangle.on("mag", onMag);
+    Bangle.setCompassPower(1, "beeptest");
   }
   log = S.open(st.file, "a");
   if (!setTime0) { setTime0 = global.setTime; global.setTime = onSetTime; }
@@ -347,12 +545,23 @@ function halt() {
     Bangle.removeListener("GPS", onGPS);
     Bangle.setGPSPower(0, "beeptest");
   }
+  if (st && st.ms) {
+    Bangle.removeListener("mag", onMag);
+    Bangle.setCompassPower(0, "beeptest");
+    mag = undefined;
+  }
 }
 
 // Start a test on an m metre course (5 to 100). opts.gps: also record GPS
 // speed/position. opts.p: the speed progression (an index into PROGS,
 // POLICE, which is always on 15m, a custom [start, inc] or a custom
 // table, "t8.5x7;9x8", default 0).
+// opts.ms: misses in a row that stop it (turn detection, 1 to 5; 0 or
+// none: off); opts.mt: misses in the whole test, not in a row; opts.mw:
+// warnings only (a late beep is cued, the test never stopped). opts.tm:
+// the treadmill setting (tmSet); on (TM_ON), no turns: turn detection is
+// off whatever ms says, and the screens show each level's incline with
+// its options.
 // opts.start: start time (ms, as Date.now()). In the future, it counts
 // down to it (a buzz each second, the sensors already on); in the past, it begins partway through a test, e.g.
 // start(20, {start: Date.now() - 400000}) when testing on the watch.
@@ -365,7 +574,11 @@ exports.start = function (m, opts) {
   var s = Math.floor(start);
   if (s <= lastS) s = lastS + 1;
   lastS = s;
-  st = { start: start, m: m, file: "beeptest." + s + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: p };
+  var tm = tmSet(opts.tm) & TM_ON ? tmSet(opts.tm) : 0;
+  st = { start: start, m: m, file: "beeptest." + s + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: p, ms: opts.ms > 0 && !tm ? misses(opts.ms) : 0 };
+  if (tm) st.tm = tm;
+  if (st.ms && opts.mt) st.mt = 1;
+  if (st.ms && opts.mw) st.mw = 1;
   gps.speed = gps.lat = gps.lon = NaN;
   hr.bpm = hr.conf = 0; // (the last test's reading isn't this one's)
   S.writeJSON(STATE, st);
@@ -379,6 +592,23 @@ exports.start = function (m, opts) {
   if (on) logTick();
   emit("start");
   tellPhone();
+};
+
+// Move the start by d seconds (less than 0: sooner): the phone app lining
+// the watch's test up with its own clock (sync.js, beeptest-shift), as it
+// can't know how long its start took to get here. Only in the countdown,
+// and only while that leaves the start ahead: true if it was moved. The
+// log notes it as a clock change, which is what it is to the export.
+exports.shift = function (d) {
+  if (!st || typeof d != "number" || !(d >= -2 && d <= 2) || !(now() < 0) || !(now() - d < -0.05)) return false;
+  if (!d) return true;
+  st.start += d;
+  write("clock," + d.toFixed(3) + "\n");
+  try { S.writeJSON(STATE, st); } catch (e) { }
+  if (tBeep) clearTimeout(tBeep);
+  tBeep = undefined;
+  schedule();
+  return true;
 };
 
 // Resume a test after an app change (called from the boot file)
@@ -442,9 +672,11 @@ function cancel() {
 }
 
 // Stop the test. at: seconds since start when the runner dropped out (default now).
+// upTo: the shuttles reached in time, when turn detection stopped it (the
+// score is theirs; the time and the log go on to now).
 // Before the start (in the countdown) there's nothing to save: it's a cancel.
 // (Espruino doesn't hoist functions in modules, so exports go after the definition.)
-function stop(completed, at) {
+function stop(completed, at, upTo) {
   if (!st) return;
   var t = at !== undefined ? at : now();
   if (!completed && !(t >= 0)) return cancel();
@@ -452,12 +684,14 @@ function stop(completed, at) {
   var p = position(st.m, t, st.p);
   if (completed) { p = position(st.m, 1e9, st.p); t = p.nextAt; }
   writeSample(t, p);
-  var r = result(st.m, p, st.p);
+  var q = upTo !== undefined ? position(st.m, beepAt(upTo) + 0.001, st.p) : p, r = result(st.m, q, st.p);
   var res = {
     t: Math.round(st.start * 1000), m: st.m, p: st.p || 0, l: r.l, s: r.s,
-    d: p.total * st.m, dur: Math.round(t),
+    d: q.total * st.m, dur: Math.round(t),
     max: st.hrMax, avg: st.hrN ? Math.round(st.hrSum / st.hrN) : 0, f: st.file
   };
+  if (upTo !== undefined) res.late = lateCount(); // (stopped for so many beeps missed)
+  if (st.tm) res.tm = st.tm; // (on a treadmill, and its options)
   write("end," + t.toFixed(1) + "," + res.l + "," + res.s + "," + res.d + "," + res.max + "," + res.avg + "\n");
   log = undefined;
   var hist = S.readJSON(HISTORY, 1) || [];
@@ -465,6 +699,7 @@ function stop(completed, at) {
   while (hist.length > 30) hist.pop();
   st = undefined;
   try { S.writeJSON(HISTORY, hist); } catch (e) { }
+  oldLogs(hist);
   S.erase(STATE);
   cue(2, 350);
   updateWidget();
@@ -474,6 +709,30 @@ function stop(completed, at) {
 }
 exports.stop = stop;
 exports.cancel = cancel;
+
+// A score, "7.0", as result() gives it: a level's last shuttle read as the
+// next level's 0 (6.9 is 7.0). For results from before 0.0.19, which
+// scored a level run to its end as its last shuttle, and scores edited on
+// the phone, which it sends that way (a watch from before takes no other).
+// The last level's last shuttle stays (no level comes after it).
+function score(m, p, l, s) {
+  var n = counts(m, p).n;
+  return l >= 1 && l < n.length && s >= n[l - 1] ? l + 1 + ".0" : l + "." + s;
+}
+exports.score = score;
+
+// The logs of results gone from the history (past the last 30) stay for
+// the App Loader (and a phone that hasn't fetched them), but only the
+// newest OLD_LOGS: each test would otherwise leave one, and Storage fills
+var OLD_LOGS = 10;
+function oldLogs(hist) {
+  var keep = {};
+  hist.forEach(function (h) { if (h.f) keep[h.f] = 1; });
+  var old = S.list(/^beeptest\.\d+\.csv\x01$/).map(function (n) { return n.slice(0, -1); })
+    .filter(function (n) { return !keep[n]; })
+    .sort(function (a, b) { return a.slice(9, -4) - b.slice(9, -4); });
+  while (old.length > OLD_LOGS) S.open(old.shift(), "r").erase();
+}
 
 // A test is counting down or running
 exports.active = function () { return !!st; };
@@ -486,7 +745,7 @@ exports.status = function () {
     m: st.m, t: t, level: p.level, shuttle: p.shuttle, shuttles: shuttles(st.m, st.p)[p.level - 1], p: st.p || 0,
     total: p.total, dist: p.total * st.m, speed: speed(p.level, st.p),
     left: p.nextAt - t, dur: p.nextAt - p.shuttleStart, bpm: hr.bpm,
-    gps: st.gps, gpsSpeed: gps.speed, f: st.file
+    gps: st.gps, gpsSpeed: gps.speed, f: st.file, turn: turnInfo(), tm: st.tm || 0
   };
 };
 
@@ -495,7 +754,7 @@ exports.status = function () {
 exports.info = function () {
   if (!st) return;
   var t = now();
-  return { f: st.file, m: st.m, p: st.p, gps: st.gps, t: t, bpm: hr.bpm, gs: gps.speed, next: cueAt - t };
+  return { f: st.file, m: st.m, p: st.p, gps: st.gps, t: t, bpm: hr.bpm, gs: gps.speed, next: cueAt - t, turn: turnInfo(), tm: st.tm || 0 };
 };
 
 exports.TESTS = TESTS;
@@ -503,12 +762,25 @@ exports.position = position;
 exports.result = result;
 exports.speed = speed;
 exports.shuttleTime = shuttleTime;
+exports.incline = incline;
+exports.tmSet = tmSet;
+exports.TM_ON = TM_ON;
+exports.TM_BRAKE = TM_BRAKE;
+exports.TM_AIR = TM_AIR;
+exports.tmFixed = tmFixed;
+exports.tmKg = tmKg;
+exports.TM_QUIET = TM_QUIET;
+exports.tmBrake = tmBrake;
 exports.shuttles = shuttles;
 exports.counts = counts;
 // The tables kept, for the tests: made's key and tab1's string.
 exports.kept = function () { return [made.k, tab1 && tab1.k]; };
 exports.PROGS = PROGS;
+exports.misses = misses;
+exports.MISS = MISS;
 exports.POLICE = POLICE;
+exports.POLICE_DOC = POLICE_DOC;
+exports.isPolice = function (p) { return !!polT(p); };
 exports.courseFor = courseFor;
 exports.course = course;
 exports.prog = prog;

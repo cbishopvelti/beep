@@ -6,23 +6,30 @@
 //! edited on the result's page says so under it, with the recorded one
 //! (the card's score, distance, Best and the chart are the edited one's:
 //! `Store::results`); a "best"
-//! mark on the best of each course and speed progression (`Store::bests`:
+//! mark, "★ PB" in purple, on the best of each course and speed progression (`Store::bests`:
 //! a result on one progression isn't compared with another's). Above the list,
 //! a banner while a test runs on the watch (`WatchState::run`) or on the
 //! phone (`platform::test_active`), with the way to the Test page, the sync
 //! button (`Input::SyncNow`) with what the sync is doing
 //! (`Progress::words`), and a small progress chart of results over time
-//! with a line per course and progression that has results
-//! (`Entry::total_shuttles`, `ui/chart.rs`). With no
+//! with a colour per course and progression that has results, up a level
+//! axis (`Entry::level_position`: 7.5 of 10 halfway up level 7,
+//! `ui/chart.rs`), a dot a result and no lines between them. With results of more than one test type (a course and
+//! speed progression: [`test_types`]), a row of small chips above the
+//! chart, "All" and one a type with its dots' colour (so the chart's key);
+//! tapping types shows theirs alone, chart and cards, as many types as are
+//! lit, a tap on a lit one taking it off ([`State`]). With no
 //! results, how to connect the watch, with the button that puts Beep Test
 //! on it when the watch needs it (`ui::watch::update_offer`). Tapping a card opens it
 //! (`Page::Result`).
 
 use super::{App, Page, card, chart, chip, medium, status};
 use crate::health;
+use crate::link;
 use crate::platform;
-use crate::store::{LogState, TestResult};
+use crate::store::{Kind, LogState, TestResult};
 use crate::sync::{Input, Progress};
+use crate::tables::Prog;
 use egui::{Frame, Margin, RichText};
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -34,6 +41,9 @@ pub(crate) struct CardText {
     pub when: String,
     /// "20 m".
     pub course: String,
+    /// "Treadmill (braking, air)", for a test run on one, on a line of its
+    /// own (beside the score it runs past the card on a narrow phone).
+    pub treadmill: Option<String>,
     /// "9.4".
     pub score: String,
     /// "1480 m · 9:03 · ♥ 160 / 187".
@@ -45,6 +55,31 @@ pub(crate) struct CardText {
     pub log: Option<&'static str>,
     /// "Edited · recorded 8.1", when its score was edited.
     pub edited: Option<String>,
+    /// The start of its note, when it has one ([`note_line`]).
+    pub note: Option<String>,
+}
+
+/// The most of a note a card shows, in characters.
+const NOTE_LINE: usize = 60;
+
+/// What a card shows of a note: its first line, cut at a word to
+/// [`NOTE_LINE`] characters with "…" after it when there's more; `None`
+/// for no note.
+pub(crate) fn note_line(note: &str) -> Option<String> {
+    let note = note.trim();
+    let first = note.lines().next()?.trim_end();
+    let mut line: String = first.chars().take(NOTE_LINE).collect();
+    let cut = line.len() < first.len();
+    if cut && let Some(i) = line.rfind(' ').filter(|&i| i > NOTE_LINE / 2) {
+        line.truncate(i);
+    }
+    if cut || first.len() < note.len() {
+        line = format!(
+            "{}…",
+            line.trim_end().trim_end_matches(['.', ',', ';', ':'])
+        );
+    }
+    Some(line)
 }
 
 /// What a card says under an edited score.
@@ -82,6 +117,41 @@ pub(crate) fn heart_rate(avg: u32, max: u32) -> String {
     }
 }
 
+/// What a result's treadmill setting `tm` is called (on a card, the
+/// filter's chip): "Treadmill" with what its incline counted besides
+/// speeding up, "Treadmill (braking, air)", or with a fixed one,
+/// "Treadmill 2.0%"; `None` for a test run between two lines.
+pub(crate) fn treadmill_label(tm: u32) -> Option<String> {
+    if tm & link::TM_ON == 0 {
+        return None;
+    }
+    if let Some(f) = link::tm_fixed(tm) {
+        return Some(format!("Treadmill {:.1}%", f64::from(f) / 10.0));
+    }
+    let mut options = Vec::new();
+    if let Some(b) = braking(tm) {
+        options.push(b);
+    }
+    if tm & link::TM_AIR != 0 {
+        options.push("air".to_string());
+    }
+    Some(if options.is_empty() {
+        "Treadmill".into()
+    } else {
+        format!("Treadmill ({})", options.join(", "))
+    })
+}
+
+/// What the treadmill setting `tm` counts of the braking: "braking" all of
+/// it, "braking 50%" a share; `None` none.
+pub(crate) fn braking(tm: u32) -> Option<String> {
+    match link::tm_brake_pct(tm) {
+        0 => None,
+        100 => Some("braking".into()),
+        p => Some(format!("braking {p}%")),
+    }
+}
+
 /// What a card says of a test the phone ran alone (`Entry::on_phone`), in
 /// place of its heart rate.
 pub(crate) const ON_PHONE: &str = "📱 Run on the phone, no heart rate";
@@ -92,6 +162,7 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
     CardText {
         when: when(e.t, now_s),
         course: format!("{} m", e.m),
+        treadmill: treadmill_label(e.tm),
         score: e.score_text(),
         facts: format!(
             "{} m · {} · {}",
@@ -110,6 +181,7 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
             LogState::NoLog => Some("No heart rate log"),
         },
         edited: r.edited.map(|e| edited_text(e.score)),
+        note: note_line(&r.note),
     }
 }
 
@@ -128,8 +200,19 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         how_to_connect(app, ui);
         return;
     }
-    if app.view.results.len() >= 2 {
-        let series = chart::progress_series(&app.view.results);
+    let types = test_types(&app.view.results);
+    app.results.keep(&types);
+    if types.len() >= 2
+        && let Some(tap) = type_filter(ui, &types, &app.results.filter)
+    {
+        app.results.tap(tap, &types);
+    }
+    let filter = app.results.filter.clone();
+    let shows = |r: &TestResult| shows(&filter, r.entry.kind());
+    if app.view.results.iter().filter(|r| shows(r)).count() >= 2 {
+        let mut series = chart::progress_series(&app.view.results);
+        series.retain(|s| self::shows(&filter, s.kind()));
+        let mut expand = false;
         card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             // The units by the heading, so a legend with long speed
@@ -141,21 +224,35 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Progress").font(medium(16.0)).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("shuttles").small().weak());
+                        ui.label(RichText::new("level").small().weak());
                     });
                 });
             });
-            chart::progress(ui, &series, 130.0);
-            let items: Vec<_> = series
-                .iter()
-                .map(|s| (chart::series_color(s.m, s.p), chart::series_label(s.m, s.p)))
-                .collect();
-            chart::legend(ui, &items);
+            // Tapped, it opens on a page of its own.
+            let chart = chart::progress(ui, &series, 130.0);
+            chart.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Open the progress chart")
+            });
+            if chart.clicked() {
+                expand = true;
+            }
+            // With the filter above, its chips are the key.
+            if types.len() < 2 {
+                let items: Vec<_> = series
+                    .iter()
+                    .map(|s| (chart::kind_color(s.kind()), chart::kind_label(s.kind())))
+                    .collect();
+                chart::legend(ui, &items);
+            }
         });
+        if expand {
+            app.open(Page::Progress);
+            return;
+        }
         ui.add_space(4.0);
     }
     let mut open = None;
-    for r in &app.view.results {
+    for r in app.view.results.iter().filter(|r| shows(r)) {
         let best = app.view.is_best(r);
         if result_card(ui, r, best, now) {
             open = Some(r.entry.f.clone());
@@ -166,7 +263,153 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// A card's first row: when, and "★ Best" at the end of it. The date
+/// Results' own state: the test types it shows, none for all of them,
+/// and on the progress chart's page the dates it covers and the result
+/// whose dot was tapped. Kept while the app runs, whichever page is open.
+#[derive(Debug, Default)]
+pub struct State {
+    /// In the order they were picked; empty for all of them.
+    pub filter: Vec<Kind>,
+    pub range: super::progress::Range,
+    pub picked: Option<String>,
+}
+
+/// A chip of the filter tapped ([`type_filter`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tap {
+    /// All: every type again.
+    All,
+    /// A type: shown with those already picked, or no longer if it was.
+    Type(Kind),
+}
+
+impl State {
+    /// Drops the picked types no longer in `types` (their results have
+    /// all gone): with none left, all of them again.
+    pub(crate) fn keep(&mut self, types: &[Kind]) {
+        self.filter.retain(|k| types.contains(k));
+    }
+
+    /// What tapping a chip does: All shows every type; a type is added to
+    /// those shown or, already one of them, taken off (the last one off
+    /// is All again). Every type picked is All too, so All lights.
+    pub(crate) fn tap(&mut self, tap: Tap, types: &[Kind]) {
+        match tap {
+            Tap::All => self.filter.clear(),
+            Tap::Type(k) => {
+                if let Some(i) = self.filter.iter().position(|&f| f == k) {
+                    self.filter.remove(i);
+                } else {
+                    self.filter.push(k);
+                }
+            }
+        }
+        if types.iter().all(|t| self.filter.contains(t)) {
+            self.filter.clear();
+        }
+    }
+}
+
+/// Whether results of type `k` show with `filter` picked: all of them
+/// with none picked.
+pub(crate) fn shows(filter: &[Kind], k: Kind) -> bool {
+    filter.is_empty() || filter.contains(&k)
+}
+
+/// The test types in `results`, a course, speed progression and
+/// treadmill setting each (as the chart's colours and Best: a result
+/// compares only with its own type's), in the chart's order (20 m first,
+/// the standard speeds first, between two lines before a treadmill).
+pub(crate) fn test_types(results: &[TestResult]) -> Vec<Kind> {
+    chart::progress_series(results)
+        .into_iter()
+        .map(|s| s.kind())
+        .collect()
+}
+
+/// What the filter calls a test type, short enough for a chip: "20 m";
+/// on other speeds, how the watch's Speeds menu says them after the
+/// course, "20 m · 8.5, 9.5", "20 m · 8.5 +0.25" or "20 m · Table"; the
+/// police test (always on 15 m), "UK police" ("UK police (printed)" on its printed times); then on a treadmill
+/// [`treadmill_short`], "20 m · Treadmill" (as it's set at first),
+/// "20 m · Treadmill (air)", "20 m · Treadmill 2.0%".
+pub(crate) fn type_label((m, p, tm): Kind) -> String {
+    let course = if p == Prog::POLICE_DOC {
+        "UK police (printed)".into()
+    } else if p.is_police() {
+        "UK police".into()
+    } else if p == Prog::STANDARD {
+        format!("{m} m")
+    } else {
+        format!("{m} m · {}", p.short())
+    };
+    match treadmill_short(tm) {
+        Some(t) => format!("{course} · {t}"),
+        None => course,
+    }
+}
+
+/// [`treadmill_label`] short enough for a chip on a narrow phone: the
+/// options as they're set at first (braking and air) go without saying,
+/// others are named ("(braking)", "(air)", "(turns only)").
+pub(crate) fn treadmill_short(tm: u32) -> Option<String> {
+    if tm & link::TM_ON == 0 {
+        return None;
+    }
+    if link::tm_fixed(tm).is_some() {
+        return treadmill_label(tm);
+    }
+    if !matches!(link::tm_brake_pct(tm), 0 | 100) {
+        return treadmill_label(tm);
+    }
+    Some(
+        match (tm & link::TM_BRAKE != 0, tm & link::TM_AIR != 0) {
+            (true, true) => "Treadmill",
+            (true, false) => "Treadmill (braking)",
+            (false, true) => "Treadmill (air)",
+            (false, false) => "Treadmill (turns only)",
+        }
+        .into(),
+    )
+}
+
+/// The filter: "All", then a chip a test type with the colour of its
+/// dots on the chart, so it's the chart's key too; as many types lit as
+/// are picked (`on`, none for All). Small chips ([`chip::FILTER`]), close
+/// together, so a phone's width holds most of them. What was tapped.
+pub(super) fn type_filter(ui: &mut egui::Ui, types: &[Kind], on: &[Kind]) -> Option<Tap> {
+    let mut tapped = None;
+    filter_row(ui, |ui| {
+        if chip::choice(ui, ALL, on.is_empty(), chip::FILTER).clicked() {
+            tapped = Some(Tap::All);
+        }
+        for &k in types {
+            let text = type_label(k);
+            let dot = chart::kind_color(k);
+            if chip::choice_dot(ui, &text, on.contains(&k), chip::FILTER, dot).clicked() {
+                tapped = Some(Tap::Type(k));
+            }
+        }
+    });
+    tapped
+}
+
+/// A row of filter chips ([`chip::FILTER`] high) that wraps, with a
+/// little space under it.
+pub(super) fn filter_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = chip::FILTER;
+        ui.spacing_mut().item_spacing = egui::Vec2::new(5.0, 5.0);
+        ui.horizontal_wrapped(add);
+    });
+    ui.add_space(4.0);
+}
+
+/// The filter's chip for every test type.
+pub(crate) const ALL: &str = "All";
+
+/// A card's first row: when, and "★ PB" at the end of it, in the purple
+/// of the personal best's mark on the Test page's ring. The date
 /// wraps in the room the chip leaves rather than running under it (a
 /// narrow phone with large text). The date's response, and the chip's.
 pub(super) fn when_row(
@@ -174,7 +417,7 @@ pub(super) fn when_row(
     when: RichText,
     best: bool,
 ) -> (egui::Response, Option<egui::Response>) {
-    const BEST: &str = "★ Best";
+    const BEST: &str = "★ PB";
     ui.horizontal(|ui| {
         let chip_w = if best {
             chip::width(ui, BEST, chip::HEIGHT) + ui.spacing().item_spacing.x
@@ -190,7 +433,8 @@ pub(super) fn when_row(
             .inner;
         let chip = ui
             .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                best.then(|| chip::tinted(ui, BEST, chip::Kind::Label, status::green_text(ui)))
+                let purple = super::ring_text::PURPLE_TEXT.on(&[ui.visuals().panel_fill]);
+                best.then(|| chip::tinted(ui, BEST, chip::Kind::Label, purple))
             })
             .inner;
         (date, chip)
@@ -199,7 +443,7 @@ pub(super) fn when_row(
 }
 
 /// A result's card; true when it was tapped.
-fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i64) -> bool {
+pub(super) fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i64) -> bool {
     let text = card_text(r, now);
     let ((), response) = card(ui, |ui| {
         // Rows as high as their text, not a touch target each: the whole
@@ -219,8 +463,14 @@ fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i64) -> bool 
         if let Some(speeds) = &text.speeds {
             ui.label(RichText::new(speeds).small().weak());
         }
+        if let Some(treadmill) = &text.treadmill {
+            ui.add(egui::Label::new(RichText::new(treadmill).small().weak()).wrap());
+        }
         if let Some(log) = text.log {
             ui.label(RichText::new(log).small().weak());
+        }
+        if let Some(note) = &text.note {
+            ui.add(egui::Label::new(RichText::new(note).italics()).wrap());
         }
     });
     let id = ui.id().with(("result-card", &r.entry.f));
@@ -426,11 +676,11 @@ fn how_to_connect(app: &mut App, ui: &mut egui::Ui) {
         ui.label(RichText::new("Or directly").font(medium(16.0)).strong());
         ui.label(RichText::new(
             "Without Gadgetbridge: turn on \"Connect to the watch directly\" in \
-                 Settings and pick the watch.",
+                 Technical settings and pick the watch.",
         ));
         ui.add_space(4.0);
-        if super::secondary(ui, "Open Settings", None) {
-            app.open(Page::Settings);
+        if super::secondary(ui, "Open Technical settings", None) {
+            app.open(Page::Technical);
         }
     });
 }
@@ -439,6 +689,41 @@ fn how_to_connect(app: &mut App, ui: &mut egui::Ui) {
 mod tests {
     use super::*;
     use crate::store::Entry;
+
+    #[test]
+    fn the_filter_picks_as_many_types_as_are_tapped() {
+        let a = (20, Prog::STANDARD, 0);
+        let b = (15, Prog::STANDARD, 0);
+        let c = (20, Prog::POLICE, 0);
+        let types = [a, b, c];
+        let mut s = State::default();
+        assert!(shows(&s.filter, a) && shows(&s.filter, c));
+        s.tap(Tap::Type(b), &types);
+        s.tap(Tap::Type(a), &types);
+        assert_eq!(s.filter, [b, a]);
+        assert!(shows(&s.filter, a) && shows(&s.filter, b) && !shows(&s.filter, c));
+        // Tapped again, off.
+        s.tap(Tap::Type(b), &types);
+        assert_eq!(s.filter, [a]);
+        // The last one off: all of them.
+        s.tap(Tap::Type(a), &types);
+        assert!(s.filter.is_empty());
+        // Every one picked: all of them, so All lights.
+        for t in types {
+            s.tap(Tap::Type(t), &types);
+        }
+        assert!(s.filter.is_empty());
+        s.tap(Tap::Type(c), &types);
+        s.tap(Tap::All, &types);
+        assert!(s.filter.is_empty());
+        // A type whose results have all gone drops out.
+        s.tap(Tap::Type(a), &types);
+        s.tap(Tap::Type(c), &types);
+        s.keep(&[a, b]);
+        assert_eq!(s.filter, [a]);
+        s.keep(&[b]);
+        assert!(s.filter.is_empty());
+    }
 
     fn result(log: LogState) -> TestResult {
         TestResult {
@@ -453,10 +738,135 @@ mod tests {
                 dur: 543,
                 max: 187,
                 avg: 160,
+                late: None,
+                tm: 0,
             },
             log,
             edited: None,
+            note: String::new(),
         }
+    }
+
+    /// A test type's chip: the course, then on other speeds what the
+    /// watch's Speeds menu calls them; the police test by name.
+    #[test]
+    fn a_test_type_is_named_short_enough_for_a_chip() {
+        assert_eq!(type_label((20, Prog::STANDARD, 0)), "20 m");
+        assert_eq!(type_label((15, Prog::STANDARD, 0)), "15 m");
+        assert_eq!(type_label((20, Prog::Preset(2), 0)), "20 m · 8.5, 9.5");
+        assert_eq!(type_label((15, Prog::POLICE, 0)), "UK police");
+        let custom = Prog::custom(8.5, 0.25).unwrap();
+        assert_eq!(type_label((25, custom, 0)), "25 m · 8.5 +0.25");
+        // On a treadmill: what its incline counted, or the fixed one.
+        assert_eq!(type_label((20, Prog::STANDARD, 7)), "20 m · Treadmill");
+        assert_eq!(
+            type_label((20, Prog::STANDARD, 5)),
+            "20 m · Treadmill (air)"
+        );
+        assert_eq!(
+            type_label((20, Prog::STANDARD, 3)),
+            "20 m · Treadmill (braking)"
+        );
+        assert_eq!(
+            type_label((15, Prog::STANDARD, 1)),
+            "15 m · Treadmill (turns only)"
+        );
+        let two = link::with_fixed(link::TM_ON, Some(20));
+        assert_eq!(
+            type_label((20, Prog::STANDARD, two)),
+            "20 m · Treadmill 2.0%"
+        );
+        assert_eq!(
+            type_label((20, Prog::STANDARD, link::with_fixed(1, Some(0)))),
+            "20 m · Treadmill 0.0%"
+        );
+    }
+
+    /// The types are the chart's, in its order, each once.
+    #[test]
+    fn test_types_are_each_course_and_speeds_once() {
+        let on = |m: u32, p: Prog, t: i64| {
+            let mut r = result(LogState::Complete);
+            r.entry.m = m;
+            r.entry.p = p;
+            r.entry.t = t;
+            r
+        };
+        let results = [
+            on(15, Prog::POLICE, 1),
+            on(20, Prog::Preset(2), 2),
+            on(15, Prog::STANDARD, 3),
+            on(20, Prog::STANDARD, 4),
+            on(20, Prog::STANDARD, 5),
+        ];
+        assert_eq!(
+            test_types(&results),
+            [
+                (20, Prog::STANDARD, 0),
+                (20, Prog::Preset(2), 0),
+                (15, Prog::STANDARD, 0),
+                (15, Prog::POLICE, 0),
+            ]
+        );
+        // On a treadmill, a type of its own for each setting, after the
+        // same course and speeds between lines; a fixed incline's type
+        // doesn't keep the options it didn't use.
+        let tm = |tm: u32, t: i64| {
+            let mut r = on(20, Prog::STANDARD, t);
+            r.entry.tm = tm;
+            r
+        };
+        let fixed = |tm| link::with_fixed(tm, Some(20));
+        let results = [
+            on(20, Prog::STANDARD, 1),
+            tm(7, 2),
+            tm(1, 3),
+            tm(fixed(7), 4),
+            tm(fixed(1), 5),
+        ];
+        assert_eq!(
+            test_types(&results),
+            [
+                (20, Prog::STANDARD, 0),
+                (20, Prog::STANDARD, 1),
+                (20, Prog::STANDARD, 7),
+                (20, Prog::STANDARD, fixed(1)),
+            ]
+        );
+        assert!(test_types(&[]).is_empty());
+    }
+
+    /// A card shows a note's first line, cut at a word when it's long.
+    #[test]
+    fn a_card_shows_the_start_of_a_note() {
+        assert_eq!(note_line(""), None);
+        assert_eq!(note_line(" \n "), None);
+        assert_eq!(note_line("Windy").as_deref(), Some("Windy"));
+        assert_eq!(
+            note_line("Windy\nwet grass").as_deref(),
+            Some("Windy…"),
+            "more lines"
+        );
+        assert_eq!(
+            note_line("Windy.\nWet grass").as_deref(),
+            Some("Windy…"),
+            "no full stop before the dots"
+        );
+        let long =
+            "Sports hall floor, a bit slippy near the far line, felt strong until level nine";
+        let line = note_line(long).unwrap();
+        assert_eq!(
+            line,
+            "Sports hall floor, a bit slippy near the far line, felt…"
+        );
+        assert!(line.chars().count() <= NOTE_LINE + 1);
+        let r = result(LogState::Complete);
+        assert_eq!(card_text(&r, 1_795_000_000).note, None);
+        let r = TestResult {
+            note: "Hall".into(),
+            ..r
+        };
+        assert_eq!(card_text(&r, 1_795_000_000).note.as_deref(), Some("Hall"));
     }
 
     /// An edited score (the store hands it out in the entry) says so,

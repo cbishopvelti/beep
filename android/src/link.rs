@@ -56,13 +56,149 @@ pub const MAX_DEL: usize = 30;
 /// the broadcast (Android has no way to list a bundle's string extras that
 /// is any simpler) into the map for [`parse_event`]. One left out never
 /// reaches it through Gadgetbridge: `state`'s `police`, `presets` and
-/// `table` say what the watch app can run, and `edit` that it keeps an
-/// edited score.
-pub const EXTRAS: [&str; 28] = [
+/// `table` say what the watch app can run, `edit` that it keeps an
+/// edited score, and `shift` that it takes [`shift_line`] (whose answer is
+/// `live`'s `sh`); `state`'s and `live`'s `miss` and `live`'s `late` are
+/// turn detection's (Auto stop; `mt` and `mw` how it counts), and their
+/// `tm` treadmill mode.
+pub const EXTRAS: [&str; 36] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
-    "table", "edit",
+    "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn",
 ];
+/// The treadmill setting (`tm`, 0 to [`MAX_TM`]): these added up. On.
+pub const TM_ON: u32 = 1;
+/// The incline counts braking as well as speeding up again (twice the work).
+pub const TM_BRAKE: u32 = 2;
+/// The incline adds air resistance's slope ([`crate::tables::air`]).
+pub const TM_AIR: u32 = 4;
+/// A fixed incline, the same at every level, is the setting's rest:
+/// `tm` / [`TM_FIXED`], 0 for each level's own (worked out from the
+/// turns), else 1 more than the incline in tenths of a percent (so 1 is a
+/// flat 0.0%, 21 is 2.0%). The braking and air options are kept with it,
+/// for when it's back on each level's own, but don't change it.
+pub const TM_FIXED: u32 = 8;
+/// The highest fixed incline, tenths of a percent (15%, a treadmill's
+/// usual most).
+pub const MAX_FIXED: u32 = 150;
+/// The runner's body weight, whole kg, for the air resistance
+/// ([`crate::tables::air`]), is the setting's top: `tm` / [`TM_KG`]; 0
+/// until set, as [`DEFAULT_KG`].
+pub const TM_KG: u32 = 2048;
+/// The body weights the setting takes, kg.
+pub const KG: (u32, u32) = (30, 200);
+/// The body weight until one is set, kg.
+pub const DEFAULT_KG: u32 = 70;
+/// The highest treadmill setting.
+pub const MAX_TM: u32 =
+    MAX_BRAKES * TM_BRAKES + TM_QUIET + KG.1 * TM_KG + (MAX_FIXED + 1) * TM_FIXED + 7;
+/// How much of the braking counts, with [`TM_BRAKE`]: `tm` / [`TM_BRAKES`]
+/// 5% steps, 1 to [`MAX_BRAKES`]; 0 for all of it (0.0.20 on). Kept with
+/// the switch off, for when it's back on.
+pub const TM_BRAKES: u32 = 1 << 20;
+/// The most 5% steps of braking short of all of it (95%).
+pub const MAX_BRAKES: u32 = 19;
+
+/// The share of the braking treadmill setting `tm` counts, percent: 0
+/// without [`TM_BRAKE`].
+pub fn tm_brake_pct(tm: u32) -> u32 {
+    if tm & TM_BRAKE == 0 {
+        0
+    } else {
+        tm_brake_share(tm)
+    }
+}
+
+/// The share of the braking `tm` keeps for [`TM_BRAKE`], percent, whether
+/// the switch is on or not.
+pub fn tm_brake_share(tm: u32) -> u32 {
+    match tm / TM_BRAKES {
+        0 => 100,
+        n => n * 5,
+    }
+}
+
+/// `tm` with braking's share `pct` percent (to the nearest 5, 5 to 100),
+/// the switch as it was.
+pub fn with_brake_pct(tm: u32, pct: u32) -> u32 {
+    let base = tm % TM_BRAKES;
+    match (pct.clamp(5, 100) + 2) / 5 * 5 {
+        100 => base,
+        p => base | (p / 5 * TM_BRAKES),
+    }
+}
+/// No beep or buzz for each shuttle on a treadmill, only each level's (and
+/// the targets' bells): the setting's top bit, above the weight (0.0.20 on:
+/// [`takes_quiet`]).
+pub const TM_QUIET: u32 = 1 << 19;
+
+/// Whether a watch app of `version` takes [`TM_QUIET`] in `tm` (0.0.20
+/// on): an older one refuses a `tm` with it, so it goes without.
+pub fn takes_quiet(version: &str) -> bool {
+    !crate::watch_app::newer("0.0.20", version)
+}
+/// The treadmill setting until one is chosen: off, with braking and air
+/// resistance for when it's turned on.
+pub const DEFAULT_TM: u32 = TM_BRAKE | TM_AIR;
+
+/// The fixed incline in treadmill setting `tm`, tenths of a percent;
+/// `None` for each level's own.
+pub fn tm_fixed(tm: u32) -> Option<u32> {
+    (tm % TM_KG / TM_FIXED).checked_sub(1)
+}
+
+/// The body weight in treadmill setting `tm`, kg.
+pub fn tm_kg(tm: u32) -> u32 {
+    match tm % TM_QUIET / TM_KG {
+        0 => DEFAULT_KG,
+        kg => kg,
+    }
+}
+
+/// `tm` with body weight `kg` (brought into [`KG`]).
+pub fn with_kg(tm: u32, kg: u32) -> u32 {
+    tm - tm % TM_QUIET + tm % TM_KG + kg.clamp(KG.0, KG.1) * TM_KG
+}
+
+/// Whether `tm` is a treadmill setting the watch takes: a whole number to
+/// [`MAX_TM`] with its fixed incline to [`MAX_FIXED`], its weight 0 or
+/// in [`KG`] and its braking's share to [`MAX_BRAKES`].
+pub fn tm_ok(tm: u32) -> bool {
+    let kg = tm % TM_QUIET / TM_KG;
+    let brakes = tm / TM_BRAKES;
+    tm <= MAX_TM
+        && brakes <= MAX_BRAKES
+        && (tm % TM_KG / TM_FIXED) <= MAX_FIXED + 1
+        && (kg == 0 || (KG.0..=KG.1).contains(&kg))
+}
+
+/// `tm` with fixed incline `fixed` (tenths of a percent, at most
+/// [`MAX_FIXED`]; `None` for each level's own).
+pub fn with_fixed(tm: u32, fixed: Option<u32>) -> u32 {
+    tm - tm % TM_KG + tm % TM_FIXED + fixed.map_or(0, |f| f.min(MAX_FIXED) + 1) * TM_FIXED
+}
+
+/// What of treadmill setting `tm` makes a test a type of its own: 0 off
+/// one; with a fixed incline, not the options it doesn't use; never the
+/// body weight.
+pub fn tm_kind(tm: u32) -> u32 {
+    let own = tm % TM_KG;
+    if own & TM_ON == 0 {
+        0
+    } else if tm_fixed(own).is_some() {
+        own & !(TM_BRAKE | TM_AIR)
+    } else if own & TM_BRAKE == 0 {
+        own
+    } else {
+        own | (tm - tm % TM_BRAKES)
+    }
+}
+
+/// The most beeps missed in a row Auto stop can be set to (0 is off).
+pub const MAX_MISS: u8 = 5;
+/// Auto stop's setting until one is chosen: the test's own rule, two
+/// beeps missed in a row.
+pub const DEFAULT_MISS: u8 = 2;
 /// The countdown a test started from the phone has, seconds
 /// (`beeptest-start`'s `cd`; the watch app's own `COUNTDOWN`).
 pub const COUNTDOWN: u32 = 3;
@@ -231,7 +367,7 @@ pub fn json_str(s: &str) -> String {
     out
 }
 
-/// `\x10GB({"t":"beeptest-sync","police":1,"presets":5,"table":1,"edit":1,"del":[...],"n":"..."})\n`:
+/// `\x10GB({"t":"beeptest-sync","police":1,"presets":6,"table":1,"edit":1,"del":[...],"n":"..."})\n`:
 /// asks the watch to delete the results named in `del` (log file names)
 /// and answer `state`, which echoes `n` (a string of digits that tells this
 /// sync's answer from any other `state`). `del` is left out when there are
@@ -292,6 +428,65 @@ pub fn set_line(m: Option<u32>, gps: Option<bool>, p: Option<Prog>) -> String {
     gb(&json)
 }
 
+/// `\x10GB({"t":"beeptest-set","miss":2})\n`: the watch's Auto stop (turn
+/// detection): a test stops after `miss` beeps missed in a row, 0 is off,
+/// at most [`MAX_MISS`]. Only to a watch whose `state` has `miss` (0.0.15
+/// on).
+pub fn miss_line(miss: u8) -> String {
+    gb(&format!(
+        "{{\"t\":\"beeptest-set\",\"miss\":{}}}",
+        miss.min(MAX_MISS)
+    ))
+}
+
+/// `\x10GB({"t":"beeptest-set","mt":true,"mw":false})\n`: how the
+/// watch's Auto stop counts: late beeps in the whole test (`mt`), not in a
+/// row, and warnings only (`mw`), never stopping the test. Only to a watch
+/// whose `state` has them (0.0.17 on).
+pub fn late_line(mt: bool, mw: bool) -> String {
+    gb(&format!(
+        "{{\"t\":\"beeptest-set\",\"mt\":{mt},\"mw\":{mw}}}"
+    ))
+}
+
+/// `\x10GB({"t":"beeptest-set","tm":7})\n`: the watch's treadmill mode
+/// ([`TM_ON`] on: no turns, so no turn detection, and each level's
+/// incline shown, with [`TM_BRAKE`] and [`TM_AIR`] its options), at most
+/// [`MAX_TM`]. Only to a watch whose `state` has `tm` (0.0.16 on).
+pub fn tm_line(tm: u32) -> String {
+    gb(&format!(
+        "{{\"t\":\"beeptest-set\",\"tm\":{}}}",
+        tm.min(MAX_TM)
+    ))
+}
+
+/// A `beeptest-set` line ([`set_line`], [`miss_line`], [`late_line`],
+/// [`tm_line`]) with the phone's name for the change, `sn` (digits, each
+/// one new): `\x10GB({"t":"beeptest-set","tm":7,"sn":"1781400000000"})\n`.
+/// The watch keeps the last one it took and says it in every `state`
+/// ([`State::sn`]), so the phone knows whether the settings a `state`
+/// says include this change, are from before it reached the watch, or
+/// were changed on the watch after it. Only to a watch whose `state` has
+/// `sn` (0.0.25 on).
+pub fn tagged(line: &str, sn: &str) -> String {
+    match line.strip_suffix("})\n") {
+        Some(start) => format!("{start},\"sn\":\"{sn}\"}})\n"),
+        None => line.to_string(),
+    }
+}
+
+/// A [`tagged`] line without its `sn` (any other line as it is), for
+/// comparing what was sent whatever it was named.
+pub fn untagged(line: &str) -> String {
+    let named = line.strip_suffix("\"})\n").and_then(|start| {
+        let (start, sn) = start.rsplit_once(",\"sn\":\"")?;
+        sn.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| format!("{start}}})\n"))
+    });
+    named.unwrap_or_else(|| line.to_string())
+}
+
 /// `\x10GB({"t":"beeptest-edit","f":"...","l":7,"s":3})\n`: the score
 /// the runner says they reached in result `f` (its log's name), which the
 /// watch keeps on its history entry beside the recorded one (`el`, `es`,
@@ -331,6 +526,26 @@ pub fn start_line(m: u32, p: Prog, gps: bool, cd: u32) -> String {
         cd.min(MAX_COUNTDOWN)
     ))
 }
+
+/// `\x10GB({"t":"beeptest-shift","d":-0.08,"n":1})\n`: the watch moves
+/// the start of the test it's counting down by `d` seconds (2 decimals,
+/// within [`MAX_SHIFT_S`]; less than 0 is sooner), so that it starts when
+/// the phone's does, and answers `live` with `sh` ([`LiveRun::sh`]: `n`
+/// and what it moved). Only to a watch whose `state` says `shift`
+/// (0.0.14).
+pub fn shift_line(d: f64, n: u32) -> String {
+    let d = d.clamp(-MAX_SHIFT_S, MAX_SHIFT_S);
+    gb(&format!(
+        "{{\"t\":\"beeptest-shift\",\"d\":{d:.2},\"n\":{}}}",
+        n.min(MAX_SHIFT_N)
+    ))
+}
+
+/// The most `beeptest-shift` moves a start either way, seconds (the
+/// watch's own limit).
+pub const MAX_SHIFT_S: f64 = 2.0;
+/// The highest `n` a `beeptest-shift` has.
+pub const MAX_SHIFT_N: u32 = 999;
 
 /// `\x10GB({"t":"beeptest-stop"})\n`: stop and save the watch's test, as
 /// its own Stop does (a cancel during the countdown); with `cancel`,
@@ -376,6 +591,22 @@ pub struct State {
     /// The watch app keeps a score edited on the phone (`edit` `"1"`, from
     /// 0.0.11): the phone may send it [`edit_line`].
     pub edit: bool,
+    /// The watch app moves a test's start when asked (`shift` `"1"`, from
+    /// 0.0.14): the phone may send it [`shift_line`].
+    pub shift: bool,
+    /// Its Auto stop setting (`miss`, from 0.0.15: beeps missed in a row
+    /// that stop a test, 0 off): `None` from a watch app without turn
+    /// detection (or a `miss` that isn't 0 to [`MAX_MISS`]).
+    pub miss: Option<u8>,
+    /// Its treadmill setting (`tm`, from 0.0.16: 0 to [`MAX_TM`], the
+    /// `TM_*` added up): `None` from a watch app without it (or a `tm`
+    /// that isn't one).
+    pub tm: Option<u32>,
+    /// How its Auto stop counts (`mt`: late beeps in the whole test, and
+    /// `mw`: warnings only; from 0.0.17, `"1"` or `"0"`): `None` from a
+    /// watch app without them.
+    pub mt: Option<bool>,
+    pub mw: Option<bool>,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -388,6 +619,12 @@ pub struct State {
     /// answers none (sent unasked, or after a `beeptest-set`), `None` from
     /// a watch app from before `n`, whose `state` has none.
     pub n: Option<String>,
+    /// The `sn` of the last `beeptest-set` the watch took that had one
+    /// ([`tagged`]; from 0.0.25): what it says here includes that change
+    /// of the phone's and every one sent before it. `Some("")` before the
+    /// first; `None` from a watch app without it (or an `sn` that isn't
+    /// up to [`MAX_NONCE_DIGITS`] digits).
+    pub sn: Option<String>,
 }
 
 /// A `log` event: a piece of a file asked for with [`get_line`].
@@ -472,6 +709,35 @@ pub struct LiveRun {
     pub bpm: u32,
     /// GPS speed, km/h; `None` with no fix or GPS off.
     pub gs: Option<f64>,
+    /// This is the answer to a [`shift_line`] (`sh`, `"<n>:<moved>"`): its
+    /// `n`, and the seconds the watch moved the start by (0 when it
+    /// didn't). `t` is already by the moved start.
+    pub sh: Option<(u32, f64)>,
+    /// Its Auto stop (`miss`): beeps missed in a row that stop it; `None`
+    /// with it off, or from a watch app without turn detection.
+    pub miss: Option<u8>,
+    /// The late beeps that count now (`late`: in a row, or with `mt` in
+    /// the whole test); `None` while the watch can't tell the runner's
+    /// turns yet, or with Auto stop off.
+    pub late: Option<u8>,
+    /// Auto stop counts late beeps in the whole test (`mt` `"1"`, 0.0.17).
+    pub mt: bool,
+    /// Auto stop only warns (`mw` `"1"`, 0.0.17): the test isn't stopped.
+    pub mw: bool,
+    /// It runs on a treadmill (`tm`, from 0.0.16: the treadmill setting,
+    /// with [`TM_ON`]; 0 off one): no turn detection, each level's incline
+    /// shown.
+    pub tm: u32,
+}
+
+/// A `state` switch: `"1"` on, `"0"` off, `None` missing (a watch app
+/// without it) or anything else.
+fn flag(extras: &BTreeMap<String, String>, name: &str) -> Option<bool> {
+    match extras.get(name).map(String::as_str) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    }
 }
 
 // `t` and `gs` are checked finite.
@@ -514,6 +780,28 @@ fn shown(s: &str) -> String {
     } else {
         format!("{cut:?}")
     }
+}
+
+/// A treadmill setting ([`tm_ok`]), else `None`.
+fn tm_text(v: &str) -> Option<u32> {
+    (1..=8)
+        .contains(&v.len())
+        .then(|| unsigned(v))
+        .flatten()
+        .filter(|&n| n <= u64::from(MAX_TM) && tm_ok(n as u32))
+        .map(|n| n as u32)
+}
+
+/// A whole number from 0 to `max` written with at most 2 digits, else
+/// `None` (`miss` and `late`: one that isn't is as none, and the rest of
+/// the event stands).
+fn small(v: &str, max: u8) -> Option<u8> {
+    (1..=2)
+        .contains(&v.len())
+        .then(|| unsigned(v))
+        .flatten()
+        .filter(|&n| n <= max as u64)
+        .map(|n| n as u8)
 }
 
 /// Checks the extras of a watch event (all strings, as Gadgetbridge gives
@@ -630,6 +918,17 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 ),
                 table: extras.get("table").is_some_and(|l| l == "1"),
                 edit: extras.get("edit").is_some_and(|l| l == "1"),
+                shift: extras.get("shift").is_some_and(|l| l == "1"),
+                miss: extras.get("miss").and_then(|v| small(v, MAX_MISS)),
+                tm: extras.get("tm").and_then(|v| tm_text(v)),
+                mt: flag(extras, "mt"),
+                mw: flag(extras, "mw"),
+                sn: extras
+                    .get("sn")
+                    .filter(|n| {
+                        n.len() <= MAX_NONCE_DIGITS && n.bytes().all(|b| b.is_ascii_digit())
+                    })
+                    .cloned(),
             }))
         }
         "live" => match get("st")? {
@@ -662,6 +961,10 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                     .get("gs")
                     .and_then(|gs| signed_decimal(gs))
                     .filter(|v| (0.0..1000.0).contains(v));
+                let sh = match extras.get("sh") {
+                    None => None,
+                    Some(sh) => Some(shifted(sh).ok_or_else(|| bad("sh", sh))?),
+                };
                 Ok(WatchEvent::Live(Live::Run(LiveRun {
                     f: f.to_string(),
                     m,
@@ -670,6 +973,19 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                     t,
                     bpm,
                     gs,
+                    sh,
+                    miss: extras
+                        .get("miss")
+                        .and_then(|v| small(v, MAX_MISS))
+                        .filter(|&n| n > 0),
+                    late: extras.get("late").and_then(|v| small(v, 99)),
+                    tm: extras
+                        .get("tm")
+                        .and_then(|v| tm_text(v))
+                        .filter(|&n| n & TM_ON != 0)
+                        .unwrap_or(0),
+                    mt: extras.get("mt").is_some_and(|v| v == "1"),
+                    mw: extras.get("mw").is_some_and(|v| v == "1"),
                 })))
             }
             "idle" => {
@@ -773,6 +1089,15 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
 fn course(s: &str) -> Option<u32> {
     let m: u32 = s.parse().ok()?;
     (m.to_string() == s && tables::is_course(m)).then_some(m)
+}
+
+/// `live`'s `sh`, `"<n>:<moved>"` (`"1:-0.08"`, `"1:0"`): `n` at most
+/// [`MAX_SHIFT_N`], the seconds moved within [`MAX_SHIFT_S`].
+fn shifted(s: &str) -> Option<(u32, f64)> {
+    let (n, d) = s.split_once(':')?;
+    let n = (n.len() <= 3).then(|| unsigned(n)).flatten()? as u32;
+    let d = signed_decimal(d).filter(|d| d.abs() <= MAX_SHIFT_S)?;
+    Some((n, d))
 }
 
 /// A decimal as the watch writes one with `toFixed`: maybe a `-`, digits,
@@ -892,7 +1217,8 @@ fn history_edit(v: &serde_json::Value, entry: &crate::store::Entry) -> Option<ta
             score.text()
         );
     }
-    ok.then_some(score)
+    // (Kept as it was sent, a level's 0 as the level before's end.)
+    ok.then(|| tables::canonical(entry.m, score, entry.p))
 }
 
 fn history_entry(v: &serde_json::Value) -> Option<crate::store::Entry> {
@@ -904,28 +1230,71 @@ fn history_entry(v: &serde_json::Value) -> Option<crate::store::Entry> {
             .map(|n| n as u32)
     };
     let t = num("t").filter(|t| t.abs() <= 8.64e15)? as i64;
-    Some(crate::store::Entry {
-        f: f.to_string(),
-        t,
-        m: small("m")?,
-        // An index, so exactly 0, 1 or 2 (not rounded to one), or custom
-        // speeds.
-        p: match v.get("p") {
-            None => Prog::STANDARD,
-            Some(p) => Prog::from_json(p)?,
-        },
-        l: small("l")?,
-        s: small("s")?,
-        d: small("d")?,
-        dur: small("dur")?,
-        max: small("max")?,
-        avg: small("avg")?,
-    })
+    Some(
+        crate::store::Entry {
+            f: f.to_string(),
+            t,
+            m: small("m")?,
+            // An index, so exactly 0, 1 or 2 (not rounded to one), or custom
+            // speeds.
+            p: match v.get("p") {
+                None => Prog::STANDARD,
+                Some(p) => Prog::from_json(p)?,
+            },
+            l: small("l")?,
+            s: small("s")?,
+            d: small("d")?,
+            dur: small("dur")?,
+            max: small("max")?,
+            avg: small("avg")?,
+            // (Stopped by turn detection, for so many beeps late in a row.)
+            late: small("late").filter(|&n| n > 0 && n <= 99),
+            tm: crate::store::tm_entry(small("tm")),
+        }
+        // (A level run to its end as the next one's 0, from a watch before 0.0.19.)
+        .canonical(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The braking's share: all of it as ever without the steps, a share
+    /// in 5% steps with them, none without the bit; the setting's other
+    /// parts kept by each change, and a test type of its own for each share.
+    #[test]
+    fn the_braking_share_rides_in_the_setting() {
+        let base = with_kg(TM_ON | TM_AIR | TM_QUIET | TM_BRAKE, 80);
+        assert_eq!(tm_brake_pct(base & !TM_BRAKE), 0);
+        assert_eq!(tm_brake_pct(base), 100);
+        let half = with_brake_pct(base, 50);
+        assert_eq!(half, base | (10 * TM_BRAKES));
+        assert_eq!(tm_brake_pct(half), 50);
+        assert!(tm_ok(half));
+        assert_eq!(with_brake_pct(half, 100), base);
+        assert_eq!(
+            with_brake_pct(half, 0),
+            with_brake_pct(base, 5),
+            "5% the least"
+        );
+        assert_eq!(with_brake_pct(base, 52), half, "to the nearest 5");
+        assert_eq!(tm_brake_pct(with_brake_pct(base, 95)), 95);
+        // The switch off keeps the share, for when it's on again; it
+        // counts none, and its type is the switch's.
+        let off = half & !TM_BRAKE;
+        assert!(tm_ok(off));
+        assert_eq!((tm_brake_pct(off), tm_brake_share(off)), (0, 50));
+        assert_eq!(tm_kind(off), tm_kind(base & !TM_BRAKE));
+        assert_eq!(tm_kg(half), 80);
+        assert_eq!(tm_kg(with_kg(half, 60)), 60);
+        assert_eq!(tm_brake_pct(with_kg(half, 60)), 50);
+        assert_eq!(tm_brake_pct(with_fixed(half, Some(20))), 50);
+        assert_ne!(tm_kind(half), tm_kind(base | TM_BRAKE));
+        assert_eq!(tm_kind(half), tm_kind(with_kg(half, 60) & !TM_QUIET));
+        // Past 19 steps: not a setting.
+        assert!(!tm_ok(base | (20 * TM_BRAKES)));
+    }
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
@@ -950,15 +1319,15 @@ mod tests {
     fn the_lines_are_exactly_these() {
         assert_eq!(
             sync_line(&[], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"edit\":1})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":6,\"table\":1,\"edit\":1})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into(), "beeptest.22.csv".into()], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"edit\":1,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":6,\"table\":1,\"edit\":1,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into()], Some("1781400000050")),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":5,\"table\":1,\"edit\":1,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":6,\"table\":1,\"edit\":1,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
         );
         assert_eq!(
             get_line(HISTORY, 0),
@@ -1139,10 +1508,41 @@ mod tests {
     }
 
     #[test]
+    fn a_set_line_is_named_and_read_without_its_name() {
+        let line = tm_line(7);
+        let named = tagged(&line, "1781400000000");
+        assert_eq!(
+            named,
+            "\u{10}GB({\"t\":\"beeptest-set\",\"tm\":7,\"sn\":\"1781400000000\"})\n"
+        );
+        assert_eq!(untagged(&named), line);
+        assert_eq!(untagged(&line), line);
+        let other = sync_line(&[], Some("12"));
+        assert_eq!(untagged(&other), other, "a sync's n isn't an sn");
+        // A `state` with `sn`: digits (or none yet), else as a watch
+        // without it.
+        let with = |sn: &str| {
+            let mut s = state();
+            s.insert("sn".into(), sn.into());
+            match parse_event(&s) {
+                Ok(WatchEvent::State(s)) => s.sn,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(with("1781400000000"), Some("1781400000000".into()));
+        assert_eq!(with(""), Some(String::new()));
+        assert_eq!(with("12a"), None);
+        assert_eq!(with(&"1".repeat(21)), None);
+        assert!(EXTRAS.contains(&"sn"));
+    }
+
+    #[test]
     fn reads_events() {
         assert_eq!(
             parse_event(&state()),
             Ok(WatchEvent::State(State {
+                mt: None,
+                mw: None,
                 version: "0.0.6".into(),
                 m: 20,
                 gps: false,
@@ -1154,10 +1554,14 @@ mod tests {
                 },
                 del: vec!["beeptest.1781085600.csv".into(), "beeptest.2.csv".into()],
                 n: None,
+                sn: None,
                 live: false,
                 presets: 3,
                 table: false,
                 edit: false,
+                shift: false,
+                miss: None,
+                tm: None,
             }))
         );
         let mut s = state();
@@ -1212,7 +1616,7 @@ mod tests {
             live.insert("presets".into(), bad.into());
             assert_eq!(presets(&live), 4, "{bad:?}");
         }
-        live.insert("p".into(), "5".into());
+        live.insert("p".into(), "6".into());
         assert!(parse_event(&live).is_err(), "a preset the phone hasn't got");
         // 0.0.10 says table, and its p can be one; a table that isn't
         // canonical is refused, as any bad p.
@@ -1353,7 +1757,7 @@ mod tests {
             with("v", &"9".repeat(33)),
             with("v", "0.0.6\n"),
             with("v", "\u{e9}"),
-            with("p", "5"),
+            with("p", "6"),
             with("p", "-1"),
             with("p", "1.0"),
             with("p", " 1"),
@@ -1544,7 +1948,7 @@ mod tests {
             {"t":2,"m":20,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0,"f":"beeptest.1781344800.csv"},
             {"t":3,"m":20,"p":2,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.7.csv"},
             {"t":3,"m":15,"p":0,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.8.csv"},
-            {"t":3,"m":20,"p":5,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.9.csv"},
+            {"t":3,"m":20,"p":6,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.9.csv"},
             {"t":3,"m":20,"p":1.4,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.10.csv"},
             {"t":3,"m":20,"p":"1","l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.11.csv"},
             {"t":3,"m":20,"p":-1,"l":4,"s":1,"d":540,"dur":200,"max":0,"avg":0,"f":"beeptest.12.csv"},
@@ -1573,6 +1977,8 @@ mod tests {
                 dur: 400,
                 max: 139,
                 avg: 120,
+                late: None,
+                tm: 0,
             }
         );
         assert_eq!((entries[1].t, entries[1].dur), (1_781_258_400_000, 151));
@@ -1630,6 +2036,8 @@ mod tests {
         assert_eq!(
             parse_event(&live(&[])),
             Ok(WatchEvent::Live(Live::Run(LiveRun {
+                mt: false,
+                mw: false,
                 f: "beeptest.1781344800.csv".into(),
                 m: 20,
                 p: Prog::STANDARD,
@@ -1637,6 +2045,10 @@ mod tests {
                 t: -2.31,
                 bpm: 0,
                 gs: None,
+                sh: None,
+                miss: None,
+                late: None,
+                tm: 0,
             })))
         );
         let Ok(WatchEvent::Live(Live::Run(r))) = parse_event(&live(&[
@@ -1724,7 +2136,7 @@ mod tests {
             live(&[("f", "../x")]),
             live(&[("f", "beepphone.1.csv")]),
             live(&[("m", "4")]),
-            live(&[("p", "5")]),
+            live(&[("p", "6")]),
             live(&[("gps", "")]),
             live(&[("t", "")]),
             live(&[("t", "1e3")]),
@@ -1744,6 +2156,140 @@ mod tests {
         ] {
             assert!(parse_event(&bad).is_err(), "{bad:?}");
         }
+    }
+
+    /// 0.0.14 says `shift` "1" (anything else is no): it moves a test's
+    /// start when asked ([`shift_line`]), and says so in `live`'s `sh`.
+    #[test]
+    fn shift_in_state_its_line_and_its_answer() {
+        let mut s = state();
+        let shift = |e: &BTreeMap<String, String>| match parse_event(e) {
+            Ok(WatchEvent::State(st)) => st.shift,
+            other => panic!("{other:?}"),
+        };
+        assert!(!shift(&s));
+        for (v, want) in [("1", true), ("0", false), ("", false), ("true", false)] {
+            s.insert("shift".into(), v.into());
+            assert_eq!(shift(&s), want, "{v:?}");
+        }
+        assert!(EXTRAS.contains(&"shift") && EXTRAS.contains(&"sh"));
+        // The line: d with 2 decimals, within 2 s; n to 999.
+        assert_eq!(
+            shift_line(-0.075, 1),
+            "\u{10}GB({\"t\":\"beeptest-shift\",\"d\":-0.07,\"n\":1})\n"
+        );
+        assert_eq!(
+            shift_line(0.2, 3),
+            "\u{10}GB({\"t\":\"beeptest-shift\",\"d\":0.20,\"n\":3})\n"
+        );
+        assert_eq!(
+            shift_line(-7.0, 5000),
+            "\u{10}GB({\"t\":\"beeptest-shift\",\"d\":-2.00,\"n\":999})\n"
+        );
+        // The answer: a live with sh, "<n>:<moved>".
+        let sh = |v: &str| match parse_event(&live(&[("sh", v)])) {
+            Ok(WatchEvent::Live(Live::Run(r))) => Ok(r.sh),
+            Ok(other) => panic!("{other:?}"),
+            Err(e) => Err(e),
+        };
+        assert_eq!(sh("1:-0.08"), Ok(Some((1, -0.08))));
+        assert_eq!(sh("999:2.00"), Ok(Some((999, 2.0))));
+        assert_eq!(sh("0:0"), Ok(Some((0, 0.0))));
+        for bad in [
+            "", "1", ":0", "1:", "1:2.5", "1000:0", "-1:0", "1:0:0", "1:1e0", "a:0",
+        ] {
+            assert!(sh(bad).is_err(), "{bad:?}");
+        }
+        // And none on any other live.
+        match parse_event(&live(&[])) {
+            Ok(WatchEvent::Live(Live::Run(r))) => assert_eq!(r.sh, None),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// 0.0.17's counting: `state`'s `mt` and `mw`, `live`'s, and the line
+    /// that sets them.
+    #[test]
+    fn how_auto_stop_counts_in_state_live_and_its_line() {
+        let mut s = state();
+        let get = |e: &BTreeMap<String, String>| match parse_event(e) {
+            Ok(WatchEvent::State(st)) => (st.mt, st.mw),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(get(&s), (None, None), "a watch app without them");
+        for (v, want) in [
+            ("1", Some(true)),
+            ("0", Some(false)),
+            ("", None),
+            ("true", None),
+        ] {
+            s.insert("mt".into(), v.into());
+            s.insert("mw".into(), v.into());
+            assert_eq!(get(&s), (want, want), "{v:?}");
+        }
+        assert!(EXTRAS.contains(&"mt") && EXTRAS.contains(&"mw"));
+        let run = |pairs: &[(&str, &str)]| match parse_event(&live(pairs)) {
+            Ok(WatchEvent::Live(Live::Run(r))) => (r.mt, r.mw),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(run(&[]), (false, false), "from before them");
+        assert_eq!(run(&[("mt", "1"), ("mw", "")]), (true, false));
+        assert_eq!(run(&[("mt", ""), ("mw", "1")]), (false, true));
+        assert_eq!(
+            late_line(true, false),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"mt\":true,\"mw\":false})\n"
+        );
+    }
+
+    /// 0.0.15's turn detection: `state`'s `miss` (Auto stop, 0 to 5),
+    /// `live`'s `miss` and `late`, a history entry's `late`, and the line
+    /// that sets it. What isn't right is as none: the rest stands.
+    #[test]
+    fn auto_stop_in_state_live_the_history_and_its_line() {
+        let mut s = state();
+        let miss = |e: &BTreeMap<String, String>| match parse_event(e) {
+            Ok(WatchEvent::State(st)) => st.miss,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(miss(&s), None, "a watch app without it");
+        for (v, want) in [
+            ("0", Some(0)),
+            ("2", Some(2)),
+            ("5", Some(5)),
+            ("6", None),
+            ("", None),
+            ("-1", None),
+            ("02", Some(2)),
+            ("2.0", None),
+            ("x", None),
+        ] {
+            s.insert("miss".into(), v.into());
+            assert_eq!(miss(&s), want, "{v:?}");
+        }
+        assert!(EXTRAS.contains(&"miss") && EXTRAS.contains(&"late"));
+        let run = |pairs: &[(&str, &str)]| match parse_event(&live(pairs)) {
+            Ok(WatchEvent::Live(Live::Run(r))) => (r.miss, r.late),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(run(&[]), (None, None), "from before it");
+        assert_eq!(run(&[("miss", ""), ("late", "")]), (None, None), "off");
+        assert_eq!(run(&[("miss", "0"), ("late", "")]), (None, None), "off");
+        assert_eq!(
+            run(&[("miss", "2"), ("late", "")]),
+            (Some(2), None),
+            "can't tell yet"
+        );
+        assert_eq!(run(&[("miss", "2"), ("late", "0")]), (Some(2), Some(0)));
+        assert_eq!(run(&[("miss", "3"), ("late", "2")]), (Some(3), Some(2)));
+        assert_eq!(run(&[("miss", "9"), ("late", "abc")]), (None, None));
+        assert_eq!(
+            miss_line(3),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"miss\":3})\n"
+        );
+        assert_eq!(miss_line(8), miss_line(MAX_MISS));
+        let h = br#"[{"t":1781344800000,"m":20,"l":4,"s":2,"d":500,"dur":300,"max":170,"avg":150,"f":"beeptest.1781344800.csv","late":2},{"t":1781258400000,"m":20,"l":3,"s":1,"d":300,"dur":200,"max":0,"avg":0,"f":"beeptest.1781258400.csv"}]"#;
+        let e = parse_history(h).unwrap();
+        assert_eq!((e[0].late, e[1].late), (Some(2), None));
     }
 
     /// 0.0.11 says `edit` "1" (anything else is no); its history entries
@@ -1771,8 +2317,8 @@ mod tests {
             {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.5.csv","el":21,"es":17},
             {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.6.csv","el":5},
             {"t":3,"m":20,"l":7,"s":3,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.7.csv","el":5.5,"es":2},
-            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.8.csv","el":13,"es":12},
-            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.9.csv","el":14,"es":1}]"#;
+            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.8.csv","el":17,"es":14},
+            {"t":3,"m":15,"p":3,"l":2,"s":3,"d":150,"dur":60,"max":0,"avg":0,"f":"beeptest.9.csv","el":18,"es":1}]"#;
         let edited = parse_history_edited(h).unwrap();
         let old = parse_history(h).unwrap();
         assert_eq!(
@@ -1795,15 +2341,31 @@ mod tests {
                 at(5, 2),
                 None,
                 at(0, 0),
-                // 9.0 isn't a score, nor 21.17 (21 has 16), nor half of one.
+                // 9.0 is level 9 reached (8.11, as a watch keeps it); 21.17
+                // isn't a score (21 has 16), nor half of one.
+                at(9, 0),
                 None,
                 None,
                 None,
-                None,
-                // The police test's own table: 13.12 is its top.
-                at(13, 12),
+                // The police test's own table: 17.14 is its top.
+                at(17, 14),
                 None,
             ]
         );
+    }
+
+    /// A watch app before 0.0.19 scored a level run to its end as its last
+    /// shuttle (7.10): read as the next level's 0 (8.0), as it scores now.
+    #[test]
+    fn a_level_run_to_its_end_is_the_next_ones_0() {
+        let h = br#"[{"t":3,"m":20,"l":7,"s":10,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.1.csv","el":6,"es":10,"ed":980},
+            {"t":3,"m":20,"l":8,"s":0,"d":1080,"dur":400,"max":0,"avg":0,"f":"beeptest.2.csv"},
+            {"t":3,"m":20,"l":21,"s":16,"d":4940,"dur":1321,"max":0,"avg":0,"f":"beeptest.3.csv"}]"#;
+        let e = parse_history_edited(h).unwrap();
+        let at = |level, shuttle| tables::Score { level, shuttle };
+        let score = |i: usize| at(e[i].0.l, e[i].0.s);
+        assert_eq!((score(0), e[0].1), (at(8, 0), Some(at(7, 0))));
+        assert_eq!((score(1), e[1].1), (at(8, 0), None));
+        assert_eq!(score(2), at(21, 16), "the last level's end stays");
     }
 }

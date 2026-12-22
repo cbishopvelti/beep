@@ -3,11 +3,12 @@
 //! and 1.0), headlessly (`egui_kittest`, no pixels), on the demo data:
 //! Settings' Speeds offers it; choosing it fixes Distance at 15 m, shown
 //! with why and not a choice, and the line under it gives its levels and
-//! the standard for officers (5.4), with the Levels button; it goes to a watch app that
+//! the standard for officers (5.4), with the Levels button; the switch
+//! under the chips picks the printed times (p 5) and back; it goes to a watch app that
 //! has it (0.0.8's `police`), and not to one without it (0.0.7), which the
 //! section says, with the update button; another Speeds frees Distance
 //! again. The Test page names it, and a test of it on the watch is shown
-//! by its table: level 5, shuttle 5 of 9, 9.8 km/h, then 5.4 when it's
+//! by its table: level 5, shuttle 5 of 9, 9.9 km/h, then 5.4 when it's
 //! stopped. Every piece of text and every button is inside the screen,
 //! and none is over another. A file of its own: the text size comes from
 //! `BEEP_FONT_SCALE`, which is the process's, and the process has one store
@@ -47,6 +48,10 @@ fn watch_says(v: &str, m: &str, p: &str, police: bool) {
     ]);
     if police {
         e.insert("police".into(), "1".into());
+        // 0.0.24 on: six presets, the printed times being the sixth.
+        if v != "0.0.8" {
+            e.insert("presets".into(), "6".into());
+        }
     }
     platform::from_watch(&e);
 }
@@ -101,8 +106,9 @@ fn nothing_overlaps(harness: &Harness<'_, App>, width: f32, case: &str) {
     }
 }
 
+const PRINTED: &str = "Printed times for levels 1 to 5, not the recording's";
 const WHY: &str = "The UK police test is always run on 15 m.";
-const STANDARD: &str = "5.4 (35 shuttles, 525 m, 3:35) is the standard for officers.";
+const STANDARD: &str = "5.4 (35 shuttles, 525 m, 3:36) is the standard for officers.";
 
 #[test]
 fn the_police_test_in_settings_and_on_the_test_page() {
@@ -158,9 +164,9 @@ fn the_police_test_in_settings_and_on_the_test_page() {
         harness.get_by_label_contains(WHY);
         // What it gives in a line, the standard for officers and the Levels
         // button, inside the card.
-        let right = harness.get_by_label("Beep on the phone").rect().right();
+        let right = harness.get_by_label("Treadmill").rect().right();
         for line in [
-            "13 levels, 7.8 to 14.0 kmh, 10 min",
+            "17 levels, 7.9 to 15.8 kmh, 14 min",
             STANDARD,
             "Levels",
             WHY,
@@ -178,6 +184,40 @@ fn the_police_test_in_settings_and_on_the_test_page() {
             );
         }
         nothing_overlaps(&harness, width, &case("Settings, the police test"));
+        watch_says(&carried, "15", "3", true);
+        harness.run_steps(3);
+        assert!(!store.test_settings_pending().1.any());
+
+        // The switch under the chips: the College's printed times for
+        // levels 1 to 5, sent as p 5; the chip stays lit, and the standard
+        // is a second sooner. Off again, the recording's.
+        platform::take_sent();
+        let switch = harness.get_by_label(PRINTED);
+        assert_eq!(
+            switch.accesskit_node().toggled(),
+            Some(egui::accesskit::Toggled::False)
+        );
+        switch.click();
+        harness.run_steps(3);
+        assert_eq!(store.test_settings().p, Prog::POLICE_DOC);
+        assert!(chosen(&harness, "UK police (15 m)"), "{}", case("printed"));
+        assert!(chosen(&harness, PRINTED));
+        assert_eq!(
+            sets(),
+            ["\x10GB({\"t\":\"beeptest-set\",\"m\":15,\"p\":5})\n"]
+        );
+        harness.get_by_label_contains("3:35) is the standard for officers.");
+        nothing_overlaps(&harness, width, &case("Settings, printed times"));
+        watch_says(&carried, "15", "5", true);
+        harness.run_steps(3);
+        assert_eq!(store.test_settings().p, Prog::POLICE_DOC);
+        harness.get_by_label(PRINTED).click();
+        harness.run_steps(3);
+        assert_eq!(store.test_settings().p, Prog::POLICE);
+        assert_eq!(
+            sets(),
+            ["\x10GB({\"t\":\"beeptest-set\",\"m\":15,\"p\":3})\n"]
+        );
         watch_says(&carried, "15", "3", true);
         harness.run_steps(3);
         assert!(!store.test_settings_pending().1.any());
@@ -227,8 +267,8 @@ fn the_police_test_in_settings_and_on_the_test_page() {
         harness.get_by_label("15 m · UK police test");
         harness.get_by_label("Start");
         nothing_overlaps(&harness, width, &case("Test page, ready"));
-        // A test of it on the watch, 3 s past 5.4 (215.1 s): level 5, the
-        // fifth of its 9 shuttles, 9.8 km/h, from its table.
+        // A test of it on the watch, 3 s past 5.4 (215.71 s): level 5, the
+        // fifth of its 9 shuttles, 9.9 km/h, from its table.
         let f = format!("beeptest.{}.csv", 1_800_000_000 + i);
         platform::from_watch(&extras(&[
             ("event", "live"),
@@ -237,14 +277,14 @@ fn the_police_test_in_settings_and_on_the_test_page() {
             ("m", "15"),
             ("p", "3"),
             ("gps", "false"),
-            ("t", "218.10"),
+            ("t", "218.71"),
             ("bpm", "176"),
             ("gs", ""),
         ]));
         harness.run_steps(3);
         assert_eq!(phase(), Phase::Running);
         harness.get_by_label_contains("Level 5 of 10, shuttle 5/9, ");
-        harness.get_by_label("9.8 kmh");
+        harness.get_by_label("9.9 kmh");
         harness.get_by_label("♥ 176 bpm");
         nothing_overlaps(&harness, width, &case("Test page, running"));
         // Stopped there: 5.4, the standard.

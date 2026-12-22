@@ -11,3 +11,16 @@
 0.0.11: A result's score can be corrected in the Beep Test phone app (the level and shuttle you really reached): the watch's Results, result screen and "Last:" show it with a *, and the recorded score under it
 0.0.12: A score corrected on the phone while a test runs no longer makes the watch work out the running test's levels again
 0.0.13: A new icon: the rings of the phone app's Test page, with a heart in the middle
+0.0.14: A test started from the Beep Test phone app starts when the phone's does: the phone tells the watch how long its start took to arrive, and the watch moves its countdown to match
+0.0.15: Turn detection: the compass tells when you turn at each end, two short buzzes say you were late for a beep, and a test stops by itself after 2 late in a row (Auto stop in the menu: Off, or 1 to 5 in a row), scoring the last shuttle you made in time; set from the Beep Test phone app too
+0.0.16: Treadmill mode (the menu, or the Beep Test phone app): no turns, so no turn detection, and the test screen shows each level's incline, the slope that takes as much work over a shuttle as the turn does (speeding up again, 1/2 m v^2; the phone app can count braking too, as much work again, and air resistance for your weight, or set a fixed incline), and on a level's last shuttle the next level's speed and incline
+0.0.17: Auto stop can warn only (two short buzzes for a late beep, the test goes on), and can count late beeps in the whole test instead of in a row (Count late)
+0.0.18: Fixes: the menu shows a change made on the phone at once, and hides Auto stop on a treadmill and Count late with Auto stop off; a late beep shows on the phone at once; the treadmill shows the next level for its last 10 s at least; the logs of results gone from the list are deleted after the newest 10
+0.0.19: A test stopped at the end of a level scores the next level reached, 7.0 rather than 6.9, and older results show that way too
+0.0.20: Treadmill: the phone app can turn the buzz each shuttle off (each level's stays), and count a share of the braking
+0.0.21: UK police test: levels 1 to 5 now use the audio's shuttle times (6.83, 6.36, 6.11, 5.75, 5.43 s), so level 4 is no longer almost as fast as level 5; 5.4 still ends at 3:35
+0.0.22: UK police test: levels 1 to 5 back on the College of Policing's shuttle times (6.9, 6.4, 6.1, 5.6, 5.5 s), as its 2021 guidance gives them
+0.0.23: Treadmill: the next level's speed and incline show from the start of each level, not only near its end
+0.0.24: UK police test: every level timed from the College of Policing's own recording, which goes on to level 17 (178 shuttles); its level 4 is 5.75 s a shuttle (9.4 km/h), not the printed 5.6; Speeds has Police doc too, the College's printed times for levels 1 to 5 (6.9, 6.4, 6.1, 5.6, 5.5 s)
+0.0.25: A setting changed on the phone a few times quickly no longer flips back and forth as the watch answers: the watch says which of the phone's changes it has taken
+0.0.26: Auto stop no longer counts beeps as late when the compass gave no readings around them; the menu stays where it is when the phone sends the same settings again

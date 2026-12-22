@@ -29,7 +29,7 @@ fn harness(width: f32) -> Harness<'static, App> {
         .with_step_dt(1.0 / 30.0)
         .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store));
     harness.run_steps(3);
-    harness.state_mut().open(Page::Settings);
+    harness.state_mut().open(Page::Technical);
     harness.run_steps(5);
     harness
 }
@@ -71,8 +71,8 @@ fn group_fits(harness: &Harness<'_, App>, want: [bool; 3], case: &str) {
         })
         .count();
     assert_eq!(between, 0, "{case}: right under Beep on the phone");
-    // And Levels on the test ring after them.
-    let ring = harness.get_by_label("Levels on the test ring").rect();
+    // And Test ring levels after them.
+    let ring = harness.get_by_label("Test ring levels").rect();
     assert!(ring.top() >= above.bottom() - 0.5, "{case}: {ring:?}");
     for (s, want) in SWITCHES.iter().zip(want) {
         assert_eq!(on(harness, s), want, "{case}: {s}");
@@ -101,8 +101,12 @@ fn say_at_each_new_level_has_three_switches() {
 
         // With every kind of test.
         for chip in ["UK police (15 m)", "Custom", "8, 9"] {
+            h.state_mut().open(Page::Settings);
+            h.run_steps(3);
             h.get_by_label(chip).click();
             h.run_steps(3);
+            h.state_mut().open(Page::Technical);
+            h.run_steps(5);
             group_fits(&h, [true; 3], &case(chip));
         }
         // Whether the phone beeps or not.
@@ -128,6 +132,7 @@ fn say_at_each_new_level_has_three_switches() {
                     level: want[0],
                     speed: want[1],
                     bpm: want[2],
+                    role: true,
                 },
                 "{}",
                 case(s)
@@ -157,6 +162,7 @@ fn say_at_each_new_level_has_three_switches() {
             level: false,
             speed: false,
             bpm: false,
+            role: true,
         };
         assert_eq!(store.test_settings().say, off);
         drop(h);

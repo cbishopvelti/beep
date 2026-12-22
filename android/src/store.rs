@@ -8,7 +8,7 @@
 //! | `logs/<f>` | A result's log, complete. |
 //! | `logs/<f>.part` | A log still arriving: the bytes so far, appended a piece at a time. |
 //! | `watch.json` | What the watch last said ([`WatchState`]: version, course, GPS, speeds, whether it has the live link, running test, when), and the direct link's setting (`crate::watch_ble::Settings`), each owner writing only its own keys ([`update_json`]). |
-//! | `test.json` | The phone's test settings ([`TestSettings`]: course, speeds, GPS speed, Beep on the phone, Levels on the test ring, Police role levels on the rings) and which of them are still to go to the watch ([`Pending`]). |
+//! | `test.json` | The phone's test settings ([`TestSettings`]: course, speeds, GPS speed, Beep on the phone, Test ring levels, Police role levels on the rings) and which of them are still to go to the watch ([`Pending`]). |
 //! | `app.json` | The theme ([`Theme`]). |
 //! | `health/` | When the watch was last heard from and last synced (`crate::health`). |
 //! | `exports/` | TCX and CSV files made to share ([`Store::export`]); Android's share sheet reads them through the `FileProvider`. |
@@ -25,7 +25,8 @@
 //! with `"nolog":true` on a result whose log the watch said it hasn't got,
 //! and `"el":7,"es":3` on one whose score was edited (the recorded `l`,
 //! `s` and `d` stay as they were), with `"ep":true` while that edit (or,
-//! with no `el`, its removal) hasn't been seen on the watch yet.
+//! with no `el`, its removal) hasn't been seen on the watch yet, and
+//! `"note":"Windy, wet grass"` on one with a note typed on the phone.
 //! `p` is the speed progression's JSON form ([`crate::tables::Prog::json`]:
 //! a preset's index, `[start, inc]`, or a custom table's string,
 //! `"t8.5x7;9x8"`). A result kept before the phone
@@ -36,7 +37,8 @@
 //! ([`Store::add_phone_result`]): an entry and a log in the watch's CSV
 //! format, named `beepphone.<start s>.csv` ([`crate::link::is_phone_log_name`])
 //! so no name of the watch's is ever one of them. They never go to the
-//! watch: deleting one needs no tombstone, and the sync never asks for one.
+//! watch: deleting one leaves a *done* tombstone (for the server's sync,
+//! `crate::server`), and the watch's sync never asks for one.
 //! The tombstones are a list, oldest deletion first, so `beeptest-sync`
 //! names them in that order. An entry that doesn't read (a hand edit) is
 //! left out; a `results.json` that doesn't read at all reads as empty, and
@@ -70,6 +72,12 @@
 //! its edits back from it). A test the phone ran alone has no pending:
 //! the watch never had it.
 //!
+//! **Notes.** A result can have a note, typed on its page
+//! ([`Store::set_note`]): the phone's alone. It never goes to the watch
+//! (which has no room to show it, nor keys to type it), so a history from
+//! the watch leaves it as it is, and it goes with the result when that's
+//! deleted. A TCX shared from the result carries it in its notes.
+//!
 //! **Deleting.** A result deleted on the phone ([`Store::delete`]) goes at
 //! once, with its log, and leaves a *pending* tombstone: the watch hasn't
 //! been seen without it yet, so the next `beeptest-sync` asks the watch to
@@ -87,6 +95,7 @@
 use crate::beeplog;
 use crate::link::{self, Hist};
 use crate::tables::{self, Prog, Score};
+use crate::targets::Target;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
@@ -120,18 +129,48 @@ pub struct Entry {
     /// Highest and average heart rate, bpm (0 when none was read).
     pub max: u32,
     pub avg: u32,
+    /// The watch's turn detection stopped it (Auto stop): for this many
+    /// beeps missed in a row (`late`, 0.0.15 on). The score is the last
+    /// shuttle made in time.
+    pub late: Option<u32>,
+    /// Its treadmill setting (`tm`, 0.0.16 on), as the watch's `tm`: 0 when
+    /// it ran between two lines, else `link::TM_ON` with `link::TM_BRAKE`
+    /// and `link::TM_AIR` for the incline's options (no turns, each
+    /// level's incline). A result saved by an earlier build as `tm` 1 reads
+    /// as on with neither option.
+    pub tm: u32,
 }
 
+/// A test type: a course, a speed progression and the treadmill setting
+/// (0 off), as the Results page's filter, the chart's dots and Best keep
+/// them apart: a result compares only with its own type's.
+pub type Kind = (u32, Prog, u32);
+
 impl Entry {
+    /// Its test type.
+    pub fn kind(&self) -> Kind {
+        (self.m, self.p, link::tm_kind(self.tm))
+    }
+
+    /// Whether it ran on a treadmill.
+    pub fn treadmill(&self) -> bool {
+        self.tm & link::TM_ON != 0
+    }
+
     /// The result as `level.shuttle`: "9.4".
     pub fn score_text(&self) -> String {
         format!("{}.{}", self.l, self.s)
     }
 
-    /// Shuttles completed in all (`crate::tables::total_shuttles`): what
-    /// the progress chart plots.
+    /// Shuttles completed in all (`crate::tables::total_shuttles`).
     pub fn total_shuttles(&self) -> u32 {
         crate::tables::total_shuttles(self.m, self.l, self.s, self.p)
+    }
+
+    /// Where its score is in levels (`crate::tables::level_position`):
+    /// what the progress chart plots.
+    pub fn level_position(&self) -> f64 {
+        crate::tables::level_position(self.m, self.l, self.s, self.p)
     }
 
     /// The speeds it ran, "8.0, 8.5, 9.0... km/h", or "UK police test",
@@ -147,6 +186,18 @@ impl Entry {
         link::is_phone_log_name(&self.f)
     }
 
+    /// The entry as JSON, as `results.json` keeps it (without the phone's
+    /// own fields): what the server's `results.entry` holds
+    /// ([`crate::server`]).
+    pub fn json(&self) -> Value {
+        self.to_json(false)
+    }
+
+    /// An entry from its [`Entry::json`], `None` when it isn't one.
+    pub fn from_value(v: &Value) -> Option<Entry> {
+        Entry::from_json(v)
+    }
+
     fn to_json(&self, nolog: bool) -> Value {
         let mut v = json!({
             "f": self.f, "t": self.t, "m": self.m, "p": self.p.json(), "l": self.l, "s": self.s,
@@ -155,33 +206,66 @@ impl Entry {
         if nolog {
             v["nolog"] = true.into();
         }
+        if let Some(late) = self.late {
+            v["late"] = late.into();
+        }
+        if self.treadmill() {
+            v["tm"] = self.tm.into();
+        }
         v
     }
 
     fn from_json(v: &Value) -> Option<Entry> {
         let small = |key: &str| v[key].as_u64().and_then(|n| u32::try_from(n).ok());
-        Some(Entry {
-            f: v["f"]
-                .as_str()
-                .filter(|f| link::is_result_name(f))?
-                .to_string(),
-            t: v["t"].as_i64()?,
-            m: small("m")?,
-            // Absent in a results.json from before the speeds: the standard.
-            p: match v.get("p") {
-                None => Prog::STANDARD,
-                // A whole number (not 1.0), custom speeds or a table.
-                Some(p) if p.is_u64() || p.is_array() || p.is_string() => Prog::from_json(p)?,
-                Some(_) => return None,
-            },
-            l: small("l")?,
-            s: small("s")?,
-            d: small("d")?,
-            dur: small("dur")?,
-            max: small("max")?,
-            avg: small("avg")?,
-        })
+        Some(
+            Entry {
+                f: v["f"]
+                    .as_str()
+                    .filter(|f| link::is_result_name(f))?
+                    .to_string(),
+                t: v["t"].as_i64()?,
+                m: small("m")?,
+                // Absent in a results.json from before the speeds: the standard.
+                p: match v.get("p") {
+                    None => Prog::STANDARD,
+                    // A whole number (not 1.0), custom speeds or a table.
+                    Some(p) if p.is_u64() || p.is_array() || p.is_string() => Prog::from_json(p)?,
+                    Some(_) => return None,
+                },
+                l: small("l")?,
+                s: small("s")?,
+                d: small("d")?,
+                dur: small("dur")?,
+                max: small("max")?,
+                avg: small("avg")?,
+                late: small("late").filter(|&n| n > 0),
+                tm: tm_entry(small("tm")),
+            }
+            .canonical(),
+        )
     }
+
+    /// With its score as [`crate::tables::result`] gives it: a level run
+    /// to its end read as the next level's 0 (`6.9` is `7.0`), as a watch
+    /// app before 0.0.19 and the phone before it scored it.
+    pub fn canonical(mut self) -> Entry {
+        let s = tables::canonical(
+            self.m,
+            Score {
+                level: self.l,
+                shuttle: self.s,
+            },
+            self.p,
+        );
+        (self.l, self.s) = (s.level, s.shuttle);
+        self
+    }
+}
+
+/// A result's `tm` as it's kept: the setting, on, 0 for anything else.
+pub(crate) fn tm_entry(n: Option<u32>) -> u32 {
+    n.filter(|&n| link::tm_ok(n) && n & link::TM_ON != 0)
+        .unwrap_or(0)
 }
 
 /// How much of a result's log the phone has.
@@ -207,6 +291,8 @@ pub struct TestResult {
     pub log: LogState,
     /// With a score edited on the phone: the recorded one.
     pub edited: Option<Edited>,
+    /// The note typed on the phone ([`Store::set_note`]), empty when none.
+    pub note: String,
 }
 
 impl TestResult {
@@ -221,6 +307,21 @@ impl TestResult {
     /// The score the test recorded, edited or not.
     pub fn recorded(&self) -> Score {
         self.edited.map_or_else(|| self.score(), |e| e.score)
+    }
+
+    /// The entry as the test recorded it: with the recorded score and
+    /// distance when the score was edited.
+    pub fn recorded_entry(&self) -> Entry {
+        let mut entry = self.entry.clone();
+        if let Some(e) = self.edited {
+            (entry.l, entry.s, entry.d) = (e.score.level, e.score.shuttle, e.d);
+        }
+        entry
+    }
+
+    /// The edited score, `None` when it isn't edited.
+    pub fn edit(&self) -> Option<Score> {
+        self.edited.map(|_| self.score())
     }
 }
 
@@ -247,6 +348,8 @@ struct Rec {
     /// `edit` (or, `None`, the edit taken off) was made on the phone and
     /// hasn't been seen on the watch yet.
     pending: bool,
+    /// The note typed on the phone, empty when none.
+    note: String,
 }
 
 impl Rec {
@@ -256,6 +359,7 @@ impl Rec {
             nolog: false,
             edit: None,
             pending: false,
+            note: String::new(),
         }
     }
 
@@ -268,6 +372,9 @@ impl Rec {
         if self.pending {
             v["ep"] = true.into();
         }
+        if !self.note.is_empty() {
+            v["note"] = self.note.clone().into();
+        }
         v
     }
 
@@ -278,10 +385,12 @@ impl Rec {
             (Some(level), Some(shuttle)) => Some(Score { level, shuttle }),
             _ => None,
         }
-        .filter(|s| tables::is_score(entry.m, *s, entry.p));
+        .filter(|s| tables::is_score(entry.m, *s, entry.p))
+        .map(|s| tables::canonical(entry.m, s, entry.p));
         Some(Rec {
             nolog: v["nolog"].as_bool().unwrap_or(false),
             pending: v["ep"].as_bool().unwrap_or(false) && link::is_log_name(&entry.f),
+            note: v["note"].as_str().map(tidy_note).unwrap_or_default(),
             entry,
             edit,
         })
@@ -305,8 +414,23 @@ impl Rec {
             entry.d = edited_distance(entry.m, s, entry.p);
             e
         });
-        TestResult { entry, log, edited }
+        TestResult {
+            entry,
+            log,
+            edited,
+            note: self.note.clone(),
+        }
     }
+}
+
+/// The most a note keeps, in characters.
+pub const NOTE_MAX: usize = 2000;
+
+/// A note as it's kept: without the blank space and lines at its start and
+/// end, and no longer than [`NOTE_MAX`] characters.
+pub fn tidy_note(note: &str) -> String {
+    let kept: String = note.trim().chars().take(NOTE_MAX).collect();
+    kept.trim_end().to_string()
 }
 
 /// The metres score `s` gives on an `m` metre course with progression `p`
@@ -364,7 +488,7 @@ impl Merged {
 
 /// What the watch last said in a `state` event, kept in `watch.json`
 /// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`,
-/// `edit`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
+/// `edit`, `shift`, `miss`, `tm`, `mt`, `mw`, `sn`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
 /// anything; `p` stays `None` while
 /// the watch's app has no Speeds setting (its `state` has no `p`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -393,6 +517,26 @@ pub struct WatchState {
     /// Its last `state` said it keeps a score edited on the phone (`edit`
     /// `"1"`, 0.0.11 on): the phone may send it `beeptest-edit`.
     pub edit: bool,
+    /// Its last `state` said it moves a test's start when asked (`shift`
+    /// `"1"`, 0.0.14 on): the phone may send it `beeptest-shift`, and a
+    /// test started on the phone keeps the phone's time (`crate::run`).
+    pub shift: bool,
+    /// Its Auto stop setting (`miss`, 0.0.15 on: beeps missed in a row
+    /// that stop a test, 0 off); `None` while its app has no turn
+    /// detection.
+    pub miss: Option<u8>,
+    /// Its treadmill setting (`tm`, 0.0.16 on: [`link::TM_ON`] and its
+    /// options added up); `None` while its app hasn't got it.
+    pub tm: Option<u32>,
+    /// How its Auto stop counts (`mt`, `mw`, 0.0.17 on); `None` while its
+    /// app hasn't got them.
+    pub mt: Option<bool>,
+    pub mw: Option<bool>,
+    /// The last `beeptest-set` of a phone's it had taken (`sn`, 0.0.25
+    /// on: [`link::State::sn`]), `""` for none; `None` while its app
+    /// doesn't say. With it the phone names each change it sends
+    /// ([`link::tagged`]).
+    pub sn: Option<String>,
     /// The running test's log file name, while one runs.
     pub run: Option<String>,
     /// When the phone got that `state`, Unix seconds. (`crate::health`'s
@@ -424,8 +568,8 @@ impl WatchState {
 /// watch's GPS speed setting, whether the phone beeps, how many levels
 /// the Test page's whole-test ring shows, whether its rings name the
 /// police roles' standards, whether a bell rings at each, and what the
-/// phone says at each new level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// phone says at each new level, and the runner's own targets.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestSettings {
     /// The course, metres ([`crate::tables::is_course`]).
     pub m: u32,
@@ -435,7 +579,7 @@ pub struct TestSettings {
     /// Beep on the phone (Settings' switch, on by default; the phone's
     /// alone).
     pub beep: bool,
-    /// Levels on the test ring (Settings' stepper, 10 by default; the
+    /// Test ring levels (Settings' stepper, 10 by default; the
     /// phone's alone).
     pub ring: RingLevels,
     /// Police role levels on the rings (Settings' switch, with any speeds;
@@ -445,14 +589,79 @@ pub struct TestSettings {
     /// a file from before has `"roles"`, the switch as it was when only the
     /// police test showed it: it's read as on with that test alone.
     pub roles: bool,
-    /// Bell at each role's level (Settings' switch, under Police role levels
+    /// Bell at each target (Settings' switch, under Police role levels
     /// on the rings, on by default; the phone's alone): a bell as the test
-    /// completes each standard (`crate::run::Cue::Role`), while
-    /// `roles` is on. In `test.json` as `"bell"`.
+    /// completes each target, and as it passes the personal best
+    /// (`crate::run::Cue::Role`). In `test.json` as `"bell"`.
     pub bell: bool,
     /// Say at each new level (Settings' three switches, all on by default;
     /// the phone's alone). In `test.json` as `"say"`.
     pub say: Say,
+    /// Auto stop (Settings' Off, 1 to 5; the watch's turn detection): a
+    /// test on the watch stops after this many beeps missed in a row, 0
+    /// off. [`link::DEFAULT_MISS`] at first. Goes to the watch.
+    pub miss: u8,
+    /// Treadmill mode (Settings' switch, off at first, and the two under
+    /// it: [`link::TM_ON`], [`link::TM_BRAKE`] and [`link::TM_AIR`] added
+    /// up, [`link::DEFAULT_TM`] at first): on, no turns, so no turn
+    /// detection (Auto stop is off, whatever `miss` says), and the Test
+    /// page shows each level's incline ([`crate::tables::incline`]) with
+    /// its options. Goes to the watch.
+    pub tm: u32,
+    /// Auto stop counts late beeps in the whole test, not in a row
+    /// (Settings' "Count late"). Goes to the watch.
+    pub mt: bool,
+    /// Auto stop only warns (Settings' "Warn only"): a late beep is cued,
+    /// the test goes on. Goes to the watch.
+    pub mw: bool,
+    /// The runner's own targets (the Levels pop-up's; `crate::targets`),
+    /// in order. The phone's alone. In `test.json` as `"targets"`.
+    pub targets: Vec<Target>,
+}
+
+/// A treadmill setting in `test.json` or `watch.json`: 0 to
+/// [`link::MAX_TM`]; true or false (a build's before the options) is on
+/// or off with [`link::DEFAULT_TM`]'s.
+fn tm_json(v: &Value) -> Option<u32> {
+    match v {
+        Value::Bool(on) => Some(link::DEFAULT_TM | if *on { link::TM_ON } else { 0 }),
+        v => v
+            .as_u64()
+            .filter(|&n| n <= u64::from(link::MAX_TM) && link::tm_ok(n as u32))
+            .map(|n| n as u32),
+    }
+}
+
+impl TestSettings {
+    /// Treadmill mode is on.
+    pub fn treadmill(&self) -> bool {
+        self.tm & link::TM_ON != 0
+    }
+
+    /// The phone says something during a test: at each new level, or as
+    /// a target is reached or the personal best passed. It gets its voice
+    /// ready for one then.
+    pub fn speaks(&self) -> bool {
+        self.say.any() || self.says_reached()
+    }
+
+    /// The targets the test just completed, and a personal best passed,
+    /// are said (`crate::run::Reached`).
+    pub fn says_reached(&self) -> bool {
+        self.say.role
+    }
+
+    /// There are targets on the rings: the police roles' (with the switch
+    /// on) or the runner's own.
+    pub fn has_targets(&self) -> bool {
+        self.roles || !self.targets.is_empty()
+    }
+
+    /// The targets on the rings, a label a point of the test
+    /// ([`crate::targets::labels`]).
+    pub fn labels(&self) -> Vec<crate::targets::Label> {
+        crate::targets::labels(self.roles, &self.targets)
+    }
 }
 
 impl Default for TestSettings {
@@ -466,6 +675,11 @@ impl Default for TestSettings {
             roles: false,
             bell: true,
             say: Say::default(),
+            miss: link::DEFAULT_MISS,
+            tm: link::DEFAULT_TM,
+            mt: false,
+            mw: false,
+            targets: Vec::new(),
         }
     }
 }
@@ -483,6 +697,11 @@ pub struct Say {
     pub speed: bool,
     /// "Heart rate over the last level".
     pub bpm: bool,
+    /// "Say each target reached", under Police role levels on the rings:
+    /// the targets the test just completed, and a personal best passed
+    /// (`crate::run::Reached::words`), with the bell. In
+    /// `test.json`'s `"say"` as `"role"`.
+    pub role: bool,
 }
 
 impl Default for Say {
@@ -491,19 +710,20 @@ impl Default for Say {
             level: true,
             speed: true,
             bpm: true,
+            role: true,
         }
     }
 }
 
 impl Say {
-    /// Any of the three is on: the phone gets its voice ready for a test.
+    /// Any of the three at each new level is on.
     pub fn any(self) -> bool {
         self.level || self.speed || self.bpm
     }
 
     /// As `test.json` has it.
     pub fn json(self) -> Value {
-        json!({"level": self.level, "speed": self.speed, "bpm": self.bpm})
+        json!({"level": self.level, "speed": self.speed, "bpm": self.bpm, "role": self.role})
     }
 
     /// From `test.json`'s value: each part that isn't true or false is on.
@@ -513,6 +733,7 @@ impl Say {
             level: on("level"),
             speed: on("speed"),
             bpm: on("bpm"),
+            role: on("role"),
         }
     }
 }
@@ -583,11 +804,15 @@ pub struct Pending {
     pub m: bool,
     pub p: bool,
     pub gps: bool,
+    pub miss: bool,
+    pub tm: bool,
+    /// `mt` and `mw` (they go together: [`link::late_line`]).
+    pub late: bool,
 }
 
 impl Pending {
     pub fn any(self) -> bool {
-        self.m || self.p || self.gps
+        self.m || self.p || self.gps || self.miss || self.tm || self.late
     }
 }
 
@@ -671,7 +896,12 @@ impl Data {
                 Some("done") => Tombstone::Done,
                 _ => continue,
             };
-            if let Some(f) = t["f"].as_str().filter(|f| link::is_log_name(f))
+            // (The watch never had a test the phone ran alone: nothing to ask
+            // it for.)
+            let known = |f: &&str| {
+                link::is_log_name(f) || (link::is_result_name(f) && state == Tombstone::Done)
+            };
+            if let Some(f) = t["f"].as_str().filter(known)
                 && data.tombstone(f).is_none()
             {
                 data.tombstones.push((f.to_string(), state));
@@ -901,11 +1131,29 @@ impl Store {
     /// score's), the earlier one on a tie. A result on one progression
     /// isn't compared with another's: a 9.1 on 8.5, 9.5... km/h isn't one
     /// on the standard speeds.
-    pub fn bests(&self) -> BTreeMap<(u32, Prog), String> {
-        let mut best: BTreeMap<(u32, Prog), Entry> = BTreeMap::new();
+    pub fn bests(&self) -> BTreeMap<Kind, String> {
+        self.best_entries()
+            .into_iter()
+            .map(|(k, e)| (k, e.f))
+            .collect()
+    }
+
+    /// The personal best on tests of `kind`: the score of its best result
+    /// ([`Store::bests`], an edited score's), `None` with none.
+    pub fn personal_best(&self, kind: Kind) -> Option<crate::tables::Score> {
+        let e = self.best_entries().remove(&kind)?;
+        Some(crate::tables::Score {
+            level: e.l,
+            shuttle: e.s,
+        })
+    }
+
+    /// [`Store::bests`]' entries.
+    fn best_entries(&self) -> BTreeMap<Kind, Entry> {
+        let mut best: BTreeMap<Kind, Entry> = BTreeMap::new();
         for r in self.data().results {
             let e = r.shown(LogState::Missing).entry;
-            let key = (e.m, e.p);
+            let key = e.kind();
             let better = best.get(&key).is_none_or(|b| {
                 (e.d, std::cmp::Reverse((e.t, &e.f))) > (b.d, std::cmp::Reverse((b.t, &b.f)))
             });
@@ -913,7 +1161,7 @@ impl Store {
                 best.insert(key, e);
             }
         }
-        best.into_iter().map(|(k, e)| (k, e.f)).collect()
+        best
     }
 
     /// Every tombstone, by log file name.
@@ -1062,8 +1310,10 @@ impl Store {
 
     /// Deletes result `f` on the phone (the user, after confirming): the
     /// result and its log (complete or partial) go, and a pending tombstone
-    /// stays (a done one stays done), unless the phone ran it alone (the
-    /// watch never had it). False if there was no such result.
+    /// stays (a done one stays done; one the phone ran alone has a done one
+    /// at once, as the watch never had it), which is also how the server
+    /// sync knows it was deleted ([`crate::server`]). False if there was no
+    /// such result.
     pub fn delete(&self, f: &str) -> io::Result<bool> {
         if !link::is_result_name(f) {
             return Ok(false);
@@ -1073,9 +1323,12 @@ impl Store {
                 return false;
             };
             data.results.remove(i);
-            if link::is_log_name(f) {
-                data.set_tombstone(f, Tombstone::Pending);
-            }
+            let state = if link::is_log_name(f) {
+                Tombstone::Pending
+            } else {
+                Tombstone::Done
+            };
+            data.set_tombstone(f, state);
             true
         })?;
         if had {
@@ -1106,6 +1359,7 @@ impl Store {
             if score.is_some_and(|s| !tables::is_score(e.m, s, e.p)) {
                 return false;
             }
+            let score = score.map(|s| tables::canonical(e.m, s, e.p));
             let score = score.filter(|s| (s.level, s.shuttle) != (e.l, e.s));
             if r.edit == score {
                 return false;
@@ -1116,16 +1370,43 @@ impl Store {
         })
     }
 
+    /// Sets result `f`'s note (the user, on its page) to `note`
+    /// ([`tidy_note`]: an empty one takes it off). The phone's alone:
+    /// nothing goes to the watch. False, and nothing written, when it's
+    /// the note already, or the store hasn't got the result.
+    pub fn set_note(&self, f: &str, note: &str) -> io::Result<bool> {
+        if !link::is_result_name(f) {
+            return Ok(false);
+        }
+        let note = tidy_note(note);
+        self.change(|data| {
+            let Some(i) = data.find(f) else {
+                return false;
+            };
+            let r = &mut data.results[i];
+            if r.note == note {
+                return false;
+            }
+            r.note = note;
+            true
+        })
+    }
+
     /// The edits made on the phone the watch hasn't been seen with yet, by
     /// log file name: the score, or `None` for an edit taken off. What the
-    /// sync sends a watch that takes them (`beeptest-edit`).
+    /// sync sends a watch that takes them (`beeptest-edit`), a level's 0
+    /// as the level before's last shuttle, as every such watch takes it
+    /// ([`tables::sent`]).
     pub fn pending_edits(&self) -> Vec<(String, Option<Score>)> {
         let mut out: Vec<(String, Option<Score>)> = self
             .data()
             .results
             .into_iter()
             .filter(|r| r.pending)
-            .map(|r| (r.entry.f, r.edit))
+            .map(|r| {
+                let sent = r.edit.map(|s| tables::sent(r.entry.m, s, r.entry.p));
+                (r.entry.f, sent)
+            })
             .collect();
         out.sort();
         out
@@ -1288,18 +1569,21 @@ impl Store {
         let log = self
             .log(f)
             .ok_or_else(|| "The log hasn't come from the watch yet".to_string())?;
-        // An edited score is the TCX's summary (its notes); the laps, the
-        // samples and the CSV's rows are the log's, as recorded.
-        let summary = self
-            .result(f)
+        // An edited score is the TCX's summary (its notes), and the note
+        // follows it there; the laps, the samples and the CSV's rows are
+        // the log's, as recorded.
+        let result = self.result(f);
+        let summary = result
+            .as_ref()
             .filter(|r| r.edited.is_some())
             .map(|r| beeplog::Summary {
                 level: r.entry.l,
                 shuttle: r.entry.s,
                 dist: r.entry.d,
             });
+        let note = result.map(|r| r.note).unwrap_or_default();
         let text = match kind {
-            Export::Tcx => beeplog::to_tcx_with(&log, min_confidence, summary)?,
+            Export::Tcx => beeplog::to_tcx_noted(&log, min_confidence, summary, &note)?,
             Export::Csv => beeplog::to_csv(&log)?,
         };
         let path = self.dir.join("exports").join(format!(
@@ -1335,6 +1619,16 @@ impl Store {
                 }),
             table: v.get("table").and_then(Value::as_bool).unwrap_or(false),
             edit: v.get("edit").and_then(Value::as_bool).unwrap_or(false),
+            shift: v.get("shift").and_then(Value::as_bool).unwrap_or(false),
+            miss: v
+                .get("miss")
+                .and_then(Value::as_u64)
+                .filter(|&n| n <= link::MAX_MISS as u64)
+                .map(|n| n as u8),
+            tm: v.get("tm").and_then(tm_json),
+            mt: v.get("mt").and_then(Value::as_bool),
+            mw: v.get("mw").and_then(Value::as_bool),
+            sn: v.get("sn").and_then(Value::as_str).map(str::to_string),
             run: v
                 .get("run")
                 .and_then(Value::as_str)
@@ -1371,9 +1665,83 @@ impl Store {
             );
             put("table", state.table.then_some(Value::from(true)));
             put("edit", state.edit.then_some(Value::from(true)));
+            put("shift", state.shift.then_some(Value::from(true)));
+            put("miss", state.miss.map(Value::from));
+            put("tm", state.tm.map(Value::from));
+            put("mt", state.mt.map(Value::from));
+            put("mw", state.mw.map(Value::from));
+            put("sn", state.sn.clone().map(Value::from));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
         })
+    }
+
+    /// Keeps a result that came from the server ([`crate::server`]): its
+    /// entry as recorded, the edited score, the note and the log (when the
+    /// server has it). Nothing changes, and false, when the phone has it
+    /// already or deleted it (a tombstone). An edit of a watch's result is
+    /// pending, so it goes to this phone's watch, if the result's from it,
+    /// and the watch's own score doesn't replace it.
+    pub fn add_synced(
+        &self,
+        entry: &Entry,
+        edit: Option<Score>,
+        note: &str,
+        log: Option<&str>,
+    ) -> io::Result<bool> {
+        check_result_name(&entry.f)?;
+        let f = entry.f.clone();
+        if self.data().find(&f).is_some() {
+            return Ok(false);
+        }
+        if let Some(log) = log {
+            self.put_log(&f, log)?;
+        }
+        let edit = edit
+            .filter(|s| tables::is_score(entry.m, *s, entry.p))
+            .map(|s| tables::canonical(entry.m, s, entry.p))
+            .filter(|s| (s.level, s.shuttle) != (entry.l, entry.s));
+        let added = self.change(|data| {
+            if data.find(&f).is_some() || data.tombstone(&f).is_some() {
+                return false;
+            }
+            let mut rec = Rec::new(entry.clone());
+            rec.edit = edit;
+            rec.pending = edit.is_some() && link::is_log_name(&f);
+            rec.note = tidy_note(note);
+            data.results.push(rec);
+            true
+        })?;
+        if !added && log.is_some() && self.data().find(&f).is_none() {
+            let _ = remove_if_there(&self.log_path(&f));
+        }
+        Ok(added)
+    }
+
+    /// Keeps `text` as `f`'s complete log, from the server, unless the
+    /// phone has all of it already: any partial goes. False when it was
+    /// here.
+    pub fn put_log(&self, f: &str, text: &str) -> io::Result<bool> {
+        check_result_name(f)?;
+        if self.log_path(f).is_file() {
+            return Ok(false);
+        }
+        write_atomic(&self.log_path(f), text.as_bytes())?;
+        remove_if_there(&self.part_path(f))?;
+        self.change(|data| {
+            if let Some(i) = data.find(f) {
+                data.results[i].nolog = false;
+            }
+        })?;
+        Ok(true)
+    }
+
+    /// `f`'s complete log as text, `None` until all of it is here.
+    pub fn log_text(&self, f: &str) -> Option<String> {
+        if !link::is_result_name(f) {
+            return None;
+        }
+        std::fs::read_to_string(self.log_path(f)).ok()
     }
 
     /// Keeps a test the phone ran alone (`crate::run`): its log, `log` in
@@ -1425,6 +1793,15 @@ impl Store {
                 .unwrap_or_else(old_roles),
             bell: v.get("bell").and_then(Value::as_bool).unwrap_or(d.bell),
             say: v.get("say").map_or(d.say, Say::from_json),
+            miss: v
+                .get("miss")
+                .and_then(Value::as_u64)
+                .filter(|&n| n <= link::MAX_MISS as u64)
+                .map_or(d.miss, |n| n as u8),
+            tm: v.get("tm").and_then(tm_json).unwrap_or(d.tm),
+            mt: v.get("mt").and_then(Value::as_bool).unwrap_or(d.mt),
+            mw: v.get("mw").and_then(Value::as_bool).unwrap_or(d.mw),
+            targets: crate::targets::from_json(v.get("targets")),
         };
         // The police test is on 15 m, whatever the file says.
         settings.m = tables::course_for(settings.m, settings.p);
@@ -1434,6 +1811,9 @@ impl Store {
             m: flag("m"),
             p: flag("p"),
             gps: flag("gps"),
+            miss: flag("miss"),
+            tm: flag("tm"),
+            late: flag("late"),
         };
         (settings, pending)
     }
@@ -1458,9 +1838,14 @@ impl Store {
             o.remove("roles");
             o.insert("bell".into(), s.bell.into());
             o.insert("say".into(), s.say.json());
+            o.insert("miss".into(), s.miss.into());
+            o.insert("tm".into(), s.tm.into());
+            o.insert("mt".into(), s.mt.into());
+            o.insert("mw".into(), s.mw.into());
+            o.insert("targets".into(), crate::targets::json(&s.targets));
             o.insert(
                 "pending".into(),
-                json!({"m": pending.m, "p": pending.p, "gps": pending.gps}),
+                json!({"m": pending.m, "p": pending.p, "gps": pending.gps, "miss": pending.miss, "tm": pending.tm, "late": pending.late}),
             );
         })
     }
@@ -1478,6 +1863,18 @@ impl Store {
         update_json(&self.app_path(), |o| {
             o.insert("theme".into(), theme.key().into());
         })
+    }
+}
+
+/// As [`check_name`], for a test the phone ran alone too.
+fn check_result_name(f: &str) -> io::Result<()> {
+    if link::is_result_name(f) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("not a result's name: {f:?}"),
+        ))
     }
 }
 
@@ -1558,6 +1955,8 @@ mod tests {
             dur: 200,
             max: 170,
             avg: 150,
+            late: None,
+            tm: 0,
         }
     }
 
@@ -1624,8 +2023,8 @@ mod tests {
         assert_eq!(
             store.bests(),
             BTreeMap::from([
-                ((15, Prog::STANDARD), B.to_string()),
-                ((20, Prog::STANDARD), C.to_string())
+                ((15, Prog::STANDARD, 0), B.to_string()),
+                ((20, Prog::STANDARD, 0), C.to_string())
             ])
         );
         // On other speeds, a best of their own, even when it's shorter: a
@@ -1647,10 +2046,10 @@ mod tests {
         assert_eq!(
             store.bests(),
             BTreeMap::from([
-                ((15, Prog::STANDARD), B.to_string()),
-                ((20, Prog::STANDARD), C.to_string()),
-                ((20, Prog::Preset(1)), "beeptest.8.csv".to_string()),
-                ((20, Prog::Preset(2)), "beeptest.7.csv".to_string()),
+                ((15, Prog::STANDARD, 0), B.to_string()),
+                ((20, Prog::STANDARD, 0), C.to_string()),
+                ((20, Prog::Preset(1), 0), "beeptest.8.csv".to_string()),
+                ((20, Prog::Preset(2), 0), "beeptest.7.csv".to_string()),
             ])
         );
         assert_eq!(
@@ -1672,8 +2071,8 @@ mod tests {
             )
             .unwrap();
         let bests = store.bests();
-        assert_eq!(bests[&(18, custom)], "beeptest.9.csv");
-        assert_eq!(bests[&(18, Prog::STANDARD)], "beeptest.10.csv");
+        assert_eq!(bests[&(18, custom, 0)], "beeptest.9.csv");
+        assert_eq!(bests[&(18, Prog::STANDARD, 0)], "beeptest.10.csv");
         assert_eq!(store.result("beeptest.9.csv").unwrap().entry.p, custom);
         // A new store on the same directory reads the same.
         let again = Store::open(dir.path()).unwrap();
@@ -1837,7 +2236,7 @@ mod tests {
         // (from before the speeds) on the standard ones.
         std::fs::write(
             dir.path().join("results.json"),
-            r#"{"results":[{"f":"x"},{"f":"beeptest.1.csv","t":1,"m":20,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0,"nolog":true},{"f":"beeptest.4.csv","t":1,"m":20,"p":5,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0},{"f":"beeptest.5.csv","t":1,"m":20,"p":"1","l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0}],"tombstones":[{"f":"beeptest.2.csv","state":"pending"},{"f":"y","state":"done"},{"f":"beeptest.3.csv","state":"maybe"}],"hist":"5:6","listed":["beeptest.1.csv",7,"../z"]}"#,
+            r#"{"results":[{"f":"x"},{"f":"beeptest.1.csv","t":1,"m":20,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0,"nolog":true},{"f":"beeptest.4.csv","t":1,"m":20,"p":6,"l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0},{"f":"beeptest.5.csv","t":1,"m":20,"p":"1","l":1,"s":1,"d":20,"dur":9,"max":0,"avg":0}],"tombstones":[{"f":"beeptest.2.csv","state":"pending"},{"f":"y","state":"done"},{"f":"beeptest.3.csv","state":"maybe"}],"hist":"5:6","listed":["beeptest.1.csv",7,"../z"]}"#,
         )
         .unwrap();
         assert_eq!(names(&store), vec!["beeptest.1.csv"]);
@@ -1868,6 +2267,8 @@ mod tests {
         })
         .unwrap();
         let s = WatchState {
+            mt: None,
+            mw: None,
             version: Some("0.0.6".into()),
             m: Some(15),
             gps: Some(true),
@@ -1876,8 +2277,12 @@ mod tests {
             presets: 0,
             table: false,
             edit: true,
+            shift: true,
+            miss: Some(4),
             run: Some(A.into()),
             heard: Some(1_781_344_800),
+            tm: None,
+            sn: Some("1781344800123".into()),
         };
         store.save_watch_state(&s).unwrap();
         assert_eq!(store.watch_state(), s);
@@ -1967,7 +2372,7 @@ mod tests {
                 ..WatchState::default()
             }
         );
-        std::fs::write(dir.path().join("watch.json"), r#"{"p":5}"#).unwrap();
+        std::fs::write(dir.path().join("watch.json"), r#"{"p":6}"#).unwrap();
         assert_eq!(store.watch_state().p, None);
 
         store.set_theme(Theme::Dark).unwrap();
@@ -2040,7 +2445,7 @@ mod tests {
     const PHONE: &str = "beepphone.1781344800.csv";
 
     #[test]
-    fn tests_run_on_the_phone_are_results_without_tombstones() {
+    fn tests_run_on_the_phone_are_results_the_watch_never_hears_of() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let e = Entry {
@@ -2063,13 +2468,15 @@ mod tests {
         assert_eq!(Store::open(dir.path()).unwrap().results(), store.results());
         // Only a phone log's name.
         assert!(store.add_phone_result(&entry(A, 1, 20, 1), "x").is_err());
-        // The watch never had it: deleting needs no tombstone, and the
-        // sync has nothing to tell the watch.
+        // The watch never had it: deleting leaves a done tombstone (for the
+        // server), and the sync has nothing to tell the watch.
         assert!(store.delete(PHONE).unwrap());
         assert!(store.results().is_empty());
         assert!(!store.log_path(PHONE).exists());
-        assert!(store.tombstones().is_empty());
+        assert_eq!(store.tombstones()[PHONE], Tombstone::Done);
         assert!(store.pending_deletes().is_empty());
+        let again = Store::open(dir.path()).unwrap();
+        assert_eq!(again.tombstones()[PHONE], Tombstone::Done);
         // A watch's history can't name one.
         store
             .merge_history(&[entry(PHONE, 1, 20, 1)], Hist::default())
@@ -2100,7 +2507,7 @@ mod tests {
             .merge_history(&[eight_one(A, 2_000), eight_one(B, 1_000)], hist)
             .unwrap();
         assert_eq!(
-            store.bests()[&(20, Prog::STANDARD)],
+            store.bests()[&(20, Prog::STANDARD, 0)],
             B,
             "the earlier, on a tie"
         );
@@ -2145,16 +2552,27 @@ mod tests {
             )
         );
         // Best goes by the edited distance: B's 8.1 now.
-        assert_eq!(store.bests()[&(20, Prog::STANDARD)], B);
+        assert_eq!(store.bests()[&(20, Prog::STANDARD, 0)], B);
         assert!(store.edit(A, Some(at(9, 2))).unwrap());
-        assert_eq!(store.bests()[&(20, Prog::STANDARD)], A);
+        assert_eq!(store.bests()[&(20, Prog::STANDARD, 0)], A);
         // The same again changes nothing; a score the test can't have is
         // refused; so is a result that isn't there.
         assert!(!store.edit(A, Some(at(9, 2))).unwrap());
-        for bad in [at(9, 0), at(9, 12), at(22, 1), at(0, 1), at(21, 17)] {
+        for bad in [at(1, 0), at(9, 12), at(22, 1), at(0, 1), at(21, 17)] {
             assert!(!store.edit(A, Some(bad)).unwrap(), "{}", bad.text());
         }
         assert_eq!(store.result(A).unwrap().score(), at(9, 2));
+        // Level 10 reached is 10.0 here, 9.11 the same, and goes to the
+        // watch as 9.11, as every watch with edits takes it.
+        assert!(store.edit(A, Some(at(10, 0))).unwrap());
+        assert!(!store.edit(A, Some(at(9, 11))).unwrap());
+        assert_eq!(store.result(A).unwrap().score(), at(10, 0));
+        assert!(
+            store
+                .pending_edits()
+                .contains(&(A.to_string(), Some(at(9, 11))))
+        );
+        assert!(store.edit(A, Some(at(9, 2))).unwrap());
         assert!(!store.edit(C, Some(at(1, 1))).unwrap());
         // 0.0 and 21.16 are its lowest and highest.
         assert!(store.edit(A, Some(at(0, 0))).unwrap());
@@ -2279,9 +2697,14 @@ mod tests {
             .merge_history_edited(&[(eight_one(A, 2_000), None)], h2, None)
             .unwrap();
         assert_eq!(fresh.result(A).unwrap().edited, None);
+        // ...level 9 reached as the watch keeps it (8.11) is 9.0...
+        fresh
+            .merge_history_edited(&[(eight_one(A, 2_000), Some(at(8, 11)))], h1, None)
+            .unwrap();
+        assert_eq!(fresh.result(A).unwrap().score(), at(9, 0));
         // ...and one the watch has that its test can't score is none.
         fresh
-            .merge_history_edited(&[(eight_one(A, 2_000), Some(at(9, 0)))], h1, None)
+            .merge_history_edited(&[(eight_one(A, 2_000), Some(at(9, 12)))], h2, None)
             .unwrap();
         assert_eq!(fresh.result(A).unwrap().edited, None);
 
@@ -2346,6 +2769,122 @@ mod tests {
     }
 
     #[test]
+    fn a_note_is_the_phones_alone_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let hist = Hist { len: 10, crc: 99 };
+        store
+            .merge_history(&[eight_one(A, 2_000), eight_one(B, 1_000)], hist)
+            .unwrap();
+        assert_eq!(store.result(A).unwrap().note, "");
+        // Kept tidy: no blank space or lines at either end.
+        assert!(store.set_note(A, "\n  Windy,\nwet grass  \n\n").unwrap());
+        assert_eq!(store.result(A).unwrap().note, "Windy,\nwet grass");
+        assert!(!store.set_note(A, "Windy,\nwet grass").unwrap(), "the same");
+        assert!(!store.set_note(C, "no such result").unwrap());
+        assert!(!store.set_note("../x", "not a name").unwrap());
+        // Nothing for the watch: no pending edit, and its history (with
+        // or without an edit) leaves the note alone.
+        assert!(store.pending_edits().is_empty());
+        let h2 = Hist { len: 11, crc: 98 };
+        store
+            .merge_history_edited(&[(eight_one(A, 2_000), Some(at(7, 3)))], h2, None)
+            .unwrap();
+        let r = store.result(A).unwrap();
+        assert_eq!(
+            (r.score(), r.note.as_str()),
+            (at(7, 3), "Windy,\nwet grass")
+        );
+        // Kept in results.json, and read back.
+        let file = std::fs::read_to_string(dir.path().join("results.json")).unwrap();
+        let v: Value = serde_json::from_str(&file).unwrap();
+        let a = v["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["f"] == A)
+            .unwrap();
+        assert_eq!(a["note"], "Windy,\nwet grass");
+        assert!(file.matches("\"note\"").count() == 1, "none on B: {file}");
+        assert_eq!(Store::open(dir.path()).unwrap().results(), store.results());
+        // As long as it may be, and no longer.
+        let long = "a".repeat(NOTE_MAX + 50);
+        assert!(store.set_note(A, &long).unwrap());
+        assert_eq!(store.result(A).unwrap().note.chars().count(), NOTE_MAX);
+        // An empty one takes it off.
+        assert!(store.set_note(A, " \n ").unwrap());
+        assert_eq!(store.result(A).unwrap().note, "");
+        let file = std::fs::read_to_string(dir.path().join("results.json")).unwrap();
+        assert!(!file.contains("\"note\""), "{file}");
+        // It goes with its result.
+        store.set_note(B, "gone soon").unwrap();
+        store.delete(B).unwrap();
+        assert!(store.result(B).is_none());
+    }
+
+    #[test]
+    fn a_notes_in_its_tcx() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let e = eight_one(PHONE, 1_781_344_800_000);
+        let log = "start,1781344800000,-60,20\n0.0,0,0,1,0,0.0\nend,9.0,8,1,1240,0,0\n";
+        store.add_phone_result(&e, log).unwrap();
+        store
+            .set_note(PHONE, "Sports hall <A&B>\nfelt good")
+            .unwrap();
+        let tcx = std::fs::read_to_string(store.export(PHONE, Export::Tcx, 0.0).unwrap()).unwrap();
+        assert!(
+            tcx.contains(
+                "<Notes>20m beep test result 8.1, 1240 m\nSports hall &lt;A&amp;B&gt;\nfelt good</Notes>"
+            ),
+            "{tcx}"
+        );
+        // After an edited score too.
+        store.edit(PHONE, Some(at(7, 3))).unwrap();
+        let tcx = std::fs::read_to_string(store.export(PHONE, Export::Tcx, 0.0).unwrap()).unwrap();
+        assert!(
+            tcx.contains("<Notes>20m beep test result 7.3, 1080 m\nSports hall"),
+            "{tcx}"
+        );
+        // The CSV is the log's, as recorded.
+        let csv = std::fs::read_to_string(store.export(PHONE, Export::Csv, 0.0).unwrap()).unwrap();
+        assert!(!csv.contains("Sports hall"));
+    }
+
+    /// The treadmill setting: one the watch takes kept (`link::tm_ok`:
+    /// options, a fixed incline, a weight); true or false (a build's
+    /// before its options) is on or off with braking and air; anything
+    /// else the default.
+    #[test]
+    fn the_treadmill_setting_reads_numbers_and_the_old_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        for (v, want) in [
+            (json!(5), 5),
+            (json!(0), 0),
+            (json!(true), 7),
+            (json!(false), 6),
+            (json!(8), 8),
+            (json!(7 + 8 * 21 + 2048 * 80), 7 + 8 * 21 + 2048 * 80),
+            (json!(8 * 160), 6),
+            (json!(2048 * 20 + 7), 6),
+            (json!(2048 * 201 + 7), 6),
+            (
+                json!(link::TM_QUIET + 7 + 2048 * 80),
+                link::TM_QUIET + 7 + 2048 * 80,
+            ),
+            (json!(link::TM_BRAKES * 10 + 5), link::TM_BRAKES * 10 + 5),
+            (json!(link::TM_BRAKES * 21 + 5), 6),
+            (json!(link::TM_BRAKES * 10 + 3), link::TM_BRAKES * 10 + 3),
+            (json!(link::TM_BRAKES * 20 + 3), 6),
+            (json!("1"), 6),
+        ] {
+            std::fs::write(store.test_path(), json!({ "tm": v }).to_string()).unwrap();
+            assert_eq!(store.test_settings().tm, want, "{v}");
+        }
+    }
+
+    #[test]
     fn test_settings_read_back() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
@@ -2355,6 +2894,8 @@ mod tests {
         );
         assert!(TestSettings::default().beep);
         let s = TestSettings {
+            mt: false,
+            mw: false,
             m: 18,
             p: Prog::custom(8.5, 0.25).unwrap(),
             gps: true,
@@ -2362,26 +2903,33 @@ mod tests {
             ring: RingLevels::Best,
             roles: false,
             bell: false,
+            targets: vec![crate::targets::Target::new(9, 5, "PB").unwrap()],
+            miss: 3,
             say: Say {
                 level: false,
                 speed: true,
                 bpm: false,
+                role: false,
             },
+            tm: 0,
         };
         let pending = Pending {
+            late: false,
             m: true,
             p: false,
             gps: true,
+            miss: false,
+            tm: false,
         };
         store.save_test_settings(&s, pending).unwrap();
-        assert_eq!(store.test_settings_pending(), (s, pending));
+        assert_eq!(store.test_settings_pending(), (s.clone(), pending));
         assert_eq!(store.test_settings(), s);
         assert!(pending.any() && !Pending::default().any());
         // The police test is saved on 15 m, whatever course it's given.
         let police = TestSettings {
             m: 20,
             p: Prog::POLICE,
-            ..s
+            ..s.clone()
         };
         store.save_test_settings(&police, pending).unwrap();
         let raw: Value =
@@ -2417,9 +2965,9 @@ mod tests {
             RingLevels::Best,
         ] {
             store
-                .save_test_settings(&TestSettings { ring, ..s }, Pending::default())
+                .save_test_settings(&TestSettings { ring, ..s.clone() }, Pending::default())
                 .unwrap();
-            assert_eq!(store.test_settings(), TestSettings { ring, ..s });
+            assert_eq!(store.test_settings(), TestSettings { ring, ..s.clone() });
         }
         let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(raw["ring"], "best");
@@ -2475,7 +3023,11 @@ mod tests {
         std::fs::write(&path, r#"{"m":15,"p":3,"roles":true}"#).unwrap();
         for p in [Prog::POLICE, Prog::STANDARD] {
             for roles in [false, true, false, true] {
-                let set = TestSettings { p, roles, ..s };
+                let set = TestSettings {
+                    p,
+                    roles,
+                    ..s.clone()
+                };
                 store.save_test_settings(&set, Pending::default()).unwrap();
                 assert_eq!(store.test_settings(), set);
                 let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -2513,9 +3065,9 @@ mod tests {
         // Off, saved and read back beside the rest, and on again.
         for bell in [false, true, false] {
             store
-                .save_test_settings(&TestSettings { bell, ..s }, Pending::default())
+                .save_test_settings(&TestSettings { bell, ..s.clone() }, Pending::default())
                 .unwrap();
-            assert_eq!(store.test_settings(), TestSettings { bell, ..s });
+            assert_eq!(store.test_settings(), TestSettings { bell, ..s.clone() });
         }
         let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
@@ -2536,7 +3088,7 @@ mod tests {
         let path = dir.path().join("test.json");
         // All on at first, and in a settings file from before the setting.
         let all = Say::default();
-        assert!(all.level && all.speed && all.bpm && all.any());
+        assert!(all.level && all.speed && all.bpm && all.role && all.any());
         assert_eq!(store.test_settings().say, all);
         std::fs::write(&path, r#"{"m":15,"p":3,"beep":false,"bell":false}"#).unwrap();
         let s = store.test_settings();
@@ -2550,6 +3102,7 @@ mod tests {
             level: false,
             speed: false,
             bpm: false,
+            role: false,
         };
         assert!(!off.any());
         for say in [
@@ -2562,29 +3115,37 @@ mod tests {
                 ..all
             },
             Say { bpm: false, ..all },
+            Say { role: false, ..all },
+            Say { role: true, ..off },
             off,
             all,
         ] {
             store
-                .save_test_settings(&TestSettings { say, ..s }, Pending::default())
+                .save_test_settings(&TestSettings { say, ..s.clone() }, Pending::default())
                 .unwrap();
-            assert_eq!(store.test_settings(), TestSettings { say, ..s });
+            assert_eq!(store.test_settings(), TestSettings { say, ..s.clone() });
         }
         store
-            .save_test_settings(&TestSettings { say: off, ..s }, Pending::default())
+            .save_test_settings(
+                &TestSettings {
+                    say: off,
+                    ..s.clone()
+                },
+                Pending::default(),
+            )
             .unwrap();
         let raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             (&raw["say"], &raw["bell"]),
             (
-                &json!({"level": false, "speed": false, "bpm": false}),
+                &json!({"level": false, "speed": false, "bpm": false, "role": false}),
                 &json!(false)
             )
         );
         // A part that isn't true or false is on; the others as they are.
         for (bad, want) in [
             (
-                r#""say":{"level":0,"speed":false,"bpm":false}"#,
+                r#""say":{"level":0,"speed":false,"bpm":false,"role":false}"#,
                 Say { level: true, ..off },
             ),
             (
@@ -2592,14 +3153,44 @@ mod tests {
                 Say { bpm: false, ..all },
             ),
             (
-                r#""say":{"level":false,"speed":false,"bpm":null}"#,
+                r#""say":{"level":false,"speed":false,"bpm":null,"role":false}"#,
                 Say { bpm: true, ..off },
             ),
+            // A file from before Say each role reached: on.
+            (
+                r#""say":{"level":false,"speed":false,"bpm":false}"#,
+                Say { role: true, ..off },
+            ),
+            (r#""say":{"role":"no"}"#, all),
             (r#""say":7"#, all),
             (r#""say":null"#, all),
         ] {
             std::fs::write(&path, format!("{{{bad}}}")).unwrap();
             assert_eq!(store.test_settings().say, want, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_score_edited_on_another_phone_isnt_put_back_by_the_watch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let e = entry(A, 1_000, 20, 1080);
+        let edit = Score {
+            level: 8,
+            shuttle: 1,
+        };
+        store.add_synced(&e, Some(edit), "", None).unwrap();
+        // It goes to the watch, whose history has the recorded score still.
+        assert_eq!(store.pending_edits().len(), 1);
+        let hist = |of: &str| Hist::of(of.as_bytes());
+        store
+            .merge_history_edited(&[(e.clone(), None)], hist("1"), None)
+            .unwrap();
+        assert_eq!(store.result(&e.f).unwrap().edit(), Some(edit));
+        store
+            .merge_history_edited(&[(e.clone(), Some(edit))], hist("2"), None)
+            .unwrap();
+        assert_eq!(store.result(&e.f).unwrap().edit(), Some(edit));
+        assert!(store.pending_edits().is_empty());
     }
 }

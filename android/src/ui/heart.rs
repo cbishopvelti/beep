@@ -17,11 +17,13 @@
 //!   zone's own colour at its middle. On the whole test's ring it is one
 //!   colour a zone, changing where the zone does ([`zone_ring_color`]).
 //! - **The whole test's ring**, the wide one, is as high as the heart rate
-//!   too ([`band_share`]): a fifth of its width at half the maximum or
-//!   less, all of it at the maximum, so it reads as the test's heart rate
-//!   drawn round the ring. Thin dotted lines across it mark where each
-//!   zone begins ([`zone_lines`]): the ring changes colour as its top
-//!   crosses one.
+//!   too ([`band_share`]): its scale is zones 1 to 5, nothing at zone 1's
+//!   bottom (half the maximum) or below it, all of it at the maximum, or at
+//!   the highest the test has reached once that's past the maximum
+//!   ([`band_top`]), so it reads as the test's heart rate drawn round the
+//!   ring. Thin dotted lines across it mark where each zone begins
+//!   ([`zone_lines`]), and the maximum once the ring goes past it: the ring
+//!   changes colour as its top crosses one.
 //! - The pop-up ([`dialog`]): "Update to 192" takes the rate seen, "Keep
 //!   185" keeps the saved one and isn't asked again for that rate. It isn't
 //!   opened while a test counts down or runs, or over the menu or another
@@ -118,31 +120,42 @@ pub(crate) fn zone_ring_color(percent: f32) -> Color32 {
     RING_ZONES[usize::from(heart::zone(rounded))]
 }
 
-/// How much of the whole test's ring is filled, from its inner edge, at
-/// the bottom of zone 1 and below it: enough for the ring to show there.
-pub const BAND_BASE: f32 = 0.2;
+/// The heart rate at the top of the whole test's ring, as a percentage of
+/// the maximum: 100% (zone 5's top), or the highest the test has reached
+/// (`peak`) once that's higher, so the ring never cuts it off.
+pub(crate) fn band_top(peak: Option<f32>) -> f32 {
+    peak.filter(|p| p.is_finite())
+        .map_or(100.0, |p| p.max(100.0))
+}
 
 /// How much of the whole test's ring a heart rate `percent` fills, from
-/// its inner edge: [`BAND_BASE`] at zone 1's bottom and below, all of it at
-/// 100% and above, evenly between (so each zone is as high as the next).
-pub(crate) fn band_share(percent: f32) -> f32 {
+/// its inner edge, with `top` ([`band_top`]) at its outer edge: nothing at
+/// zone 1's bottom and below it (under zone 1 isn't shown), all of it at
+/// `top` and above, evenly between (so each zone is as high as the next).
+pub(crate) fn band_share(percent: f32, top: f32) -> f32 {
     let from = heart::ZONE_FROM[0] as f32;
     if percent.is_nan() {
-        return BAND_BASE;
+        return 0.0;
     }
-    BAND_BASE + (1.0 - BAND_BASE) * ((percent - from) / (100.0 - from)).clamp(0.0, 1.0)
+    ((percent - from) / (top - from).max(1.0)).clamp(0.0, 1.0)
 }
 
-/// Where the zones' lines are across the whole test's ring, as shares of
-/// its width from its inner edge: where zones 2 to 5 begin, which is where
-/// [`zone_ring_color`] changes (half a percent under each zone's first, as the
-/// percentage is rounded). Zone 1's would be at the ring's numbers, and
-/// under it the ring isn't any lower.
-pub(crate) fn zone_line_shares() -> impl Iterator<Item = f32> {
+/// Where the zones' lines are across the whole test's ring whose top is
+/// `top` ([`band_top`]), as shares of its width from its inner edge: where
+/// zones 2 to 5 begin, which is where [`zone_ring_color`] changes (half a
+/// percent under each zone's first, as the percentage is rounded), and,
+/// once the test has gone past the maximum, where zone 5 ends (100%).
+/// Zone 1's would be the ring's inner edge.
+pub(crate) fn zone_line_shares(top: f32) -> impl Iterator<Item = f32> {
     heart::ZONE_FROM[1..]
         .iter()
-        .map(|&from| band_share(from as f32 - 0.5))
+        .map(move |&from| band_share(from as f32 - 0.5, top))
+        .chain((top >= OVER_LINE_FROM).then(|| band_share(100.0, top)))
 }
+
+/// How high the ring's top must be, % of the maximum, for the line at
+/// 100% to show: under it, the line would be at the ring's very edge.
+const OVER_LINE_FROM: f32 = 102.0;
 
 /// The zones' lines: how far apart their dots are and how large (their
 /// radius), points, and how strong, of the text's colour.
@@ -151,11 +164,17 @@ const LINE_DOT_R: f32 = 0.5;
 const LINE_INK: f32 = 0.45;
 
 /// The zones' lines across the ring of radius `r` around `c`, `width`
-/// thick ([`zone_line_shares`]): thin, dotted, all the way round, in
+/// thick, whose top is `top` ([`zone_line_shares`]): thin, dotted, all the way round, in
 /// `text`'s colour, faint.
-pub(crate) fn zone_lines(painter: &egui::Painter, c: Pos2, r: f32, width: f32, text: Color32) {
+pub(crate) fn zone_lines(
+    painter: &egui::Painter,
+    c: Pos2,
+    (r, width): (f32, f32),
+    top: f32,
+    text: Color32,
+) {
     let ink = text.gamma_multiply(LINE_INK);
-    for share in zone_line_shares() {
+    for share in zone_line_shares(top) {
         let radius = r - width / 2.0 + width * share;
         let n = ((TAU * radius / LINE_DOT_EVERY).round() as usize).max(8);
         for i in 0..n {
@@ -262,6 +281,19 @@ impl Trail {
     pub fn percent_at(&self, heart: &Heart, t: f64) -> Option<f32> {
         Some(heart.percent_of(f64::from(self.bpm_at(t)?))? as f32)
     }
+
+    /// The highest heart rate heard through the test as a percentage of
+    /// the maximum in `heart`, for the whole test's top ([`band_top`]):
+    /// `None` with no maximum set or none heard.
+    pub fn peak_percent(&self, heart: &Heart) -> Option<f32> {
+        let high = self.samples.iter().map(|s| s.1).reduce(f32::max)?;
+        Some(heart.percent_of(f64::from(high))? as f32)
+    }
+
+    /// Whether any heart rate was heard through the test.
+    pub fn heard(&self) -> bool {
+        !self.samples.is_empty()
+    }
 }
 
 impl App {
@@ -303,22 +335,44 @@ pub(crate) struct Fill {
 }
 
 impl Fill {
+    /// The fill at a place of a ring, for the heart rate `percent` heard
+    /// there (as [`Fill::of`]); `None`, the ring whole in its own colour,
+    /// where none was. On the whole test's ring of a test the heart was
+    /// heard through (`heard`), a place none was heard at (before the
+    /// watch's first reading, while it was lost) is empty, as under zone 1
+    /// (`plain`, its own colour, is never seen): whole, it would read as a
+    /// heart at its maximum.
+    pub fn at(
+        percent: Option<f32>,
+        band: Option<f32>,
+        heard: bool,
+        plain: Color32,
+    ) -> Option<Fill> {
+        match percent {
+            Some(p) => Some(Fill::of(p, band)),
+            None if band.is_some() && heard => Some(Fill {
+                color: plain,
+                share: 0.0,
+            }),
+            None => None,
+        }
+    }
+
     /// The fill for a heart rate `percent`. On the level's ring and the
     /// shuttle's: its colour in the continuous range ([`ring_color`]),
-    /// over all of the ring's width. On the whole test's ring (`band`):
-    /// its zone's colour ([`zone_ring_color`]), as high as the heart rate
-    /// is ([`band_share`]).
-    pub fn of(percent: f32, band: bool) -> Fill {
-        if band {
-            Fill {
+    /// over all of the ring's width. On the whole test's ring (`band`,
+    /// the percentage at its top: [`band_top`]): its zone's colour
+    /// ([`zone_ring_color`]), as high as the heart rate is ([`band_share`]).
+    pub fn of(percent: f32, band: Option<f32>) -> Fill {
+        match band {
+            Some(top) => Fill {
                 color: zone_ring_color(percent),
-                share: band_share(percent),
-            }
-        } else {
-            Fill {
+                share: band_share(percent, top),
+            },
+            None => Fill {
                 color: ring_color(percent),
                 share: 1.0,
-            }
+            },
         }
     }
 }
@@ -350,6 +404,11 @@ pub(crate) fn arc(
     let feather = 1.0 / painter.ctx().pixels_per_point();
     let mut mesh = egui::Mesh::default();
     for step in steps(r, a0, a1, width, plain, fill_at) {
+        // Nothing where it has no height (under zone 1): its soft edges
+        // alone would draw a hairline.
+        if step.ends.iter().all(|&(_, top)| top <= step.bottom) {
+            continue;
+        }
         // Across the ring at each end of the step: clear, the colour, the
         // colour, clear.
         let at = mesh.vertices.len() as u32;
@@ -444,6 +503,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             value: h.age,
             unit: "",
             range: AGE,
+            tenths: false,
+            hint: "–",
         };
         match stepper(
             ui,
@@ -466,6 +527,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             value: h.min,
             unit: "bpm",
             range: MIN,
+            tenths: false,
+            hint: "–",
         };
         match stepper(
             ui,
@@ -483,15 +546,17 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         let bottom = h.min.map_or(MAX.0, |m| (m + GAP).max(MAX.0));
         let maximum = Number {
-            name: "Maximum heart rate, bpm",
-            focus: focus == Some("Maximum heart rate, bpm"),
+            name: "Max heart rate, bpm",
+            focus: focus == Some("Max heart rate, bpm"),
             value: h.max,
             unit: "bpm",
             range: MAX,
+            tenths: false,
+            hint: "–",
         };
         match stepper(
             ui,
-            "Maximum heart rate",
+            "Max heart rate",
             maximum,
             ("Lower maximum", h.max.is_none_or(|m| m > bottom)),
             ("Higher maximum", h.max.is_none_or(|m| m < MAX.1)),
@@ -574,21 +639,66 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
 
 /// A number a row's box holds: `name` for TalkBack and the tests (and
 /// `focus` to give the box focus), the
-/// `value` saved (`None` until set, shown as an empty box), its `unit`
-/// beside the box, and the `range` it allows.
+/// `value` saved (`None` until set, shown as an empty box with `hint` in
+/// it), its `unit` beside the box, and the `range` it allows; with
+/// `tenths`, the value is in tenths and the box shows and takes one
+/// decimal ("2.5" for 25).
 #[derive(Clone, Copy)]
-struct Number {
-    name: &'static str,
+pub(crate) struct Number {
+    pub name: &'static str,
     /// Give the box focus, as a tap would.
-    focus: bool,
-    value: Option<u32>,
-    unit: &'static str,
-    range: (u32, u32),
+    pub focus: bool,
+    pub value: Option<u32>,
+    pub unit: &'static str,
+    pub range: (u32, u32),
+    pub tenths: bool,
+    pub hint: &'static str,
+}
+
+impl Number {
+    /// A whole number's row, an empty box showing "–".
+    pub(crate) fn whole(
+        name: &'static str,
+        value: Option<u32>,
+        unit: &'static str,
+        range: (u32, u32),
+    ) -> Number {
+        Number {
+            name,
+            focus: false,
+            value,
+            unit,
+            range,
+            tenths: false,
+            hint: "–",
+        }
+    }
+
+    /// How the box shows `v`.
+    fn text(&self, v: u32) -> String {
+        if self.tenths {
+            format!("{}.{}", v / 10, v % 10)
+        } else {
+            v.to_string()
+        }
+    }
+
+    /// What's typed as a value: `None` for nothing, or what isn't one.
+    fn parse(&self, text: &str) -> Option<u32> {
+        if self.tenths {
+            text.parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite() && *x >= 0.0 && *x < 1e6)
+                .map(|x| (x * 10.0).round() as u32)
+        } else {
+            text.parse::<u32>().ok()
+        }
+    }
 }
 
 /// What a row asks for: a step down or up (-1, 1), or a number typed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Change {
+pub(crate) enum Change {
     By(i32),
     To(u32),
 }
@@ -601,7 +711,7 @@ const DIGITS: usize = 3;
 /// the left, then "−", the box with its unit, and "+" (each button named
 /// for TalkBack and the tests, and on only while it can go that way).
 /// Under the label when they don't fit beside it.
-fn stepper(
+pub(crate) fn stepper(
     ui: &mut egui::Ui,
     label: &str,
     number: Number,
@@ -618,7 +728,7 @@ fn stepper(
     };
     // The box fits the longest number ("000") and the unit's room the
     // longest unit, so the boxes line up and the buttons don't move.
-    let box_w = width("000") + 12.0;
+    let box_w = width(if number.tenths { "00.0" } else { "000" }).max(width(number.hint)) + 12.0;
     let unit_w = width("bpm");
     let value_w = box_w + 2.0 + unit_w;
     let controls = TALL + value_w + TALL + 2.0 * 6.0;
@@ -670,6 +780,34 @@ fn stepper(
     change
 }
 
+/// A row with only the box: `label` on the left, the box with its unit
+/// right after it at the right edge, in line with the switches. For a
+/// number something else steps, such as a slider under it. Returns a
+/// number typed, as [`number_box`].
+pub(crate) fn number_row(ui: &mut egui::Ui, label: &str, number: Number) -> Option<u32> {
+    const TALL: f32 = 40.0;
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let width = |t: &str| {
+        ui.painter()
+            .layout_no_wrap(t.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
+            .size()
+            .x
+    };
+    let box_w = width(if number.tenths { "00.0" } else { "000" }).max(width(number.hint)) + 12.0;
+    let mut change = None;
+    ui.horizontal(|ui| {
+        ui.set_min_height(TALL);
+        let label = ui.label(label).id;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Right to left: the unit, then the box before it.
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add(egui::Label::new(RichText::new(number.unit).weak()).selectable(false));
+            change = number_box(ui, number, box_w, label);
+        });
+    });
+    change
+}
+
 /// The box a row's number is typed into, `width` wide, named by its row's
 /// `label` and `number.name`. While it has focus it shows what's typed
 /// (digits only, [`DIGITS`] of them), all of it chosen when it's tapped so
@@ -682,19 +820,24 @@ fn number_box(ui: &mut egui::Ui, number: Number, width: f32, label: egui::Id) ->
     let typing = id.with("typing");
     let kept: Option<String> = ui.data(|d| d.get_temp(typing));
     let fresh = kept.is_none();
-    let mut text = kept.unwrap_or_else(|| number.value.map_or_else(String::new, |v| v.to_string()));
+    let mut text =
+        kept.unwrap_or_else(|| number.value.map_or_else(String::new, |v| number.text(v)));
     let out = egui::TextEdit::singleline(&mut text)
         .id(id)
         // `width` with the frame's margin.
         .desired_width(width - 8.0)
         .margin(egui::Margin::symmetric(4, 2))
-        .char_limit(DIGITS)
+        .char_limit(if number.tenths { DIGITS + 2 } else { DIGITS })
         .horizontal_align(egui::Align::Center)
         .vertical_align(egui::Align::Center)
         .min_size(Vec2::new(width, 36.0))
-        .hint_text("–")
+        .hint_text(number.hint)
         .show(ui);
-    crate::ime::number(id);
+    if number.tenths {
+        crate::ime::decimal(id);
+    } else {
+        crate::ime::number(id);
+    }
     let response = out.response.labelled_by(label);
     // An outline, so it reads as a box to type into on either theme: the
     // accent while it has focus.
@@ -717,8 +860,13 @@ fn number_box(ui: &mut egui::Ui, number: Number, width: f32, label: egui::Id) ->
         label: Some(number.name.to_owned()),
         ..egui::WidgetInfo::text_edit(ui.is_enabled(), &text, &text, "")
     });
-    text.retain(|c| c.is_ascii_digit());
-    let typed = text.parse::<u32>().ok();
+    if number.tenths && text.contains(',') {
+        // A keyboard set to a comma for the decimal point (the number pad
+        // in much of Europe) types one: it's the point, not nothing.
+        text = text.replace(',', ".");
+    }
+    text.retain(|c| c.is_ascii_digit() || number.tenths && c == '.');
+    let typed = number.parse(&text);
     let (low, high) = number.range;
     let mut take = None;
     if response.has_focus() {
@@ -847,17 +995,17 @@ mod tests {
         // The two rings' fills: this colour over all the width, and the
         // whole test's its zone's colour, as high as the heart rate.
         assert_eq!(
-            Fill::of(80.0, false),
+            Fill::of(80.0, None),
             Fill {
                 color: mid,
                 share: 1.0
             }
         );
         assert_eq!(
-            Fill::of(80.0, true),
+            Fill::of(80.0, Some(100.0)),
             Fill {
                 color: crate::ui::AMBER,
-                share: band_share(80.0)
+                share: band_share(80.0, 100.0)
             }
         );
     }
@@ -895,35 +1043,94 @@ mod tests {
 
     #[test]
     fn the_whole_tests_ring_is_as_high_as_the_heart_rate() {
-        // A fifth at half the maximum and below, all of it at the maximum
-        // and above, and never lower for a higher rate.
-        assert_eq!(band_share(50.0), BAND_BASE);
-        assert_eq!(band_share(0.0), BAND_BASE);
-        assert_eq!(band_share(f32::NAN), BAND_BASE);
-        assert_eq!(band_share(100.0), 1.0);
-        assert_eq!(band_share(140.0), 1.0);
-        assert!((band_share(75.0) - 0.6).abs() < 1e-6);
+        // Zones 1 to 5: nothing at zone 1's bottom (half the maximum) and
+        // below, all of it at the maximum and above, and never lower for a
+        // higher rate.
+        assert_eq!(band_share(50.0, 100.0), 0.0);
+        assert_eq!(band_share(0.0, 100.0), 0.0);
+        assert_eq!(band_share(f32::NAN, 100.0), 0.0);
+        assert_eq!(band_share(100.0, 100.0), 1.0);
+        assert_eq!(band_share(140.0, 100.0), 1.0);
+        assert!((band_share(75.0, 100.0) - 0.5).abs() < 1e-6);
         let mut last = 0.0;
         for p in 0..1200 {
-            let share = band_share(p as f32 / 10.0);
+            let share = band_share(p as f32 / 10.0, 100.0);
             assert!(share >= last, "{p}");
             last = share;
         }
-        // Each zone as high as the next.
-        let high = |from: f32| band_share(from + 10.0) - band_share(from);
-        for from in [50.0, 60.0, 70.0, 80.0] {
-            assert!((high(from) - high(90.0)).abs() < 1e-6, "{from}");
+        // Each zone as high as the next: a fifth.
+        let high = |from: f32| band_share(from + 10.0, 100.0) - band_share(from, 100.0);
+        for from in [50.0, 60.0, 70.0, 80.0, 90.0] {
+            assert!((high(from) - 0.2).abs() < 1e-6, "{from}");
         }
+        // The top is the maximum until the test goes past it, then the
+        // highest it has reached: the ring is never cut off, and its
+        // zones get lower together, each still as high as the next.
+        assert_eq!(band_top(None), 100.0);
+        assert_eq!(band_top(Some(87.0)), 100.0);
+        assert_eq!(band_top(Some(f32::NAN)), 100.0);
+        assert_eq!(band_top(Some(110.0)), 110.0);
+        assert_eq!(band_share(110.0, 110.0), 1.0);
+        assert!((band_share(80.0, 110.0) - 0.5).abs() < 1e-6);
+        let high = |from: f32| band_share(from + 10.0, 110.0) - band_share(from, 110.0);
+        for from in [50.0, 60.0, 70.0, 80.0, 90.0, 100.0] {
+            assert!((high(from) - 1.0 / 6.0).abs() < 1e-6, "{from}");
+        }
+        // And a trail knows its highest, as a percentage of the maximum.
+        let heart = Heart {
+            age: None,
+            min: Some(60),
+            max: Some(180),
+        };
+        let mut trail = Trail::default();
+        assert_eq!(trail.peak_percent(&heart), None);
+        for (t, bpm) in [(1.0, 120), (2.0, 189), (3.0, 150)] {
+            trail.record(true, t, Some(bpm));
+        }
+        assert_eq!(trail.peak_percent(&heart), Some(105.0));
+        assert_eq!(trail.peak_percent(&Heart::default()), None);
+    }
+
+    /// Where no heart rate was heard, the whole test's ring is empty once
+    /// the heart was heard at all, so the start of a test, before the
+    /// watch's first reading, doesn't read as a heart at its maximum;
+    /// whole, as before, with no heart rate in the whole test.
+    #[test]
+    fn the_whole_tests_ring_is_low_where_no_heart_rate_was_heard() {
+        let plain = Color32::from_rgb(1, 2, 3);
+        let top = Some(100.0);
+        assert_eq!(
+            Fill::at(None, top, true, plain),
+            Some(Fill {
+                color: plain,
+                share: 0.0
+            })
+        );
+        assert_eq!(Fill::at(None, top, false, plain), None);
+        // The thin rings are whole in their own colour there, as before.
+        assert_eq!(Fill::at(None, None, true, plain), None);
+        for band in [None, top] {
+            assert_eq!(
+                Fill::at(Some(75.0), band, true, plain),
+                Some(Fill::of(75.0, band))
+            );
+        }
+        // And a trail knows whether it heard any.
+        let mut trail = Trail::default();
+        trail.record(true, 1.0, None);
+        assert!(!trail.heard());
+        trail.record(true, 9.0, Some(98));
+        assert!(trail.heard());
     }
 
     #[test]
     fn the_zones_lines_are_where_the_ring_changes_colour() {
-        let lines: Vec<f32> = zone_line_shares().collect();
+        let lines: Vec<f32> = zone_line_shares(100.0).collect();
         // Zones 2 to 5: four lines, in order, inside the ring, clear of
         // its edges and of each other.
         assert_eq!(lines.len(), 4);
         assert!(lines.windows(2).all(|w| w[1] - w[0] > 0.1), "{lines:?}");
-        assert!(lines[0] > BAND_BASE + 0.1 && lines[3] < 0.9, "{lines:?}");
+        assert!(lines[0] > 0.1 && lines[3] < 0.9, "{lines:?}");
         // A heart rate climbing through the zones: the ring's top is under
         // a zone's line while it's in the colour of the zone below, and at
         // or over it from the percentage that takes the zone's colour.
@@ -933,11 +1140,22 @@ mod tests {
             assert_ne!(below, above);
             for tenth in 0..100 {
                 let p = from - 5.0 + tenth as f32 / 10.0;
-                let over = band_share(p) >= *line - 1e-6;
+                let over = band_share(p, 100.0) >= *line - 1e-6;
                 let color = zone_ring_color(p);
                 assert_eq!(color == above, over, "{p}%: {color:?}");
                 assert!(color == above || color == below, "{p}%");
             }
+        }
+        // Past the maximum, the ring's top is the test's highest: the
+        // zones' lines move down with their zones, and a fifth marks the
+        // maximum, once it's far enough under the top to be seen.
+        assert_eq!(zone_line_shares(101.0).count(), 4);
+        let past: Vec<f32> = zone_line_shares(110.0).collect();
+        assert_eq!(past.len(), 5);
+        assert!(past.windows(2).all(|w| w[1] - w[0] > 0.1), "{past:?}");
+        assert!((past[4] - band_share(100.0, 110.0)).abs() < 1e-6);
+        for (now, before) in past.iter().zip(&lines) {
+            assert!(now < before, "{past:?}");
         }
     }
 
@@ -950,7 +1168,7 @@ mod tests {
         let percent = |turn: f32| (turn < 0.225).then_some(60.0 + 80.0 * turn);
         let steps_of = |band: bool| {
             steps(100.0, 0.0, 0.25, 30.0, plain, |turn| {
-                Some(Fill::of(percent(turn)?, band))
+                Some(Fill::of(percent(turn)?, band.then_some(100.0)))
             })
         };
         for band in [false, true] {
@@ -986,7 +1204,7 @@ mod tests {
                     } else {
                         // (An end past the last reading keeps the
                         // middle's height.)
-                        band_share(percent(turn).or(percent(mid)).unwrap())
+                        band_share(percent(turn).or(percent(mid)).unwrap(), 100.0)
                     };
                     assert!((top - (85.0 + 30.0 * share)).abs() < 1e-3, "at {turn}");
                 }
@@ -1123,15 +1341,17 @@ mod tests {
             .build_ui_state(
                 |ui, row: &mut Row| {
                     let number = Number {
-                        name: "Maximum heart rate, bpm",
+                        name: "Max heart rate, bpm",
                         focus: false,
                         value: row.value,
                         unit: "bpm",
                         range: MAX,
+                        tenths: false,
+                        hint: "–",
                     };
                     let asked = stepper(
                         ui,
-                        "Maximum heart rate",
+                        "Max heart rate",
                         number,
                         ("Lower maximum", true),
                         ("Higher maximum", true),
@@ -1153,10 +1373,10 @@ mod tests {
 
     fn type_in(h: &mut egui_kittest::Harness<'static, Row>, text: &str) {
         use egui_kittest::kittest::Queryable as _;
-        h.get_by_label("Maximum heart rate, bpm").click();
+        h.get_by_label("Max heart rate, bpm").click();
         h.run();
         for c in text.chars() {
-            h.get_by_label("Maximum heart rate, bpm")
+            h.get_by_label("Max heart rate, bpm")
                 .type_text(&c.to_string());
             h.run();
         }
@@ -1168,7 +1388,7 @@ mod tests {
         let mut h = row(Some(185));
         h.run();
         assert_eq!(
-            h.get_by_label("Maximum heart rate, bpm").value().as_deref(),
+            h.get_by_label("Max heart rate, bpm").value().as_deref(),
             Some("185")
         );
         // Tapped, it's all chosen: the first digit replaces it. "1" and
@@ -1183,7 +1403,7 @@ mod tests {
         // Letters aren't kept.
         type_in(&mut h, "2x0");
         assert_eq!(
-            h.get_by_label("Maximum heart rate, bpm").value().as_deref(),
+            h.get_by_label("Max heart rate, bpm").value().as_deref(),
             Some("20")
         );
     }

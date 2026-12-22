@@ -1,7 +1,9 @@
 //! The two charts, drawn with egui's painter (no plotting crate): the
-//! progress chart on Results (each course's results over time, as shuttles
-//! completed in all, a line a course and speed progression, since their
-//! shuttles aren't the same) and the heart rate over a test on a result's
+//! progress chart on Results (each course's results over time, up a level
+//! axis: a score of `level.shuttle` at level plus the share of that
+//! level's shuttles run, so 7.5 of 10 sits halfway up level 7; a dot a
+//! result in a colour a course and speed progression, with no lines
+//! between them) and the heart rate over a test on a result's
 //! page, with its levels marked as bands.
 //!
 //! What's worked out is apart from the drawing ([`Scale`], [`nice_range`],
@@ -9,7 +11,7 @@
 //! pixels.
 
 use crate::beeplog::{self, LevelRow};
-use crate::store::TestResult;
+use crate::store::{Kind, TestResult};
 use crate::tables::Prog;
 use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, TextStyle, Vec2, pos2};
 
@@ -67,6 +69,42 @@ pub fn series_color(m: u32, p: Prog) -> Color32 {
     }
 }
 
+/// The lines of tests on a treadmill, picked by the treadmill setting
+/// (by the options, or a fixed incline's half percents, from the fifth)
+/// and the course: a slate, a sea green, a rust, a plum, an olive and a brown.
+const TREADMILL: [Color32; 6] = [
+    Color32::from_rgb(0x5e, 0x72, 0x88),
+    Color32::from_rgb(0x2f, 0x8f, 0x6f),
+    Color32::from_rgb(0xb0, 0x56, 0x3a),
+    Color32::from_rgb(0x9c, 0x4f, 0x7a),
+    Color32::from_rgb(0x6b, 0x8e, 0x23),
+    Color32::from_rgb(0x8a, 0x70, 0x48),
+];
+
+/// The colour of a test type's line: [`series_color`] between two lines;
+/// on a treadmill one of [`TREADMILL`].
+pub fn kind_color((m, p, tm): Kind) -> Color32 {
+    if tm == 0 {
+        return series_color(m, p);
+    }
+    let own = match crate::link::tm_fixed(tm) {
+        None => (tm % 8 / 2) as usize,
+        // On by a colour every half a percent, so 1%, 2% and 3% differ.
+        Some(f) => 4 + (f / 5) as usize,
+    };
+    let other = usize::from(m != 20) + usize::from(p != Prog::STANDARD);
+    TREADMILL[(own + other) % TREADMILL.len()]
+}
+
+/// What the key calls a test type's line: [`series_label`], and on a
+/// treadmill "20 m, Treadmill (braking, air)".
+pub fn kind_label((m, p, tm): Kind) -> String {
+    match super::results::treadmill_label(tm) {
+        Some(t) => format!("{}, {t}", series_label(m, p)),
+        None => series_label(m, p),
+    }
+}
+
 /// What the key calls a line: "20 m", and on other speeds than the
 /// standard ones "20 m, 8.0, 8.5, 9.0... km/h".
 pub fn series_label(m: u32, p: Prog) -> String {
@@ -118,12 +156,24 @@ pub fn nice_range(lo: f64, hi: f64, step: f64) -> (f64, f64) {
 }
 
 /// A course's results on one speed progression over time, oldest first:
-/// (when, Unix s; shuttles completed in all).
+/// (when, Unix s; where its score is in levels, `Entry::level_position`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Series {
     pub m: u32,
     pub p: Prog,
-    pub points: Vec<(i64, u32)>,
+    /// Its treadmill setting, as a test type has it (`link::tm_kind`; 0
+    /// between two lines).
+    pub tm: u32,
+    pub points: Vec<(i64, f64)>,
+    /// Each point's result, by its log's file name.
+    pub files: Vec<String>,
+}
+
+impl Series {
+    /// Its test type.
+    pub fn kind(&self) -> Kind {
+        (self.m, self.p, self.tm)
+    }
 }
 
 /// The progress chart's lines: one for each course and speed progression
@@ -138,37 +188,63 @@ pub fn progress_series(results: &[TestResult]) -> Vec<Series> {
         15 => 1,
         _ => 2,
     };
-    let mut keys: Vec<(u32, Prog)> = results.iter().map(|r| (r.entry.m, r.entry.p)).collect();
-    keys.sort_by_key(|&(m, p)| (rank(m), m, p));
+    let mut keys: Vec<Kind> = results.iter().map(|r| r.entry.kind()).collect();
+    keys.sort_by_key(|&(m, p, tm)| (rank(m), m, p, tm));
     keys.dedup();
     keys.into_iter()
-        .filter_map(|(m, p)| {
-            let mut points: Vec<(i64, u32)> = results
+        .filter_map(|(m, p, tm)| {
+            let mut dots: Vec<((i64, f64), String)> = results
                 .iter()
-                .filter(|r| r.entry.m == m && r.entry.p == p)
-                .map(|r| (r.entry.t.div_euclid(1000), r.entry.total_shuttles()))
+                .filter(|r| r.entry.kind() == (m, p, tm))
+                .map(|r| {
+                    let at = (r.entry.t.div_euclid(1000), r.entry.level_position());
+                    (at, r.entry.f.clone())
+                })
                 .collect();
-            points.sort();
-            (!points.is_empty()).then_some(Series { m, p, points })
+            dots.sort_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let (points, files) = dots.into_iter().unzip();
+            let s = Series {
+                m,
+                p,
+                tm,
+                points,
+                files,
+            };
+            (!s.points.is_empty()).then_some(s)
         })
         .collect()
 }
 
 /// The progress chart's scale: from the first result to the last (a day
-/// either side when they're on one day), and the shuttles widened to tens
-/// with a little room above and below.
-pub fn progress_scale(series: &[Series]) -> Scale {
-    let all = || series.iter().flat_map(|s| s.points.iter());
-    let t0 = all().map(|p| p.0).min().unwrap_or(0) as f64;
-    let t1 = all().map(|p| p.0).max().unwrap_or(0) as f64;
-    let (t0, t1) = if t1 - t0 < 86_400.0 {
-        (t0 - 86_400.0, t1 + 86_400.0)
-    } else {
-        (t0, t1)
+/// either side when they're on one day), and the levels widened to whole
+/// ones with at least half a level of room above and below (never under
+/// 0). Over `range` (Unix s, from and to), when there's one: across from
+/// its start to its end, and up the levels of the results in it alone.
+pub fn progress_scale_in(series: &[Series], range: Option<(i64, i64)>) -> Scale {
+    let shown = |t: i64| range.is_none_or(|(a, b)| a <= t && t <= b);
+    let all = || {
+        series
+            .iter()
+            .flat_map(|s| s.points.iter())
+            .filter(move |p| shown(p.0))
     };
-    let lo = all().map(|p| p.1).min().unwrap_or(0) as f64;
-    let hi = all().map(|p| p.1).max().unwrap_or(0) as f64;
-    let (y0, y1) = nice_range((lo - 3.0).max(0.0), hi + 3.0, 10.0);
+    let (t0, t1) = match range {
+        Some((a, b)) => (a as f64, b as f64),
+        None => {
+            let t0 = all().map(|p| p.0).min().unwrap_or(0) as f64;
+            let t1 = all().map(|p| p.0).max().unwrap_or(0) as f64;
+            if t1 - t0 < 86_400.0 {
+                (t0 - 86_400.0, t1 + 86_400.0)
+            } else {
+                (t0, t1)
+            }
+        }
+    };
+    let ys = || all().map(|p| p.1).filter(|y| y.is_finite());
+    let lo = ys().fold(f64::INFINITY, f64::min);
+    let hi = ys().fold(f64::NEG_INFINITY, f64::max);
+    let (lo, hi) = if lo <= hi { (lo, hi) } else { (0.0, 0.0) };
+    let (y0, y1) = nice_range((lo - 0.5).max(0.0), hi + 0.5, 1.0);
     Scale {
         x0: t0,
         x1: t1,
@@ -336,19 +412,51 @@ pub fn date_labels(
     }
 }
 
-/// The progress chart, `height` points high, the page's width.
-pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+/// The progress chart, `height` points high, the page's width; its
+/// response, which a tap on it opens it on a page of its own with.
+pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) -> egui::Response {
+    progress_in(ui, series, height, None, None).0
+}
+
+/// How near a tap must be to a dot to pick it, in points.
+pub const PICK_RADIUS: f32 = 24.0;
+
+/// The dot nearest `at`, of those at `dots`, when it's within `radius`.
+pub fn nearest(dots: &[Pos2], at: Pos2, radius: f32) -> Option<usize> {
+    dots.iter()
+        .enumerate()
+        .map(|(i, d)| (i, d.distance(at)))
+        .filter(|&(_, d)| d <= radius)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// The progress chart over `range` (Unix s, from and to; `None` for from
+/// the first result to the last), `height` points high, the page's width,
+/// with the result `picked` (its log's file name) ringed. Its response,
+/// and the result whose dot was tapped.
+pub fn progress_in(
+    ui: &mut egui::Ui,
+    series: &[Series],
+    height: f32,
+    range: Option<(i64, i64)>,
+    picked: Option<&str>,
+) -> (egui::Response, Option<String>) {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
     let plot = Rect::from_min_max(
         rect.min + Vec2::new(margins().0, 8.0),
         rect.max - Vec2::new(8.0, margins().1),
     );
-    let scale = progress_scale(series);
-    y_grid(ui, plot, &scale, y_step(&scale, 10.0));
+    let shown = |t: i64| range.is_none_or(|(a, b)| a <= t && t <= b);
+    let scale = progress_scale_in(series, range);
+    // A line at each level (every 2, 4... when there are many).
+    y_grid(ui, plot, &scale, y_step(&scale, 1.0));
     let painter = ui.painter();
     let font = TextStyle::Small.resolve(ui.style());
     let weak = ui.visuals().weak_text_color();
-    // The first and last results' dates, under their ends.
+    // The dates under its ends: the first and last results', or the
+    // range's.
     let date = |t: f64| {
         crate::health::local(t as i64).map_or_else(String::new, |l| {
             format!(
@@ -361,8 +469,17 @@ pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) {
     let all: Vec<i64> = series
         .iter()
         .flat_map(|s| s.points.iter().map(|p| p.0))
+        .filter(|&t| shown(t))
         .collect();
-    if let (Some(&first), Some(&last)) = (all.iter().min(), all.iter().max()) {
+    let ends = match range {
+        Some((a, b)) => Some((a, b)),
+        None => all
+            .iter()
+            .min()
+            .zip(all.iter().max())
+            .map(|(&a, &b)| (a, b)),
+    };
+    if let Some((first, last)) = ends {
         let y = plot.bottom() + 3.0;
         let at = |t: i64| scale.at(plot, t as f64, scale.y0).x;
         let width = |text: &str| {
@@ -382,20 +499,37 @@ pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) {
             painter.text(pos2(x, y), align, text, font.clone(), weak);
         }
     }
+    let mut dots = Vec::new();
+    let mut ring = None;
     for s in series {
-        let color = series_color(s.m, s.p);
-        let points: Vec<Pos2> = s
-            .points
-            .iter()
-            .map(|&(t, n)| scale.at(plot, t as f64, f64::from(n)))
-            .collect();
-        if points.len() > 1 {
-            painter.add(Shape::line(points.clone(), Stroke::new(2.0_f32, color)));
-        }
-        for p in points {
+        let color = kind_color(s.kind());
+        for (&(t, y), f) in s.points.iter().zip(&s.files) {
+            if !shown(t) {
+                continue;
+            }
+            let p = scale.at(plot, t as f64, y);
+            // Dots alone: a line between them would say the score went up
+            // or down in between, which no test says.
             painter.circle_filled(p, 3.5, color);
+            if picked == Some(f.as_str()) {
+                ring = Some((p, color));
+            }
+            dots.push((p, f));
         }
     }
+    if let Some((p, color)) = ring {
+        painter.circle_stroke(p, 7.0, Stroke::new(2.0_f32, color));
+    }
+    let tapped = response
+        .clicked()
+        .then(|| response.interact_pointer_pos())
+        .flatten()
+        .and_then(|at| {
+            let at_dots: Vec<Pos2> = dots.iter().map(|d| d.0).collect();
+            nearest(&at_dots, at, PICK_RADIUS)
+        })
+        .map(|i| dots[i].1.clone());
+    (response, tapped)
 }
 
 /// The heart rate chart, `height` points high, the page's width: the
@@ -507,13 +641,14 @@ pub fn heart_rate_in(
     }
 }
 
-/// A key under a chart: a short line in each colour and what it is.
+/// A key under a chart: a dot in each colour (as the chart's results)
+/// and what it is.
 pub fn legend(ui: &mut egui::Ui, items: &[(Color32, String)]) {
     ui.scope(|ui| legend_lines(ui, items));
 }
 
 fn legend_lines(ui: &mut egui::Ui, items: &[(Color32, String)]) {
-    const SWATCH: f32 = 18.0;
+    const SWATCH: f32 = 10.0;
     const GAP: f32 = 6.0;
     // Its lines a line apart (a row is a touch's height at the least).
     ui.spacing_mut().interact_size.y = 0.0;
@@ -536,10 +671,8 @@ fn legend_lines(ui: &mut egui::Ui, items: &[(Color32, String)]) {
                 egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text.as_str())
             });
             let y = rect.center().y;
-            ui.painter().line_segment(
-                [pos2(rect.left(), y), pos2(rect.left() + SWATCH, y)],
-                Stroke::new(3.0_f32, *color),
-            );
+            ui.painter()
+                .circle_filled(pos2(rect.left() + SWATCH / 2.0, y), 4.0, *color);
             let at = pos2(rect.left() + SWATCH + GAP, y - galley.size().y / 2.0);
             ui.painter().galley(at, galley, ui.visuals().text_color());
         }
@@ -569,9 +702,12 @@ mod tests {
                 dur: 0,
                 max: 0,
                 avg: 0,
+                late: None,
+                tm: 0,
             },
             log: LogState::Complete,
             edited: None,
+            note: String::new(),
         }
     }
 
@@ -611,33 +747,25 @@ mod tests {
         let series = progress_series(&results);
         assert_eq!(series.len(), 2);
         assert_eq!(series[0].m, 20);
+        // Up the level axis: 8.1 and 9.4, each level 11 shuttles on 20 m.
         assert_eq!(
             series[0].points,
-            vec![
-                (
-                    1_000_000,
-                    crate::tables::total_shuttles(20, 8, 1, Prog::STANDARD)
-                ),
-                (
-                    3_000_000,
-                    crate::tables::total_shuttles(20, 9, 4, Prog::STANDARD)
-                ),
-            ]
+            vec![(1_000_000, 8.0 + 1.0 / 11.0), (3_000_000, 9.0 + 4.0 / 11.0)]
         );
         assert_eq!(series[1].m, 15);
         assert_eq!(series[1].points.len(), 1);
         assert!(progress_series(&results[1..2]).iter().all(|s| s.m == 15));
 
-        let scale = progress_scale(&series);
+        let scale = progress_scale_in(&series, None);
         assert_eq!((scale.x0, scale.x1), (1_000_000.0, 3_000_000.0));
         // Every point is on the chart, on round lines.
         for s in &series {
-            for &(_, n) in &s.points {
-                assert!(scale.y0 < f64::from(n) && f64::from(n) < scale.y1);
+            for &(_, y) in &s.points {
+                assert!(scale.y0 < y && y < scale.y1);
             }
         }
-        assert_eq!(scale.y0 % 10.0, 0.0);
-        assert_eq!(scale.y1 % 10.0, 0.0);
+        // Whole levels, from 15 m's 6.2 to 20 m's 9.4.
+        assert_eq!((scale.y0, scale.y1), (5.0, 10.0));
     }
 
     #[test]
@@ -662,14 +790,12 @@ mod tests {
                 (15, pr(1), 1)
             ]
         );
-        // Each counted on its own tables: 9.4 is 76 shuttles on the
-        // standard speeds and 80 on 8.5, 9.5, 10.0... (node, lib.js).
-        assert_eq!(series[0].points, vec![(4_000_000, 76)]);
-        assert_eq!(series[1].points[1], (6_000_000, 80));
-        assert_eq!(
-            series[3].points,
-            vec![(5_000_000, 9 + 10 + 11 + 11 + 12 + 12 + 1)]
-        );
+        // Each on its own tables: 9.4 is 4 of level 9's 11 shuttles on the
+        // standard speeds and on 8.5, 9.5, 10.0... (node, lib.js); 7.1 on
+        // 15 m's 8.0, 8.5, 9.0... one of 13.
+        assert_eq!(series[0].points, vec![(4_000_000, 9.0 + 4.0 / 11.0)]);
+        assert_eq!(series[1].points[1], (6_000_000, 9.0 + 4.0 / 11.0));
+        assert_eq!(series[3].points, vec![(5_000_000, 7.0 + 1.0 / 13.0)]);
         // Each line its own colour, and its own words in the key.
         let colors: Vec<Color32> = series.iter().map(|s| series_color(s.m, s.p)).collect();
         for (i, c) in colors.iter().enumerate() {
@@ -719,11 +845,16 @@ mod tests {
         let police = series.iter().position(|s| s.p.is_police()).unwrap();
         assert_eq!((series[police].m, series[police].points.len()), (15, 1));
         assert_eq!(series[police - 1].p, pr(1), "after 15 m on the presets");
-        assert_eq!(series[police].points, vec![(10_000_000, 7 + 8 + 8 + 8 + 4)]);
+        // 5.4: four of the police test's level 5's shuttles.
+        let n5 = crate::tables::POLICE_TABLE[4].0;
+        assert_eq!(
+            series[police].points,
+            vec![(10_000_000, 5.0 + 4.0 / f64::from(n5))]
+        );
         assert_eq!(series_label(15, Prog::POLICE), "15 m, UK police test");
         // 8.5, 9.0, 9.5... (4): its own line and colour, shown before 8.5,
         // 9.5, 10.0... (2), as Settings has them, and counted on its own
-        // tables (9.4 is 8 + 8 + 8 + 9 + 9 + 10 + 10 + 11 + 4 on 20 m).
+        // tables (9.4 is 4 of level 9's 11 shuttles on 20 m).
         let mut r = on(11_000_000, 20, 0, 9, 4);
         r.entry.p = pr(4);
         more.push(r);
@@ -733,10 +864,7 @@ mod tests {
             &keys[..4],
             [(20, pr(0)), (20, pr(4)), (20, pr(2)), (20, custom)]
         );
-        assert_eq!(
-            series[1].points,
-            vec![(11_000_000, 8 + 8 + 8 + 9 + 9 + 10 + 10 + 11 + 4)]
-        );
+        assert_eq!(series[1].points, vec![(11_000_000, 9.0 + 4.0 / 11.0)]);
         assert_eq!(series_label(20, pr(4)), "20 m, 8.5, 9.0, 9.5... kmh");
         for (m, p) in keys {
             assert_ne!(series_color(m, p), HEART);
@@ -744,9 +872,43 @@ mod tests {
     }
 
     #[test]
+    fn a_tap_picks_the_nearest_dot_near_enough() {
+        let dots = [pos2(10.0, 10.0), pos2(40.0, 10.0), pos2(100.0, 100.0)];
+        assert_eq!(nearest(&dots, pos2(22.0, 10.0), PICK_RADIUS), Some(0));
+        assert_eq!(nearest(&dots, pos2(28.0, 12.0), PICK_RADIUS), Some(1));
+        assert_eq!(nearest(&dots, pos2(70.0, 60.0), PICK_RADIUS), None);
+        assert_eq!(nearest(&[], pos2(0.0, 0.0), PICK_RADIUS), None);
+    }
+
+    #[test]
+    fn a_range_spans_the_chart_and_its_results_set_the_levels() {
+        let results = vec![
+            result(1_000_000, 20, 4, 1),
+            result(5_000_000, 20, 8, 1),
+            result(6_000_000, 20, 9, 4),
+        ];
+        let series = progress_series(&results);
+        assert_eq!(
+            series[0].files,
+            [
+                "beeptest.1000000.csv",
+                "beeptest.5000000.csv",
+                "beeptest.6000000.csv"
+            ]
+        );
+        // From the range's start to its end, up the levels of the two in
+        // it (8.1 and 9.4), not the 4.1 before it.
+        let s = progress_scale_in(&series, Some((4_000_000, 7_000_000)));
+        assert_eq!((s.x0, s.x1), (4_000_000.0, 7_000_000.0));
+        assert_eq!((s.y0, s.y1), (7.0, 10.0));
+        let all = progress_scale_in(&series, None);
+        assert_eq!((all.y0, all.y1), (3.0, 10.0));
+    }
+
+    #[test]
     fn one_day_of_results_still_spreads_across() {
         let series = progress_series(&[result(5_000_000, 20, 5, 1)]);
-        let scale = progress_scale(&series);
+        let scale = progress_scale_in(&series, None);
         assert_eq!(scale.x1 - scale.x0, 2.0 * 86_400.0);
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0));
         assert_eq!(scale.at(rect, 5_000_000.0, scale.y0).x, 50.0);

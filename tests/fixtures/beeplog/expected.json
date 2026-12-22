@@ -30,7 +30,7 @@
   "csv": "clock.csv"
  },
  "after-end": {
-  "resultText": "20m beep test result 1.7, 140 m",
+  "resultText": "20m beep test result 2.0, 140 m",
   "fileBase": "beeptest-20m-2026-06-10-11-00",
   "tcx": "after-end.tcx",
   "tcx50": "after-end.min50.tcx",
@@ -51,7 +51,7 @@
   "csv": "custom.csv"
  },
  "police": {
-  "resultText": "15m beep test result 13.12, 1875 m",
+  "resultText": "15m beep test result 17.14, 2670 m",
   "fileBase": "beeptest-15m-2026-06-16-11-00",
   "tcx": "police.tcx",
   "tcx50": "police.min50.tcx",

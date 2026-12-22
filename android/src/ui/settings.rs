@@ -1,13 +1,13 @@
-//! The Settings page, as blink's: the test's settings ("Beep test",
-//! `ui/test_settings.rs`: distance, speeds, GPS speed, Beep on the phone,
-//! Levels on the test ring), the theme, light, dark or the phone's
-//! (`Store::theme`, applied each frame by [`Themer`], with
-//! `platform::system_dark` and `platform::light_bars` for the status bar's
-//! icons); "Connect to the watch directly, without Gadgetbridge" with the
-//! pop-up that picks the watch (`watch_ble::settings` / `save`,
-//! `platform::keep_watch`, `platform::scan_watches`,
-//! `watch_ble::found_watches`, the Nearby devices permission); and the
-//! app's version (`CARGO_PKG_VERSION`).
+//! The Settings page, as blink's: what sets the test ("Beep test",
+//! `ui/test_settings.rs`: distance, speeds, treadmill, Auto stop) and the
+//! heart rate. Technical settings, the menu's next page
+//! (`ui/technical.rs`), has the theme from here ([`theme`]: light,
+//! dark or the phone's, `Store::theme`, applied each frame by [`Themer`],
+//! with `platform::system_dark` and `platform::light_bars` for the status
+//! bar's icons) and "Connect to the watch directly, without Gadgetbridge"
+//! ([`watch`]) with the pop-up that picks the watch (`watch_ble::settings` / `save`, `platform::keep_watch`,
+//! `platform::scan_watches`, `watch_ble::found_watches`, the Nearby devices
+//! permission), and the App box with the version and build date.
 
 use super::{App, Dialog, card, chip, dialog, section, toggle};
 use crate::platform;
@@ -80,16 +80,8 @@ impl Themer {
     }
 }
 
-/// Draws the page.
-pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
-    section(ui, "Beep test");
-    super::test_settings::show(app, ui);
-
-    ui.add_space(12.0);
-    section(ui, "Heart rate");
-    super::heart::show(app, ui);
-
-    ui.add_space(12.0);
+/// The theme's card, on Technical settings.
+pub(super) fn theme(app: &mut App, ui: &mut egui::Ui) {
     section(ui, "Theme");
     card(ui, |ui| {
         // Close together: three short choices don't need a full touch
@@ -106,18 +98,21 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     });
+}
+
+/// Draws the page.
+pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
+    section(ui, "Beep test");
+    super::test_settings::show(app, ui);
 
     ui.add_space(12.0);
-    section(ui, "Watch");
-    watch(app, ui);
-
-    ui.add_space(12.0);
-    ui.label(RichText::new(format!("Beep Test {}", env!("CARGO_PKG_VERSION"))).weak());
+    section(ui, "Heart rate");
+    super::heart::show(app, ui);
 }
 
 /// How the phone reaches the watch: through Gadgetbridge (the default), or
 /// connected directly, with the watch it connects to and how that's going.
-fn watch(app: &mut App, ui: &mut egui::Ui) {
+pub(super) fn watch(app: &mut App, ui: &mut egui::Ui) {
     let saved = watch_ble::settings();
     let mut settings = saved.clone();
     let mut pick = false;
@@ -166,24 +161,44 @@ fn watch(app: &mut App, ui: &mut egui::Ui) {
         );
     });
     if settings.direct != saved.direct {
-        if let Err(e) = watch_ble::save(&settings) {
-            app.error = Some(format!("Couldn't save the setting: {e}"));
-        } else if settings.direct {
-            if !platform::bluetooth_allowed() {
-                platform::request_bluetooth();
-            }
-            pick |= settings.watch.is_none();
-        } else if matches!(app.dialog, Some(Dialog::Picker { .. })) {
-            app.close_dialog();
-        }
-        platform::keep_watch();
+        pick |= set_direct(app, settings.direct);
     }
     if pick {
-        app.dialog = Some(Dialog::Picker {
-            since: Instant::now(),
-            scanning: false,
-        });
+        open_picker(app);
     }
+}
+
+/// Connects to the watch directly (`direct`), or through Gadgetbridge:
+/// saved, Bluetooth asked for when it isn't allowed yet, and the link
+/// started or stopped. True when there's no watch picked to connect to
+/// directly, so the picker should open. (Technical settings' switch, and
+/// the Status page's Connection row.)
+pub(super) fn set_direct(app: &mut App, direct: bool) -> bool {
+    let settings = watch_ble::Settings {
+        direct,
+        ..watch_ble::settings()
+    };
+    let mut pick = false;
+    if let Err(e) = watch_ble::save(&settings) {
+        app.error = Some(format!("Couldn't save the setting: {e}"));
+    } else if direct {
+        if !platform::bluetooth_allowed() {
+            platform::request_bluetooth();
+        }
+        pick = settings.watch.is_none();
+    } else if matches!(app.dialog, Some(Dialog::Picker { .. })) {
+        app.close_dialog();
+    }
+    platform::keep_watch();
+    pick
+}
+
+/// Opens the picker of watches to connect to directly.
+pub(super) fn open_picker(app: &mut App) {
+    app.dialog = Some(Dialog::Picker {
+        since: Instant::now(),
+        scanning: false,
+    });
 }
 
 /// A small chip to tap.
@@ -265,7 +280,7 @@ pub(super) fn picker(app: &mut App, ctx: &egui::Context) {
                 };
                 let row = egui::Button::new(RichText::new(format!("⌚ {}  ·  {signal}", w.name)))
                     .frame(false)
-                    .min_size(Vec2::new(ui.available_width(), 40.0));
+                    .min_size(Vec2::new(ui.available_width(), 32.0));
                 if ui.add(row).clicked() {
                     picked = Some(w.clone());
                 }

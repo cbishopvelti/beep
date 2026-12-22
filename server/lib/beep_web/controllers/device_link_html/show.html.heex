@@ -1,0 +1,15 @@
+<Layouts.app flash={@flash} current_scope={@current_scope}>
+  <div class="mx-auto max-w-sm space-y-4 text-center">
+    <.header>
+      Sign in Beep Test on this phone
+      <:subtitle>
+        Open the app with this code, or type it in on its Servers page.
+      </:subtitle>
+    </.header>
+    <p id="link-code" class="font-mono text-3xl tracking-widest">{@code}</p>
+    <a id="open-app" href={@intent_url} class="btn btn-primary w-full">Open Beep Test</a>
+    <p class="text-sm text-base-content/70">
+      Not opening? Try <a id="open-app-direct" href={@app_url} class="link">this link</a>, or type the code in.
+    </p>
+  </div>
+</Layouts.app>

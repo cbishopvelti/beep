@@ -39,7 +39,9 @@ show under **Connect** (disconnect it in Gadgetbridge, or turn off the
 4. When you can no longer reach the line in time, **press the button** and choose
    **Stop & save**. The moment you pressed the button is what counts, so take your time
    in the menu. Your result is shown as `level.shuttle` (the last shuttle you completed),
-   with total distance and average / max heart rate.
+   with total distance and average / max heart rate. A level run to its end counts as the
+   next level reached: stopping after level 6's last shuttle scores 7.0, not 6.9 (from watch
+   app 0.0.19; older results show that way too).
 5. To abandon a test instead (a false start, say), choose **Cancel test**: nothing is
    saved and its heart rate log is deleted.
 6. Past results are under **Results** in the menu, where you can also delete them.
@@ -50,6 +52,88 @@ Turn on **GPS speed** in the menu to show live GPS speed on the test screen and 
 and position in the log (and the TCX export). It is off by default: on 20 m / 15 m shuttles
 GPS speed lags and is only accurate to a few metres, it rarely gets a fix indoors, and it
 uses a lot of battery. The target speed for the level is always shown.
+
+### Auto stop (turn detection)
+
+The beep test's rule is that you're out after two beeps in a row that you don't reach the line
+for. With **Auto stop** on (the menu: **Off**, **Warn only**, or **1** to **5 late**; **2 late**
+at first) the watch's compass watches you turn at each end, and stops the test for you:
+
+* The compass sees which way you're facing. In the middle of each shuttle (where you must be
+  running that way) the watch learns what "out" and "back" look like, so it works whichever way
+  the course lies and however you wear the watch. Its reading is averaged over a second, so the
+  swing of your arm evens out, and readings while the watch buzzes are left out (the motor is a
+  magnet).
+* You must have turned by about 1.5 s after a beep. If you haven't (or you've stopped), it's a
+  late beep: **two short buzzes**, and the test screen says **LATE 1/2** in red.
+* Turn in time for the next beep and the count starts again. That many late in a row stops
+  the test: the score is the last shuttle you reached in time (the time and heart rate log run
+  to when it stopped), and the result says "stopped: 2 late".
+* **Count late** (the menu, **In a row** at first) can count late beeps **In test** instead:
+  that many in the whole test stop it, even with beeps made in between.
+* **Warn only** gives the same two buzzes for each late beep (the screen says **LATE 3**, how
+  many in a row) but never stops the test.
+* Until the watch can tell out from back clearly (the first shuttle or two, or if the compass
+  can't, near steel or with the watch badly placed), no beep counts as late: it never stops a
+  test it isn't sure about. Stop & save works as ever.
+
+The Beep Test phone app sets it with the rest (Settings, Auto stop), shows a late beep on its
+Test page while it follows the watch, and says on a result that Auto stop ended it.
+
+**On the phone alone.** A test the phone runs with no watch does the same with the phone's own
+sensors, when the phone is on you (a pocket, an armband, your hand; it has to stay unlocked
+for the beeps anyway):
+
+* Its gyro and accelerometer give its orientation, which turns half a circle with you at each
+  end. As on the watch, it learns "out" and "back" mid-shuttle and averages over a second.
+* A late beep is **two short, low beeps**, and the Test page says **Late for the beep: 1 of 2**.
+  The test stops at the same number in a row, scored the same way, and the result says so.
+* If the phone is still (on the floor, on a bench) for 4 s, it isn't on you: the page says
+  **Phone isn't on you: Auto stop is off**, and no beep counts as late until it moves with you
+  again. Standing at the line before the start doesn't count.
+* With the watch, it's the watch's detection, not the phone's.
+
+### Treadmill
+
+Turn on **Treadmill** in the menu (or in the phone app's Settings) to run the test on a treadmill
+instead of between two lines. You run without stopping, at each level's speed, and the treadmill's
+incline makes up for the turns you no longer do:
+
+* At each end you speed up again from a stop: the kinetic energy ½ m v², once a shuttle. Running
+  a shuttle's length L up a slope takes m g L sin a, so the slope that takes as much work has
+  **sin a = v² / (2 g L)** (your weight drops out). The incline shown is its grade, 100 tan a, to
+  one decimal.
+* Two options, in the phone app's Settings under Treadmill (both on at first; the watch follows
+  them, but only the phone sets them): **Count braking too**, as stopping takes work from your
+  muscles as well, with a **Braking effort** slider for how much of it (5 to 100%; all of it at
+  first): all of it is twice the work in the slope (sin a = v² / (g L)), half 1.5 times, and **Count air resistance**, the air you don't push through on a
+  treadmill: its drag, ½ ρ C<sub>d</sub>A v², as a slope for your **Body weight** (set under it,
+  70 kg at first), sin a = ½ ρ C<sub>d</sub>A v² / (m g), with ρ 1.225 kg/m³ and C<sub>d</sub>A
+  0.4 m². It grows with the square of the speed: about 0.2% at 8 km/h, 0.9% at 18.5 for 70 kg.
+
+  | | 20 m, level 1 (8 km/h) | 20 m, level 21 (18.5 km/h) | 15 m, level 1 | 15 m, level 21 |
+  |---|---|---|---|---|
+  | Speeding up only | 1.3% | 6.7% | 1.7% | 9.0% |
+  | Braking too | 2.5% | 13.6% | 3.4% | 18.2% |
+  | Air too (70 kg) | 1.4% | 7.7% | 1.9% | 10.0% |
+  | Braking and air (the default, 70 kg) | 2.7% | 14.5% | 3.5% | 19.2% |
+* Or a fixed incline (the phone's **Fixed incline** switch under Treadmill, then the **Incline**
+  box, 0.0% to 15.0%, typed or stepped by 0.1%): the same at every level, and the options
+  don't apply.
+* The countdown says what to set the treadmill to for level 1 ("8.0km/h 2.7%"). While it runs,
+  the test screen shows the level's incline where the distance was (the distance moves beside the
+  time), and on a level's last shuttle the line under the bars says the next level's speed and
+  incline ("NEXT 9.0km/h 3.4%"), to set at the three buzzes.
+* The phone's **Shuttle beeps** switch under Treadmill turns the beep and buzz for each shuttle
+  off, keeping each level's (when the incline changes) and the targets' bells.
+* There are no turns to see, so Auto stop (turn detection) is off whatever it's set to: stop the
+  test yourself when you can't keep up.
+* The start screen says **Treadmill**, and the result says "on a treadmill" (`tm` in Results).
+  Each result keeps the setting it ran with (options, fixed incline, weight): the phone's
+  Results page has a filter chip for each, such as "20 m · Treadmill (braking, air)" or
+  "20 m · Treadmill 2.0%", and Best compares a result only with its own.
+* It leaves out the extra speed between turns that the turns cost you in the real test.
+  Treadmills often stop at 12% or 15%: past that, set the most yours has.
 
 ### Buttons and swipes
 
@@ -88,51 +172,33 @@ level 2 every level adds 0.5 km/h:
 With the default speeds, both courses use the standard tables below. Each level lasts
 about a minute, so the 15 m course has more shuttles per level:
 
-| Level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 20 m | 7 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 16 |
-| 15 m | 9 | 10 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 20 | 21 |
-
-* **20 m** is the standard multistage fitness test (Léger / UK beep test).
-* **15 m** follows the FitnessGram 15 m PACER lap counts.
-
-With the other speeds, each level has the fewest shuttles that take over a minute, which
-is the rule the standard 20 m table follows:
-
-| Level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 20 m, 8, 8.5 | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 |
-| 15 m, 8, 8.5 | 9 | 10 | 11 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 |
-| 20 m, 8.5, 9 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 16 |
-| 15 m, 8.5, 9 | 10 | 11 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 | 21 |
-| 20 m, 8.5, 9.5 | 8 | 8 | 9 | 9 | 10 | 10 | 11 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 | 14 | 15 | 15 | 16 | 16 | 16 |
-| 15 m, 8.5, 9.5 | 10 | 11 | 12 | 12 | 13 | 13 | 14 | 14 | 15 | 16 | 16 | 17 | 17 | 18 | 18 | 19 | 19 | 20 | 21 | 21 | 22 |
-
-### The UK police 15 m test
-
-**Speeds** also offers **Police 15m**: the 15 m bleep test UK police forces use for fitness
-(the job-related fitness test). It has its own table, not a progression: 13 levels, each with
-its own number of shuttles and its own time for a shuttle, and it is always run on 15 m.
-Choosing it sets **Course** to 15m; stepping **Course** to another length puts **Speeds** back
-to 8, 9. The start screen says "UK police test", and a result is shown and listed as a police
-one.
-
-| Level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Shuttles | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 10 | 11 | 11 | 12 | 12 |
-| Seconds a shuttle | 6.9 | 6.4 | 6.1 | 5.6 | 5.5 | 5.13 | 4.97 | 4.78 | 4.59 | 4.39 | 4.16 | 3.92 | 3.85 |
-| km/h | 7.8 | 8.4 | 8.9 | 9.6 | 9.8 | 10.5 | 10.9 | 11.3 | 11.8 | 12.3 | 13.0 | 13.8 | 14.0 |
+| Level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Shuttles | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 10 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 |
+| Seconds a shuttle | 6.826 | 6.429 | 6.075 | 5.752 | 5.47 | 5.213 | 4.976 | 4.757 | 4.561 | 4.377 | 4.21 | 4.049 | 3.907 | 3.777 | 3.648 | 3.534 | 3.42 |
+| km/h | 7.9 | 8.4 | 8.9 | 9.4 | 9.9 | 10.4 | 10.9 | 11.4 | 11.8 | 12.3 | 12.8 | 13.3 | 13.8 | 14.3 | 14.8 | 15.3 | 15.8 |
 
 The speed is 15 m over the shuttle's time (15 × 3.6 / seconds, in km/h, to one decimal).
-All 13 levels take 619.5 s (10:19), 125 shuttles, 1875 m.
+All 17 levels take 813.2 s (13:33), 178 shuttles, 2670 m.
 
-Where the numbers come from: levels 1 to 5 are the College of Policing's timings, and
-**5.4** (level 5, shuttle 4: 35 shuttles, 525 m, 3:35, 215.1 s in) is its standard for
-officers. Levels 6 to 13 are the table commonly published beyond that, which the College
-doesn't give and which hasn't been checked against an official source, so a result past
-level 5 is a guide rather than an official one. The table is in one place on each side:
+Where the numbers come from: the College of Policing's own recording of the test (its
+practice MP3, `JRFT MSSR test_01.mp3`, linked from its job-related fitness standards page),
+timed beep by beep: a level's time is the time between the double beeps around it, over its
+shuttles. **5.4** (level 5, shuttle 4: 35 shuttles, 525 m, 215.71 s in, 3:36) is the College's
+standard for officers. The College's printed table (levels 1 to 5 only: 6.9, 6.4, 6.1, 5.6,
+5.5 s) rounds these, and its 5.6 s for level 4 is 5.75 s in the recording, which made level
+4 look almost as fast as level 5. Watch apps 0.0.8 to 0.0.20, 0.0.22 and 0.0.23 used that printed
+table for levels 1 to 5 and a third-party 15 m table for 6 to 13; 0.0.21 used the third-party
+table throughout. The table is in one place on each side:
 `POLICE_T` in `lib.js` and `POLICE_TABLE` in `android/src/tables.rs` (and
 `tests/fixtures/tables.json`, which checks they agree).
+
+The printed times are kept as a choice: **Police doc** in the watch's Speeds (after **UK
+police**), or the switch **Printed times for levels 1 to 5, not the recording's** under the
+phone's Speeds when the police test is chosen. It runs levels 1 to 5 on 6.9, 6.4, 6.1, 5.6 and
+5.5 s and the rest on the recording's times, with the same shuttles (`p` 5, `POLICE_DOC`; 5.4
+comes at 215.1 s, 3:35). Results on it are kept apart from the recording's, as "UK police
+(printed)". A watch app before 0.0.24 doesn't know it: the phone keeps the choice and says so.
 
 **Other courses and custom speeds** are set in the phone app's Settings: any course from
 5 to 50 m, and speeds that start at a given km/h and go up by the same amount every level
@@ -208,6 +274,7 @@ sync with the watch:
   and **Share TCX** and **Share CSV** (to Strava, Garmin Connect, a mail, ...), with the same
   option to leave out low-confidence readings as the download page.
 * A result's score can be corrected (below).
+* Results can sync with a Beep server of your own, and through it between phones (below).
 
 <p>
 <img src="https://raw.githubusercontent.com/cbishopvelti/beep/main/android/screenshots/results.png" width="240" alt="Results on the phone: a progress chart and a card per result">
@@ -249,7 +316,7 @@ the list. The watch takes one phone connection at a time, so disconnect it in Ga
 first. While the switch is on the app shows a quiet notification, which keeps the watch
 connected when the app is closed, and after the phone restarts. On Android 10 and 11, open the
 app once after the phone restarts (or Bluetooth is turned off and on): until then it can't look
-for the watch, and the app's Watch page says "Turn on Location to find it" while the phone's
+for the watch, and the app's Status page says "Turn on Location to find it" while the phone's
 Location is off.
 
 The watch takes one connection at a time from a computer too. To connect the App Loader or
@@ -262,7 +329,7 @@ back as soon as it's free.
 Connect to the watch first (above: through Gadgetbridge, **Allow Intents** must be on, since
 the watch says how the update went that way). Then on the app's **Watch** page, the **Watch
 app** row says which Beep Test the watch has and which the app has, with a button:
-**Install Beep Test** and the version the app carries (say **Install Beep Test 0.0.13**) when
+**Install Beep Test** and the version the app carries (say **Install Beep Test 0.0.14**) when
 the watch has never said (an older Beep Test, or none),
 **Update the watch app** when the app has a newer one, or **Send it again**. Keep the app open
 while it goes (a minute or two): the watch shows "Updating Beep Test", then starts again with
@@ -279,16 +346,17 @@ down where you can see it, and run. There are three rings: two thin ones and, in
 shuttles. The middle one is the shuttle you're running: it fills over one shuttle and drains over
 the next, turn about, reaching full or empty at each beep; the first shuttle of every level fills it. The innermost one is the whole test, a segment for
 each level: the levels you've run are filled, and the one you're running fills as you run its shuttles. It
-shows 10 levels (or as many as **Levels on the test ring** in Settings says), and when you get past them it
+shows 10 levels (or as many as **Test ring levels** in Settings says), and when you get past them it
 adds a segment for each new level and shares the circle out again, up to all the test's levels (21, the police
 test's 13). Each segment has its number in it: the shuttle's on the outer ring, the level's on the
 innermost. While you run, with a watch that hears your heart and your maximum heart rate set in Settings,
 the rings are in the colour of your heart rate as you ran each part: the two thin ones in a continuous range
 through the zones' colours, the wide one in one colour a zone. And
-the wide ring is as high as your heart rate was: a fifth of its width at half your maximum or less, all of it at
-your maximum, so it draws your heart rate through the test round the circle. Four thin dotted lines across
-it are where zones 2, 3, 4 and 5 begin (60, 70, 80 and 90% of your maximum): the ring changes colour as its top
-crosses one. The rings have nothing else written in them while you run, but for the UK police roles'
+the wide ring is as high as your heart rate was, on a scale of zones 1 to 5: empty at half your maximum or less
+(under zone 1 isn't shown), all of it at your maximum, so it draws your heart rate through the test round the
+circle. Four thin dotted lines across it are where zones 2, 3, 4 and 5 begin (60, 70, 80 and 90% of your
+maximum): the ring changes colour as its top crosses one. Once you go past your maximum, the scale grows to
+the highest you've reached: the zones' lines move down and a fifth line marks your maximum. The rings have nothing else written in them while you run, but for the UK police roles'
 standards (a segment's number is left out where a name or its tick is), with **Police role levels on the rings** on in Settings
 (it goes on when you choose the UK police test, and you can turn it on with any other speeds): on the innermost ring each standard has a tick where the test reaches it (5.4 for every officer,
 5.7 for dog handlers and the mounted branch, 6.3 for the support units, 7.6 for firearms officers,
@@ -331,7 +399,8 @@ next beep on. Pressing Back leaves the test running: Results says so, with the w
 **Correcting a score.** If the watch's score isn't the level you really reached (you stopped
 it late, say, or a shuttle was missed), tap **Edit** by the score on the result's page: **Level**
 and **Shuttle** with big **-** and **+**, only as far as that test goes (21.16 on the standard
-test, 13.12 on the police test, a table's last level's last shuttle), with what the score gives
+test, 13.12 on the police test, a table's last level's last shuttle; a level's last shuttle is
+the next level's 0, so Shuttle goes from 6.9 up to 7.0), with what the score gives
 ("7.3: 1080 m") and the recorded score under it. **Done** keeps it; **Cancel**, Back or a tap
 outside drop it. The recorded score is kept for good: the page says "Edited. Recorded: 8.1",
 with **Back to the recorded score**. The edited score is the one everywhere a score, level or
@@ -358,15 +427,34 @@ corrected on the phone only; the watch shows them.
   shuttles (32 s) and every later level ends 32 s later. Settings then says "Your own table"
   in place of the steppers, with **Start again from a starting speed** (it asks first) to
   go back to a start and an increase. The police test fixes Distance at 15 m (shown, not a choice, with why);
-  its line says the 5.4 standard too, and its Levels marks it, with a word on where levels 6
+  a switch under it picks the College's printed times for levels 1 to 5 over the recording's
+  ([above](#the-uk-police-15-m-test)); its line says the 5.4 standard too, and its Levels marks it, with a word on where levels 6
   and up come from. Other Speeds free Distance again. The Test page has the same Levels button
   beside the test it's about to run.
 * **Record GPS speed on the watch**, and **Beep on the phone**.
-* **Levels on the test ring**: how many levels the Test page's innermost ring shows, 1 to 21
-  with **-** and **+** (10 at first). One below 1 is **My best**: the highest level you've
-  reached so far on the distance and speeds you're running (on any test if you've none on
-  those, and 10 if you've no results yet), shown beside it ("My best (7)"). Either way the ring
-  grows when you go past it.
+* **Auto stop**: the watch stops a test after so many beeps in a row you're late to turn for
+  (**Off**, or 1 to 5 late, with **-** and **+**; 2 at first): [Auto stop](#auto-stop-turn-detection).
+  **Warn only** warns for each late beep without stopping the test, and **Count late beeps in the
+  whole test** counts them whether in a row or not (both need Beep Test 0.0.17 on a watch).
+  With a watch it needs Beep Test 0.0.15 there, and says so on an older one; a test on the
+  phone alone uses the phone's own sensors.
+* **Treadmill**: run the test on a treadmill ([Treadmill](#treadmill)). Under it while it's on:
+  **Fixed incline** (off: each level's own; on: an **Incline** box, 0.0% to 15.0%, typed or
+  stepped by 0.1%), and with each level's own
+  **Count braking too (stopping takes work as well)** with, while it's on, a **Braking effort**
+  slider for how much of it counts (5 to 100% by 5%; 100% at first; the watch needs Beep Test
+  0.0.20 for a share) and **Count air resistance** (both on at first) with **Body weight** (typed or stepped, 30 to 200 kg); and **Shuttle beeps** (on at
+  first): off, no beep on the phone or buzz on the watch for each shuttle, only each level's
+  and the targets' bells (the watch needs Beep Test 0.0.20 for its buzz). The Test page shows the
+  level's incline under its speed, and on a level's last shuttle the next level's speed and
+  incline; the countdown says level 1's. With "Its speed" said at each new level, the incline is
+  said after it ("Incline 3.4 percent"). Auto stop is hidden while it's on (there are no turns),
+  and results run on one say so. With a watch it needs Beep Test 0.0.16 there.
+* **Test ring levels**: how many levels the Test page's innermost ring shows, 1 to 21,
+  typed or with **-** and **+** (10 at first). Or **Test ring to my best**, a switch above it:
+  the highest level you've reached so far on the distance and speeds you're running (on any
+  test if you've none on those, and 10 if you've no results yet), shown beside it ("(level
+  7)"). Either way the ring grows when you go past it.
 * **Police role levels on the rings** (off at first; choosing the UK police test turns it on,
   and you can turn it on or off with any speeds): whether the Test page's rings name the level
   each police role needs, where it's reached. These are the College of Policing's recommended
@@ -375,7 +463,7 @@ corrected on the phone only; the watch shows them.
   at the same level and shuttle of that test (5.4 is level 5, shuttle 4, of whatever you run),
   as a guide: it isn't the same effort as the police test's 5.4.
 
-Distance, Speeds and GPS speed are the watch's settings too (Beep on the phone, Levels on
+Distance, Speeds, GPS speed, Treadmill and Auto stop are the watch's settings too (Beep on the phone, Levels on
 the test ring and Police role levels on the rings are the phone's alone): a change goes to the watch straight away, and the section
 says "not on the watch yet" until the watch has it. A change made on the watch shows on the
 phone. A watch app too old for another distance, custom speeds, the police test (one before
@@ -399,6 +487,19 @@ straight away if it's connected, or else at the next sync, which is as soon as t
 back in touch (even with the app closed). A result deleted on the watch (its **Results**
 menu, or the App Loader's download page) is deleted on the phone the next time they sync. A result the watch drops to make room
 for newer ones stays on the phone.
+
+### Syncing with a server
+
+The results can also sync with a Beep server of your own ([server/](server/README.md): an
+account, a Results page on the web, and the phone app's versions built and installed over
+adb). Start it, open its **Phones** page and press **Link a phone**, then on the phone open
+**Servers**, tap **Scan QR code** (or **Add a server** with its address, then type the code
+it shows and **Sign in**). Add as many servers as you like: **Use** switches between them,
+and each keeps its sign-in, so switching back needs no new code. Results, their heart rate
+logs, edited scores, notes and deletes go both ways between the server in use and every phone
+signed in to the account: when the app opens, on a pull to
+sync, after a result comes in or changes, and on **Sync now**. Signing out leaves the
+results on the phone.
 
 ## More
 

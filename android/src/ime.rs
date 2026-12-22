@@ -36,8 +36,9 @@ struct State {
     /// The word in the field as an `Ime::Preedit`, if any.
     composing: Option<String>,
     focus: Option<egui::Id>,
-    /// The fields that take a number ([`number`]).
-    numbers: Vec<egui::Id>,
+    /// The fields that take a number ([`number`]), and whether it can have
+    /// a decimal point ([`decimal`]).
+    numbers: Vec<(egui::Id, bool)>,
     ctx: Option<egui::Context>,
 }
 
@@ -48,6 +49,8 @@ pub enum Field {
     Text,
     /// A whole number: the number pad, with a Done key.
     Number,
+    /// A number with a decimal point: the number pad with its point.
+    Decimal,
 }
 
 impl Field {
@@ -56,6 +59,7 @@ impl Field {
         match self {
             Field::Text => 0,
             Field::Number => 1,
+            Field::Decimal => 2,
         }
     }
 }
@@ -102,8 +106,17 @@ pub fn drain(ctx: &egui::Context, events: &mut Vec<Event>) {
 /// frame it's drawn, before [`focused`].
 pub fn number(id: egui::Id) {
     let mut s = state();
-    if !s.numbers.contains(&id) {
-        s.numbers.push(id);
+    if !s.numbers.contains(&(id, false)) {
+        s.numbers.push((id, false));
+    }
+}
+
+/// The field `id` takes a number with a decimal point (see
+/// [`Field::Decimal`]): said each frame it's drawn, before [`focused`].
+pub fn decimal(id: egui::Id) {
+    let mut s = state();
+    if !s.numbers.contains(&(id, true)) {
+        s.numbers.push((id, true));
     }
 }
 
@@ -129,10 +142,11 @@ pub fn focused(focus: Option<egui::Id>, tapped: bool) -> Option<(i32, Field)> {
 }
 
 /// What the field `focus` holds, of the `numbers` and the rest.
-fn field(numbers: &[egui::Id], focus: Option<egui::Id>) -> Field {
-    match focus {
-        Some(id) if numbers.contains(&id) => Field::Number,
-        _ => Field::Text,
+fn field(numbers: &[(egui::Id, bool)], focus: Option<egui::Id>) -> Field {
+    match focus.and_then(|f| numbers.iter().find(|(id, _)| *id == f)) {
+        Some((_, true)) => Field::Decimal,
+        Some((_, false)) => Field::Number,
+        None => Field::Text,
     }
 }
 
@@ -376,9 +390,12 @@ mod tests {
     #[test]
     fn a_number_field_gets_the_number_pad() {
         let id = egui::Id::new("number");
-        assert_eq!(field(&[id], Some(id)), Field::Number);
-        assert_eq!(field(&[id], Some(egui::Id::new("words"))), Field::Text);
-        assert_eq!(field(&[id], None), Field::Text);
+        let point = egui::Id::new("incline");
+        let numbers = [(id, false), (point, true)];
+        assert_eq!(field(&numbers, Some(id)), Field::Number);
+        assert_eq!(field(&numbers, Some(point)), Field::Decimal);
+        assert_eq!(field(&numbers, Some(egui::Id::new("words"))), Field::Text);
+        assert_eq!(field(&numbers, None), Field::Text);
     }
 
     #[test]

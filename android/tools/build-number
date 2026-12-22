@@ -1,0 +1,44 @@
+#!/bin/sh
+# The phone app's build number: the third part of its version (0.1 -> 0.1.185), which the APK's
+# versionName, the App box in Technical settings and the server's Apps page all show.
+#
+# It's how many commits in this checkout's history changed what the APK is built from, so it goes
+# up by itself with every commit that changes the app, the same commit has the same number on any
+# machine, and nothing is committed for it (no file for two branches to both change). A tree with
+# changes that aren't committed yet gets the number their commit will.
+#
+#   build-number            prints it
+#   build-number --head     prints the last commit's, whatever has changed since
+#
+# It prints 0 where it can't tell: outside a git checkout (an unpacked tarball), or in a shallow
+# clone, which has only the end of the history (GitHub's checkout action needs `fetch-depth: 0`).
+set -e
+android=$(cd "$(dirname "$0")/.." && pwd)
+cd "$android/.."
+
+# What the APK is built from: the app's sources and Gradle files (the watch app it carries is one
+# of them, src/watch-app.json), and the table it shares with the server. Not the README, the tests
+# or the tools.
+paths() {
+  printf '%s\n' ':(top)android' ':(top)server/priv/client_schema' \
+    ':(top,exclude)android/README.md' ':(top,exclude)android/tests' \
+    ':(top,exclude)android/tools'
+}
+
+if ! git rev-parse --git-dir >/dev/null 2>&1 \
+  || [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" != false ] \
+  || ! git rev-parse -q --verify HEAD >/dev/null 2>&1; then
+  echo 0
+  exit 0
+fi
+
+# --full-history: every commit that changed them, down every side of every merge, so a merge never
+# has a lower number than either branch it joins.
+# shellcheck disable=SC2046
+count=$(git rev-list --count --full-history HEAD -- $(paths))
+# shellcheck disable=SC2046
+if [ "${1:-}" != --head ] \
+  && [ -n "$(git status --porcelain --untracked-files=all -- $(paths) 2>/dev/null | head -n 1)" ]; then
+  count=$((count + 1))
+fi
+echo "$count"

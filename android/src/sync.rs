@@ -99,7 +99,7 @@
 //!
 //! **The test settings** ([`crate::store::TestSettings`]: course, speeds,
 //! GPS speed, Beep on the phone) are the phone's, set on its Settings page
-//! ([`Input::SetTest`]; Levels on the test ring with [`Input::SetRing`] and
+//! ([`Input::SetTest`]; Test ring levels with [`Input::SetRing`] and
 //! Police role levels on the rings with [`Input::SetRoles`], its bell with
 //! [`Input::SetBell`] and Say at each new level with [`Input::SetSay`], the
 //! phone's alone, as Beep on the phone is), and the watch's: a change goes
@@ -134,7 +134,7 @@
 use crate::health;
 use crate::link::{self, HISTORY, Hist, MAX_HISTORY, MAX_LOG, Piece, State, WatchEvent};
 use crate::run::{self, Clock, Cue, Run};
-use crate::store::{LogState, RingLevels, Say, Store, TestSettings, WatchState};
+use crate::store::{LogState, Pending, RingLevels, Say, Store, TestSettings, WatchState};
 use crate::tables::{self, Prog, Score};
 use std::collections::BTreeMap;
 
@@ -156,7 +156,7 @@ pub const SET_TRIES: u32 = 3;
 const CONFIRMS: usize = 8;
 
 /// What happened, for the engine.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Input {
     /// The app opened or came back to the front: sync.
     Opened,
@@ -194,21 +194,40 @@ pub enum Input {
         gps: Option<bool>,
         beep: Option<bool>,
     },
-    /// The user changed Settings' "Levels on the test ring": saved with
+    /// The user changed Settings' "Test ring levels": saved with
     /// the test settings, the phone's alone (nothing goes to the watch).
     SetRing(RingLevels),
     /// The user turned Settings' "Police role levels on the rings" on or off:
     /// saved with the test settings, the phone's alone (nothing goes to
     /// the watch).
     SetRoles(bool),
-    /// The user turned Settings' "Bell at each role's level" on or off:
+    /// The user turned Settings' "Bell at each target and new PB" on or off:
     /// saved with the test settings, the phone's alone (nothing goes to
     /// the watch).
     SetBell(bool),
+    /// The user added, changed or deleted one of their own targets in the
+    /// Levels pop-up: all of them, as they are now (`crate::targets`),
+    /// saved with the test settings, the phone's alone (nothing goes to
+    /// the watch).
+    SetTargets(Vec<crate::targets::Target>),
     /// The user turned one of Settings' "Say at each new level" switches
     /// on or off (all three, as they are now): saved with the test
     /// settings, the phone's alone (nothing goes to the watch).
     SetSay(Say),
+    /// The user chose Settings' Auto stop (0 off, 1 to
+    /// [`link::MAX_MISS`] beeps missed in a row): saved with the test
+    /// settings and sent to the watch, whose turn detection does it
+    /// (pending until it says it has it, as the course; kept pending for a
+    /// watch app without it, which gets it once it's updated).
+    SetMiss(u8),
+    /// The user turned Settings' Treadmill on or off, or one of its
+    /// options (the whole setting, `link::TM_*` added up): saved with the test
+    /// settings and sent to the watch (pending as Auto stop, and kept
+    /// pending for a watch app without it).
+    SetTreadmill(u32),
+    /// The user changed how Auto stop counts: late beeps in the whole test
+    /// (`mt`), warnings only (`mw`). Saved and sent as Auto stop is.
+    SetLate { mt: bool, mw: bool },
     /// For the phone's test (`crate::run`): Start, Stop, the Test page
     /// showing, a frame.
     Test(run::Input),
@@ -220,6 +239,10 @@ pub enum Input {
     /// sent to a watch that takes it (see the module's docs). A score its
     /// test can't have, or a result that isn't there, changes nothing.
     Edit { f: String, score: Option<Score> },
+    /// The user typed a note on result `f`'s page ([`Store::set_note`]; an
+    /// empty one takes it off). The phone's alone: nothing goes to the
+    /// watch.
+    Note { f: String, note: String },
 }
 
 /// What [`Engine::handle`] says to do.
@@ -229,12 +252,16 @@ pub struct Output {
     pub lines: Vec<String>,
     /// The test's cues to play now, in order: those the test settings let
     /// play ([`Cue::plays`], which `crate::platform::dispatch` checks: the
-    /// beeps with Beep on the phone, the police roles' bell with Role
-    /// levels on the rings and Bell at each role's level).
+    /// beeps with Beep on the phone, the targets' and personal best's bell
+    /// with Bell at each target and new PB).
     pub cues: Vec<Cue>,
     /// What to say now, after the cues: each level begun (as Say at each
     /// new level has it: `crate::platform::dispatch` words it).
     pub say: Vec<run::NewLevel>,
+    /// The targets completed and the personal best passed now, one with
+    /// each bell ([`run::Out::reached`]): said before [`Output::say`] with
+    /// Say each target and new PB.
+    pub reached: Vec<run::Reached>,
     /// Whether the store changed in a way the pages show (results, logs,
     /// the watch's state): the UI reloads. [`Engine::progress`] may change
     /// without it.
@@ -342,9 +369,136 @@ pub struct Engine {
     /// Times the pending test settings went to the watch since they were
     /// changed.
     set_tries: u32,
+    /// The test settings sent to the watch while they were pending, as
+    /// sent: a `state` saying one of them answers a line of the phone's
+    /// (two quick taps of a switch: the first one's answer comes after the
+    /// second), not a change made on the watch.
+    sent: Sent,
+    /// The time of the input being handled (Unix ms).
+    now_ms: i64,
+    /// The `sn` of each `beeptest-set` sent to a watch that says `sn`
+    /// ([`link::tagged`]; Unix ms, or one past the last, so each is new
+    /// and they go up) with the settings it carried ([`Flying`]'s bits),
+    /// the last [`MAX_SNS`]: a `state` saying one of them has that line in
+    /// it, and none of the phone's earlier lines is still on its way (they
+    /// arrive in the order sent, or not at all).
+    sns: Vec<(i64, u8)>,
+    /// The pending settings whose value as it is now went to the watch in
+    /// a line with an `sn` (not one the watch couldn't take, or pending
+    /// since before the app started), and the first such `sn`: every line
+    /// with that setting from this `sn` on carries the phone's value as it
+    /// is now.
+    flying: Flying,
     /// A round finished during this input (the test hears of it:
     /// `run::Input::Synced`).
     round_done: bool,
+}
+
+/// The bits of a `beeptest-set` line with a course, GPS, speeds.
+fn bits(m: bool, gps: bool, p: bool) -> u8 {
+    (if m { M } else { 0 }) | (if gps { GPS } else { 0 }) | (if p { P } else { 0 })
+}
+
+/// How many of the phone's own `sn`s are remembered ([`Engine::sns`]).
+const MAX_SNS: usize = 64;
+
+/// [`Engine::flying`]: for each setting, the `sn` of the first line that
+/// carried the phone's value as it is now.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Flying {
+    m: Option<i64>,
+    p: Option<i64>,
+    gps: Option<i64>,
+    miss: Option<i64>,
+    tm: Option<i64>,
+    late: Option<i64>,
+}
+
+/// The settings' bits in [`Engine::sns`].
+const M: u8 = 1;
+const P: u8 = 2;
+const GPS: u8 = 4;
+const MISS: u8 = 8;
+const TM: u8 = 16;
+const LATE: u8 = 32;
+
+/// How a `state` bears on a pending setting, by the `sn` it says
+/// ([`link::State::sn`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Answer {
+    /// A watch app that doesn't say `sn`: by the values alone.
+    Untagged,
+    /// The phone's value as it is now never went in a line with an `sn`:
+    /// by the values too, with nothing of the phone's on its way.
+    Unsent,
+    /// It says the `sn` of a line of the phone's that carried this
+    /// setting as it is now: what the watch says is after the phone's
+    /// change (the same, or changed on the watch since, or a value it
+    /// refused), and stands.
+    Taken,
+    /// It says the `sn` of a later line of the phone's, one without this
+    /// setting: this setting's line is in too, or was lost. The same
+    /// value settles it; another has the phone's go again.
+    Passed,
+    /// It has taken a `beeptest-set` since its last `state`, from before
+    /// this setting went (or another phone's): the line may be on its
+    /// way, and what the watch says is from before it. The phone's
+    /// stands, and waits.
+    OnItsWay,
+    /// The same `sn` as its last `state`: the line didn't reach it, or
+    /// this `state` crossed it. A change there since its last `state` is
+    /// the watch's; else the phone's goes again, with a new `sn`.
+    NotTaken,
+}
+
+/// What went to the watch of each pending test setting
+/// ([`Engine::sent`]), forgotten once it's no longer pending.
+#[derive(Debug, Default)]
+struct Sent {
+    m: Vec<u32>,
+    p: Vec<Prog>,
+    gps: Vec<bool>,
+    miss: Vec<u8>,
+    tm: Vec<u32>,
+    late: Vec<(bool, bool)>,
+}
+
+/// Notes `v` as sent, once.
+fn note<V: PartialEq>(sent: &mut Vec<V>, v: V) {
+    if !sent.contains(&v) {
+        sent.push(v);
+    }
+}
+
+impl Sent {
+    /// Each setting in a `beeptest-set` (`set_line`'s).
+    fn set(&mut self, m: Option<u32>, gps: Option<bool>, p: Option<Prog>) {
+        m.into_iter().for_each(|m| note(&mut self.m, m));
+        gps.into_iter().for_each(|g| note(&mut self.gps, g));
+        p.into_iter().for_each(|p| note(&mut self.p, p));
+    }
+
+    /// Forgets what's no longer `pending`.
+    fn settled(&mut self, pending: Pending) {
+        if !pending.m {
+            self.m.clear();
+        }
+        if !pending.p {
+            self.p.clear();
+        }
+        if !pending.gps {
+            self.gps.clear();
+        }
+        if !pending.miss {
+            self.miss.clear();
+        }
+        if !pending.tm {
+            self.tm.clear();
+        }
+        if !pending.late {
+            self.late.clear();
+        }
+    }
 }
 
 /// A `beeptest-sync` sent in answer to a `state`, waiting for the `state`
@@ -388,8 +542,6 @@ fn course_ok(m: u32, live: bool) -> bool {
     live || tables::COURSES.contains(&m)
 }
 
-/// Whether a watch can take progression `p`: one of the first three
-/// presets any can (one without the Speeds setting ignores it), custom
 /// Settings' "Police role levels on the rings" goes on when the UK police
 /// test is chosen (`set`'s speeds, which were `was`), on the phone or on
 /// the watch; choosing another leaves it as it is.
@@ -399,6 +551,8 @@ fn police_turns_roles_on(was: Prog, set: &mut TestSettings) {
     }
 }
 
+/// Whether a watch can take progression `p`: one of the first three
+/// presets any can (one without the Speeds setting ignores it), custom
 /// speeds need the live link, a preset past those needs the watch to have
 /// it (`presets`, [`State::presets`]: the police test from 0.0.8, 8.5, 9.0,
 /// 9.5... from 0.0.9), and a custom table needs it to say `table` (0.0.10).
@@ -440,11 +594,14 @@ impl Engine {
     /// they never panic.
     pub fn handle_at(&mut self, store: &Store, input: Input, now: Clock) -> Output {
         let now_ms = now.wall_ms;
+        self.now_ms = now_ms;
         let mut out = Output::default();
         match input {
-            Input::Test(run::Input::Frame) => {
+            // (Every frame: the settings as the last input that changed
+            // them left them.)
+            Input::Test(t @ (run::Input::Frame | run::Input::Motion(_))) => {
                 let (watch, settings) = self.cached(store);
-                self.test(store, run::Input::Frame, &watch, &settings, now, &mut out);
+                self.test(store, t, &watch, &settings, now, &mut out);
                 return out;
             }
             Input::Test(t) => self.test_fresh(store, t, now, &mut out),
@@ -453,7 +610,11 @@ impl Engine {
             Input::SetRing(ring) => self.set_ring(store, ring, &mut out),
             Input::SetRoles(on) => self.set_roles(store, on, &mut out),
             Input::SetBell(on) => self.set_bell(store, on, &mut out),
+            Input::SetTargets(t) => self.set_targets(store, t, &mut out),
             Input::SetSay(say) => self.set_say(store, say, &mut out),
+            Input::SetMiss(miss) => self.set_miss(store, miss, &mut out),
+            Input::SetTreadmill(tm) => self.set_tm(store, tm, &mut out),
+            Input::SetLate { mt, mw } => self.set_late(store, mt, mw, &mut out),
             Input::Opened | Input::SyncNow => self.ask(store, now_ms, &mut out),
             Input::LinkConnected => {
                 self.ask(store, now_ms, &mut out);
@@ -490,6 +651,10 @@ impl Engine {
                     }
                 }
             }
+            Input::Note { f, note } => match store.set_note(&f, &note) {
+                Ok(changed) => out.changed = changed,
+                Err(e) => warn("note", &f, &e),
+            },
             Input::Tick => {
                 self.tick(store, now_ms, &mut out);
                 self.test_fresh(store, run::Input::Frame, now, &mut out);
@@ -555,6 +720,12 @@ impl Engine {
         self.run.active()
     }
 
+    /// The test wants the phone's sensors' readings
+    /// ([`run::Run::wants_motion`]).
+    pub fn wants_motion(&self) -> bool {
+        self.run.wants_motion()
+    }
+
     fn cached(&mut self, store: &Store) -> (WatchState, TestSettings) {
         self.cache
             .get_or_insert_with(|| (store.watch_state(), store.test_settings()))
@@ -581,7 +752,24 @@ impl Engine {
         out.lines.extend(o.lines);
         out.cues.extend(o.cues);
         out.say.extend(o.say);
+        out.reached.extend(o.reached);
         out.changed |= o.changed;
+    }
+
+    /// Sends a `beeptest-set` line; to a watch that says `sn` (`named`),
+    /// with a new one ([`link::tagged`]), which it gives.
+    fn push_set(&mut self, named: bool, has: u8, line: String, out: &mut Output) -> Option<i64> {
+        if !named {
+            out.lines.push(line);
+            return None;
+        }
+        let sn = self.now_ms.max(self.sns.last().map_or(0, |n| n.0 + 1));
+        out.lines.push(link::tagged(&line, &sn.to_string()));
+        self.sns.push((sn, has));
+        if self.sns.len() > MAX_SNS {
+            self.sns.remove(0);
+        }
+        Some(sn)
     }
 
     /// A change of the test settings ([`Input::SetTest`]): saved, and sent
@@ -639,13 +827,27 @@ impl Engine {
             gps,
             p.filter(|p| prog_ok(*p, watch.can())),
         );
+        let mut sn = None;
         if line != (None, None, None) {
-            out.lines.push(link::set_line(line.0, line.1, line.2));
+            let named = watch.sn.is_some();
+            let has = bits(line.0.is_some(), line.1.is_some(), line.2.is_some());
+            sn = self.push_set(named, has, link::set_line(line.0, line.1, line.2), out);
+            self.sent.set(line.0, line.1, line.2);
             self.set_tries = 1;
+        }
+        // What went (or didn't) of each one changed.
+        if m.is_some() {
+            self.flying.m = sn.filter(|_| line.0.is_some());
+        }
+        if p.is_some() {
+            self.flying.p = sn.filter(|_| line.2.is_some());
+        }
+        if gps.is_some() {
+            self.flying.gps = sn;
         }
     }
 
-    /// Levels on the test ring ([`Input::SetRing`]): saved, with what's
+    /// Test ring levels ([`Input::SetRing`]): saved, with what's
     /// pending for the watch as it was.
     fn set_ring(&mut self, store: &Store, ring: RingLevels, out: &mut Output) {
         let (mut set, pending) = store.test_settings_pending();
@@ -690,6 +892,27 @@ impl Engine {
         out.changed = true;
     }
 
+    /// The runner's own targets ([`Input::SetTargets`]): saved, in order,
+    /// with what's pending for the watch as it was.
+    fn set_targets(
+        &mut self,
+        store: &Store,
+        targets: Vec<crate::targets::Target>,
+        out: &mut Output,
+    ) {
+        let (mut set, pending) = store.test_settings_pending();
+        let targets = crate::targets::sorted(targets);
+        if set.targets == targets {
+            return;
+        }
+        set.targets = targets;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+    }
+
     /// What's said at each new level ([`Input::SetSay`]): saved, with
     /// what's pending for the watch as it was.
     fn set_say(&mut self, store: &Store, say: Say, out: &mut Output) {
@@ -705,32 +928,149 @@ impl Engine {
         out.changed = true;
     }
 
+    /// Auto stop ([`Input::SetMiss`]): saved and pending, and sent to a
+    /// watch that has it.
+    fn set_miss(&mut self, store: &Store, miss: u8, out: &mut Output) {
+        let (mut set, mut pending) = store.test_settings_pending();
+        let miss = miss.min(link::MAX_MISS);
+        if set.miss == miss && !pending.miss {
+            return;
+        }
+        set.miss = miss;
+        pending.miss = true;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+        let watch = store.watch_state();
+        self.flying.miss = None;
+        if watch.miss.is_some() {
+            self.flying.miss = self.push_set(watch.sn.is_some(), MISS, link::miss_line(miss), out);
+            note(&mut self.sent.miss, miss);
+            self.set_tries = 1;
+        }
+    }
+
+    /// How Auto stop counts ([`Input::SetLate`]): saved and pending, and
+    /// sent to a watch that has it.
+    fn set_late(&mut self, store: &Store, mt: bool, mw: bool, out: &mut Output) {
+        let (mut set, mut pending) = store.test_settings_pending();
+        if (set.mt, set.mw) == (mt, mw) && !pending.late {
+            return;
+        }
+        (set.mt, set.mw) = (mt, mw);
+        pending.late = true;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+        let w = store.watch_state();
+        self.flying.late = None;
+        if w.mt.is_some() && w.mw.is_some() {
+            self.flying.late = self.push_set(w.sn.is_some(), LATE, link::late_line(mt, mw), out);
+            note(&mut self.sent.late, (mt, mw));
+            self.set_tries = 1;
+        }
+    }
+
+    /// Treadmill mode ([`Input::SetTreadmill`]): saved and pending, and
+    /// sent to a watch that has it.
+    fn set_tm(&mut self, store: &Store, tm: u32, out: &mut Output) {
+        let (mut set, mut pending) = store.test_settings_pending();
+        if !link::tm_ok(tm) || set.tm == tm && !pending.tm {
+            return;
+        }
+        set.tm = tm;
+        pending.tm = true;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+        let watch = store.watch_state();
+        self.flying.tm = None;
+        if watch.tm.is_some() {
+            let tm = for_watch(tm, watch.version.as_deref());
+            self.flying.tm = self.push_set(watch.sn.is_some(), TM, link::tm_line(tm), out);
+            note(&mut self.sent.tm, tm);
+            self.set_tries = 1;
+        }
+    }
+
     /// The pending test settings, on a `state` from the watch (`before` is
     /// what its last one said): those it says are done, those changed on
     /// the watch since (or that it hasn't taken after [`SET_TRIES`] tries)
     /// become the watch's, and the rest go again; a setting that isn't
     /// pending becomes the watch's.
+    ///
+    /// A watch that says `sn` ([`link::State::sn`]) says which of the
+    /// phone's lines its settings include, so an answer to an earlier tap
+    /// isn't taken for a change made on the watch, and nothing is told
+    /// from the time ([`Answer`] has the cases). Nothing is given up on
+    /// either: a value the watch won't take comes back with the line's
+    /// `sn`, and stands.
     fn settle_settings(&mut self, store: &Store, s: &State, before: &WatchState, out: &mut Output) {
         let (was, was_pending) = store.test_settings_pending();
-        let (mut set, mut pending) = (was, was_pending);
+        let (mut set, mut pending) = (was.clone(), was_pending);
         let given_up = self.set_tries >= SET_TRIES;
-        // (pending, the phone's, the watch's now, the watch's before).
+        // By `sn`, for a pending setting (its bit) that went in a line
+        // from the phone's `sn` `since`, or didn't.
+        let same = s.sn.is_none() || before.sn.is_none() || before.sn == s.sn;
+        let named = s.sn.is_some();
+        // (One of the phone's own: another phone's says nothing of this
+        // one's lines.)
+        let said: Option<(i64, u8)> =
+            s.sn.as_ref()
+                .and_then(|sn| sn.parse().ok())
+                .and_then(|n: i64| self.sns.iter().copied().find(|own| own.0 == n));
+        let answer = move |since: Option<i64>, bit: u8| match since {
+            _ if !named => Answer::Untagged,
+            None => Answer::Unsent,
+            Some(since) => match said.filter(|own| own.0 >= since) {
+                Some(own) if own.1 & bit != 0 => Answer::Taken,
+                Some(_) => Answer::Passed,
+                None if !same => Answer::OnItsWay,
+                None => Answer::NotTaken,
+            },
+        };
+        let flying = self.flying;
+        // (pending, the phone's, the watch's now, the watch's before, what
+        // the phone sent of it, what the `state`'s `sn` says of it). To a
+        // watch without `sn`, one the phone sent isn't changed on the
+        // watch: the phone's last goes again.
+        #[allow(clippy::too_many_arguments)]
         fn field<V: PartialEq + Copy>(
             pending: &mut bool,
             mine: &mut V,
             now: V,
             before: Option<V>,
+            sent: &[V],
+            answer: Answer,
             given_up: bool,
             ok: bool,
         ) -> Option<V> {
             if !*pending {
                 *mine = now;
-                None
-            } else if *mine == now {
-                *pending = false;
-                None
-            } else if before.is_some_and(|b| b != now) || given_up {
-                *mine = now;
+                return None;
+            }
+            let changed = before.is_some_and(|b| b != now);
+            let (settled, theirs) = match answer {
+                Answer::OnItsWay => return None,
+                Answer::Taken => (true, true),
+                Answer::Passed => (*mine == now, false),
+                Answer::NotTaken => (changed, true),
+                Answer::Unsent => (*mine == now || changed || given_up, true),
+                Answer::Untagged => (
+                    *mine == now || changed && !sent.contains(&now) || given_up,
+                    true,
+                ),
+            };
+            if settled {
+                if theirs {
+                    *mine = now;
+                }
                 *pending = false;
                 None
             } else {
@@ -744,15 +1084,26 @@ impl Engine {
         // pending on the phone would undo the police test chosen on the
         // watch since, and the police test pending would undo a course.)
         // A watch without the Speeds setting has the standard ones.
+        // (From a watch that says `sn`, only when it took no line since
+        // its last `state`: else the change is a phone's.)
         let wp = s.p.unwrap_or(Prog::STANDARD);
         if (pending.m || pending.p)
+            && same
             && tables::is_course(s.m)
             && (set.p.is_police() || wp.is_police() || before.p.is_some_and(Prog::is_police))
         {
-            fn moved<V: PartialEq + Copy>(now: V, mine: V, before: Option<V>) -> bool {
-                now != mine && before.is_some_and(|b| b != now)
+            fn moved<V: PartialEq + Copy>(now: V, mine: V, before: Option<V>, sent: &[V]) -> bool {
+                now != mine && before.is_some_and(|b| b != now) && !sent.contains(&now)
             }
-            if moved(s.m, set.m, before.m) || s.p.is_some_and(|wp| moved(wp, set.p, before.p)) {
+            // (From a watch that says `sn`, any change is the watch's.)
+            let (sent_m, sent_p): (&[u32], &[Prog]) = if named {
+                (&[], &[])
+            } else {
+                (&self.sent.m, &self.sent.p)
+            };
+            if moved(s.m, set.m, before.m, sent_m)
+                || s.p.is_some_and(|wp| moved(wp, set.p, before.p, sent_p))
+            {
                 (set.m, set.p) = (s.m, wp);
                 (pending.m, pending.p) = (false, false);
             }
@@ -764,7 +1115,16 @@ impl Engine {
         };
         let (m_ok, p_ok) = (course_ok(set.m, s.live), prog_ok(set.p, can));
         let m = if tables::is_course(s.m) {
-            field(&mut pending.m, &mut set.m, s.m, before.m, given_up, m_ok)
+            field(
+                &mut pending.m,
+                &mut set.m,
+                s.m,
+                before.m,
+                &self.sent.m,
+                answer(flying.m, M),
+                given_up,
+                m_ok,
+            )
         } else {
             None
         };
@@ -773,12 +1133,23 @@ impl Engine {
             &mut set.gps,
             s.gps,
             before.gps,
+            &self.sent.gps,
+            answer(flying.gps, GPS),
             given_up,
             true,
         );
         // A watch without the Speeds setting has only the standard ones.
         let p = match s.p {
-            Some(wp) => field(&mut pending.p, &mut set.p, wp, before.p, given_up, p_ok),
+            Some(wp) => field(
+                &mut pending.p,
+                &mut set.p,
+                wp,
+                before.p,
+                &self.sent.p,
+                answer(flying.p, P),
+                given_up,
+                p_ok,
+            ),
             None => {
                 if pending.p && (set.p == Prog::STANDARD || given_up) {
                     pending.p = false;
@@ -786,15 +1157,129 @@ impl Engine {
                 None
             }
         };
-        if (m, gps, p) != (None, None, None) && !given_up {
-            out.lines.push(link::set_line(m, gps, p));
-            self.set_tries += 1;
+        // A watch app without turn detection keeps it pending (it goes
+        // once the app is updated), but it isn't waited for.
+        let miss = match s.miss {
+            Some(wm) => field(
+                &mut pending.miss,
+                &mut set.miss,
+                wm,
+                before.miss,
+                &self.sent.miss,
+                answer(flying.miss, MISS),
+                given_up,
+                true,
+            ),
+            None => None,
+        };
+        // Treadmill mode the same way. A watch app before 0.0.20 hasn't
+        // the shuttle beeps' bit or the braking's share: the phone's stand
+        // for them.
+        let mine = set.tm - set.tm % link::TM_QUIET;
+        let quiet = |w: u32| {
+            if link::takes_quiet(&s.version) {
+                w
+            } else {
+                w | mine
+            }
+        };
+        let tm = match s.tm {
+            Some(wt) => {
+                let before = before.tm.map(quiet);
+                let sent_tm: Vec<u32> = self.sent.tm.iter().map(|&t| quiet(t)).collect();
+                field(
+                    &mut pending.tm,
+                    &mut set.tm,
+                    quiet(wt),
+                    before,
+                    &sent_tm,
+                    answer(flying.tm, TM),
+                    given_up,
+                    true,
+                )
+            }
+            None => None,
+        };
+        // How Auto stop counts the same way, both together.
+        let late = match s.mt.zip(s.mw) {
+            Some(w) => {
+                let mut mine = (set.mt, set.mw);
+                let before = before.mt.zip(before.mw);
+                let r = field(
+                    &mut pending.late,
+                    &mut mine,
+                    w,
+                    before,
+                    &self.sent.late,
+                    answer(flying.late, LATE),
+                    given_up,
+                    true,
+                );
+                (set.mt, set.mw) = mine;
+                r
+            }
+            None => None,
+        };
+        if (m, gps, p, miss, tm, late) != (None, None, None, None, None, None) && !given_up {
+            // (The value went before, with an earlier `sn`: that one
+            // stays its first.)
+            if (m, gps, p) != (None, None, None) {
+                let has = bits(m.is_some(), gps.is_some(), p.is_some());
+                let sn = self.push_set(named, has, link::set_line(m, gps, p), out);
+                self.sent.set(m, gps, p);
+                if m.is_some() {
+                    self.flying.m = self.flying.m.or(sn);
+                }
+                if gps.is_some() {
+                    self.flying.gps = self.flying.gps.or(sn);
+                }
+                if p.is_some() {
+                    self.flying.p = self.flying.p.or(sn);
+                }
+            }
+            if let Some(miss) = miss {
+                let sn = self.push_set(named, MISS, link::miss_line(miss), out);
+                note(&mut self.sent.miss, miss);
+                self.flying.miss = self.flying.miss.or(sn);
+            }
+            if let Some(tm) = tm {
+                let tm = for_watch(tm, Some(&s.version));
+                let sn = self.push_set(named, TM, link::tm_line(tm), out);
+                note(&mut self.sent.tm, tm);
+                self.flying.tm = self.flying.tm.or(sn);
+            }
+            if let Some((mt, mw)) = late {
+                let sn = self.push_set(named, LATE, link::late_line(mt, mw), out);
+                note(&mut self.sent.late, (mt, mw));
+                self.flying.late = self.flying.late.or(sn);
+            }
+            // (A watch that says `sn` answers each: no tries to count.)
+            if !named {
+                self.set_tries += 1;
+            }
         }
-        if !pending.any() {
+        // Settled: nothing of it on its way.
+        self.flying = Flying {
+            m: self.flying.m.filter(|_| pending.m),
+            p: self.flying.p.filter(|_| pending.p),
+            gps: self.flying.gps.filter(|_| pending.gps),
+            miss: self.flying.miss.filter(|_| pending.miss),
+            tm: self.flying.tm.filter(|_| pending.tm),
+            late: self.flying.late.filter(|_| pending.late),
+        };
+        if !(Pending {
+            miss: pending.miss && s.miss.is_some(),
+            tm: pending.tm && s.tm.is_some(),
+            late: pending.late && s.mt.is_some() && s.mw.is_some(),
+            ..pending
+        })
+        .any()
+        {
             self.set_tries = 0;
         }
+        self.sent.settled(pending);
         police_turns_roles_on(was.p, &mut set);
-        if (set, pending) != (was, was_pending) {
+        if (&set, pending) != (&was, was_pending) {
             if let Err(e) = store.save_test_settings(&set, pending) {
                 warn("save", "test.json", &e);
             }
@@ -902,8 +1387,14 @@ impl Engine {
             presets: s.presets,
             table: s.table,
             edit: s.edit,
+            shift: s.shift,
+            miss: s.miss,
             run: s.run.clone(),
             heard: Some(now_ms.div_euclid(1000)),
+            tm: s.tm,
+            mt: s.mt,
+            mw: s.mw,
+            sn: s.sn.clone(),
         };
         if let Err(e) = store.save_watch_state(&saved) {
             warn("save", "watch.json", &e);
@@ -1220,6 +1711,17 @@ impl Engine {
     }
 }
 
+/// Treadmill setting `tm` as it goes to a watch app of `version`: without
+/// [`link::TM_QUIET`] and the braking's share ([`link::TM_BRAKES`]) to one
+/// before 0.0.20, which would refuse it (it counts all of the braking).
+fn for_watch(tm: u32, version: Option<&str>) -> u32 {
+    if version.is_some_and(link::takes_quiet) {
+        tm
+    } else {
+        tm % link::TM_QUIET
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1241,6 +1743,8 @@ mod tests {
             dur: 71,
             max: 150,
             avg: 130,
+            late: None,
+            tm: 0,
         }
     }
 
@@ -1267,6 +1771,8 @@ mod tests {
     /// A `state` with `n` as given (`None`: a watch app from before `n`).
     fn echoing(hist: Hist, run: Option<&str>, del: &[&str], n: Option<&str>) -> Input {
         Input::Watch(WatchEvent::State(State {
+            mt: None,
+            mw: None,
             version: "0.0.6".into(),
             m: 20,
             gps: false,
@@ -1275,10 +1781,14 @@ mod tests {
             hist,
             del: del.iter().map(|s| s.to_string()).collect(),
             n: n.map(str::to_string),
+            sn: None,
             live: false,
             presets: 3,
             table: false,
             edit: false,
+            shift: false,
+            miss: None,
+            tm: None,
         }))
     }
 
@@ -2131,6 +2641,8 @@ mod tests {
             t.go(Input::Test(run::Input::Page(true)));
             t.go(Input::Watch(WatchEvent::Live(link::Live::Run(
                 link::LiveRun {
+                    mt: false,
+                    mw: false,
                     f: f.into(),
                     m: 20,
                     p: Prog::STANDARD,
@@ -2138,6 +2650,10 @@ mod tests {
                     t: 30.0,
                     bpm: 140,
                     gs: None,
+                    sh: None,
+                    miss: None,
+                    late: None,
+                    tm: 0,
                 },
             ))));
             t.go(Input::Test(run::Input::Page(false)));
@@ -2197,6 +2713,462 @@ mod tests {
 
     fn set(m: Option<u32>, p: Option<Prog>, gps: Option<bool>, beep: Option<bool>) -> Input {
         Input::SetTest { m, p, gps, beep }
+    }
+
+    /// A `state` with Auto stop `miss` (`None`: a watch app without it).
+    fn says_miss(miss: Option<u8>) -> Input {
+        let Input::Watch(WatchEvent::State(s)) = says(20, false, Some(Prog::STANDARD), true) else {
+            unreachable!()
+        };
+        Input::Watch(WatchEvent::State(State { miss, ..s }))
+    }
+
+    #[test]
+    fn auto_stop_goes_to_the_watch_and_comes_from_it_and_waits_for_an_older_one() {
+        let mut t = T::new();
+        assert_eq!(
+            t.store.test_settings().miss,
+            link::DEFAULT_MISS,
+            "2 at first"
+        );
+        // The watch's becomes the phone's while none is pending.
+        t.go(says_miss(Some(3)));
+        assert_eq!(t.store.test_settings().miss, 3);
+        assert!(!t.store.test_settings_pending().1.any());
+        // Changed on the phone: sent at once, pending until the watch says it.
+        assert_eq!(t.go(Input::SetMiss(0)), [link::miss_line(0)]);
+        assert_eq!(
+            link::miss_line(0),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"miss\":0})\n"
+        );
+        assert!(t.store.test_settings_pending().1.miss);
+        let lines = t.go(says_miss(Some(3)));
+        assert!(lines.contains(&link::miss_line(0)), "sent again: {lines:?}");
+        assert_eq!(t.store.test_settings().miss, 0);
+        let lines = t.go(says_miss(Some(0)));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert!(!t.store.test_settings_pending().1.any());
+        // Changed on the watch since: the watch's.
+        t.go(says_miss(Some(4)));
+        assert_eq!(t.store.test_settings().miss, 4);
+        // At most 5.
+        assert_eq!(t.go(Input::SetMiss(9)), [link::miss_line(5)]);
+        t.go(says_miss(Some(5)));
+        // A watch app without turn detection: nothing sent, kept pending
+        // for when it's updated, and the other settings aren't held up.
+        t.go(says_miss(None));
+        assert!(t.go(Input::SetMiss(1)).is_empty());
+        let lines = t.go(says_miss(None));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert_eq!(t.store.test_settings_pending().0.miss, 1);
+        assert!(t.store.test_settings_pending().1.miss);
+        // Updated (it says 2, its own first setting): the phone's goes.
+        let lines = t.go(says_miss(Some(2)));
+        assert!(lines.contains(&link::miss_line(1)), "{lines:?}");
+        assert_eq!(t.store.test_settings().miss, 1);
+        t.go(says_miss(Some(1)));
+        assert!(!t.store.test_settings_pending().1.any());
+        // The watch's state keeps it.
+        assert_eq!(t.store.watch_state().miss, Some(1));
+    }
+
+    /// A `state` with Auto stop counting `mt`, `mw` (`None`: a watch app
+    /// without them).
+    fn says_late(late: Option<(bool, bool)>) -> Input {
+        let Input::Watch(WatchEvent::State(s)) = says(20, false, Some(Prog::STANDARD), true) else {
+            unreachable!()
+        };
+        Input::Watch(WatchEvent::State(State {
+            mt: late.map(|l| l.0),
+            mw: late.map(|l| l.1),
+            ..s
+        }))
+    }
+
+    #[test]
+    fn auto_stops_counting_goes_to_the_watch_and_comes_from_it_and_waits_for_an_older_one() {
+        let mut t = T::new();
+        let get = |t: &T| {
+            let s = t.store.test_settings();
+            (s.mt, s.mw)
+        };
+        assert_eq!(get(&t), (false, false), "in a row, stopping, at first");
+        t.go(says_late(Some((true, false))));
+        assert_eq!(get(&t), (true, false));
+        assert!(!t.store.test_settings_pending().1.any());
+        // Changed on the phone: sent at once, pending until the watch says it.
+        assert_eq!(
+            t.go(Input::SetLate {
+                mt: false,
+                mw: true
+            }),
+            [link::late_line(false, true)]
+        );
+        assert!(t.store.test_settings_pending().1.late);
+        let lines = t.go(says_late(Some((true, false))));
+        assert!(
+            lines.contains(&link::late_line(false, true)),
+            "sent again: {lines:?}"
+        );
+        let lines = t.go(says_late(Some((false, true))));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert!(!t.store.test_settings_pending().1.any());
+        // A watch app without them: nothing sent, kept pending, and the
+        // other settings aren't held up.
+        t.go(says_late(None));
+        assert!(
+            t.go(Input::SetLate {
+                mt: true,
+                mw: false
+            })
+            .is_empty()
+        );
+        let lines = t.go(says_late(None));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert!(t.store.test_settings_pending().1.late);
+        // Updated (it says its own first settings): the phone's go.
+        let lines = t.go(says_late(Some((false, false))));
+        assert!(lines.contains(&link::late_line(true, false)), "{lines:?}");
+        t.go(says_late(Some((true, false))));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(
+            (t.store.watch_state().mt, t.store.watch_state().mw),
+            (Some(true), Some(false))
+        );
+    }
+
+    /// The shuttle beeps' bit goes to a watch app that takes it (0.0.20
+    /// on); to an older one, the setting without it, and its `state`
+    /// without it doesn't undo the phone's.
+    #[test]
+    fn the_shuttle_beeps_bit_goes_only_to_a_watch_that_takes_it() {
+        let q = link::TM_QUIET | link::TM_ON | link::DEFAULT_TM;
+        let on = link::TM_ON | link::DEFAULT_TM;
+        let says_from = |version: &str, tm: u32| {
+            let Input::Watch(WatchEvent::State(s)) = says_tm(Some(tm)) else {
+                unreachable!()
+            };
+            Input::Watch(WatchEvent::State(State {
+                version: version.into(),
+                ..s
+            }))
+        };
+        // 0.0.20: all of it.
+        let mut t = T::new();
+        t.go(says_from("0.0.20", on));
+        assert_eq!(t.go(Input::SetTreadmill(q)), [link::tm_line(q)]);
+        t.go(says_from("0.0.20", q));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(t.store.test_settings().tm, q);
+        // 0.0.19: without the bit; its state settles it, the phone's kept.
+        let mut t = T::new();
+        t.go(says_from("0.0.19", on));
+        assert_eq!(t.go(Input::SetTreadmill(q)), [link::tm_line(on)]);
+        let lines = t.go(says_from("0.0.19", on));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(t.store.test_settings().tm, q);
+        // Changed on that watch since (off): the watch's, with the bit.
+        t.go(says_from("0.0.19", on & !link::TM_ON));
+        assert_eq!(t.store.test_settings().tm, q & !link::TM_ON);
+        // A share of the braking: to that watch, all of it (it has no
+        // share); the phone's kept.
+        let half = link::with_brake_pct(on, 50);
+        assert_eq!(t.go(Input::SetTreadmill(half)), [link::tm_line(on)]);
+        t.go(says_from("0.0.19", on));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(t.store.test_settings().tm, half);
+        // To 0.0.20, all of it.
+        t.go(says_from("0.0.20", half));
+        let fifth = link::with_brake_pct(on, 20);
+        assert_eq!(t.go(Input::SetTreadmill(fifth)), [link::tm_line(fifth)]);
+    }
+
+    /// A `state` with the treadmill setting `tm` (`None`: a watch app
+    /// without it).
+    fn says_tm(tm: Option<u32>) -> Input {
+        let Input::Watch(WatchEvent::State(s)) = says(20, false, Some(Prog::STANDARD), true) else {
+            unreachable!()
+        };
+        Input::Watch(WatchEvent::State(State { tm, ..s }))
+    }
+
+    /// A switch tapped twice quickly: the watch's answer to the first
+    /// comes after the second, and it isn't a change made on the watch, so
+    /// the second stands (it went to the watch too, and its answer settles
+    /// it). Once settled, a change on the watch is the watch's again.
+    #[test]
+    fn the_watch_answering_the_first_of_two_quick_taps_keeps_the_second() {
+        let mut t = T::new();
+        let each = link::TM_ON | link::DEFAULT_TM;
+        let fixed = link::with_fixed(each, Some(10));
+        t.go(says_tm(Some(each)));
+        assert_eq!(t.go(Input::SetTreadmill(fixed)), [link::tm_line(fixed)]);
+        assert_eq!(t.go(Input::SetTreadmill(each)), [link::tm_line(each)]);
+        // The first one's answer.
+        t.go(says_tm(Some(fixed)));
+        assert_eq!(t.store.test_settings().tm, each, "the second stands");
+        assert!(t.store.test_settings_pending().1.tm);
+        // The second one's.
+        t.go(says_tm(Some(each)));
+        assert_eq!(t.store.test_settings().tm, each);
+        assert!(!t.store.test_settings_pending().1.any());
+        // Then turned on on the watch: the watch's, though the phone sent
+        // it before.
+        t.go(says_tm(Some(fixed)));
+        assert_eq!(t.store.test_settings().tm, fixed);
+        // GPS speed the same way.
+        let mut t = T::new();
+        t.go(says(20, false, Some(Prog::STANDARD), true));
+        t.go(set(None, None, Some(true), None));
+        t.go(set(None, None, Some(false), None));
+        t.go(says(20, true, Some(Prog::STANDARD), true));
+        assert!(!t.store.test_settings().gps, "the second stands");
+        t.go(says(20, false, Some(Prog::STANDARD), true));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert!(!t.store.test_settings().gps);
+    }
+
+    /// A `state` from a watch app that says `sn`: the last one it took.
+    fn named(tm: u32, gps: bool, sn: &str) -> Input {
+        let Input::Watch(WatchEvent::State(s)) = says(20, gps, Some(Prog::STANDARD), true) else {
+            unreachable!()
+        };
+        Input::Watch(WatchEvent::State(State {
+            version: "0.0.25".into(),
+            tm: Some(tm),
+            sn: Some(sn.into()),
+            ..s
+        }))
+    }
+
+    /// The one line sent, a `beeptest-set` with an `sn`: the `sn`.
+    fn sn_of(lines: &[String]) -> String {
+        let [line] = lines else {
+            panic!("one line: {lines:?}")
+        };
+        let (_, sn) = line.split_once("\"sn\":\"").expect(line);
+        let sn = sn.trim_end_matches("\"})\n");
+        assert_eq!(*line, link::tagged(&link::untagged(line), sn));
+        sn.to_string()
+    }
+
+    const EACH: u32 = link::TM_ON | link::DEFAULT_TM;
+
+    fn tm_pending(t: &T) -> (u32, bool) {
+        (
+            t.store.test_settings().tm,
+            t.store.test_settings_pending().1.tm,
+        )
+    }
+
+    /// To a watch that says `sn`, each change goes with a new one, and
+    /// only its answer to the last settles the setting: the answers to
+    /// earlier taps, whatever they say (the same as the phone's too),
+    /// leave the phone's as it is.
+    #[test]
+    fn a_watchs_answers_to_earlier_taps_say_so_by_their_sn() {
+        let mut t = T::new();
+        let fixed = link::with_fixed(EACH, Some(10));
+        assert_eq!(t.go(named(EACH, false, "")), [] as [String; 0]);
+        let lines = t.go(Input::SetTreadmill(fixed));
+        let a = sn_of(&lines);
+        assert_eq!(a, t.now.to_string(), "the time");
+        assert_eq!(lines, [link::tagged(&link::tm_line(fixed), &a)]);
+        let b = sn_of(&t.go(Input::SetTreadmill(EACH)));
+        let c = sn_of(&t.go(Input::SetTreadmill(fixed)));
+        let d = sn_of(&t.go(Input::SetTreadmill(EACH)));
+        let all: Vec<i64> = [&a, &b, &c, &d].map(|n| n.parse().unwrap()).into();
+        assert!(all.is_sorted_by(|x, y| x < y), "{all:?}");
+        for (tm, sn) in [(fixed, &a), (EACH, &b), (fixed, &c)] {
+            assert_eq!(t.go(named(tm, false, sn)), [] as [String; 0]);
+            assert_eq!(tm_pending(&t), (EACH, true), "after {sn}");
+        }
+        assert_eq!(t.go(named(EACH, false, &d)), [] as [String; 0]);
+        assert_eq!(tm_pending(&t), (EACH, false));
+        // Then changed on the watch: the watch's.
+        t.go(named(fixed, false, &d));
+        assert_eq!(tm_pending(&t), (fixed, false));
+        // Two in the same millisecond: one past the last.
+        let mut t = T::new();
+        t.go(named(EACH, false, ""));
+        let a: i64 = sn_of(&t.go(Input::SetTreadmill(fixed))).parse().unwrap();
+        t.now -= 50;
+        let b = sn_of(&t.go(set(None, None, Some(true), None)));
+        assert_eq!(b, (a + 1).to_string());
+    }
+
+    /// A line that didn't reach the watch: its next `state` says the `sn`
+    /// it said before, and the phone's goes again with a new one, as often
+    /// as it takes. A change on the watch meanwhile is the watch's.
+    #[test]
+    fn a_lost_line_goes_again_with_a_new_sn_until_the_watch_says_it() {
+        let mut t = T::new();
+        let fixed = link::with_fixed(EACH, Some(10));
+        t.go(named(EACH, false, "7"));
+        let mut last = sn_of(&t.go(Input::SetTreadmill(fixed)));
+        for _ in 0..SET_TRIES + 3 {
+            let again = sn_of(&t.go(named(EACH, false, "7")));
+            assert!(again.parse::<i64>().unwrap() > last.parse::<i64>().unwrap());
+            assert_eq!(tm_pending(&t), (fixed, true));
+            last = again;
+        }
+        // (Any of them settles it: they all carry the phone's value.)
+        assert_eq!(t.go(named(fixed, false, &last)), [] as [String; 0]);
+        assert_eq!(tm_pending(&t), (fixed, false));
+        // Changed on the watch before the line got there.
+        let quiet = EACH | link::TM_QUIET;
+        t.go(Input::SetTreadmill(EACH));
+        assert_eq!(t.go(named(quiet, false, &last)), [] as [String; 0]);
+        assert_eq!(tm_pending(&t), (quiet, false));
+        // Another phone's line taken (an `sn` that isn't this phone's):
+        // this phone's may be on its way, so it waits for the next.
+        let mut t = T::new();
+        t.go(named(EACH, false, ""));
+        t.go(Input::SetTreadmill(fixed));
+        assert_eq!(t.go(named(EACH, false, "12345")), [] as [String; 0]);
+        assert_eq!(tm_pending(&t), (fixed, true));
+        let again = sn_of(&t.go(named(EACH, false, "12345")));
+        t.go(named(fixed, false, &again));
+        assert_eq!(tm_pending(&t), (fixed, false));
+    }
+
+    /// The watch's answer to the phone's line, with another value: it
+    /// didn't take it (or it was changed there since), and the watch's
+    /// stands; nothing goes again.
+    #[test]
+    fn what_the_watch_says_with_the_lines_sn_stands() {
+        let mut t = T::new();
+        let fixed = link::with_fixed(EACH, Some(10));
+        t.go(named(EACH, false, ""));
+        let a = sn_of(&t.go(Input::SetTreadmill(fixed)));
+        assert_eq!(t.go(named(EACH, false, &a)), [] as [String; 0]);
+        assert_eq!(tm_pending(&t), (EACH, false));
+    }
+
+    /// Two settings changed, a line each. The answer to the second says
+    /// nothing of the first by its `sn`, but lines arrive in order: with
+    /// the first one's value in it the first is settled too (its answer
+    /// was lost), and without, the first line was lost and goes again:
+    /// the watch's old value isn't taken for a change there.
+    #[test]
+    fn a_later_lines_sn_settles_an_earlier_setting_only_by_its_value() {
+        let mut t = T::new();
+        let fixed = link::with_fixed(EACH, Some(10));
+        t.go(named(EACH, false, ""));
+        t.go(Input::SetTreadmill(fixed));
+        let b = sn_of(&t.go(set(None, None, Some(true), None)));
+        assert_eq!(t.go(named(fixed, true, &b)), [] as [String; 0]);
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(t.store.test_settings().tm, fixed);
+        // The first one lost.
+        t.go(Input::SetTreadmill(EACH));
+        let d = sn_of(&t.go(set(None, None, Some(false), None)));
+        let lines = t.go(named(fixed, false, &d));
+        let e = sn_of(&lines);
+        assert_eq!(lines, [link::tagged(&link::tm_line(EACH), &e)]);
+        assert_eq!(tm_pending(&t), (EACH, true));
+        assert!(!t.store.test_settings_pending().1.gps);
+        assert_eq!(t.go(named(EACH, false, &e)), [] as [String; 0]);
+        assert!(!t.store.test_settings_pending().1.any());
+    }
+
+    /// Pending from before the app started (nothing of it on its way):
+    /// the first `state` has it sent, whatever `sn` it says, and its
+    /// answer settles it.
+    #[test]
+    fn a_setting_pending_from_before_goes_at_the_first_state() {
+        let mut t = T::new();
+        let fixed = link::with_fixed(EACH, Some(10));
+        t.go(named(EACH, false, "5"));
+        t.go(Input::SetTreadmill(fixed));
+        t.engine = Engine::new();
+        let a = sn_of(&t.go(named(EACH, false, "6")));
+        assert_eq!(tm_pending(&t), (fixed, true));
+        t.go(named(fixed, false, &a));
+        assert_eq!(tm_pending(&t), (fixed, false));
+    }
+
+    #[test]
+    fn treadmill_goes_to_the_watch_and_comes_from_it_and_waits_for_an_older_one() {
+        let mut t = T::new();
+        let on = link::TM_ON | link::DEFAULT_TM;
+        assert_eq!(
+            t.store.test_settings().tm,
+            link::DEFAULT_TM,
+            "off at first, with braking and air"
+        );
+        assert!(!t.store.test_settings().treadmill());
+        // The watch's becomes the phone's while none is pending.
+        t.go(says_tm(Some(on)));
+        assert!(t.store.test_settings().treadmill());
+        assert!(!t.store.test_settings_pending().1.any());
+        // Changed on the phone (an option off): sent at once, pending
+        // until the watch says it.
+        assert_eq!(t.go(Input::SetTreadmill(5)), [link::tm_line(5)]);
+        assert_eq!(
+            link::tm_line(5),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"tm\":5})\n"
+        );
+        assert!(t.store.test_settings_pending().1.tm);
+        let lines = t.go(says_tm(Some(on)));
+        assert!(lines.contains(&link::tm_line(5)), "sent again: {lines:?}");
+        assert_eq!(t.store.test_settings().tm, 5);
+        let lines = t.go(says_tm(Some(5)));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert!(!t.store.test_settings_pending().1.any());
+        // Changed on the watch since (off, keeping the options): the
+        // watch's.
+        t.go(says_tm(Some(4)));
+        assert_eq!(t.store.test_settings().tm, 4);
+        // A fixed incline and a weight go in it too; one the watch
+        // wouldn't take doesn't go.
+        let fixed = link::with_kg(link::with_fixed(7, Some(20)), 80);
+        assert_eq!(t.go(Input::SetTreadmill(fixed)), [link::tm_line(fixed)]);
+        assert_eq!(
+            link::tm_line(fixed),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"tm\":164015})\n"
+        );
+        t.go(says_tm(Some(fixed)));
+        assert!(t.go(Input::SetTreadmill(8 * 160)).is_empty());
+        assert_eq!(t.store.test_settings().tm, fixed);
+        assert!(t.go(Input::SetTreadmill(7)).len() == 1);
+        t.go(says_tm(Some(7)));
+        // A watch app without it: nothing sent, kept pending for when it's
+        // updated, and the other settings aren't held up.
+        t.go(says_tm(None));
+        assert!(t.go(Input::SetTreadmill(1)).is_empty());
+        let lines = t.go(says_tm(None));
+        assert!(
+            lines.iter().all(|l| !l.contains("beeptest-set")),
+            "{lines:?}"
+        );
+        assert!(t.store.test_settings_pending().1.tm);
+        // Updated (it says its own first setting): the phone's goes.
+        let lines = t.go(says_tm(Some(link::DEFAULT_TM)));
+        assert!(lines.contains(&link::tm_line(1)), "{lines:?}");
+        assert_eq!(t.store.test_settings().tm, 1);
+        t.go(says_tm(Some(1)));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(t.store.watch_state().tm, Some(1));
     }
 
     #[test]
@@ -2308,6 +3280,7 @@ mod tests {
             level: false,
             speed: false,
             bpm: false,
+            role: false,
         };
         assert!(t.go(Input::SetSay(none)).is_empty());
         let (s, pending) = t.store.test_settings_pending();
@@ -2744,6 +3717,8 @@ mod tests {
         // The watch's live, then frames.
         t.go(Input::Watch(WatchEvent::Live(link::Live::Run(
             link::LiveRun {
+                mt: false,
+                mw: false,
                 f: A.into(),
                 m: 20,
                 p: Prog::STANDARD,
@@ -2751,6 +3726,10 @@ mod tests {
                 t: -2.9,
                 bpm: 95,
                 gs: None,
+                sh: None,
+                miss: None,
+                late: None,
+                tm: 0,
             },
         ))));
         let watch = t.store.watch_state();
