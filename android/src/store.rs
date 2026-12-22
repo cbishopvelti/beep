@@ -1668,8 +1668,9 @@ impl Store {
     /// Keeps a result that came from the server ([`crate::server`]): its
     /// entry as recorded, the edited score, the note and the log (when the
     /// server has it). Nothing changes, and false, when the phone has it
-    /// already or deleted it (a tombstone). An edit comes as done: the
-    /// phone that made it sends it to its watch.
+    /// already or deleted it (a tombstone). An edit of a watch's result is
+    /// pending, so it goes to this phone's watch, if the result's from it,
+    /// and the watch's own score doesn't replace it.
     pub fn add_synced(
         &self,
         entry: &Entry,
@@ -1695,6 +1696,7 @@ impl Store {
             }
             let mut rec = Rec::new(entry.clone());
             rec.edit = edit;
+            rec.pending = edit.is_some() && link::is_log_name(&f);
             rec.note = tidy_note(note);
             data.results.push(rec);
             true
@@ -3153,5 +3155,29 @@ mod tests {
             std::fs::write(&path, format!("{{{bad}}}")).unwrap();
             assert_eq!(store.test_settings().say, want, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_score_edited_on_another_phone_isnt_put_back_by_the_watch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let e = entry(A, 1_000, 20, 1080);
+        let edit = Score {
+            level: 8,
+            shuttle: 1,
+        };
+        store.add_synced(&e, Some(edit), "", None).unwrap();
+        // It goes to the watch, whose history has the recorded score still.
+        assert_eq!(store.pending_edits().len(), 1);
+        let hist = |of: &str| Hist::of(of.as_bytes());
+        store
+            .merge_history_edited(&[(e.clone(), None)], hist("1"), None)
+            .unwrap();
+        assert_eq!(store.result(&e.f).unwrap().edit(), Some(edit));
+        store
+            .merge_history_edited(&[(e.clone(), Some(edit))], hist("2"), None)
+            .unwrap();
+        assert_eq!(store.result(&e.f).unwrap().edit(), Some(edit));
+        assert!(store.pending_edits().is_empty());
     }
 }

@@ -448,7 +448,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run, w.miss, w.tm),
         (
-            Some("0.0.25"),
+            Some("0.0.26"),
             Some(15),
             Some(true),
             None,

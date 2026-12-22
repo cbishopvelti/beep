@@ -23,3 +23,4 @@
 0.0.23: Treadmill: the next level's speed and incline show from the start of each level, not only near its end
 0.0.24: UK police test: every level timed from the College of Policing's own recording, which goes on to level 17 (178 shuttles); its level 4 is 5.75 s a shuttle (9.4 km/h), not the printed 5.6; Speeds has Police doc too, the College's printed times for levels 1 to 5 (6.9, 6.4, 6.1, 5.6, 5.5 s)
 0.0.25: A setting changed on the phone a few times quickly no longer flips back and forth as the watch answers: the watch says which of the phone's changes it has taken
+0.0.26: Auto stop no longer counts beeps as late when the compass gave no readings around them; the menu stays where it is when the phone sends the same settings again

@@ -16,7 +16,8 @@
 //!
 //! A QR code read by the scanner, or one whose page opened the app
 //! ([`take_link`]), opens the Status page and signs in to its server, saving it
-//! first if it's new.
+//! first if it's new. One that opened the app asks first ([`link_dialog`]):
+//! any web page can have such a link, and signing in sends the results there.
 
 use super::status::{self, Dot};
 use super::{App, Dialog, Page, chip, dialog, medium, primary, secondary, spinner};
@@ -57,10 +58,10 @@ struct Editing {
 }
 
 /// A QR code read by the scanner, or one whose page opened the app: shows
-/// the Servers page and signs in to its server with it (saving the server
-/// if it's new), or says why it can't.
+/// the Servers page and signs in to its server with it, asking first if it
+/// opened the app, or says why it can't.
 pub(super) fn take_link(app: &mut App) {
-    let Some(link) = server::take_link() else {
+    let Some((link, from)) = server::take_link() else {
         return;
     };
     app.open(Page::Status);
@@ -73,14 +74,31 @@ pub(super) fn take_link(app: &mut App) {
         );
         return;
     };
-    let id = server::find_or_add(&app.store, &address);
+    if from == server::From::Link {
+        // (The one in use already: nothing to ask, it says so.)
+        let address_is = server::normalize_server(&address);
+        let known = server::servers(&app.store)
+            .iter()
+            .any(|s| s.server == address_is && s.in_use && s.email.is_some());
+        if !known {
+            app.dialog = Some(Dialog::SignInLink(address, code));
+            return;
+        }
+    }
+    use_link(app, &address, code);
+}
+
+/// Signs in to the server at `address` with a QR code's `code`, saving the
+/// server if it's new, or uses the sign-in it has.
+fn use_link(app: &mut App, address: &str, code: String) {
+    let id = server::find_or_add(&app.store, address);
     let saved = server::servers(&app.store).into_iter().find(|s| s.id == id);
     match saved {
         Some(s) if s.email.is_some() && s.in_use => {
             app.server.notice = Some(format!("Already signed in to {}.", s.title()));
         }
         Some(s) if s.email.is_some() => {
-            server::use_server(&app.store, id);
+            server::use_server_soon(&app.store, id);
             app.server.notice = Some(format!("Signed in to {} already: using it now.", s.title()));
         }
         _ => {
@@ -205,6 +223,12 @@ fn server_card(app: &mut App, ui: &mut egui::Ui, s: &Saved, dot: Dot) {
                 }
             }
         }
+        if server::switching() == Some(s.id) {
+            ui.horizontal(|ui| {
+                spinner(ui);
+                ui.label(RichText::new("Switching to this one…").weak());
+            });
+        }
         let synced_here = s.in_use && s.email.is_some();
         if synced_here {
             sync_status(ui, s);
@@ -228,7 +252,10 @@ fn server_card(app: &mut App, ui: &mut egui::Ui, s: &Saved, dot: Dot) {
                     chosen = Some("sign out");
                 }
             }
-            if !s.in_use && chip::button(ui, "Use", H).clicked() {
+            if !s.in_use
+                && server::switching() != Some(s.id)
+                && chip::button(ui, "Use", H).clicked()
+            {
                 chosen = Some("use");
             }
             if chip::button(ui, "Edit", H).clicked() {
@@ -248,7 +275,7 @@ fn server_card(app: &mut App, ui: &mut egui::Ui, s: &Saved, dot: Dot) {
             Some("use") => {
                 app.server.notice = None;
                 server::clear_sign_in();
-                server::use_server(&app.store, s.id);
+                server::use_server_soon(&app.store, s.id);
             }
             Some("edit") => edit_form(app, Some(s.id)),
             Some("delete") => app.dialog = Some(Dialog::DeleteServer(s.id)),
@@ -457,6 +484,37 @@ pub(super) fn delete_dialog(app: &mut App, ctx: &egui::Context) {
         }
         let store = app.store.clone();
         std::thread::spawn(move || server::delete(&store, id));
+    } else if cancel || modal.should_close() {
+        app.dialog = None;
+    }
+}
+
+/// The question before signing in with a link that opened the app: a web
+/// page or another app may have sent it, and the results go to its server.
+pub(super) fn link_dialog(app: &mut App, ctx: &egui::Context) {
+    let Some(Dialog::SignInLink(address, code)) = app.dialog.clone() else {
+        return;
+    };
+    let mut yes = false;
+    let mut cancel = false;
+    let host = server::host_of(&address);
+    let modal = dialog::modal(ctx, "sign_in_link").show(ctx, |ui| {
+        dialog::begin(ui);
+        dialog::title(ui, &format!("Sync with {host}?"));
+        ui.add_space(4.0);
+        dialog::text(
+            ui,
+            "A link asked to sign this phone in to that server. Your results, heart rate logs \
+             and notes will be sent to it. Only go on if it's your own Beep server.",
+        );
+        dialog::actions(ui, |ui| {
+            yes = dialog::button(ui, "Sign in", None);
+            cancel = dialog::button(ui, "Cancel", None);
+        });
+    });
+    if yes {
+        app.dialog = None;
+        use_link(app, &address, code);
     } else if cancel || modal.should_close() {
         app.dialog = None;
     }

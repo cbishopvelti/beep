@@ -1256,14 +1256,16 @@ pub extern "system" fn Java_com_cbishopvelti_beep_ScanStub_nativeScanned<'l>(
     raw: JString<'l>,
 ) {
     match env.get_string(&raw) {
-        Ok(raw) => crate::server::set_pending_link(&String::from(raw)),
+        Ok(raw) => {
+            crate::server::set_pending_link(&String::from(raw), crate::server::From::Scanner)
+        }
         Err(e) => log::error!("scan: {e}"),
     }
 }
 
 /// A Phones page QR code read by the phone's camera opened its page, which
-/// opened `beep://link?...` (`LinkActivity`): kept for the UI, as a scanned
-/// one is. `LinkActivity` then brings `MainActivity` up, in this process.
+/// opened `beep://link?...` (`LinkActivity`): kept for the UI, which
+/// asks before it signs in, as any page can have such a link. `LinkActivity` then brings `MainActivity` up, in this process.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_cbishopvelti_beep_LinkActivity_nativeLink<'l>(
     mut env: JNIEnv<'l>,
@@ -1275,7 +1277,7 @@ pub extern "system" fn Java_com_cbishopvelti_beep_LinkActivity_nativeLink<'l>(
     let r = init(&mut env, &context);
     check(&mut env, "init", r);
     match env.get_string(&url) {
-        Ok(url) => crate::server::set_pending_link(&String::from(url)),
+        Ok(url) => crate::server::set_pending_link(&String::from(url), crate::server::From::Link),
         Err(e) => log::error!("link: {e}"),
     }
 }

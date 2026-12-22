@@ -117,22 +117,25 @@ arithmetic in the same order (`tables.json`, below, holds it to that).
 
 The police test (`p` 3) isn't a progression but a table, in one place on
 each side (`lib.js` `POLICE_T`, `android/src/tables.rs` `POLICE_TABLE`):
-13 levels, each with its shuttles and its seconds a shuttle, always on
+17 levels, each with its shuttles and its seconds a shuttle, always on
 15 m (`courseFor(m, p)`, `tables::course_for`, give 15 for it whatever
 `m` is; the course everywhere a test's course is worked out).
 
-| level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| shuttles | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 10 | 11 | 11 | 12 | 12 |
-| seconds | 6.9 | 6.4 | 6.1 | 5.6 | 5.5 | 5.13 | 4.97 | 4.78 | 4.59 | 4.39 | 4.16 | 3.92 | 3.85 |
+| level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| shuttles | 7 | 8 | 8 | 8 | 9 | 9 | 10 | 10 | 10 | 11 | 11 | 12 | 12 | 13 | 13 | 13 | 14 |
+| seconds | 6.826 | 6.429 | 6.075 | 5.752 | 5.47 | 5.213 | 4.976 | 4.757 | 4.561 | 4.377 | 4.21 | 4.049 | 3.907 | 3.777 | 3.648 | 3.534 | 3.42 |
 
 A shuttle's time is the table's; the speed shown is `15 * 3.6 / seconds`
-to one decimal (`7.8`); `speed(l, 3)` is that unrounded, for anything that
-wants it. Levels 1 to 5 are the College of Policing's (5.4, 35 shuttles,
-525 m, 215.1 s, is the standard for officers); 6 to 13 are the commonly
-published table, unconfirmed. Its results are compared only with each
-other (the phone's chart gives it its own line and colour). The text form
-is `"3"`, the JSON `3`; a valid preset is 0 to 4.
+to one decimal (`7.9`); `speed(l, 3)` is that unrounded, for anything that
+wants it. The times are measured from the College of Policing's own
+recording (5.4, 35 shuttles, 525 m, 215.71 s, is the standard for
+officers). Preset 5 (`POLICE_DOC`, from 0.0.24) is the same test on the
+times the College prints for levels 1 to 5 (6.9, 6.4, 6.1, 5.6, 5.5 s).
+Each one's results are compared only with its own. The text form is `"3"`
+(`"5"`), the JSON `3` (`5`); a valid preset is 0 to 5. A new preset or
+table also goes in the server's `server/lib/beep/results/test_type.ex` and
+`results.ex`.
 
 **Custom tables** (from 0.0.10) are made on the phone (its levels table,
 edited level by level) and run as they are: 1 to 21 levels, each a speed

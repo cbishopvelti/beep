@@ -77,6 +77,12 @@ defmodule Beep.ResultsTest do
     assert {:error, :not_found} = Results.delete(user.id, r.id)
   end
 
+  test "the police test on the printed times is said in words" do
+    user = user_fixture()
+    Results.put(user.id, %{@entry | "m" => 15, "p" => 5})
+    assert [%{speeds: "UK police test, printed times"}] = Results.list(user.id)
+  end
+
   test "custom speeds and tables are said in words" do
     user = user_fixture()
     Results.put(user.id, %{@entry | "p" => [8.5, 0.25]})

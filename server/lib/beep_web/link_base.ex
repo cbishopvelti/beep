@@ -35,17 +35,45 @@ defmodule BeepWeb.LinkBase do
     end
   end
 
-  # The first value of a forwarded header (proxies in a chain append theirs after a comma).
-  defp forwarded(conn, header) do
-    case Plug.Conn.get_req_header(conn, header) do
-      [value | _] ->
-        case value |> String.split(",") |> hd() |> String.trim() do
-          "" -> nil
-          first -> first
-        end
+  @doc """
+  The address the browser reached a page at, for that browser to show (the Phones page's code
+  and its QR code), from `header`, which gives a request header's value or nil. A Hologram page
+  has the headers but not the scheme, so it's `https` when a proxy says so
+  (`X-Forwarded-Proto`) or the configured URL has that host. For localhost it's this machine's
+  address on the local network, which a phone on the Wi-Fi can reach.
+  """
+  def page_base(header) do
+    host = first(header.("x-forwarded-host")) || header.("host") || "localhost"
+    configured = URI.parse(BeepWeb.Endpoint.url())
+    %URI{host: name, port: port} = URI.parse("//" <> host)
 
-      [] ->
-        nil
+    scheme =
+      case first(header.("x-forwarded-proto")) do
+        proto when proto in ["https", "http"] -> proto
+        _ -> if configured.host == name, do: configured.scheme, else: "http"
+      end
+
+    lan =
+      if name in ["localhost", "127.0.0.1", "::1"] and Application.get_env(:beep, :lan_links),
+        do: Beep.Net.lan_ip()
+
+    cond do
+      lan && port -> "#{scheme}://#{lan}:#{port}"
+      lan -> "#{scheme}://#{lan}"
+      true -> "#{scheme}://#{host}"
+    end
+  end
+
+  # The first value of a forwarded header (proxies in a chain append theirs after a comma).
+  defp forwarded(conn, header),
+    do: conn |> Plug.Conn.get_req_header(header) |> List.first() |> first()
+
+  defp first(nil), do: nil
+
+  defp first(value) do
+    case value |> String.split(",") |> hd() |> String.trim() do
+      "" -> nil
+      first -> first
     end
   end
 

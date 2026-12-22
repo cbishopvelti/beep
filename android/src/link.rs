@@ -1091,8 +1091,6 @@ fn course(s: &str) -> Option<u32> {
     (m.to_string() == s && tables::is_course(m)).then_some(m)
 }
 
-/// A decimal as the watch writes one with `toFixed`: maybe a `-`, digits,
-/// maybe a point and digits (no `+`, exponent or space).
 /// `live`'s `sh`, `"<n>:<moved>"` (`"1:-0.08"`, `"1:0"`): `n` at most
 /// [`MAX_SHIFT_N`], the seconds moved within [`MAX_SHIFT_S`].
 fn shifted(s: &str) -> Option<(u32, f64)> {
@@ -1102,6 +1100,8 @@ fn shifted(s: &str) -> Option<(u32, f64)> {
     Some((n, d))
 }
 
+/// A decimal as the watch writes one with `toFixed`: maybe a `-`, digits,
+/// maybe a point and digits (no `+`, exponent or space).
 fn signed_decimal(s: &str) -> Option<f64> {
     let digits = s.strip_prefix('-').unwrap_or(s);
     let (whole, part) = digits.split_once('.').unwrap_or((digits, "0"));

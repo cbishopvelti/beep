@@ -21,15 +21,19 @@ defmodule Beep.Results.TestType do
   @tm_kg 2048
   @tm_brakes 1_048_576
 
+  # The police test, on the recording's times and on the College's printed ones.
   @police 3
+  @police_doc 5
+  # How many presets there are (`PRESETS`).
+  @presets 6
   # Presets by index: the first two levels' speeds, 0.5 more a level after (`PROGRESSIONS`).
   @pairs %{0 => {8.0, 9.0}, 1 => {8.0, 8.5}, 2 => {8.5, 9.5}, 4 => {8.5, 9.0}}
   # The order the phone shows the presets in (`SHOWN`).
-  @shown [0, 1, 4, 2, @police]
+  @shown [0, 1, 4, 2, @police, @police_doc]
 
   @shuttles_20 [7, 8, 8, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16, 16]
   @shuttles_15 [9, 10, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 17, 17, 18, 18, 19, 19, 20, 20, 21]
-  @police_shuttles [7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 12, 12]
+  @police_shuttles [7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 12, 12, 13, 13, 13, 14]
 
   @doc """
   A result's type, from the entry the phone synced (its `m`, `p` and `tm`): `{m, prog, tm}`, where
@@ -44,7 +48,7 @@ defmodule Beep.Results.TestType do
   defp course_of(_), do: 20
 
   @doc "A progression from the phone's JSON of it (`Prog::from_json`); the standard one if it isn't one."
-  def prog(p) when is_integer(p) and p >= 0 and p < 5, do: {:preset, p}
+  def prog(p) when is_integer(p) and p >= 0 and p < @presets, do: {:preset, p}
   def prog(p) when is_float(p) and p == trunc(p) * 1.0, do: prog(trunc(p))
 
   def prog([start, inc]) when is_number(start) and is_number(inc),
@@ -126,13 +130,15 @@ defmodule Beep.Results.TestType do
   @doc """
   What the filter's chip calls the type (`results::type_label`): "20 m"; on other speeds, as the
   watch's Speeds menu says them after the course, "20 m · 8.5, 9.5", "20 m · 8.5 +0.25" or
-  "20 m · Table"; the police test, "UK police"; then on a treadmill "20 m · Treadmill", "20 m ·
+  "20 m · Table"; the police test, "UK police", or "UK police (printed)"
+  on the printed times; then on a treadmill "20 m · Treadmill", "20 m ·
   Treadmill (air)", "20 m · Treadmill 2.0%".
   """
   def label({m, p, tm}) do
     course =
       case p do
         {:preset, @police} -> "UK police"
+        {:preset, @police_doc} -> "UK police (printed)"
         {:preset, 0} -> "#{m} m"
         p -> "#{m} m · #{short(p)}"
       end
@@ -223,7 +229,7 @@ defmodule Beep.Results.TestType do
     Enum.at(@treadmill, rem(own + other, length(@treadmill)))
   end
 
-  defp series_color(_m, {:preset, @police}), do: @police_blue
+  defp series_color(_m, {:preset, i}) when i in [@police, @police_doc], do: @police_blue
   defp series_color(20, {:preset, i}) when i in [1, 2], do: Enum.at(@other_20, i - 1)
   defp series_color(15, {:preset, i}) when i in [1, 2], do: Enum.at(@other_15, i - 1)
   defp series_color(20, {:preset, 4}), do: Enum.at(@other_20, 2)
@@ -282,7 +288,7 @@ defmodule Beep.Results.TestType do
   end
 
   @doc "The shuttles in each level, level 1 first (`tables::shuttles`)."
-  def shuttles(_m, {:preset, @police}), do: @police_shuttles
+  def shuttles(_m, {:preset, i}) when i in [@police, @police_doc], do: @police_shuttles
   def shuttles(_m, {:table, _, levels}), do: Enum.map(levels, &elem(&1, 1))
 
   def shuttles(m, p) do
