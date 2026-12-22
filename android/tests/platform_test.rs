@@ -67,6 +67,18 @@ fn a_test_beeps_keeps_the_screen_on_and_gets_frames() {
     assert_eq!(platform::take_beeps(), []);
     platform::dispatch(Input::Test(run::Input::Stop { cancel: true }));
     assert!(!platform::screen_kept_on());
+
+    // Closing the app (swiped away) stops the test: kept as the phone's
+    // result, since it ran alone.
+    platform::closing();
+    assert!(store.results().is_empty(), "no test: nothing");
+    platform::dispatch(Input::Test(run::Input::Start));
+    std::thread::sleep(std::time::Duration::from_millis(3100));
+    platform::closing();
+    assert!(!platform::test_active());
+    assert!(!platform::screen_kept_on());
+    assert_eq!(store.results().len(), 1);
+    assert_eq!(platform::take_beeps(), [], "nothing played as it closes");
 }
 
 /// The test's clock goes on with time (on Linux and Android it's

@@ -990,6 +990,14 @@ pub fn font_scale() -> Option<f32> {
     out
 }
 
+/// Waits, at most `max`, for the direct link to have written what it was
+/// given ([`ble::flush`]); Gadgetbridge's broadcast has gone once sent.
+pub fn flush_link(max: std::time::Duration) {
+    if crate::watch_ble::direct() {
+        ble::flush(max);
+    }
+}
+
 // --- Notifications ---------------------------------------------------------
 
 /// A notification channel: its id, the name in the phone's settings, and
@@ -1298,4 +1306,32 @@ pub fn device_name() -> String {
     );
     out.filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "Android phone".into())
+}
+
+// --- The test, as the app closes ---------------------------------------------
+
+/// The app is closing: `MainActivity` finishing (just before it ends the
+/// process), or `TestService` hearing the app's task was swiped away. Both
+/// may come: [`crate::platform::closing`] stops the test once.
+fn closing(what: &str) {
+    init_logging();
+    if std::panic::catch_unwind(crate::platform::closing).is_err() {
+        log::error!("{what} panicked");
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_TestService_nativeClosing<'l>(
+    _env: JNIEnv<'l>,
+    _class: JClass<'l>,
+) {
+    closing("test service closing");
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cbishopvelti_beep_MainActivity_nativeClosing<'l>(
+    _env: JNIEnv<'l>,
+    _this: JObject<'l>,
+) {
+    closing("app closing");
 }

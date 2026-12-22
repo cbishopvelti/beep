@@ -552,6 +552,16 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
   (`run::Input::Synced`) brings the watch's result, whose score it then shows, or finishes,
   after a `state` since, without one: then it was cancelled, and the page is ready again. A
   `state` without the test while the watch is joining is left alone (it may predate the start).
+- **Closing the app** (swiped away in Recents) stops the test, as Stop & save does: a test in step
+  with the watch is stopped and saved there too (cancelled in its countdown, or while the watch
+  is joining), and one run alone is saved on the phone (`run::Input::Closed`,
+  `platform::closing`). Without that the watch, hearing nothing more, would run on alone.
+  `TestService` keeps the process while a test runs, so a swipe doesn't just end it: its
+  `onTaskRemoved` and `MainActivity`'s `onDestroy` (finishing) both say so, and the first stops
+  the test; over the direct link it then waits up to 1.5 s for the line to be written before the
+  process ends. Back and Home only hide the app, and the test goes on. A test the watch started
+  while the app was hidden has no `TestService` (Android refuses one from the background), so a
+  swipe may end the process before it's heard.
 - **A test run alone** is saved on the phone as a result of its own, `beepphone.<secs>.csv`, a log
   in the watch's CSV format (without heart rate) and its entry in `results.json`; its delete
   leaves no tombstone, since the watch never had it.
@@ -659,9 +669,9 @@ Each stub's native methods and the Rust functions they land in (names as JNI man
 | `ThemeStub` | none: Rust calls its static `lightBars(Activity, boolean)` | `platform/android.rs` |
 | `TextInputStub` (a `View`) | `nativeCompose(int generation, String)`, `nativeCommit(int, String)`, `nativeDelete(int, int before, int after)`, `nativeRecompose(int, int back, String)`, `nativeKey(int, int keyCode)`, `nativeKeyboard(int px)`; Rust calls its static `attach(Activity)` and `restart(Activity, int generation, int field, boolean active)` | `platform/android.rs`, `ime.rs` |
 | `Beeper` | none: Rust calls its static `play(int cue)` (0 a countdown tick, 1 a shuttle, 2 a level, 3 the end, 4 a police role's bell, 5 a beep reached late, 6 a police role's bell in a shuttle's beep's place), `voice(Context)` (starts the text to speech engine), `say(Context, String)` (says a new level once the cues just played are over) and `screen(Activity, boolean)` (on starts `TestService`; off stops it and hushes the voice) | `platform/android.rs` |
-| `TestService` (a foreground `Service`, media playback) | none: `Beeper.screen` starts and stops it; it holds a partial wake lock while a test counts down or runs, so the test clock (`platform/mod.rs`) beeps on with the screen off | none |
+| `TestService` (a foreground `Service`, media playback) | `nativeClosing()` (static, from `onTaskRemoved`: swiped away in Recents). `Beeper.screen` starts and stops it; it holds a partial wake lock while a test counts down or runs, so the test clock (`platform/mod.rs`) beeps on with the screen off | `platform/android.rs` |
 | `Notices` | none: Rust calls its static `shown(Context)` (whether Android shows the test's notification) and `allow(Activity)` (asks to allow notifications the first time on Android 13+, else opens the app's notification settings) | `platform/android.rs` |
-| `MainActivity` (the `NativeActivity`, the manifest's launcher) | none: its `onDestroy` ends the process | none |
+| `MainActivity` (the `NativeActivity`, the manifest's launcher) | `nativeClosing()`, when it's finishing (swiped away), before its `onDestroy` ends the process | `platform/android.rs` |
 
 **Why `MainActivity`.** `NativeActivity.onDestroy` blocks Android's main thread until
 `android_main` returns, and it never does: winit 0.30 drops `onDestroy`, and it allows one event
@@ -828,3 +838,7 @@ What to check first on a phone, in this order (the app's logcat, [above](#buildi
    a couple of seconds.
 12. **`MainActivity` ending the process** when the activity is destroyed: Android starts
    `WatchService` again, and the app opens again cleanly.
+13. **Swiping the app away during a test** (through Gadgetbridge, and with the direct link):
+   swiping the app away in Recents mid-test stops the watch's test and saves it (it's on Results
+   after the next sync), in the countdown cancels it, and with the watch off saves the phone's own
+   result; Back or Home leaves it running.

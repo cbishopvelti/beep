@@ -20,7 +20,10 @@ import android.util.Log;
  * and the CPU keeps running for src/platform/mod.rs's test clock, which
  * plays the cues when the UI's frames stop. {@link Beeper#screen} starts
  * it as a test starts counting down ({@link #start}) and stops it as the
- * test ends ({@link #stop}).
+ * test ends ({@link #stop}). Swiping the app away in Recents while it
+ * runs stops the test, the watch's too ({@link #onTaskRemoved}): without
+ * this service the phone may end the process at once on a swipe, and the
+ * watch, hearing nothing more, would run the test on alone.
  */
 public final class TestService extends Service {
     private static final String TAG = "beep";
@@ -32,6 +35,16 @@ public final class TestService extends Service {
     private static final long HOLD_MS = 60 * 60 * 1000L;
 
     private PowerManager.WakeLock lock;
+
+    static {
+        System.loadLibrary("beep_android");
+    }
+
+    /**
+     * The app was swiped away in Recents: Rust stops the test, the watch's
+     * too (crate::platform::closing), so the watch doesn't run on alone.
+     */
+    private static native void nativeClosing();
 
     /** Starts it (from the app on screen: Android refuses it from the background). */
     static void start(Context context) {
@@ -76,6 +89,17 @@ public final class TestService extends Service {
         }
         // Not started again if Android kills it: the process went with it.
         return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        try {
+            nativeClosing();
+        } catch (Throwable t) {
+            Log.w(TAG, "test service: closing: " + t);
+        }
+        stopSelf();
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override

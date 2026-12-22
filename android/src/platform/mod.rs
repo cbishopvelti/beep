@@ -220,6 +220,24 @@ pub fn dispatch(input: Input) {
     repaint();
 }
 
+/// The app is being closed (swiped away in Recents; on Android
+/// `MainActivity` finishing, or `TestService` hearing its task was
+/// removed): a test counting down or running ends as Stop & save ends it,
+/// and so does the watch's in step with it ([`crate::run::Input::Closed`]),
+/// so the watch doesn't run on alone. Then waits (at most
+/// [`CLOSING_WAIT`]) for the direct link to have written the line, since
+/// the process ends next. Nothing with no test.
+pub fn closing() {
+    if !test_active() {
+        return;
+    }
+    dispatch(Input::Test(crate::run::Input::Closed));
+    flush_link(CLOSING_WAIT);
+}
+
+/// How long [`closing`] waits for the direct link to write the stop.
+pub const CLOSING_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
 /// The phone's test now, for the Test page ([`crate::run::Run::snapshot`]):
 /// `watch` and `settings` as the page last loaded them from the store.
 pub fn test_snapshot(watch: &WatchState, settings: &TestSettings) -> Snapshot {
@@ -504,9 +522,10 @@ pub const HAS_BLUETOOTH: bool = cfg!(target_os = "android");
 
 #[cfg(target_os = "android")]
 pub use android::{
-    allow_notice, beep, density, device_name, font_scale, install_apk, keep_screen_on, keep_watch,
-    keyboard_wanted, leave, light_bars, motion_sensors, nav_bar_px, notice_shown, ready_voice,
-    restart_keyboard, say, scan_qr, send_line, share_file, status_bar_px, system_dark, take_motion,
+    allow_notice, beep, density, device_name, flush_link, font_scale, install_apk, keep_screen_on,
+    keep_watch, keyboard_wanted, leave, light_bars, motion_sensors, nav_bar_px, notice_shown,
+    ready_voice, restart_keyboard, say, scan_qr, send_line, share_file, status_bar_px, system_dark,
+    take_motion,
 };
 
 /// Whether [`scan_qr`] does anything here: the phone has Google's code
@@ -645,6 +664,12 @@ pub fn voice_ready() -> bool {
 /// tones and the voice go). [`dispatch`] calls it when a test starts
 /// counting down and when it's over. The desktop logs it;
 /// [`screen_kept_on`] says the last.
+/// Waits, at most `max`, for the lines sent to have gone (Android: the
+/// direct link's writes; Gadgetbridge's broadcast has gone once sent). The
+/// desktop has nothing to wait for.
+#[cfg(not(target_os = "android"))]
+pub fn flush_link(_max: std::time::Duration) {}
+
 #[cfg(not(target_os = "android"))]
 pub fn keep_screen_on(on: bool) {
     log::info!("screen kept on: {on}");
