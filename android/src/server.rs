@@ -9,16 +9,21 @@
 //!
 //! 1. **Up.** What changed on the phone since the last sync goes into the
 //!    replica: new results (with their logs once they're all here), edited
-//!    scores, notes, deletes. The replica is what the phone and the server
-//!    last agreed, so a row the phone no longer has was deleted here.
+//!    scores, notes, deletes. Only a result the phone has a tombstone for
+//!    was deleted here ([`Store::delete`]): a row that's just missing (a
+//!    `results.json` that doesn't read, an entry from a newer app) is left
+//!    alone, and comes down again at step 3 if it can.
 //! 2. **The hub.** A link that reconciles both ways and hangs up.
 //! 3. **Down.** What came down goes into the store: results from another
 //!    phone (or after a reinstall), edits, notes, logs the phone hasn't got,
 //!    and deletes (from another phone or the website). A delete of a
 //!    watch's result also deletes it on the watch, as one made here does.
+//!    A score or note changed on the phone since the two last agreed
+//!    ([`Agreed`]) stays, and goes up at the next sync.
 //!
-//! If the app stops between 2 and 3, the next sync does 3 first (`dirty`
-//! in `server.json`), so nothing that came down reads as deleted here.
+//! If a sync stops between 2 and 3 (the app closed, the link lost), the
+//! next one does 3 first (`dirty` in `server.json`), so what came down
+//! isn't overwritten by what the phone had before it.
 //!
 //! The phone keeps a list of servers ([`servers`]) and syncs with the one
 //! in use ([`use_server`]). Signing in to one takes a code from its Phones
@@ -884,8 +889,75 @@ fn none_if_empty(s: &str) -> Option<&str> {
     (!s.is_empty()).then_some(s)
 }
 
-fn same_entry(row: &str, local: &Value) -> bool {
-    serde_json::from_str::<Value>(row).is_ok_and(|v| v == *local)
+/// The entry a row holds; `None` for one this app can't read.
+fn row_entry(row: &str) -> Option<Entry> {
+    serde_json::from_str::<Value>(row)
+        .ok()
+        .and_then(|v| Entry::from_value(&v))
+}
+
+/// The score and note the phone and the replica last agreed on for each
+/// result, by its log's name: what a change on the phone is told from one
+/// that came down by. Written once a step has made the two the same
+/// (`server-agreed.json`, `{"<f>":{"el":8,"es":1,"note":"Windy"}}`, a
+/// result with neither left out).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Agreed(BTreeMap<String, (Option<Score>, String)>);
+
+impl Agreed {
+    fn path(store: &Store) -> PathBuf {
+        store.dir().join("server-agreed.json")
+    }
+
+    /// None read for a file that's missing or doesn't read: then a phone's
+    /// own score or note stays.
+    fn read(store: &Store) -> Agreed {
+        let v = std::fs::read(Agreed::path(store))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        let mut out = BTreeMap::new();
+        for (f, r) in v.as_ref().and_then(Value::as_object).into_iter().flatten() {
+            let n = |k: &str| r[k].as_u64().and_then(|n| u32::try_from(n).ok());
+            let edit = n("el")
+                .zip(n("es"))
+                .map(|(level, shuttle)| Score { level, shuttle });
+            let note = r["note"].as_str().unwrap_or_default().to_string();
+            out.insert(f.clone(), (edit, note));
+        }
+        Agreed(out)
+    }
+
+    /// Keeps the replica's as agreed.
+    fn write(store: &Store, rows: &BTreeMap<String, Row>) -> std::io::Result<()> {
+        let mut all = Map::new();
+        for (f, row) in rows {
+            let mut r = Map::new();
+            if let Some(e) = row.edit {
+                r.insert("el".into(), e.level.into());
+                r.insert("es".into(), e.shuttle.into());
+            }
+            if !row.note.is_empty() {
+                r.insert("note".into(), row.note.clone().into());
+            }
+            if !row.deleted && !r.is_empty() {
+                all.insert(f.clone(), Value::Object(r));
+            }
+        }
+        crate::store::write_atomic(
+            &Agreed::path(store),
+            Value::Object(all).to_string().as_bytes(),
+        )
+    }
+
+    /// Whether `f`'s edited score, now `edit`, is as last agreed.
+    fn edit_is(&self, f: &str, edit: Option<Score>) -> bool {
+        self.0.get(f).and_then(|(e, _)| *e) == edit
+    }
+
+    /// Whether `f`'s note, now `note`, is as last agreed.
+    fn note_is(&self, f: &str, note: &str) -> bool {
+        self.0.get(f).map_or("", |(_, n)| n.as_str()) == note
+    }
 }
 
 /// What a sync did, for the log and the tests.
@@ -936,7 +1008,9 @@ fn push(store: &Store, db: &Db, owner: &Id) -> bdb::Result<usize> {
             Some(row) => {
                 let id = result_id(owner, f);
                 let mut changed = false;
-                if !same_entry(&row.entry, &json) {
+                // (Read, not as text: a newer app's row may say more than
+                // this one keeps.)
+                if row_entry(&row.entry).as_ref() != Some(&entry) {
                     db.execute(
                         "UPDATE results SET entry = $2, t = $3 WHERE id = $1",
                         (id, json.to_string(), entry.t),
@@ -968,12 +1042,14 @@ fn push(store: &Store, db: &Db, owner: &Id) -> bdb::Result<usize> {
             }
         }
     }
-    // Rows the phone no longer has: deleted here since the last sync (or
-    // not taken, with a tombstone).
+    // Deleted here since the last sync (or not taken, having been deleted
+    // before): only those the phone has a tombstone for, never a row it
+    // just hasn't got.
+    let tombstones = store.tombstones();
     let here: std::collections::BTreeSet<&str> =
         results.iter().map(|r| r.entry.f.as_str()).collect();
     for (f, row) in &rows {
-        if !row.deleted && !here.contains(f.as_str()) {
+        if !row.deleted && !here.contains(f.as_str()) && tombstones.contains_key(f) {
             db.execute(
                 "UPDATE results SET deleted = true, log = NULL WHERE id = $1",
                 (result_id(owner, f),),
@@ -984,7 +1060,8 @@ fn push(store: &Store, db: &Db, owner: &Id) -> bdb::Result<usize> {
     Ok(n)
 }
 
-/// Step 3: the server's changes into the store.
+/// Step 3: the server's changes into the store, but for a score or note
+/// changed on the phone since the two last agreed.
 fn pull(store: &Store, db: &Db, owner: &Id) -> Result<usize, String> {
     let rows = rows(db).map_err(|e| e.to_string())?;
     let here: BTreeMap<String, TestResult> = store
@@ -993,6 +1070,7 @@ fn pull(store: &Store, db: &Db, owner: &Id) -> Result<usize, String> {
         .map(|r| (r.entry.f.clone(), r))
         .collect();
     let tombstones = store.tombstones();
+    let agreed = Agreed::read(store);
     let io = |e: std::io::Error| e.to_string();
     let mut n = 0;
     for (f, row) in &rows {
@@ -1021,10 +1099,16 @@ fn pull(store: &Store, db: &Db, owner: &Id) -> Result<usize, String> {
         };
         match local {
             Some(r) => {
-                if row.edit != r.edit() && store.edit(f, row.edit).map_err(io)? {
+                if row.edit != r.edit()
+                    && agreed.edit_is(f, r.edit())
+                    && store.edit(f, row.edit).map_err(io)?
+                {
                     n += 1;
                 }
-                if row.note != r.note && store.set_note(f, &row.note).map_err(io)? {
+                if row.note != r.note
+                    && agreed.note_is(f, &r.note)
+                    && store.set_note(f, &row.note).map_err(io)?
+                {
                     n += 1;
                 }
                 if row.has_log
@@ -1037,10 +1121,7 @@ fn pull(store: &Store, db: &Db, owner: &Id) -> Result<usize, String> {
             }
             None if tombstones.contains_key(f) => {}
             None => {
-                let entry = serde_json::from_str::<Value>(&row.entry)
-                    .ok()
-                    .and_then(|v| Entry::from_value(&v))
-                    .filter(|e| e.f == *f);
+                let entry = row_entry(&row.entry).filter(|e| e.f == *f);
                 let Some(entry) = entry else {
                     log::warn!("server: left out {f}: its entry doesn't read");
                     continue;
@@ -1055,6 +1136,7 @@ fn pull(store: &Store, db: &Db, owner: &Id) -> Result<usize, String> {
             }
         }
     }
+    Agreed::write(store, &rows).map_err(io)?;
     Ok(n)
 }
 
@@ -1172,6 +1254,8 @@ fn sync_as(store: &Store, acct: &Account) -> Result<Report, String> {
         });
     }
     report.up = push(store, &db, &acct.user_id).map_err(|e| e.to_string())?;
+    let now = rows(&db).map_err(|e| e.to_string())?;
+    Agreed::write(store, &now).map_err(|e| e.to_string())?;
     let t = match token(acct) {
         Ok(t) => t,
         Err(Failure::Refused(why)) => {
@@ -1560,5 +1644,169 @@ mod tests {
         }
         assert_eq!(percent_decode("a%2"), "a%2");
         assert_eq!(percent_decode("a%zz"), "a%zz");
+    }
+
+    const ME: Id = [7; 16];
+    const F: &str = "beepphone.1765880000.csv";
+    const G: &str = "beepphone.1765880001.csv";
+    const W: &str = "beeptest.1765880002.csv";
+
+    fn entry_of(f: &str) -> Entry {
+        Entry {
+            f: f.into(),
+            t: 1_765_880_000_000,
+            m: 20,
+            p: crate::tables::Prog::STANDARD,
+            l: 7,
+            s: 3,
+            d: 1080,
+            dur: 400,
+            max: 0,
+            avg: 0,
+            late: None,
+            tm: 0,
+        }
+    }
+
+    fn score(level: u32, shuttle: u32) -> Option<Score> {
+        Some(Score { level, shuttle })
+    }
+
+    /// A store with the results `fs`, signed in to a server that doesn't
+    /// answer: a sync does its steps before the hub, and fails there.
+    fn signed_in_store(fs: &[&str]) -> (tempfile::TempDir, Arc<Store>) {
+        let (dir, store) = store();
+        for f in fs {
+            store
+                .add_synced(&entry_of(f), None, "", Some("log"))
+                .unwrap();
+        }
+        let id = add(&store, "", "127.0.0.1:9");
+        let a = Account {
+            server: "http://127.0.0.1:9".into(),
+            device_id: "d".into(),
+            device_key: "k".into(),
+            user_id: ME,
+            email: "runner@example.com".into(),
+        };
+        signed_in(&store, id, &a).unwrap();
+        assert!(sync(&store).is_err());
+        (dir, store)
+    }
+
+    /// As a sync the hub's link was lost in leaves it.
+    fn cut_short(store: &Store) {
+        change_state(store, |s| {
+            s.insert("dirty".into(), true.into());
+        });
+    }
+
+    fn row(store: &Store, f: &str) -> Row {
+        rows(&replica(store).unwrap()).unwrap()[f].clone()
+    }
+
+    #[test]
+    fn changes_made_after_a_sync_cut_short_stay_and_go_up() {
+        let (_dir, store) = signed_in_store(&[F, G, W]);
+        store.set_note(F, "old").unwrap();
+        assert!(sync(&store).is_err());
+        cut_short(&store);
+        store.set_note(F, "new").unwrap();
+        store.edit(F, score(8, 1)).unwrap();
+        store.delete(G).unwrap();
+        store.delete(W).unwrap();
+        // The hub had brought these down before the link was lost.
+        let db = replica(&store).unwrap();
+        db.execute(
+            "UPDATE results SET note = $2 WHERE id = $1",
+            (result_id(&ME, F), "from another phone"),
+        )
+        .unwrap();
+
+        assert!(sync(&store).is_err());
+        let r = store.result(F).unwrap();
+        assert_eq!((r.note.as_str(), r.edit()), ("new", score(8, 1)));
+        assert!(store.result(G).is_none() && store.result(W).is_none());
+        assert_eq!(row(&store, F).note, "new");
+        assert_eq!(row(&store, F).edit, score(8, 1));
+        assert!(row(&store, G).deleted && row(&store, W).deleted);
+        // A note taken off goes too.
+        cut_short(&store);
+        store.set_note(F, "").unwrap();
+        store.edit(F, None).unwrap();
+        assert!(sync(&store).is_err());
+        assert_eq!(store.result(F).unwrap().note, "");
+        assert_eq!(
+            (row(&store, F).note, row(&store, F).edit),
+            ("".into(), None)
+        );
+    }
+
+    #[test]
+    fn what_came_down_before_a_sync_was_cut_short_is_taken() {
+        let (_dir, store) = signed_in_store(&[F]);
+        store.set_note(F, "old").unwrap();
+        assert!(sync(&store).is_err());
+        let db = replica(&store).unwrap();
+        db.execute(
+            "UPDATE results SET note = $2, el = 8, es = 1 WHERE id = $1",
+            (result_id(&ME, F), "from another phone"),
+        )
+        .unwrap();
+        cut_short(&store);
+        assert!(sync(&store).is_err());
+        let r = store.result(F).unwrap();
+        assert_eq!(
+            (r.note.as_str(), r.edit()),
+            ("from another phone", score(8, 1))
+        );
+        assert_eq!(row(&store, F).note, "from another phone");
+    }
+
+    #[test]
+    fn results_that_dont_read_on_the_phone_arent_deleted_on_the_server() {
+        let (dir, store) = signed_in_store(&[F, G, W]);
+        store.set_note(F, "Windy").unwrap();
+        store.delete(G).unwrap();
+        assert!(sync(&store).is_err());
+        std::fs::write(dir.path().join("results.json"), r#"{"results":[{"f":"#).unwrap();
+        assert!(store.results().is_empty());
+        assert!(sync(&store).is_err());
+        assert!(!row(&store, F).deleted && row(&store, F).has_log);
+        assert!(!row(&store, W).deleted && row(&store, W).has_log);
+        // And they come back from it; the deleted one doesn't.
+        pull(&store, &replica(&store).unwrap(), &ME).unwrap();
+        assert_eq!(store.results().len(), 2);
+        assert_eq!(store.result(F).unwrap().note, "Windy");
+        assert!(store.result(G).is_none());
+    }
+
+    #[test]
+    fn a_result_from_a_newer_app_is_left_alone() {
+        let (_dir, store) = signed_in_store(&[F]);
+        let db = replica(&store).unwrap();
+        let mut newer = entry_of(G).json();
+        newer["p"] = 99.into();
+        db.execute(
+            "INSERT INTO results (id, owner_id, f, t, entry, deleted)
+             VALUES ($1, $2, $3, 1, $4, false)",
+            (result_id(&ME, G), ME, G, newer.to_string()),
+        )
+        .unwrap();
+        // One this app reads, with a field it doesn't know.
+        let mut more = entry_of(F).json();
+        more["later"] = true.into();
+        db.execute(
+            "UPDATE results SET entry = $2 WHERE id = $1",
+            (result_id(&ME, F), more.to_string()),
+        )
+        .unwrap();
+        cut_short(&store);
+        assert!(sync(&store).is_err());
+        assert!(sync(&store).is_err());
+        assert_eq!(store.results().len(), 1);
+        assert!(!row(&store, G).deleted);
+        assert_eq!(row(&store, G).entry, newer.to_string());
+        assert_eq!(row(&store, F).entry, more.to_string());
     }
 }

@@ -37,7 +37,8 @@
 //! ([`Store::add_phone_result`]): an entry and a log in the watch's CSV
 //! format, named `beepphone.<start s>.csv` ([`crate::link::is_phone_log_name`])
 //! so no name of the watch's is ever one of them. They never go to the
-//! watch: deleting one needs no tombstone, and the sync never asks for one.
+//! watch: deleting one leaves a *done* tombstone (for the server's sync,
+//! `crate::server`), and the watch's sync never asks for one.
 //! The tombstones are a list, oldest deletion first, so `beeptest-sync`
 //! names them in that order. An entry that doesn't read (a hand edit) is
 //! left out; a `results.json` that doesn't read at all reads as empty, and
@@ -895,7 +896,12 @@ impl Data {
                 Some("done") => Tombstone::Done,
                 _ => continue,
             };
-            if let Some(f) = t["f"].as_str().filter(|f| link::is_log_name(f))
+            // (The watch never had a test the phone ran alone: nothing to ask
+            // it for.)
+            let known = |f: &&str| {
+                link::is_log_name(f) || (link::is_result_name(f) && state == Tombstone::Done)
+            };
+            if let Some(f) = t["f"].as_str().filter(known)
                 && data.tombstone(f).is_none()
             {
                 data.tombstones.push((f.to_string(), state));
@@ -1304,8 +1310,10 @@ impl Store {
 
     /// Deletes result `f` on the phone (the user, after confirming): the
     /// result and its log (complete or partial) go, and a pending tombstone
-    /// stays (a done one stays done), unless the phone ran it alone (the
-    /// watch never had it). False if there was no such result.
+    /// stays (a done one stays done; one the phone ran alone has a done one
+    /// at once, as the watch never had it), which is also how the server
+    /// sync knows it was deleted ([`crate::server`]). False if there was no
+    /// such result.
     pub fn delete(&self, f: &str) -> io::Result<bool> {
         if !link::is_result_name(f) {
             return Ok(false);
@@ -1315,9 +1323,12 @@ impl Store {
                 return false;
             };
             data.results.remove(i);
-            if link::is_log_name(f) {
-                data.set_tombstone(f, Tombstone::Pending);
-            }
+            let state = if link::is_log_name(f) {
+                Tombstone::Pending
+            } else {
+                Tombstone::Done
+            };
+            data.set_tombstone(f, state);
             true
         })?;
         if had {
@@ -2432,7 +2443,7 @@ mod tests {
     const PHONE: &str = "beepphone.1781344800.csv";
 
     #[test]
-    fn tests_run_on_the_phone_are_results_without_tombstones() {
+    fn tests_run_on_the_phone_are_results_the_watch_never_hears_of() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let e = Entry {
@@ -2455,13 +2466,15 @@ mod tests {
         assert_eq!(Store::open(dir.path()).unwrap().results(), store.results());
         // Only a phone log's name.
         assert!(store.add_phone_result(&entry(A, 1, 20, 1), "x").is_err());
-        // The watch never had it: deleting needs no tombstone, and the
-        // sync has nothing to tell the watch.
+        // The watch never had it: deleting leaves a done tombstone (for the
+        // server), and the sync has nothing to tell the watch.
         assert!(store.delete(PHONE).unwrap());
         assert!(store.results().is_empty());
         assert!(!store.log_path(PHONE).exists());
-        assert!(store.tombstones().is_empty());
+        assert_eq!(store.tombstones()[PHONE], Tombstone::Done);
         assert!(store.pending_deletes().is_empty());
+        let again = Store::open(dir.path()).unwrap();
+        assert_eq!(again.tombstones()[PHONE], Tombstone::Done);
         // A watch's history can't name one.
         store
             .merge_history(&[entry(PHONE, 1, 20, 1)], Hist::default())

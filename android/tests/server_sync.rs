@@ -1,6 +1,7 @@
 //! Two phones syncing results through a running Beep server (`server/`):
 //! a result, its log, an edit and a note go from one to the other, and a
-//! delete goes both ways.
+//! delete goes both ways, and a phone that can't read its results gets them
+//! back.
 //!
 //! Needs a server and an account on it, so it runs only when
 //! `BEEP_E2E_SERVER` is set (e.g. `http://localhost:2022`), with
@@ -128,6 +129,19 @@ fn two_phones_sync_through_the_server() {
     sync(&b);
     sync(&a);
     assert!(a.store.result(&f2).is_some());
+
+    // A phone whose results.json doesn't read deletes nothing anywhere, and
+    // gets its results back.
+    a.store.set_note(&f2, "Kept").unwrap();
+    sync(&a);
+    std::fs::write(a.store.dir().join("results.json"), "{\"results\":[{").unwrap();
+    assert!(a.store.results().is_empty());
+    sync(&a);
+    assert_eq!(a.store.result(&f2).unwrap().note, "Kept");
+    assert_eq!(a.store.log_text(&f2).as_deref(), Some(log));
+    sync(&b);
+    assert_eq!(b.store.result(&f2).unwrap().note, "Kept");
+
     // BEEP_E2E_KEEP leaves it on the server, to look at on the website.
     if std::env::var_os("BEEP_E2E_KEEP").is_none() {
         a.store.delete(&f2).unwrap();
