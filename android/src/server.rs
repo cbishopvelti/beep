@@ -1560,7 +1560,7 @@ mod tests {
             device_id: "d".into(),
             device_key: "k".into(),
             user_id: [7; 16],
-            email: "runner@example.com".into(),
+            email: "chris@example.com".into(),
         };
         signed_in(&store, club, &a).unwrap();
         assert_eq!(load(&store), Some(a.clone()));
