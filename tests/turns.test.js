@@ -13,7 +13,7 @@ const hist = h => h.eval('require("Storage").readJSON("beeptest.json",1)||[]');
    (sw, 1.4 Hz) and noise (nz). RUN.lag(t): how far behind the beeps the
    runner turns, s (less than 0: early), as the test's time goes; it must
    grow slower than time does. RUN.stop: when they drop out and stand
-   still, facing the way they were. MISSES: the engine's "miss" events, with
+   still, facing the way they were. RUN.off: no readings. MISSES: the engine's "miss" events, with
    the lag then. */
 const RUNNER = `global.RUN={lag:function(t){return 0.3},stop:1e9,H:20,sw:8,nz:4,seed:1};global.MISSES=[];
 Bangle.on("beeptest",function(e){if(e.type=="miss"){var i=${BT}.info();MISSES.push([e.data.k,e.data.x,RUN.lag(i.t)]);}});
@@ -22,7 +22,7 @@ var b=${BT},i=b.info();if(!i||i.t<0)return;
 var R=RUN,t=Math.min(i.t,R.stop),u=t-R.lag(t),p=b.position(i.m,u,i.p),k=p.total,
 f=Math.min(1,(u-p.shuttleStart)/0.6),th=k?(k-1+f)*Math.PI:0,w=2*Math.PI*1.4*i.t,s=i.t>R.stop?0.1:1;
 function n(){R.seed=(R.seed*69069+1)%4294967296;return (R.seed/4294967296-0.5)*R.nz;}
-Bangle.emit("mag",{x:30+R.H*Math.cos(th)+R.sw*s*Math.sin(w)+n(),y:-10+R.H*Math.sin(th)+R.sw*s*Math.cos(w)+n(),z:40+R.sw*s*Math.sin(w)+n()});
+if(!R.off)Bangle.emit("mag",{x:30+R.H*Math.cos(th)+R.sw*s*Math.sin(w)+n(),y:-10+R.H*Math.sin(th)+R.sw*s*Math.cos(w)+n(),z:40+R.sw*s*Math.sin(w)+n()});
 },80);`.replace(/\n/g, "");
 
 /* Start a test on 20 m that began at level l, shuttle s, with auto stop
@@ -110,6 +110,26 @@ test("turns: a runner who drops out and stands still stops the test two beeps on
     // (8 s shuttles: the next beep, ms - 1 more, and 1.5 s to turn)
     assert(r.dur - x > 8 * (ms - 1) && r.dur - x < 8 * ms + 3, `stopped ${r.dur - x} s after`);
   }
+});
+
+test("turns: beeps with no compass readings about them aren't late; one who then drops out still stops it", async h => {
+  for (const [from, len] of [[0, 12], [3, 12], [6, 18], [2, 9]]) {
+    await h.reset();
+    spyBuzz(h);
+    h.tx(RUNNER);
+    startAt(h, 2, 0, 2);
+    await h.wait(45000 + from * 1000);
+    h.tx("RUN.off=true");
+    await h.wait(len * 1000);
+    h.tx("RUN.off=false");
+    await h.wait(30000);
+    assert(h.eval(`${BT}.active()`), `still running after ${len} s without readings`);
+    assert.eq(h.eval("MISSES"), []);
+  }
+  h.tx(`RUN.stop=${h.eval(`${BT}.info().t`)}`);
+  for (let i = 0; i < 40 && h.eval(`${BT}.active()`); i++) await h.wait(1000);
+  assert(!h.eval(`${BT}.active()`), "stopped by itself");
+  assert.eq(hist(h)[0].late, 2);
 });
 
 test("turns: one late beep, then back on time: a warning, and it counts from 0 again", async h => {

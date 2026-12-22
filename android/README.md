@@ -256,7 +256,7 @@ the sync engine; any line that answers it (the next `get`, say) goes out from th
 the phone, when the direct link connects, and whenever the watch says `state` (which it does by
 itself when a test starts or ends, a result is deleted on it, its settings change, a phone connects,
 or going back to the clock cut a transfer off). A sync is a `beeptest-sync` line, which carries the
-deletes the watch hasn't done yet, `presets` 5 (this phone knows presets 0 to 4: until a phone
+deletes the watch hasn't done yet, `presets` 6 (this phone knows presets 0 to 5: until a phone
 has said it knows a preset, a watch on it leaves `p` out of `state`, since an older phone app refuses
 a whole `state` with a `p` it doesn't know) `police` 1 (the same for the police test, `p` 3, as
 a 0.0.8 watch reads it), `table` 1 (the same for a table of your own, as 0.0.10 reads it) and `edit` 1 (this phone edits scores, as 0.0.11 reads it), and the watch answers `state`. Then:
@@ -319,7 +319,7 @@ draws a progress line for each, and says the speeds on a result's card and page 
 the standard ones, as the watch's result screen does. Settings always offers Speeds, since the
 phone's own tests run on them; a `beeptest-set` with a `p` to a watch without them (its last
 `state` had no `p`, `WatchState::p`) is ignored there, as a bad course is. A history entry with a `p` that
-isn't a preset (0 to 4), or custom speeds out of range, is skipped, as one with a bad field is.
+isn't a preset (0 to 5), or custom speeds out of range, is skipped, as one with a bad field is.
 Settings, the chart and its key show the presets by their speeds, not their index
 (`tables::SHOWN`): 8, 9 / 8, 8.5 / 8.5, 9 / 8.5, 9.5 / UK police (15 m), then Custom. A preset
 keeps its index for good, so a new one goes on the end of `PROGRESSIONS` (and `PROGS`), and
@@ -384,13 +384,13 @@ two, so an event that came through Gadgetbridge's broadcast never said them).
 
 **The UK police test.** Speeds' fourth preset, `p` 3 (`"3"` in text, `3` in JSON;
 `Prog::POLICE`), is the UK police 15 m test: not a progression but a table, `POLICE_TABLE` in
-`src/tables.rs` (13 levels, each its shuttles and its seconds a shuttle; levels 1 to 5 the College
-of Policing's, 6 to 13 the commonly published table, unconfirmed), always on 15 m
+`src/tables.rs` (17 levels, each its shuttles and its seconds a shuttle, measured from the College of
+Policing's recording), always on 15 m
 (`tables::course_for`). A shuttle's time is the table's, and the speed shown is 15 × 3.6 /
 seconds to one decimal (`speed_text_for`). Its results are compared only with each other: the
 best and the chart's line (its own blue) are the police test's own. Settings' Speeds offers it as
 **UK police (15 m)**: chosen, Distance shows 15 m, not a choice, with why, and the line under
-Speeds its 13 levels and the 5.4 standard, with Levels marking it in the table; another Speeds frees Distance (still at 15 m). A
+Speeds its 17 levels and the 5.4 standard, with Levels marking it in the table; another Speeds frees Distance (still at 15 m). A
 `beeptest-set` with it says `m` 15 too; a course alone other than 15 m takes the setting back to
 the standard speeds, as the watch's menu does. The test goes to a watch only if its `state` says
 `police: "1"` (Beep Test 0.0.8 and later, `WatchState::takes`): to an older one the phone sends

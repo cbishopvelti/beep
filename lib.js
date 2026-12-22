@@ -337,7 +337,8 @@ function onSetTime(t) {
 //   they last turned, pc: when the last beep was checked (s from the
 //   start); k: the next beep to check (the shuttles done when it goes);
 //   x: beeps missed in a row; n: missed in all; g: the last made in time
-//   (shuttles done)
+//   (shuttles done); lt: when the last averaged reading was, u: beeps up to
+//   this one went with no readings, so can't be told
 var MISS = 2;            // misses in a row that stop a test, unless set
 var BLK = 0.25, WIN = 4; // s in a block of readings, blocks averaged
 var LATE = 1.5;          // s after a beep the runner must have turned by (the middle of the average: about 2 s really)
@@ -381,6 +382,9 @@ function sure(T) {
 function turns(v, t) {
   var T = st.tn, p = position(st.m, t, st.p), out = p.total % 2 == 0, d2 = sure(T), q = 0, c, n, e = 0, i;
   if (t < 0 || p.done) return;
+  // no readings for a while: a turn each way in it looks like none at all
+  if (t - T.lt > 3) T.u = position(st.m, t + 1, st.p).total;
+  T.lt = t;
   if (!d2) T.sd = 0;
   else {
     // 1 out, -1 back; a turn once past 0.4 the other way
@@ -401,7 +405,7 @@ function turns(v, t) {
   // each beep LATE s on: turned since the last, and facing the next shuttle's way?
   p = position(st.m, t - LATE, st.p);
   while (T.k <= p.total) {
-    if (!T.sd) { T.x = 0; T.g = T.k; } // can't tell: as made
+    if (!T.sd || T.k <= T.u) { T.x = 0; T.g = T.k; } // can't tell: as made
     else if (T.sd == (T.k % 2 ? -1 : 1) && T.fl > T.pc) { T.x = 0; T.g = T.k; }
     else {
       T.x++; T.n = (T.n || 0) + 1;

@@ -475,17 +475,25 @@ function showEntry(i, f) {
   });
 }
 
+// The settings the menu shows, as text: all but sn, which names the phone's
+// last change (sync.js)
+function shownSettings() {
+  var s = Object.assign({}, settings);
+  delete s.sn;
+  return JSON.stringify(s);
+}
+
 // The phone app changed the course, speeds or GPS setting, or a result's
 // score (sync.js): the start screen shows them (its "Last:" line), and so
 // do the menu's items and the Results list, if they're showing
 Bangle.on("beeptest", function (e) {
   if (e.type != "settings" && e.type != "edit") return;
-  var was = JSON.stringify(settings);
+  var was = shownSettings();
   if (e.type == "settings") readSettings();
   if (view == "ready") showReady();
   else if (view == "menu" && !bt.active()) {
     // (only when they changed: the phone sends them again unchanged)
-    if (menuOf == "main" && e.type == "settings" && JSON.stringify(settings) != was) showMenu();
+    if (menuOf == "main" && e.type == "settings" && shownSettings() != was) showMenu();
     else if (menuOf == "history" && e.type == "edit") showHistory();
   }
 });

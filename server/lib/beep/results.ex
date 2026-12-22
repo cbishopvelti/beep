@@ -181,6 +181,7 @@ defmodule Beep.Results do
 
   defp speeds(nil), do: speeds(0)
   defp speeds(3), do: "UK police test"
+  defp speeds(5), do: "UK police test, printed times"
 
   defp speeds(n) when is_map_key(@presets, n) do
     {first, second} = @presets[n]

@@ -270,22 +270,8 @@ defmodule BeepWeb.DevicesPage do
     "data:image/svg+xml;base64," <> Base.encode64(svg)
   end
 
-  # The address a phone on the same Wi-Fi types: this server's, as the browser reached it, with
-  # this machine's local network address for localhost.
+  # The address a phone types: this server's, as the browser reached it.
   defp server_url(server) do
-    host = Hologram.Server.get_request_header(server, "host") || "localhost"
-
-    {name, port} =
-      case String.split(host, ":") do
-        [name, port] -> {name, ":" <> port}
-        _ -> {host, ""}
-      end
-
-    name =
-      if name in ["localhost", "127.0.0.1"] and Application.get_env(:beep, :lan_links),
-        do: Beep.Net.lan_ip() || name,
-        else: name
-
-    "http://#{name}#{port}"
+    BeepWeb.LinkBase.page_base(&Hologram.Server.get_request_header(server, &1))
   end
 end

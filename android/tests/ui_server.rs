@@ -110,8 +110,13 @@ fn servers_page() {
     assert!(list[0].in_use && !list[1].in_use);
     assert_eq!(h.get_all_by_label("Use").count(), 1);
     h.get_by_label("Use").click();
+    // (On a thread of its own.)
+    wait_until(
+        &mut h,
+        |_| server::servers(&store)[1].in_use && server::switching().is_none(),
+        "Club wasn't used",
+    );
     h.run_steps(3);
-    assert!(server::servers(&store)[1].in_use);
     // Now Home has Use, and the sign-in form is Club's.
     assert_eq!(h.get_all_by_label("In use").count(), 1);
     assert_eq!(
@@ -157,12 +162,23 @@ fn servers_page() {
     // opens the Servers page and says so.
     h.state_mut().open(Page::Results);
     h.run_steps(3);
-    server::set_pending_link("WIFI:S:home;T:WPA;P:secret;;");
+    server::set_pending_link("WIFI:S:home;T:WPA;P:secret;;", server::From::Scanner);
     h.run_steps(3);
     assert_eq!(h.state().page(), &Page::Status);
     h.get_by_label_contains("isn't a Beep sign-in code");
     // A Phones page QR code of a new server saves it and signs in to it.
-    server::set_pending_link("http://127.0.0.1:7/link/WXYZ2345");
+    // One that opened the app asks first, and Cancel leaves everything be.
+    let url = "http://127.0.0.1:7/link/WXYZ2345";
+    server::set_pending_link(url, server::From::Link);
+    h.run_steps(3);
+    h.get_by_label("Sync with 127.0.0.1:7?");
+    assert_eq!(server::servers(&store).len(), 1);
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Sync with 127.0.0.1:7?").is_none());
+    assert_eq!(server::servers(&store).len(), 1);
+    // The app's own scanner doesn't ask.
+    server::set_pending_link(url, server::From::Scanner);
     wait_for(
         &mut h,
         "Can't reach 127.0.0.1:7",
@@ -199,7 +215,7 @@ fn servers_page() {
     assert!(h.query_by_role_and_label(Role::TextInput, "Code").is_none());
 
     // Its QR code again: it says so, and stays.
-    server::set_pending_link("http://127.0.0.1:9/link/WXYZ2345");
+    server::set_pending_link("http://127.0.0.1:9/link/WXYZ2345", server::From::Link);
     h.run_steps(3);
     h.get_by_label("Already signed in to 127.0.0.1:9.");
     assert_eq!(server::servers(&store).len(), 1);

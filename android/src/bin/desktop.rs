@@ -33,7 +33,7 @@
 //!   that installs it), `watch-updating` (that, pressed), `test` (the Test
 //!   page: ready, or with `--running` the watch's test), `test-countdown`
 //!   (Start pressed, the watch answering), `test-done` (the watch's test
-//!   just saved; with `BEEP_HEART`, its heart rate heard on the way), `settings`, `technical` (Technical settings), `servers` (the Servers page; `servers-edit`, `servers-add` and `servers-delete` with a form or Delete's question open), `settings-custom` (an 18 m course and
+//!   just saved; with `BEEP_HEART`, its heart rate heard on the way), `settings`, `technical` (Technical settings), `servers` (the Servers page; `servers-edit`, `servers-add`, `servers-delete` and `servers-link` with a form, Delete's question or a sign-in link's open), `settings-custom` (an 18 m course and
 //!   custom speeds, 8.5 km/h and 0.25 more a level), `settings-preset4`
 //!   (8.5, 9.0, 9.5...), `settings-police` (the UK police test, which
 //!   fixes the distance at 15 m; `settings-police-printed` on its printed
@@ -293,6 +293,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         "servers-edit" => app.edit_server(Some(2)),
         "servers-add" => app.edit_server(None),
         "servers-delete" => app.ask_delete_server(1),
+        "servers-link" => app.ask_sign_in_link("http://beep.example.org", "WXYZ2345"),
         "settings-heart" => {
             app.open(Page::Settings);
             app.focus_heart_box("Max heart rate, bpm");

@@ -244,23 +244,36 @@ fn percent_decode(s: &str) -> String {
 
 /// A QR code read by the app's scanner, or the link its page opened the
 /// app with, waiting for the UI to take it ([`take_link`]).
-static PENDING_LINK: Mutex<Option<String>> = Mutex::new(None);
+static PENDING_LINK: Mutex<Option<(String, From)>> = Mutex::new(None);
 
-/// Keeps what a QR code held for the UI, which signs in with it when it
-/// next draws.
-pub fn set_pending_link(url: &str) {
-    *PENDING_LINK.lock().unwrap_or_else(|e| e.into_inner()) = Some(url.to_string());
+/// Where a sign-in link came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum From {
+    /// The app's own scanner: the user asked for it.
+    Scanner,
+    /// A link that opened the app. Any web page can have one, so the UI
+    /// asks before it signs in with it.
+    Link,
+}
+
+/// Keeps what a QR code held for the UI, which signs in with it (asking
+/// first, for a link) when it next draws.
+pub fn set_pending_link(url: &str, from: From) {
+    *PENDING_LINK.lock().unwrap_or_else(|e| e.into_inner()) = Some((url.to_string(), from));
     crate::platform::changed();
 }
 
-/// The QR code waiting to be used, taken (so it's used once):
-/// `Some(None)` when it wasn't a Beep sign-in code.
-pub fn take_link() -> Option<Option<(String, String)>> {
-    let url = PENDING_LINK
+/// A sign-in link's server (its address) and code, or `None` when it
+/// wasn't a Beep sign-in code, and where it came from.
+pub type Link = (Option<(String, String)>, From);
+
+/// The link waiting to be used, taken (so it's used once).
+pub fn take_link() -> Option<Link> {
+    let (url, from) = PENDING_LINK
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take()?;
-    Some(parse_link(&url))
+    Some((parse_link(&url), from))
 }
 
 /// The host (and port) of a normalized address, for messages.
@@ -736,6 +749,7 @@ pub fn edit(store: &Store, id: u64, name: &str, address: &str) {
 /// Puts the saved server `id` in use: the replica starts empty for it
 /// (what came down from the one before and isn't on the phone yet goes
 /// onto the phone first), and it syncs now if the phone is signed in to it.
+/// Waits for a sync that's running: the UI has [`use_server_soon`].
 pub fn use_server(store: &Arc<Store>, id: u64) {
     {
         let _one = SYNCING.lock().unwrap_or_else(|e| e.into_inner());
@@ -750,6 +764,48 @@ pub fn use_server(store: &Arc<Store>, id: u64) {
     }
     crate::platform::changed();
     sync_soon(store);
+}
+
+/// The server Use was tapped on, while [`use_server_soon`] puts it in use.
+static SWITCHING: Mutex<Option<u64>> = Mutex::new(None);
+
+/// [`use_server`] on a thread of its own: a sync that's running, with a
+/// server that may not answer, has to finish first. The last one tapped is
+/// the one used.
+pub fn use_server_soon(store: &Arc<Store>, id: u64) {
+    let set = |to| {
+        std::mem::replace(
+            &mut *SWITCHING.lock().unwrap_or_else(|e| e.into_inner()),
+            to,
+        )
+    };
+    let waiting = set(Some(id)).is_some();
+    crate::platform::changed();
+    if waiting {
+        return;
+    }
+    let store = store.clone();
+    let spawned = std::thread::Builder::new()
+        .name("server use".into())
+        .spawn(move || {
+            while let Some(id) = switching() {
+                use_server(&store, id);
+                let mut now = SWITCHING.lock().unwrap_or_else(|e| e.into_inner());
+                if *now == Some(id) {
+                    *now = None;
+                }
+            }
+            crate::platform::changed();
+        });
+    if let Err(e) = spawned {
+        log::error!("server: no thread to switch on: {e}");
+        set(None);
+    }
+}
+
+/// The server about to be put in use, while the one before finishes.
+pub fn switching() -> Option<u64> {
+    *SWITCHING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Takes the replica off the server in use, holding `SYNCING`: brings
@@ -1499,6 +1555,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(dir.path()).unwrap());
         (dir, store)
+    }
+
+    #[test]
+    fn use_doesnt_wait_for_a_sync_thats_running() {
+        let (_dir, store) = store();
+        let a = add(&store, "", "127.0.0.1:9");
+        let b = add(&store, "", "127.0.0.1:7");
+        let used = || servers(&store).into_iter().find(|s| s.in_use).map(|s| s.id);
+        {
+            let _syncing = SYNCING.lock().unwrap_or_else(|e| e.into_inner());
+            use_server_soon(&store, b);
+            assert_eq!((switching(), used()), (Some(b), Some(a)));
+        }
+        for _ in 0..500 {
+            if switching().is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!((switching(), used()), (None, Some(b)));
     }
 
     const SIGNED_IN: &str = r#"{"server":"http://127.0.0.1:9","device_id":"d","device_key":"k",

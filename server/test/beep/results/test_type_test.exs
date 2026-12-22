@@ -32,6 +32,7 @@ defmodule Beep.Results.TestTypeTest do
     assert label.(%{"m" => 20, "p" => 2}) == "20 m · 8.5, 9.5"
     assert label.(%{"m" => 20, "p" => 1}) == "20 m · 8, 8.5"
     assert label.(%{"m" => 15, "p" => 3}) == "UK police"
+    assert label.(%{"m" => 15, "p" => 5}) == "UK police (printed)"
     assert label.(%{"m" => 25, "p" => [8.5, 0.25]}) == "25 m · 8.5 +0.25"
     assert label.(%{"m" => 20, "p" => "t8.5x7;9x8"}) == "20 m · Table"
     assert label.(%{"m" => 20, "p" => 0, "tm" => 7}) == "20 m · Treadmill"
@@ -50,6 +51,7 @@ defmodule Beep.Results.TestTypeTest do
     assert color.(%{"m" => 20, "p" => 0}) == "#4f7cff"
     assert color.(%{"m" => 15, "p" => 0}) == "#e87a2e"
     assert color.(%{"m" => 15, "p" => 3}) == "#2b4fb8"
+    assert color.(%{"m" => 15, "p" => 5}) == "#2b4fb8"
     assert color.(%{"m" => 20, "p" => 1}) == "#8e5ce0"
     assert color.(%{"m" => 20, "p" => 0, "tm" => 7}) == "#9c4f7a"
   end
@@ -58,6 +60,7 @@ defmodule Beep.Results.TestTypeTest do
     types =
       [
         %{"m" => 25, "p" => 0},
+        %{"m" => 15, "p" => 5},
         %{"m" => 15, "p" => 3},
         %{"m" => 20, "p" => 0, "tm" => 7},
         %{"m" => 20, "p" => 2},
@@ -76,6 +79,7 @@ defmodule Beep.Results.TestTypeTest do
              "20 m · 8.5, 9.5",
              "15 m",
              "UK police",
+             "UK police (printed)",
              "25 m"
            ]
   end
@@ -88,6 +92,12 @@ defmodule Beep.Results.TestTypeTest do
     assert TestType.level_position(20, 0, 0, {:preset, 0}) == 0
     # The police test's level 5 has 9 shuttles.
     assert_in_delta TestType.level_position(15, 5, 3, {:preset, 3}), 5 + 3 / 9, 1.0e-9
+    # Both have the recording's 17 levels.
+    for p <- [3, 5] do
+      assert length(TestType.shuttles(15, {:preset, p})) == 17
+      assert TestType.level_position(15, 16, 13, {:preset, p}) == 17.0
+    end
+
     # Other courses: the fewest shuttles that make a level last over a minute.
     assert TestType.shuttles(25, {:preset, 0}) |> hd() == 6
     assert TestType.shuttles(20, TestType.prog("t8.5x7;9x8")) == [7, 8]

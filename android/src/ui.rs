@@ -218,6 +218,9 @@ pub(crate) enum Dialog {
     /// "Delete <server>?", for the saved server with this id
     /// (`ui/server.rs`).
     DeleteServer(u64),
+    /// "Sign in to <address>?", for a link that opened the app: the
+    /// server's address and the code (`ui/server.rs`).
+    SignInLink(String, String),
 }
 
 /// What the pages show from the store, read again when
@@ -474,6 +477,13 @@ impl App {
     pub fn ask_delete_server(&mut self, id: u64) {
         self.open(Page::Status);
         self.dialog = Some(Dialog::DeleteServer(id));
+    }
+
+    /// Asks "Sync with <address>?", as a link that opened the app does (the
+    /// desktop's screenshots).
+    pub fn ask_sign_in_link(&mut self, address: &str, code: &str) {
+        self.open(Page::Status);
+        self.dialog = Some(Dialog::SignInLink(address.into(), code.into()));
     }
 
     /// Asks "Delete this result?" for the open result (the desktop's
@@ -903,6 +913,7 @@ impl App {
         dialog::set_bottom(ctx, bottom);
         result::delete_dialog(self, ctx);
         server::delete_dialog(self, ctx);
+        server::link_dialog(self, ctx);
         result_edit::dialog(self, ctx);
         test::cancel_dialog(self, ctx);
         settings::picker(self, ctx);

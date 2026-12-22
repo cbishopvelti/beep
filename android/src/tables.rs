@@ -22,7 +22,7 @@
 //! the rule the standard 20 m table follows), over [`LEVELS`] levels. The
 //! UK police 15 m test (preset [`POLICE`]) is the exception: its shuttles
 //! and the time of each come straight from its own table ([`POLICE_TABLE`],
-//! 13 levels), and it is always on 15 m whatever `m` says. So is a custom
+//! 17 levels), and it is always on 15 m whatever `m` says. So is a custom
 //! table ([`Prog::Table`]): 1 to 21 levels, each its own speed and
 //! shuttles, on any course.
 
@@ -707,7 +707,7 @@ pub fn course_for(m: u32, p: Prog) -> u32 {
     }
 }
 
-/// How many levels a test with progression `p` has: 13 for the police
+/// How many levels a test with progression `p` has: 17 for the police
 /// test, a table's own, [`LEVELS`] for every other.
 pub fn levels(p: Prog) -> u32 {
     match p {

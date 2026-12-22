@@ -675,6 +675,30 @@ pub(crate) fn column_widths(gps: bool) -> Vec<f32> {
     }
 }
 
+/// Where a result goes from when it's deleted: one run on the phone
+/// (`on_phone`) was never on the watch; with a server signed in to
+/// (`server`), it goes from there, and so from the other phones.
+fn delete_words(on_phone: bool, server: bool) -> &'static str {
+    match (on_phone, server) {
+        (true, false) => {
+            "It goes from this phone now, with its log (the watch never had it). \
+             There's no undo."
+        }
+        (false, false) => {
+            "It goes from this phone now, with its heart rate log, and from the watch at \
+             the next sync. There's no undo."
+        }
+        (true, true) => {
+            "It goes from this phone now, with its log, and from the server and your other \
+             phones at the next sync. There's no undo."
+        }
+        (false, true) => {
+            "It goes from this phone now, with its heart rate log, and from the watch, the \
+             server and your other phones at the next sync. There's no undo."
+        }
+    }
+}
+
 /// The confirm before Delete: there's no undo.
 pub(super) fn delete_dialog(app: &mut App, ctx: &egui::Context) {
     let Some(Dialog::Delete(f)) = app.dialog.clone() else {
@@ -682,21 +706,15 @@ pub(super) fn delete_dialog(app: &mut App, ctx: &egui::Context) {
     };
     let mut delete = false;
     let mut cancel = false;
-    let on_phone = crate::link::is_phone_log_name(&f);
+    let words = delete_words(
+        crate::link::is_phone_log_name(&f),
+        crate::server::load(&app.store).is_some(),
+    );
     let modal = dialog::modal(ctx, "delete_result").show(ctx, |ui| {
         dialog::begin(ui);
         dialog::title(ui, "Delete this result?");
         ui.add_space(4.0);
-        dialog::text(
-            ui,
-            if on_phone {
-                "It goes from this phone now, with its log (the watch never had it). \
-                 There's no undo."
-            } else {
-                "It goes from this phone now, with its heart rate log, and from the watch at \
-                 the next sync. There's no undo."
-            },
-        );
+        dialog::text(ui, words);
         dialog::actions(ui, |ui| {
             delete = dialog::button(ui, "Delete", Some(super::RED));
             cancel = dialog::button(ui, "Cancel", None);

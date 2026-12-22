@@ -141,6 +141,10 @@ pub struct Turns {
     pc: f64,
     /// The next beep to check (the shuttles done when it goes).
     k: u32,
+    /// When the last averaged reading was (test s), and the last beep that
+    /// went with no readings about it, so can't be told.
+    seen: Option<f64>,
+    unseen: u32,
     /// Beeps missed in a row.
     pub x: u8,
     /// Beeps missed in the whole test.
@@ -177,6 +181,8 @@ impl Turns {
             fl: -1.0,
             pc: 0.0,
             k: 1,
+            seen: None,
+            unseen: 0,
             x: 0,
             n: 0,
             g: 0,
@@ -297,6 +303,12 @@ impl Turns {
         if t < 0.0 || pos.done {
             return None;
         }
+        // No readings for a while: a turn each way in it looks like none
+        // at all.
+        if self.seen.is_some_and(|s| t - s > GAP_S) {
+            self.unseen = tables::position(self.m, t + 1.0, self.p).total;
+        }
+        self.seen = Some(t);
         // (Still at all, if not for long yet: a beep isn't missed while
         // the phone is being put down.)
         let still = self.on_you == OnYou::No || self.still_since.is_some();
@@ -344,7 +356,7 @@ impl Turns {
         while self.k <= done {
             let k = self.k;
             let facing = if k % 2 == 1 { -1 } else { 1 };
-            if self.sd == 0 || (self.sd == facing && self.fl > self.pc) {
+            if self.sd == 0 || k <= self.unseen || (self.sd == facing && self.fl > self.pc) {
                 // Made (or can't tell: as made).
                 self.x = 0;
                 self.g = k;
@@ -447,6 +459,8 @@ mod tests {
         put_down: f64,
         sway: f64,
         until: f64,
+        /// No readings between these, s.
+        gap: (f64, f64),
     }
 
     impl Default for Run {
@@ -457,6 +471,7 @@ mod tests {
                 put_down: f64::INFINITY,
                 sway: 20.0,
                 until: 240.0,
+                gap: (0.0, 0.0),
             }
         }
     }
@@ -506,6 +521,10 @@ mod tests {
                 (40.0 + 180.0 * facing(t.min(r.put_down)) as f64, 0.0)
             };
             let q = quat(deg, tilt);
+            if t > r.gap.0 && t < r.gap.1 {
+                t += 0.02;
+                continue;
+            }
             if let Some(e) = turns.motion(&Motion::Turn { t, q }, t) {
                 out.push((t, e));
                 if matches!(e, Turned::Stop { .. }) {
@@ -553,6 +572,31 @@ mod tests {
         assert_eq!(got.len(), 2, "{got:?}");
         assert_eq!(got[0].1, Turned::Miss { x: 1, k: 20 });
         assert_eq!(got[1].1, Turned::Stop { g: 19 });
+    }
+
+    #[test]
+    fn beeps_with_no_readings_about_them_are_not_late() {
+        // Gaps over one, two and three beeps, from every part of a shuttle.
+        for len in [6.0, 9.0, 12.0, 15.0, 18.0, 22.0] {
+            for from in 0..8 {
+                let from = 100.0 + f64::from(from);
+                let got = run(Run {
+                    gap: (from, from + len),
+                    ..Run::default()
+                });
+                assert!(got.is_empty(), "{len} s from {from}: {got:?}");
+            }
+        }
+        // One who then drops out still stops the test.
+        let got = run(Run {
+            lag: |k| (k < 24).then_some(0.6),
+            gap: (100.0, 112.0),
+            ..Run::default()
+        });
+        assert!(
+            matches!(got.last(), Some((_, Turned::Stop { g: 23 }))),
+            "{got:?}"
+        );
     }
 
     #[test]

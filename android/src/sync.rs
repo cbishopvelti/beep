@@ -542,8 +542,6 @@ fn course_ok(m: u32, live: bool) -> bool {
     live || tables::COURSES.contains(&m)
 }
 
-/// Whether a watch can take progression `p`: one of the first three
-/// presets any can (one without the Speeds setting ignores it), custom
 /// Settings' "Police role levels on the rings" goes on when the UK police
 /// test is chosen (`set`'s speeds, which were `was`), on the phone or on
 /// the watch; choosing another leaves it as it is.
@@ -553,6 +551,8 @@ fn police_turns_roles_on(was: Prog, set: &mut TestSettings) {
     }
 }
 
+/// Whether a watch can take progression `p`: one of the first three
+/// presets any can (one without the Speeds setting ignores it), custom
 /// speeds need the live link, a preset past those needs the watch to have
 /// it (`presets`, [`State::presets`]: the police test from 0.0.8, 8.5, 9.0,
 /// 9.5... from 0.0.9), and a custom table needs it to say `table` (0.0.10).
