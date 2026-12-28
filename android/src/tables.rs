@@ -25,6 +25,12 @@
 //! 17 levels), and it is always on 15 m whatever `m` says. So is a custom
 //! table ([`Prog::Table`]): 1 to 21 levels, each its own speed and
 //! shuttles, on any course.
+//!
+//! Any of them can alternate levels ([`Prog::Alternating`], [`Alt`]): after
+//! each new level, a step back to an easier one for part of its shuttles.
+//! [`stages`] is the levels in the order they're run, which everything about
+//! when goes by; a score, a level's speed and its shuttles are the speeds'
+//! own.
 
 use serde_json::Value;
 use std::cmp::Ordering;
@@ -154,7 +160,7 @@ pub const POLICE_DOC_TABLE: [(u32, f64); 17] = {
 
 /// The police table of `p`: the recording's, or the printed one's.
 fn police_table(p: Prog) -> &'static [(u32, f64); 17] {
-    if p == Prog::POLICE_DOC {
+    if p.base() == Prog::POLICE_DOC {
         &POLICE_DOC_TABLE
     } else {
         &POLICE_TABLE
@@ -178,7 +184,8 @@ pub fn is_progression(p: u32) -> bool {
 /// index, or the police test, [`POLICE`]), custom speeds: `start` km/h
 /// at level 1 and `inc` km/h more each level after (`start + inc * (l -
 /// 1)`), each rounded to 2 decimals, or a custom table ([`Table`]: each
-/// level its own speed and shuttles, made in the Levels pop-up).
+/// level its own speed and shuttles, made in the Levels pop-up), or any of
+/// those alternating levels ([`Alternating`]).
 ///
 /// It travels in two forms:
 ///
@@ -186,16 +193,19 @@ pub fn is_progression(p: u32) -> bool {
 ///   and `live` events and the fifth field of a log's `start` line: a
 ///   preset is its index (`"0"`), a custom one `<start>+<inc>` with
 ///   JavaScript's `String(n)` numbers (`"8.5+0.25"`, `"10+0"`), a table
-///   `t` and its levels (`"t8.5x7;9x8"`, [`Table::text`]);
+///   `t` and its levels (`"t8.5x7;9x8"`, [`Table::text`]), alternating
+///   levels `a<back>x<percent>:` and the speeds' own (`"a2x50:0"`);
 /// - as JSON ([`Prog::json`], [`Prog::from_json`]) in the phone's
 ///   `beeptest-set` and `beeptest-start` lines, history entries and the
-///   store: a number, `[start, inc]`, or a table's text as a string.
+///   store: a number, `[start, inc]`, or a table's text or alternating
+///   levels' as a string.
 ///
 /// Made through [`Prog::preset`], [`Prog::custom`], [`Table::new`] or one
 /// of the parsers, a `Prog` is always valid (a preset that exists, finite
 /// custom speeds in range, a table in range), so it is `Eq` and `Ord`
 /// (presets first, in the order they're shown, [`SHOWN`], then custom ones
-/// by start and increase, then tables), and can key a map. It is `Copy`: a
+/// by start and increase, then tables, then alternating ones by their
+/// speeds), and can key a map. It is `Copy`: a
 /// table is kept in place, at most 21 levels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Prog {
@@ -205,9 +215,86 @@ pub enum Prog {
     Custom { start: f64, inc: f64 },
     /// A custom table.
     Table(Table),
+    /// Alternating levels on one of the others.
+    Alternating(Alternating),
 }
 
 impl Eq for Prog {}
+
+/// How a test alternates levels (Chris, 28 Dec): after each new level from
+/// level 2 up, but the last, it steps back to the level [`Alt::back`] below
+/// it (never below level 1) for [`Alt::pct`] percent of that level's
+/// shuttles ([`Alt::shuttles`]), then goes on to the next new level: with 2,
+/// levels 1, 2, 1, 3, 1, 4, 2, 5, 3, 6, 4... Only the new levels score.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Alt {
+    /// Levels back, 1 to 20.
+    pub back: u8,
+    /// How much of the level it's back to is run, percent, 1 to 100.
+    pub pct: u8,
+}
+
+impl Default for Alt {
+    /// Two levels back, for half of one.
+    fn default() -> Alt {
+        Alt { back: 2, pct: 50 }
+    }
+}
+
+impl Alt {
+    pub const BACK: (u8, u8) = (1, 20);
+    pub const PCT: (u8, u8) = (1, 100);
+
+    /// `None` out of range.
+    pub fn new(back: u8, pct: u8) -> Option<Alt> {
+        let ok =
+            (Alt::BACK.0..=Alt::BACK.1).contains(&back) && (Alt::PCT.0..=Alt::PCT.1).contains(&pct);
+        ok.then_some(Alt { back, pct })
+    }
+
+    /// `"2x50"`, as in a progression's text and the settings.
+    pub fn text(self) -> String {
+        format!("{}x{}", self.back, self.pct)
+    }
+
+    /// Reads [`Alt::text`], only as it writes it.
+    pub fn parse(s: &str) -> Option<Alt> {
+        let (back, pct) = s.split_once('x')?;
+        Alt::new(back.parse().ok()?, pct.parse().ok()?).filter(|a| a.text() == s)
+    }
+
+    /// The level it steps back to after `level`.
+    pub fn level(self, level: u32) -> u32 {
+        level.saturating_sub(u32::from(self.back)).max(1)
+    }
+
+    /// The shuttles of a step back to a level of `n`: its percentage to the
+    /// nearest whole one, a half up, and one at the least.
+    pub fn shuttles(self, n: u32) -> u32 {
+        ((n * u32::from(self.pct) + 50) / 100).max(1)
+    }
+
+    /// "2 back, 50%".
+    pub fn words(self) -> String {
+        format!("{} back, {}%", self.back, self.pct)
+    }
+}
+
+/// Alternating levels ([`Alt`]) on speeds of their own: what
+/// [`Prog::with_alt`] makes, and [`Prog::base`] and [`Prog::alt`] take apart.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Alternating {
+    alt: Alt,
+    on: Base,
+}
+
+/// The speeds alternating levels run on: every other [`Prog`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Base {
+    Preset(u32),
+    Custom { start: f64, inc: f64 },
+    Table(Table),
+}
 
 impl Ord for Prog {
     fn cmp(&self, other: &Self) -> Ordering {
@@ -218,8 +305,12 @@ impl Ord for Prog {
             Prog::Preset(_) => 0,
             Prog::Custom { .. } => 1,
             Prog::Table(_) => 2,
+            Prog::Alternating(_) => 3,
         };
         match (self, other) {
+            (Prog::Alternating(a), Prog::Alternating(b)) => {
+                self.base().cmp(&other.base()).then(a.alt.cmp(&b.alt))
+            }
             (Prog::Preset(a), Prog::Preset(b)) => rank(*a).cmp(&rank(*b)).then(a.cmp(b)),
             (Prog::Custom { start: a, inc: b }, Prog::Custom { start: c, inc: d }) => {
                 a.total_cmp(c).then(b.total_cmp(d))
@@ -292,10 +383,48 @@ impl Prog {
         })
     }
 
+    /// The speeds it runs on: alternating levels' own, else itself.
+    pub fn base(self) -> Prog {
+        match self {
+            Prog::Alternating(a) => match a.on {
+                Base::Preset(i) => Prog::Preset(i),
+                Base::Custom { start, inc } => Prog::Custom { start, inc },
+                Base::Table(t) => Prog::Table(t),
+            },
+            p => p,
+        }
+    }
+
+    /// How it alternates levels, if it does.
+    pub fn alt(self) -> Option<Alt> {
+        match self {
+            Prog::Alternating(a) => Some(a.alt),
+            _ => None,
+        }
+    }
+
+    /// Its speeds alternating levels as `alt`, or not alternating.
+    pub fn with_alt(self, alt: Option<Alt>) -> Prog {
+        let base = self.base();
+        let Some(alt) = alt else {
+            return base;
+        };
+        let on = match base {
+            Prog::Preset(i) => Base::Preset(i),
+            Prog::Custom { start, inc } => Base::Custom { start, inc },
+            Prog::Table(t) => Base::Table(t),
+            Prog::Alternating(a) => a.on,
+        };
+        Prog::Alternating(Alternating { alt, on })
+    }
+
     /// Whether it is one the watch can run: a preset that exists, or custom
     /// speeds in range, rounded to 2 decimals.
     pub fn is_valid(self) -> bool {
         match self {
+            Prog::Alternating(a) => {
+                Alt::new(a.alt.back, a.alt.pct).is_some() && self.base().is_valid()
+            }
             Prog::Preset(i) => is_progression(i),
             Prog::Custom { start, inc } => Prog::custom(start, inc) == Some(self),
             Prog::Table(t) => Table::parse(&t.text()) == Some(t),
@@ -305,13 +434,13 @@ impl Prog {
     /// Whether it is custom speeds, `[start, inc]` (a watch app without the
     /// live link, from before 0.0.7, has only the presets). Not a table.
     pub fn is_custom(self) -> bool {
-        matches!(self, Prog::Custom { .. })
+        matches!(self.base(), Prog::Custom { .. })
     }
 
     /// Whether it is a custom table (a watch app has them from 0.0.10: its
     /// `state` says `table` `"1"`).
     pub fn is_table(self) -> bool {
-        matches!(self, Prog::Table(_))
+        matches!(self.base(), Prog::Table(_))
     }
 
     /// Whether it is one set on the phone, custom speeds or a table:
@@ -321,14 +450,16 @@ impl Prog {
     }
 
     /// Whether it is the UK police test, on either timing (a watch app
-    /// has it from 0.0.8, on the printed times from 0.0.24).
+    /// has it from 0.0.8, on the printed times from 0.0.24), alternating
+    /// levels or not.
     pub fn is_police(self) -> bool {
-        self == Prog::POLICE || self == Prog::POLICE_DOC
+        matches!(self.base(), Prog::Preset(POLICE | POLICE_DOC))
     }
 
-    /// The text form: `"0"`, `"8.5+0.25"`, `"t8.5x7;9x8"`.
+    /// The text form: `"0"`, `"8.5+0.25"`, `"t8.5x7;9x8"`, `"a2x50:0"`.
     pub fn text(self) -> String {
         match self {
+            Prog::Alternating(a) => format!("a{}:{}", a.alt.text(), self.base().text()),
             Prog::Preset(i) => i.to_string(),
             Prog::Custom { start, inc } => format!(
                 "{}+{}",
@@ -342,9 +473,18 @@ impl Prog {
     /// Reads the text form: exactly a preset's index (`"0"` to `"4"`, one
     /// digit), `<start>+<inc>` with plain decimals (digits, maybe a
     /// point and digits) in range, or a table in its canonical form
-    /// ([`Table::parse`]). Anything else is `None`.
+    /// ([`Table::parse`]), or `a<back>x<percent>:` and one of those, only as
+    /// [`Prog::text`] writes it. Anything else is `None`.
     pub fn parse_text(s: &str) -> Option<Prog> {
         match s.as_bytes() {
+            [b'a', rest @ ..] if !rest.starts_with(b"a") => {
+                let (alt, base) = s[1..].split_once(':')?;
+                if base.starts_with('a') {
+                    return None;
+                }
+                let p = Prog::parse_text(base)?.with_alt(Some(Alt::parse(alt)?));
+                (p.text() == s).then_some(p)
+            }
             [d] if d.is_ascii_digit() => Prog::preset(u32::from(d - b'0')),
             [b't', ..] => Table::parse(s).map(Prog::Table),
             _ => {
@@ -365,7 +505,7 @@ impl Prog {
                 crate::beeplog::js_number(start),
                 crate::beeplog::js_number(inc)
             ),
-            Prog::Table(t) => format!("\"{}\"", t.text()),
+            Prog::Table(_) | Prog::Alternating(_) => format!("\"{}\"", self.text()),
         }
     }
 
@@ -374,14 +514,14 @@ impl Prog {
         match self {
             Prog::Preset(i) => Value::from(i),
             Prog::Custom { start, inc } => Value::from(vec![start, inc]),
-            Prog::Table(t) => Value::from(t.text()),
+            Prog::Table(_) | Prog::Alternating(_) => Value::from(self.text()),
         }
     }
 
     /// Reads the JSON form: a whole number that is a preset's index (`1`,
     /// `1.0`; not `1.5`, `"1"` or `-1`), `[start, inc]`, two numbers in
-    /// range, or a string that is a table's canonical text. Anything else
-    /// is `None`.
+    /// range, or a string that is a table's canonical text or alternating
+    /// levels'. Anything else is `None`.
     pub fn from_json(v: &Value) -> Option<Prog> {
         match v {
             Value::Number(n) => {
@@ -391,16 +531,18 @@ impl Prog {
                     .flatten()
             }
             Value::Array(a) if a.len() == 2 => Prog::custom(a[0].as_f64()?, a[1].as_f64()?),
-            Value::String(s) if s.starts_with('t') => Table::parse(s).map(Prog::Table),
+            Value::String(s) if s.starts_with(['t', 'a']) => Prog::parse_text(s),
             _ => None,
         }
     }
 
     /// How the watch's Speeds menu says it: a preset's first two speeds,
     /// "8, 8.5"; the police test, "Police 15m"; custom speeds as their
-    /// start and increase, "8.5 +0.25"; a table, "Table".
+    /// start and increase, "8.5 +0.25"; a table, "Table"; alternating
+    /// levels, their speeds.
     pub fn short(self) -> String {
         match self {
+            Prog::Alternating(_) => self.base().short(),
             Prog::Preset(POLICE) => "Police 15m".into(),
             Prog::Preset(POLICE_DOC) => "Police doc".into(),
             Prog::Preset(i) => {
@@ -617,6 +759,7 @@ impl Table {
     /// be (25 km/h, which custom speeds can pass by level 21) is left out,
     /// and so is every one after it.
     pub fn of(m: u32, p: Prog) -> Table {
+        let p = p.base();
         if let Prog::Table(t) = p {
             return t;
         }
@@ -665,6 +808,8 @@ pub struct Can {
     pub presets: u32,
     /// Custom tables (`table` `"1"`, 0.0.10 on).
     pub table: bool,
+    /// Alternating levels (`alt` `"1"`, 0.0.27 on).
+    pub alt: bool,
 }
 
 /// Whether a watch app that can do `can` can run a test on an `m` metre
@@ -674,6 +819,7 @@ pub fn watch_takes(m: u32, p: Prog, can: Can) -> bool {
     match p {
         Prog::Preset(i) if i >= CLASSIC_PRESETS => i < can.presets,
         Prog::Table(_) => can.table,
+        Prog::Alternating(_) => can.alt && watch_takes(m, p.base(), can),
         _ => can.live || is_classic(m, p),
     }
 }
@@ -710,7 +856,7 @@ pub fn course_for(m: u32, p: Prog) -> u32 {
 /// How many levels a test with progression `p` has: 17 for the police
 /// test, a table's own, [`LEVELS`] for every other.
 pub fn levels(p: Prog) -> u32 {
-    match p {
+    match p.base() {
         Prog::Table(t) => t.levels(),
         _ if p.is_police() => POLICE_TABLE.len() as u32,
         _ => LEVELS,
@@ -722,8 +868,10 @@ pub fn levels(p: Prog) -> u32 {
 /// the published tables for the standard progression on 20 or 15 m, a
 /// custom table's own (on any course), and for everything else the fewest
 /// shuttles that make a level last over a minute. A preset `lib.js`
-/// hasn't got is the standard one.
+/// hasn't got is the standard one. Alternating levels have their speeds'
+/// (a step back runs fewer: [`stages`]).
 pub fn shuttles(m: u32, p: Prog) -> Vec<u32> {
+    let p = p.base();
     if p.is_police() {
         return POLICE_TABLE.iter().map(|&(n, _)| n).collect();
     }
@@ -750,6 +898,7 @@ pub fn shuttles(m: u32, p: Prog) -> Vec<u32> {
 /// for a custom table its level's (NaN for a level either hasn't got).
 pub fn speed(level: u32, p: Prog) -> f64 {
     match p {
+        Prog::Alternating(_) => speed(level, p.base()),
         Prog::Preset(POLICE) | Prog::Preset(POLICE_DOC) => 15.0 * 3.6 / police_time(level, p),
         Prog::Preset(i) => {
             let s = pair(i).unwrap_or(STANDARD_PAIR);
@@ -793,8 +942,12 @@ pub fn speed_text_for(v: f64, p: Prog) -> String {
 /// 9.5... km/h" (as the watch names it; all its speeds when it has three
 /// or fewer, "Custom table, 10.0 km/h"). What a result's card and page say
 /// when it ran on speeds other than the standard ones, and the Test page's
-/// test.
+/// test. Alternating levels say so after their speeds: "8.0, 9.0, 9.5...
+/// kmh · alternating (2 back, 50%)".
 pub fn speeds_text(p: Prog) -> String {
+    if let Some(alt) = p.alt() {
+        return format!("{} · alternating ({})", speeds_text(p.base()), alt.words());
+    }
     if p == Prog::POLICE_DOC {
         return "UK police test, printed times".into();
     }
@@ -894,17 +1047,67 @@ pub fn incline_text(v: f64) -> String {
     }
 }
 
+/// A level as it's run: one after another ([`stages`]), a test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stage {
+    pub level: u32,
+    /// The shuttles run in it: the level's, or in a step back part of them.
+    pub shuttles: u32,
+    /// A step back of alternating levels: the level run before it, the
+    /// highest reached.
+    pub back_from: Option<u32>,
+}
+
+/// The levels of a test on an `m` metre course in progression `p` in the
+/// order they're run: 1, 2, 3... each once, or with alternating levels
+/// ([`Alt`]) the steps back between them (`lib.js` `table`'s `q`).
+pub fn stages(m: u32, p: Prog) -> Vec<Stage> {
+    let tab = shuttles(course_for(m, p), p);
+    let last = tab.len() as u32;
+    let mut out = Vec::with_capacity(2 * tab.len());
+    for (level, &shuttles) in (1..).zip(&tab) {
+        out.push(Stage {
+            level,
+            shuttles,
+            back_from: None,
+        });
+        if let Some(alt) = p.alt().filter(|_| level > 1 && level < last) {
+            let to = alt.level(level);
+            out.push(Stage {
+                level: to,
+                shuttles: alt.shuttles(tab[to as usize - 1]),
+                back_from: Some(level),
+            });
+        }
+    }
+    out
+}
+
 /// When `level` starts, seconds after the start of the test on an `m` metre
 /// course in progression `p`: 0 for level 1, the end of the last level for
-/// one past the table.
+/// one past the table. With alternating levels, when it starts as a new
+/// level, after the step back before it.
 pub fn level_start(m: u32, level: u32, p: Prog) -> f64 {
+    sum_until(m, p, |s| s.level >= level && s.back_from.is_none())
+}
+
+/// When `level` ends, run as a new level: when the next one starts, or
+/// with alternating levels the step back after it.
+pub fn level_end(m: u32, level: u32, p: Prog) -> f64 {
+    sum_until(m, p, |s| {
+        s.back_from.is_some_and(|l| l >= level) || (s.back_from.is_none() && s.level > level)
+    })
+}
+
+/// How long the stages before the first that `is` last, seconds (the
+/// whole test's with none).
+fn sum_until(m: u32, p: Prog, is: impl Fn(&Stage) -> bool) -> f64 {
     // The same sums as `position`, a shuttle at a time.
     let m = course_for(m, p);
-    let tab = shuttles(m, p);
     let mut at = 0.0;
-    for l in 1..level.min(tab.len() as u32 + 1) {
-        let d = shuttle_time(m, l, p);
-        for _ in 0..tab[l as usize - 1] {
+    for s in stages(m, p).iter().take_while(|s| !is(s)) {
+        let d = shuttle_time(m, s.level, p);
+        for _ in 0..s.shuttles {
             at += d;
         }
     }
@@ -926,6 +1129,15 @@ pub struct Position {
     pub next_at: f64,
     /// Past the end of the last level.
     pub done: bool,
+    /// Which of [`stages`] it's in (the last, once `done`), and how many
+    /// shuttles are run in it.
+    pub stage: usize,
+    pub of: u32,
+    /// In a step back of alternating levels: the level run before it, the
+    /// highest reached.
+    pub back_from: Option<u32>,
+    /// The level it goes to after this one; `None` on the last.
+    pub next: Option<u32>,
 }
 
 /// Where an `m` metre test in progression `p` is `t` seconds after its
@@ -934,33 +1146,43 @@ pub struct Position {
 /// start.
 pub fn position(m: u32, t: f64, p: Prog) -> Position {
     let m = course_for(m, p);
-    let tab = shuttles(m, p);
+    let tab = stages(m, p);
     let mut at = 0.0;
     let mut total = 0;
-    for (l, &n) in (1..).zip(&tab) {
-        let d = shuttle_time(m, l, p);
-        for s in 0..n {
+    for (stage, st) in tab.iter().enumerate() {
+        let d = shuttle_time(m, st.level, p);
+        for s in 0..st.shuttles {
             if at + d > t {
                 return Position {
-                    level: l,
+                    level: st.level,
                     shuttle: s,
                     total,
                     shuttle_start: at,
                     next_at: at + d,
                     done: false,
+                    stage,
+                    of: st.shuttles,
+                    back_from: st.back_from,
+                    next: tab.get(stage + 1).map(|s| s.level),
                 };
             }
             at += d;
             total += 1;
         }
     }
+    // (A step back is never the last.)
+    let last = tab[tab.len() - 1];
     Position {
-        level: tab.len() as u32,
-        shuttle: tab[tab.len() - 1],
+        level: last.level,
+        shuttle: last.shuttles,
         total,
         shuttle_start: at,
         next_at: at,
         done: true,
+        stage: tab.len() - 1,
+        of: last.shuttles,
+        back_from: None,
+        next: None,
     }
 }
 
@@ -970,16 +1192,18 @@ pub fn position(m: u32, t: f64, p: Prog) -> Position {
 /// the end has `level` 0). The same sums as [`position`].
 pub fn boundaries(m: u32, p: Prog) -> Vec<Boundary> {
     let m = course_for(m, p);
-    let tab = shuttles(m, p);
-    let mut out = Vec::with_capacity(tab.iter().sum::<u32>() as usize + 1);
+    let tab = stages(m, p);
+    let mut out = Vec::with_capacity(tab.iter().map(|s| s.shuttles as usize).sum::<usize>() + 1);
     let mut at = 0.0;
-    for (l, &n) in (1..).zip(&tab) {
-        let d = shuttle_time(m, l, p);
-        for s in 0..n {
+    for (stage, st) in tab.iter().enumerate() {
+        let d = shuttle_time(m, st.level, p);
+        for s in 0..st.shuttles {
             out.push(Boundary {
                 t: at,
-                level: l,
+                level: st.level,
                 first: s == 0,
+                stage,
+                back: st.back_from.is_some(),
             });
             at += d;
         }
@@ -988,6 +1212,8 @@ pub fn boundaries(m: u32, p: Prog) -> Vec<Boundary> {
         t: at,
         level: 0,
         first: false,
+        stage: tab.len(),
+        back: false,
     });
     out
 }
@@ -1001,6 +1227,10 @@ pub struct Boundary {
     pub level: u32,
     /// The first shuttle of its level.
     pub first: bool,
+    /// Which of [`stages`] the shuttle is in (one past the last, the end).
+    pub stage: usize,
+    /// It's in a step back of alternating levels.
+    pub back: bool,
 }
 
 /// How long a whole test lasts, seconds: when the last level ends.
@@ -1027,8 +1257,15 @@ impl Score {
 /// progression `p`, as `lib.js` `result(m, pos, p)`: the last fully
 /// completed shuttle, a level run to its end counting as the next level
 /// reached (`7.0`, not `6.9`; the end of the last level once `done`, there
-/// being no level after it).
+/// being no level after it). A step back scores nothing: stopped in one,
+/// the level before it was run to its end.
 pub fn result(m: u32, pos: &Position, p: Prog) -> Score {
+    if let Some(level) = pos.back_from {
+        return Score {
+            level: level + 1,
+            shuttle: 0,
+        };
+    }
     let tab = shuttles(m, p);
     if pos.done {
         Score {
@@ -1079,12 +1316,20 @@ pub fn sent(m: u32, score: Score, p: Prog) -> Score {
 
 /// Shuttles completed in all, for a result of `level.shuttle` on an `m`
 /// metre course in progression `p`: every shuttle of the levels before,
-/// plus `shuttle`. What the progress chart plots, for results on the same
-/// course and progression.
+/// plus `shuttle`, and with alternating levels those of the steps back
+/// before it. What the progress chart plots, for results on the same
+/// course and progression. (A level's 0 is scored as the level before it
+/// ends, before the step back after it.)
 pub fn total_shuttles(m: u32, level: u32, shuttle: u32, p: Prog) -> u32 {
-    let tab = shuttles(m, p);
-    let before = (level.saturating_sub(1) as usize).min(tab.len());
-    tab[..before].iter().sum::<u32>().saturating_add(shuttle)
+    stages(m, p)
+        .iter()
+        .take_while(|s| match s.back_from {
+            None => s.level < level,
+            Some(from) => from + 1 < level || (from + 1 == level && shuttle > 0),
+        })
+        .map(|s| s.shuttles)
+        .sum::<u32>()
+        .saturating_add(shuttle)
 }
 
 /// Where a result of `level.shuttle` on an `m` metre course in progression
@@ -1240,6 +1485,11 @@ mod tests {
             shuttle_start: start,
             next_at: next,
             done,
+            // (On the standard speeds a stage a level.)
+            stage: level as usize - 1,
+            of: 0,
+            back_from: None,
+            next: None,
         }
     }
 
@@ -1258,6 +1508,7 @@ mod tests {
             live,
             presets,
             table: false,
+            alt: false,
         }
     }
 
@@ -1297,6 +1548,13 @@ mod tests {
         ];
         for (m, p, t, want, (l, s)) in cases {
             let at = position(m, t, pr(p));
+            // (Its shuttles and the level after: `tests/tables.rs` and
+            // [`alternating_levels_step_back_after_each_new_one`].)
+            let want = Position {
+                of: at.of,
+                next: at.next,
+                ..want
+            };
             assert_eq!(at, want, "{m} m, progression {p}, at {t} s");
             assert_eq!(
                 result(m, &at, pr(p)),
@@ -2016,6 +2274,7 @@ mod tests {
             live: true,
             presets: 5,
             table,
+            alt: false,
         };
         assert!(watch_takes(20, p, can(true)) && watch_takes(18, p, can(true)));
         assert!(!watch_takes(20, p, can(false)));
@@ -2246,5 +2505,75 @@ mod tests {
         assert_eq!(top_score(20, Prog::POLICE).text(), "17.14");
         assert_eq!(top_score(20, pr(0)).text(), "21.16");
         assert_eq!(top_score(10, table).text(), "3.2");
+    }
+
+    /// Chris's example: "lvl 1, 2, 1, 3, 1, 4, 2, 5, 3, 6, 4", 2 levels back
+    /// for half of each, rounded; the last level has no step back after it.
+    #[test]
+    fn alternating_levels_step_back_after_each_new_one() {
+        let p = Prog::STANDARD.with_alt(Alt::new(2, 50));
+        let run = stages(20, p);
+        let levels: Vec<u32> = run.iter().map(|s| s.level).collect();
+        assert_eq!(levels[..11], [1, 2, 1, 3, 1, 4, 2, 5, 3, 6, 4]);
+        // Of 7, 8, 8 and 9 shuttles.
+        let shuttles: Vec<u32> = run.iter().map(|s| s.shuttles).collect();
+        assert_eq!(shuttles[..11], [7, 8, 4, 8, 4, 9, 4, 9, 4, 10, 5]);
+        assert_eq!(levels[levels.len() - 3..], [20, 18, 21]);
+        let backs: Vec<_> = run.iter().filter_map(|s| s.back_from).collect();
+        assert_eq!(backs, (2..=20).collect::<Vec<u32>>());
+        // Not alternating, each level once.
+        assert!(
+            (1..)
+                .zip(stages(20, Prog::STANDARD))
+                .all(|(l, s)| (s.level, s.back_from) == (l, None))
+        );
+        // Rounded to the nearest, a half up, never none.
+        let of = |pct, n| Alt::new(2, pct).unwrap().shuttles(n);
+        assert_eq!([of(50, 7), of(50, 9), of(33, 9), of(1, 7)], [4, 5, 3, 1]);
+        assert_eq!([of(100, 7), of(25, 10), of(24, 10)], [7, 3, 2]);
+        // Too short for a step back.
+        let two = Prog::Table(Table::parse("t8.5x7;9x8").unwrap()).with_alt(Alt::new(1, 50));
+        assert_eq!(stages(20, two).len(), 2);
+        // What the screens say, and it's a test type of its own.
+        assert_eq!(
+            speeds_text(p),
+            "8.0, 9.0, 9.5... kmh · alternating (2 back, 50%)"
+        );
+        assert_ne!(p, Prog::STANDARD);
+        assert_eq!((p.base(), p.alt()), (Prog::STANDARD, Some(Alt::default())));
+        assert_eq!(p.with_alt(None), Prog::STANDARD);
+        let police = Prog::POLICE.with_alt(Alt::new(2, 50));
+        assert!(police.is_police() && course_for(20, police) == 15);
+        // Only a watch that says it can takes one.
+        let new = Can {
+            alt: true,
+            ..can(true, 6)
+        };
+        assert!(watch_takes(20, p, new) && !watch_takes(20, p, can(true, 6)));
+        assert!(!watch_takes(20, two, new), "nor a table from no such watch");
+    }
+
+    /// Only the new levels score: stopped in a step back, the level before
+    /// it was run to its end; its shuttles count in the distance.
+    #[test]
+    fn a_step_back_scores_nothing() {
+        let p = Prog::STANDARD.with_alt(Alt::new(2, 50));
+        let at = |t| {
+            let pos = position(20, t, p);
+            (result(20, &pos, p).text(), pos.total)
+        };
+        let end = level_end(20, 3, p);
+        // Levels 1, 2, 1 for 4 and 3.
+        assert_eq!(at(end - 0.1), ("3.7".into(), 26));
+        assert_eq!(at(end + 0.1), ("4.0".into(), 27));
+        assert_eq!(at(level_start(20, 4, p) - 0.1), ("4.0".into(), 30));
+        assert_eq!(at(level_start(20, 4, p) + 0.1), ("4.0".into(), 31));
+        assert_eq!(total_shuttles(20, 4, 0, p), 27);
+        assert_eq!(total_shuttles(20, 4, 1, p), 32);
+        let d = shuttle_time(20, 1, p);
+        assert!((level_start(20, 4, p) - end - 4.0 * d).abs() < 1e-9);
+        // The whole test.
+        assert_eq!(at(1e9).0, "21.16");
+        assert_eq!(top_score(20, p).text(), "21.16");
     }
 }

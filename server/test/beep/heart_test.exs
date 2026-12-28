@@ -113,6 +113,13 @@ defmodule Beep.HeartTest do
     assert Heart.levels("start,1,0,20\n" <> quick <> "\nend,75,3,4,0,175,150") ==
              {[{1, 0.0}, {2, 30.0}, {3, 60.0}], {75.0, 3, 4}}
 
+    # Alternating levels: a step back is part of the level before it.
+    levels = [1, 2, 1, 3, 1, 4, 2]
+    alternating = levels |> Enum.with_index(&"#{&2 * 10}.0,120,90,#{&1},0,0.0") |> Enum.join("\n")
+
+    assert Heart.levels("start,1,0,20,a2x50:0\n" <> alternating <> "\nend,65,5,0,0,175,150") ==
+             {[{1, 0.0}, {2, 10.0}, {3, 30.0}, {4, 50.0}], {65.0, 5, 0}}
+
     chart = HeartChart.build(Results.with_logs(user.id), by_level: true)
     assert chart.by_level and chart.x_label == "level"
     assert Enum.map(chart.x_ticks, & &1.label) == ~w(1 2 3)

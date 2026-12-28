@@ -108,6 +108,8 @@ const RING_GAP: f32 = 0.01;
 /// room the wide ring leaves it: the longest of it (a "21.21", a countdown
 /// from 10) still fits inside.
 const MIDDLE: f32 = 0.86;
+/// What the box calls the level in a step back of alternating levels.
+pub(crate) const STEP_BACK: &str = "Step back";
 /// The gap between two segments of a ring (a level's shuttles, the test's
 /// levels), points: just enough to tell them apart.
 const SEGMENT_GAP: f32 = 2.0;
@@ -161,10 +163,11 @@ pub(crate) fn treadmill_words(s: &Snapshot, level: u32) -> String {
     )
 }
 
-/// While a level runs (not the test's last): the next level, whose speed
-/// (and on a treadmill incline) to set at its beeps.
+/// While a level runs (not the test's last): the level after it, whose
+/// speed (and on a treadmill incline) to set at its beeps. Alternating
+/// levels go back as well as on.
 pub(crate) fn next_level(s: &Snapshot) -> Option<u32> {
-    (s.phase == Phase::Running && s.level < level_count(s)).then_some(s.level + 1)
+    s.next.filter(|_| s.phase == Phase::Running)
 }
 
 /// A level's incline under its speed, as large as the heart rate's
@@ -186,11 +189,6 @@ fn incline_line(ui: &mut egui::Ui, s: &Snapshot, level: u32) {
         job.halign = egui::Align::Center;
         ui.add(egui::Label::new(job).wrap());
     });
-}
-
-/// The levels the test has.
-fn level_count(s: &Snapshot) -> u32 {
-    tables::shuttles(s.m, s.p).len() as u32
 }
 
 /// What the line about the watch says, and its dot.
@@ -232,7 +230,12 @@ pub(crate) fn ring_label(s: &Snapshot, levels: u32) -> String {
         Phase::Ready => "Start".into(),
         Phase::Countdown => format!("Get ready: {}", countdown_number(s.left)),
         Phase::Running => format!(
-            "Level {} of {levels}, shuttle {}, {} left",
+            "{} {} of {levels}, shuttle {}, {} left",
+            if s.back_from.is_some() {
+                "Back to level"
+            } else {
+                "Level"
+            },
             s.level,
             shuttle_words(s),
             seconds_left(s.left)
@@ -356,16 +359,18 @@ pub(crate) fn my_best<'a>(
 /// ([`ring_levels`]), but never fewer than the level being run (or
 /// reached, done), so it grows a segment a level past them, and never
 /// more than the test has (21, the police test's 13). The level being run
-/// fills by its shuttles: those run and the part of the one being run.
+/// fills by its shuttles: those run and the part of the one being run. In a
+/// step back of alternating levels, the levels reached stay full.
 /// Ready and counting down: none run; done: what was reached.
 pub(crate) fn level_segments(s: &Snapshot, n: u32) -> (u32, u32, f32) {
     let reached = match s.phase {
-        Phase::Running | Phase::Done => s.level,
+        Phase::Running | Phase::Done => s.back_from.unwrap_or(s.level),
         Phase::Ready | Phase::Countdown => 0,
     };
     let shown = n.max(reached).clamp(1, tables::levels(s.p).max(1));
     let of_level = |shuttles: f32| (shuttles / s.shuttles.max(1) as f32).clamp(0.0, 1.0);
     match s.phase {
+        Phase::Running if s.back_from.is_some() => (shown, reached.min(shown), 0.0),
         Phase::Running => {
             let part = if s.dur > 0.0 {
                 (1.0 - s.left / s.dur).clamp(0.0, 1.0) as f32
@@ -605,7 +610,11 @@ fn readings(
             reading(
                 &mut cols[0],
                 Reading {
-                    name: "Level",
+                    name: if s.back_from.is_some() {
+                        STEP_BACK
+                    } else {
+                        "Level"
+                    },
                     value: &at,
                     unit: &of,
                     ..Default::default()
@@ -652,6 +661,11 @@ fn readings(
                 });
             }
             let next = next_level(s);
+            // Alternating levels say which comes next.
+            let next_name = match next.filter(|_| s.p.alt().is_some()) {
+                Some(l) => format!("Next · Level {l}"),
+                None => "Next".to_string(),
+            };
             let next_speed = next.map_or_else(
                 || "--".to_string(),
                 |l| tables::speed_text_for(tables::speed(l, s.p), s.p),
@@ -659,7 +673,7 @@ fn readings(
             reading(
                 &mut cols[1],
                 Reading {
-                    name: "Next",
+                    name: &next_name,
                     value: &next_speed,
                     unit: " kmh",
                     ..Default::default()
@@ -797,22 +811,23 @@ const GRAPH_H: f32 = 130.0;
 const GRAPH_MIN_S: f64 = 60.0;
 
 /// The levels of the test `s` so far, for the graph's bands: each from its
-/// start by the test's table to its end, the one being run to now.
+/// start by the test's table to its end, the one being run to now, in the
+/// order they're run (alternating levels' steps back too).
 pub(crate) fn graph_levels(s: &Snapshot) -> Vec<beeplog::LevelRow> {
-    let shuttles = tables::shuttles(s.m, s.p);
-    (1..=s.level.min(shuttles.len() as u32))
-        .map(|level| {
-            let start_s = tables::level_start(s.m, level, s.p);
-            let long =
-                f64::from(shuttles[level as usize - 1]) * tables::shuttle_time(s.m, level, s.p);
-            beeplog::LevelRow {
-                level,
-                start_s,
-                end_s: (start_s + long).min(s.t.max(start_s)),
-                avg_hr: None,
-                max_hr: None,
-                gps_kmh: None,
-            }
+    let starts: Vec<tables::Boundary> = tables::boundaries(s.m, s.p)
+        .into_iter()
+        .filter(|b| b.first || b.level == 0)
+        .collect();
+    starts
+        .windows(2)
+        .take_while(|w| w[0].t <= s.t)
+        .map(|w| beeplog::LevelRow {
+            level: w[0].level,
+            start_s: w[0].t,
+            end_s: w[1].t.min(s.t),
+            avg_hr: None,
+            max_hr: None,
+            gps_kmh: None,
         })
         .collect()
 }
@@ -1663,6 +1678,8 @@ mod tests {
             level: 2,
             shuttle: 2,
             shuttles: 8,
+            back_from: None,
+            next: Some(3),
             left: 2.0,
             dur: 8.0,
             speed: 9.0,
@@ -1723,6 +1740,7 @@ mod tests {
         assert_eq!(
             next_level(&Snapshot {
                 level: 21,
+                next: None,
                 ..snap(Phase::Running)
             }),
             None
@@ -1749,7 +1767,7 @@ mod tests {
             rows.iter()
                 .all(|r| r.avg_hr.is_none() && r.max_hr.is_none())
         );
-        // Never more levels than the test has, whatever the level says.
+        // Never more levels than the test has, and none before its start.
         let s = Snapshot {
             level: 99,
             t: 5000.0,
@@ -1757,10 +1775,45 @@ mod tests {
         };
         assert_eq!(graph_levels(&s).len(), 21);
         let s = Snapshot {
-            level: 0,
-            ..snap(Phase::Running)
+            t: -1.0,
+            ..snap(Phase::Countdown)
         };
         assert!(graph_levels(&s).is_empty());
+    }
+
+    /// In a step back of alternating levels the whole test's ring stays at
+    /// the levels reached, the box says it's one, and the graph has a band
+    /// each time a level is run.
+    #[test]
+    fn a_step_back_keeps_the_levels_reached() {
+        let p = Prog::STANDARD.with_alt(Some(tables::Alt::default()));
+        // Level 4 run, two shuttles into the step back to level 2.
+        let t = tables::level_end(20, 4, p) + 2.5 * tables::shuttle_time(20, 2, p);
+        let at = tables::position(20, t, p);
+        let s = Snapshot {
+            p,
+            t,
+            level: at.level,
+            shuttle: at.shuttle,
+            shuttles: at.of,
+            back_from: at.back_from,
+            next: at.next,
+            ..snap(Phase::Running)
+        };
+        assert_eq!((s.level, s.shuttle, s.shuttles), (2, 2, 4));
+        assert_eq!(level_segments(&s, 10), (10, 4, 0.0));
+        assert_eq!(level_segments(&s, 3), (4, 4, 0.0), "grown to level 4");
+        assert_eq!(next_level(&s), Some(5));
+        assert_eq!(
+            ring_label(&s, 10),
+            "Back to level 2 of 10, shuttle 3/4, 2.0 s left"
+        );
+        assert_eq!(level_words(&s), ("2.3".into(), "/4".into()));
+        let bands: Vec<u32> = graph_levels(&s).iter().map(|r| r.level).collect();
+        assert_eq!(bands, [1, 2, 1, 3, 1, 4, 2]);
+        // Level 4 is achieved, and nothing past it.
+        let done = |level, shuttle| super::super::ring_text::achieved(&s, Score { level, shuttle });
+        assert!(done(4, 8) && done(5, 0) && !done(5, 1));
     }
 
     /// With no heart rate to colour them, a running test's rings each have

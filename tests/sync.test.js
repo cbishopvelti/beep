@@ -45,7 +45,7 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0", sn: "" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", alt: "1", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0", sn: "" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
 });
@@ -1388,6 +1388,33 @@ test("set: a custom table, kept as its string (and as cp); state says it, with t
   assert.eq(h.errors, []);
 });
 
+test("set: alternating levels, kept as their string (and how they alternate as al); state says them once the phone knows them", async h => {
+  await h.connect();
+  await h.gb({ t: "beeptest-set", m: 18, p: "a3x40:8.5+0.25" });
+  assert.eq(settingsFile(h), { m: 18, cm: 18, p: "a3x40:8.5+0.25", al: "3x40", cp: [8.5, 0.25] });
+  assert.eq([last(h).event, last(h).p, last(h).alt], ["state", undefined, "1"], "not to a phone that hasn't said alt");
+  await h.gb({ t: "beeptest-sync", police: 1, presets: 6, alt: 1 });
+  assert.eq(last(h).p, "a3x40:8.5+0.25");
+  // on a table, only to one that knows tables too
+  await h.gb({ t: "beeptest-set", p: "a2x50:" + TABLES.T3 });
+  assert.eq(last(h).p, undefined);
+  await h.gb({ t: "beeptest-sync", table: 1 });
+  assert.eq(last(h).p, "a2x50:" + TABLES.T3);
+  // the police test is on 15 m; another course on its own is the standard speeds, alternating still
+  await h.gb({ t: "beeptest-set", p: "a2x50:3" });
+  assert.eq([last(h).p, last(h).m], ["a2x50:3", "15"]);
+  await h.gb({ t: "beeptest-set", m: 20 });
+  assert.eq([last(h).p, last(h).m], ["a2x50:0", "20"]);
+  // bad ones left alone, and off again (al stays for the menu)
+  for (const p of ["a0x50:0", "a2x50:9", "a2x50:", "a21x50:0", "a2x50:t8.50x7", "a" + "2x50:".repeat(500)]) {
+    await h.gb({ t: "beeptest-set", p });
+    assert.eq(last(h).p, "a2x50:0", p.slice(0, 20));
+  }
+  await h.gb({ t: "beeptest-set", p: 0 });
+  assert.eq([settingsFile(h).p, settingsFile(h).al], [0, "2x50"]);
+  assert.eq(h.errors, []);
+});
+
 test("set: a bad table is ignored like any bad value, field by field", async h => {
   await h.connect();
   await h.gb({ t: "beeptest-sync", table: 1 });
@@ -1571,8 +1598,8 @@ test("edit: a result the history hasn't got, or not a log's name, is ignored", a
 test("edit: a score the result's own test can't have is refused, one by one", async h => {
   const std = entry(1781344800, 20, 7, 3, 1080), police = entry(1781258400, 20, 9, 2, 1395, 3),
     table = entry(1781172000, 10, 2, 1, 30, TABLES.SHORT), custom = entry(1781085600, 18, 4, 1, 0, [8.5, 0.25]),
-    p4 = entry(1781000000, 15, 3, 2, 0, 4);
-  const hist = [std, police, table, custom, p4];
+    p4 = entry(1781000000, 15, 3, 2, 0, 4), alt = entry(1780900000, 20, 5, 0, 880, "a2x50:0");
+  const hist = [std, police, table, custom, p4, alt];
   setHistory(h, hist);
   await h.connect();
   const shuttles = (m, p) => h.eval(`${BT}.shuttles(${m},${JSON.stringify(p)})`);
@@ -1586,6 +1613,9 @@ test("edit: a score the result's own test can't have is refused, one by one", as
     [table, [[2, 2], [4, 1], [3, 3], [1, 3]], [[3, 2, 50], [3, 1, 40], [1, 2, 20]]],
     // custom speeds and 8.5, 9.0, 9.5... (p 4): their own shuttles
     [custom, [[1, shuttles(18, [8.5, 0.25])[0] + 1]], [[1, shuttles(18, [8.5, 0.25])[0], 18 * shuttles(18, [8.5, 0.25])[0]]]],
+    // alternating levels: scored as its speeds, but the steps back between
+    // are run too (5.2: 7+8+4+8+4+9+4+2 on 20 m)
+    [alt, [[21, 17], [7, 0], [5, 10]], [[5, 2, 20 * 46], [2, 3, 200], [2, 8, 300], [21, 16, 20 * 356]]],
     [p4, [[1, shuttles(15, 4)[0] + 1]], [[1, shuttles(15, 4)[0], 15 * shuttles(15, 4)[0]]]]
   ];
   for (const [e, refused, taken] of cases) {

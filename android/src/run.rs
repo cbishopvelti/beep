@@ -206,11 +206,13 @@ impl Cue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewLevel {
     pub level: u32,
+    /// A step back of alternating levels ([`tables::Alt`]), not a new level.
+    pub back: bool,
     /// Its speed as the Test page shows it, km/h
     /// ([`tables::speed_text_for`]: "11.5", "9.0").
     pub speed: String,
-    /// The mean of the heart rates heard from the watch over the level
-    /// before, a sample each (the watch sends one a second), to the
+    /// The mean of the heart rates heard from the watch over the level run
+    /// before it, a sample each (the watch sends one a second), to the
     /// nearest bpm; `None` when none was (the phone alone, the watch lost,
     /// no reading).
     pub bpm: Option<u32>,
@@ -226,11 +228,13 @@ impl NewLevel {
     /// kilometres an hour. Heart rate 152."), a whole-number speed without
     /// ".0", the heart rate left out when there's none. On a treadmill the
     /// incline goes with the speed ("11.5 kilometres an hour. Incline 4.1
-    /// percent."). `None` when nothing is left to say.
+    /// percent."). A step back is "Back to level 4.". `None` when nothing is
+    /// left to say.
     pub fn words(&self, say: Say) -> Option<String> {
         let mut parts = Vec::new();
         if say.level {
-            parts.push(format!("Level {}.", self.level));
+            let words = if self.back { "Back to level" } else { "Level" };
+            parts.push(format!("{words} {}.", self.level));
         }
         if say.speed {
             let speed = self.speed.strip_suffix(".0").unwrap_or(&self.speed);
@@ -496,8 +500,14 @@ pub struct Snapshot {
     pub level: u32,
     /// Shuttles completed in it.
     pub shuttle: u32,
-    /// Shuttles the level has.
+    /// Shuttles the level has (a step back's: those run in it).
     pub shuttles: u32,
+    /// In a step back of alternating levels ([`tables::Alt`]): the level run
+    /// before it, the highest reached.
+    pub back_from: Option<u32>,
+    /// While it runs: the level that comes after this one; `None` on the
+    /// last.
+    pub next: Option<u32>,
     /// Seconds left in the shuttle being run (in the countdown: to the
     /// start).
     pub left: f64,
@@ -605,7 +615,8 @@ struct Test {
     /// The wall clock at `t` 0, Unix ms (a test run alone is dated by it).
     wall_origin_ms: i64,
     boundaries: Vec<Boundary>,
-    /// The heart rates heard from the watch, by level (the first at 0):
+    /// The heart rates heard from the watch, by level as run
+    /// ([`tables::stages`], the first at 0):
     /// their sum and how many, for [`NewLevel::bpm`].
     rates: Vec<(u64, u32)>,
     /// The boundary at which the test passes the personal best on its
@@ -837,21 +848,24 @@ impl Test {
                 out.cues.push(Cue::Role);
                 out.reached.push(Reached { roles, pb });
             }
-            if cue == Cue::Level && b.level >= 2 {
-                out.say.push(self.new_level(b.level));
+            if cue == Cue::Level && b.stage > 0 {
+                out.say.push(self.new_level(b));
             }
         }
         self.cue_t = t;
     }
 
-    /// What there is to say of `level` as it begins.
-    fn new_level(&self, level: u32) -> NewLevel {
-        let bpm = match self.rates.get(level as usize - 2) {
+    /// What there is to say of the level that begins at `b`, not the first
+    /// run.
+    fn new_level(&self, b: &Boundary) -> NewLevel {
+        let level = b.level;
+        let bpm = match self.rates.get(b.stage - 1) {
             Some(&(sum, n)) if n > 0 => Some(((sum + u64::from(n) / 2) / u64::from(n)) as u32),
             _ => None,
         };
         NewLevel {
             level,
+            back: b.back,
             speed: tables::speed_text_for(tables::speed(level, self.p), self.p),
             bpm,
             incline: (self.tm != 0)
@@ -863,13 +877,13 @@ impl Test {
     }
 
     /// A heart rate the watch sent `t` s into its test (by its own clock):
-    /// counted in the level it was in. None (0), or one from the countdown
+    /// counted in the level it was in, as run. None (0), or one from the countdown
     /// or past the end, isn't.
     fn heard_rate(&mut self, bpm: u32, t: f64) {
         if bpm == 0 || !(0.0..tables::test_length(self.m, self.p)).contains(&t) {
             return;
         }
-        let i = tables::position(self.m, t, self.p).level as usize - 1;
+        let i = tables::position(self.m, t, self.p).stage;
         if self.rates.len() <= i {
             self.rates.resize(i + 1, (0, 0));
         }
@@ -1563,6 +1577,8 @@ impl Run {
             level: 1,
             shuttle: 0,
             shuttles: tables::shuttles(settings.m, settings.p)[0],
+            back_from: None,
+            next: None,
             left: tables::shuttle_time(settings.m, 1, settings.p),
             dur: tables::shuttle_time(settings.m, 1, settings.p),
             speed: tables::speed(1, settings.p),
@@ -1626,7 +1642,9 @@ impl Run {
                 s.countdown = test.countdown;
                 s.level = pos.level;
                 s.shuttle = pos.shuttle;
-                s.shuttles = tables::shuttles(test.m, test.p)[pos.level as usize - 1];
+                s.shuttles = pos.of;
+                s.back_from = pos.back_from;
+                s.next = pos.next;
                 if t < 0.0 {
                     s.left = -t;
                     s.dur = test.countdown;
@@ -1675,9 +1693,8 @@ fn role_boundaries(m: u32, p: Prog, labels: &[crate::targets::Label]) -> Vec<(us
         .iter()
         .filter(|l| l.level >= 1 && l.level as usize <= tab.len())
     {
-        let i = l.level as usize - 1;
-        let before: u32 = tab[..i].iter().sum();
-        let at = (before + l.shuttle.min(tab[i])) as usize;
+        let shuttle = l.shuttle.min(tab[l.level as usize - 1]);
+        let at = tables::total_shuttles(m, l.level, shuttle, p) as usize;
         match out.last_mut() {
             Some((last, names)) if *last == at => names.extend(l.names.iter().cloned()),
             _ => out.push((at, l.names.clone())),
@@ -1695,8 +1712,9 @@ fn pb_boundary(m: u32, p: Prog, pb: Score) -> Option<usize> {
     let tab = tables::shuttles(tables::course_for(m, p), p);
     let i = (pb.level as usize).checked_sub(1)?;
     let of = *tab.get(i)?;
-    let done = tab[..i].iter().sum::<u32>() + pb.shuttle.min(of);
-    let total: u32 = tab.iter().sum();
+    let done = tables::total_shuttles(m, pb.level, pb.shuttle.min(of), p);
+    let last = tab.len() as u32;
+    let total = tables::total_shuttles(m, last, *tab.last()?, p);
     (done > 0 && done < total).then_some(done as usize)
 }
 
@@ -1710,7 +1728,8 @@ pub fn phone_log_name(wall_ms: i64) -> String {
 /// (`lib.js`): the start line (`start`, the start in Unix ms, the time
 /// zone as `getTimezoneOffset`, the course, the progression's text form), a
 /// sample a second from 0 to `done.dur` with no heart rate (and one on each
-/// level's start, as the watch writes, so exported laps line up), the
+/// level's start, steps back too, as the watch writes, so exported laps
+/// line up), the
 /// last at the end, and the end line. Its history entry beside it.
 pub fn phone_log(
     m: u32,
@@ -1745,9 +1764,10 @@ pub fn phone_log(
         ));
     };
     let end = done.dur.max(0.0);
-    let levels: Vec<f64> = (2..=tables::levels(p))
-        .map(|l| tables::level_start(m, l, p))
-        .filter(|&at| at < end)
+    let levels: Vec<f64> = tables::boundaries(m, p)
+        .iter()
+        .filter(|b| b.first && b.stage > 0 && b.level > 0 && b.t < end)
+        .map(|b| b.t)
         .collect();
     let mut next_level = levels.iter().peekable();
     let mut second = 0.0;
@@ -2912,6 +2932,7 @@ mod tests {
         );
         let seven = NewLevel {
             level: 7,
+            back: false,
             speed: "12.0".into(),
             bpm: None,
             incline: None,
@@ -3945,6 +3966,7 @@ mod tests {
         let levels: Vec<&NewLevel> = said.iter().map(|(_, l)| l).collect();
         let want = |level, speed: &str| NewLevel {
             level,
+            back: false,
             speed: speed.into(),
             bpm: None,
             incline: None,
@@ -4121,6 +4143,7 @@ mod tests {
     fn what_is_said_is_the_parts_switched_on_in_order() {
         let level = |speed: &str, bpm| NewLevel {
             level: 6,
+            back: false,
             speed: speed.into(),
             bpm,
             incline: None,
@@ -4197,5 +4220,66 @@ mod tests {
             ..only_bpm
         };
         assert_eq!(words(&six, off), None);
+    }
+
+    /// Alternating levels: a step back is a level's beeps and said as one,
+    /// with the heart rate of the level run before it; its shuttles count,
+    /// and the log has a sample at its start.
+    #[test]
+    fn a_step_back_is_beeped_said_and_logged() {
+        let p = Prog::STANDARD.with_alt(Some(tables::Alt::default()));
+        let mut t = T::new(false);
+        t.settings.p = p;
+        t.go(Input::Start);
+        // Levels 1, 2, 1, 3, 1 and into 4.
+        let until = 1003.0 + tables::level_start(20, 4, p) + 1.0;
+        let said = frames_said(&mut t, until, 1.0 / 20.0);
+        let words: Vec<String> = said
+            .iter()
+            .map(|(_, l)| {
+                let say = Say {
+                    speed: false,
+                    ..Say::default()
+                };
+                l.words(say).unwrap()
+            })
+            .collect();
+        assert_eq!(
+            words,
+            [
+                "Level 2.",
+                "Back to level 1.",
+                "Level 3.",
+                "Back to level 1.",
+                "Level 4."
+            ]
+        );
+        let s = t.snap();
+        assert_eq!((s.level, s.back_from, s.next), (4, None, Some(2)));
+        assert_eq!((s.shuttles, s.total), (9, 31));
+        // The bells and the personal best go by the steps back too: 4.2 is
+        // 33 shuttles in, 4.0 as level 3 ends.
+        let label = crate::targets::Label {
+            level: 4,
+            shuttle: 2,
+            names: vec!["A".into()],
+        };
+        assert_eq!(role_boundaries(20, p, &[label]), [(33, vec!["A".into()])]);
+        let pb = |level, shuttle| pb_boundary(20, p, Score { level, shuttle });
+        assert_eq!((pb(4, 2), pb(4, 0)), (Some(33), Some(27)));
+        assert_eq!((pb(21, 16), pb(0, 0)), (None, None));
+        // Stopped in the step back after it: 5.0, and what was run.
+        t.frames(1003.0 + tables::level_end(20, 4, p) + 20.0, 0.25);
+        let s = t.snap();
+        assert_eq!((s.level, s.back_from, s.next), (2, Some(4), Some(5)));
+        assert_eq!((s.shuttle, s.shuttles, s.speed), (2, 4, 9.0));
+        t.go(Input::Stop { cancel: false });
+        let done = t.snap().result.unwrap();
+        assert_eq!((done.score.text(), done.dist), ("5.0".into(), 42 * 20));
+        let (log, entry) = phone_log(20, p, 0, 0, &done);
+        assert!(log.starts_with("start,0,0,20,a2x50:0\n"), "{log}");
+        let at = format!("{:.1},0,0,2,0,800.0\n", tables::level_end(20, 4, p));
+        assert!(log.contains(&at), "{at}: {log}");
+        assert_eq!(entry.total_shuttles(), 40, "5.0: as level 4 ends");
     }
 }

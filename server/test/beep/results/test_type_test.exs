@@ -45,6 +45,41 @@ defmodule Beep.Results.TestTypeTest do
              "20 m · Treadmill (braking 50%, air)"
   end
 
+  test "alternating levels are a type of their own, on any speeds" do
+    alt = type(%{"m" => 20, "p" => "a2x50:0"})
+    assert alt == {20, {:alternating, {:preset, 0}, 2, 50}, 0}
+    refute alt == type(%{"m" => 20, "p" => 0})
+    assert TestType.key(alt) == "20/a2x50:0/0"
+    assert TestType.label(alt) == "20 m · Alternating"
+    assert TestType.shuttles(20, elem(alt, 1)) == TestType.shuttles(20, {:preset, 0})
+    # (20 + 0 + 2 + 50/5) % 4, as the phone's.
+    assert TestType.color(alt) == "#b83fa8"
+
+    for {p, label} <- [
+          {"a3x40:8.5+0.25", "20 m · 8.5 +0.25 · Alternating (3 back, 40%)"},
+          {"a2x50:3", "UK police · Alternating"},
+          {"a1x100:t8.5x7;9x8", "20 m · Table · Alternating (1 back, 100%)"}
+        ] do
+      t = type(%{"m" => 20, "p" => p})
+      assert TestType.key(t) == "20/#{p}/0"
+      assert TestType.label(t) == label
+    end
+
+    assert TestType.label(type(%{"m" => 20, "p" => "a2x50:0", "tm" => 7})) ==
+             "20 m · Alternating · Treadmill"
+
+    # After the types that don't, by their speeds.
+    order =
+      ["a2x50:1", "t8.5x7", "a2x50:0", 1, 0]
+      |> Enum.map(&type(%{"m" => 20, "p" => &1}))
+      |> Enum.sort_by(&TestType.sort_key/1)
+      |> Enum.map(&TestType.key/1)
+
+    assert order == ["20/0/0", "20/1/0", "20/t8.5x7/0", "20/a2x50:0/0", "20/a2x50:1/0"]
+    # What isn't one is the standard test, as any progression that isn't.
+    assert TestType.prog("a2x:0") == {:preset, 0}
+  end
+
   test "colours are the phone's" do
     color = &TestType.color(type(&1))
 

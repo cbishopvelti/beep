@@ -61,10 +61,10 @@ pub const MAX_DEL: usize = 30;
 /// `live`'s `sh`); `state`'s and `live`'s `miss` and `live`'s `late` are
 /// turn detection's (Auto stop; `mt` and `mw` how it counts), and their
 /// `tm` treadmill mode.
-pub const EXTRAS: [&str; 36] = [
+pub const EXTRAS: [&str; 37] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
-    "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn",
+    "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn", "alt",
 ];
 /// The treadmill setting (`tm`, 0 to [`MAX_TM`]): these added up. On.
 pub const TM_ON: u32 = 1;
@@ -367,14 +367,15 @@ pub fn json_str(s: &str) -> String {
     out
 }
 
-/// `\x10GB({"t":"beeptest-sync","police":1,"presets":6,"table":1,"edit":1,"del":[...],"n":"..."})\n`:
+/// `\x10GB({"t":"beeptest-sync","police":1,"presets":6,"table":1,"edit":1,"alt":1,"del":[...],"n":"..."})\n`:
 /// asks the watch to delete the results named in `del` (log file names)
 /// and answer `state`, which echoes `n` (a string of digits that tells this
 /// sync's answer from any other `state`). `del` is left out when there are
 /// none, and `n` when it's `None`. `presets` says how many presets this
 /// phone knows ([`tables::PRESETS`]), and `police` that it knows the UK
 /// police test, `p` 3 (for 0.0.8, which reads only that), and `table`
-/// that it knows custom tables (`p` `"t8.5x7;..."`, 0.0.10 on): a watch app
+/// that it knows custom tables (`p` `"t8.5x7;..."`, 0.0.10 on), and `alt`
+/// alternating levels (`p` `"a2x50:..."`, 0.0.27 on): a watch app
 /// puts a preset's or a table's `p` in `state` (and `live`, and its
 /// history) only once a phone has said it knows it, since a phone app from
 /// before it refuses a whole `state` with a `p` it doesn't know. `edit`
@@ -383,7 +384,7 @@ pub fn json_str(s: &str) -> String {
 /// a history entry's `el`, `es` and `ed`).
 pub fn sync_line(del: &[String], n: Option<&str>) -> String {
     let mut json = format!(
-        "{{\"t\":\"beeptest-sync\",\"police\":1,\"presets\":{},\"table\":1,\"edit\":1",
+        "{{\"t\":\"beeptest-sync\",\"police\":1,\"presets\":{},\"table\":1,\"edit\":1,\"alt\":1",
         tables::PRESETS
     );
     if !del.is_empty() {
@@ -588,6 +589,8 @@ pub struct State {
     pub presets: u32,
     /// The watch app can run custom tables (`table` `"1"`, from 0.0.10).
     pub table: bool,
+    /// It runs alternating levels (`alt` `"1"`, 0.0.27 on).
+    pub alt: bool,
     /// The watch app keeps a score edited on the phone (`edit` `"1"`, from
     /// 0.0.11): the phone may send it [`edit_line`].
     pub edit: bool,
@@ -917,6 +920,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                     extras.get("police").is_some_and(|l| l == "1"),
                 ),
                 table: extras.get("table").is_some_and(|l| l == "1"),
+                alt: extras.get("alt").is_some_and(|l| l == "1"),
                 edit: extras.get("edit").is_some_and(|l| l == "1"),
                 shift: extras.get("shift").is_some_and(|l| l == "1"),
                 miss: extras.get("miss").and_then(|v| small(v, MAX_MISS)),
@@ -1319,15 +1323,15 @@ mod tests {
     fn the_lines_are_exactly_these() {
         assert_eq!(
             sync_line(&[], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":6,\"table\":1,\"edit\":1})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":6,\"table\":1,\"edit\":1,\"alt\":1})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into(), "beeptest.22.csv".into()], None),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":6,\"table\":1,\"edit\":1,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":6,\"table\":1,\"edit\":1,\"alt\":1,\"del\":[\"beeptest.1.csv\",\"beeptest.22.csv\"]})\n"
         );
         assert_eq!(
             sync_line(&["beeptest.1.csv".into()], Some("1781400000050")),
-            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":6,\"table\":1,\"edit\":1,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
+            "\u{10}GB({\"t\":\"beeptest-sync\",\"police\":1,\"presets\":6,\"table\":1,\"edit\":1,\"alt\":1,\"del\":[\"beeptest.1.csv\"],\"n\":\"1781400000050\"})\n"
         );
         assert_eq!(
             get_line(HISTORY, 0),
@@ -1558,6 +1562,7 @@ mod tests {
                 live: false,
                 presets: 3,
                 table: false,
+                alt: false,
                 edit: false,
                 shift: false,
                 miss: None,

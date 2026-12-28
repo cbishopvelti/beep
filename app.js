@@ -14,7 +14,9 @@ var COUNTDOWN = 3;
 
 /* The settings: m the course, p the speeds (an index into bt.PROGS,
    bt.POLICE, the UK police test, always on 15m, custom [start, inc] or a
-   custom table, "t8.5x7;9x8", kept as its string), gps, miss (the beeps
+   custom table, "t8.5x7;9x8", kept as its string, or any of them
+   alternating levels, "a2x50:0", bt.withAlt), al how they alternated last
+   ("2x50", set on the phone), which Alternating turns on again, gps, miss (the beeps
    missed in a row that stop a test, from turn detection: 0 off, 1 to 5,
    default 2), mt (true: those in the whole test, not in a row), mw (true:
    warnings only, the test isn't stopped), tm (treadmill mode, lib.js
@@ -35,7 +37,9 @@ function readSettings() {
   if (s.mt !== true) delete s.mt;
   if (s.mw !== true) delete s.mw;
   if (s.m != 20 && s.m != 15) s.cm = s.m;
-  if (typeof s.p != "number") s.cp = s.p;
+  var q = bt.base(s.p);
+  if (typeof q != "number") s.cp = q;
+  if (bt.alt(s.p)) s.al = bt.alt(s.p);
   if (!bt.course(s.cm) || s.cm == 20 || s.cm == 15) delete s.cm;
   var c = bt.prog(s.cp);
   if (c === undefined || typeof c == "number") delete s.cp;
@@ -81,6 +85,13 @@ function onTm() { return bt.tmSet(settings.tm) & bt.TM_ON; }
 // "UK police test", or "Custom table" (not parsed: a result's or the
 // setting's is valid already)
 function fmtSpeeds(p) {
+  // alternating levels: "8.0, 9.0... 2 back 50%"
+  var a = bt.alt(p);
+  if (a) {
+    p = bt.base(p);
+    return (typeof p == "string" ? "Custom table, " : bt.isPolice(p) ? fmtProg(p) + ", " :
+      levelKmh(1, p) + ", " + levelKmh(2, p) + "... ") + a.replace("x", " back ") + "%";
+  }
   if (typeof p == "string") return "Custom table";
   p = bt.prog(p) || 0;
   if (p === bt.POLICE) return "UK police test";
@@ -98,9 +109,12 @@ function fmtProg(p) {
 }
 
 // A result's course, "15m", "police" for the police test, or "table" for
-// a custom table (as short: the Results list has little room)
+// a custom table (as short: the Results list has little room), and "alt"
+// with alternating levels
 function fmtCourse(res) {
-  return (bt.isPolice(res.p) ? "police" : typeof res.p == "string" ? "table" : (res.m || 20) + "m") + (res.tm ? " tm" : "");
+  var p = bt.base(res.p);
+  return (bt.isPolice(p) ? "police" : typeof p == "string" ? "table" : (res.m || 20) + "m") +
+    (p !== res.p ? " alt" : "") + (res.tm ? " tm" : "");
 }
 
 /* A result's score, "8.1", the one the phone edited when it has one
@@ -237,7 +251,8 @@ function drawRun() {
   var lf = (s.shuttle + f) / s.shuttles; // through this level (its shuttles all take as long)
   var dark = g.theme.dark, cS = "#0f0", cL = dark ? "#0ff" : "#00f";
   g.reset().clearRect(R);
-  g.setFontAlign(0, -1).setFont("6x8").setColor(cL).drawString("LEVEL", R.x + R.w / 4, R.y + 2);
+  // (in a step back, alternating levels, the level it's back to)
+  g.setFontAlign(0, -1).setFont("6x8").setColor(cL).drawString(s.up ? "BACK TO" : "LEVEL", R.x + R.w / 4, R.y + 2);
   g.setColor(dark ? cS : "#080").drawString("SHUTTLE", R.x + 3 * R.w / 4, R.y + 2).setColor(g.theme.fg);
   g.setFont("Vector", 44).drawString(s.level, R.x + R.w / 4, R.y + 12);
   g.setFont("Vector", s.shuttles > 9 ? 26 : 30).drawString((s.shuttle + 1) + "/" + s.shuttles, R.x + 3 * R.w / 4, R.y + 18);
@@ -250,13 +265,14 @@ function drawRun() {
   // a beep missed (turn detection): red, how many of the misses that stop it.
   // On a treadmill, a running level says what the next level's speed and
   // incline will be, and the seconds to its buzz.
+  // With alternating levels the next level is said too.
   var tn = s.turn, late = tn && tn.x > 0, lvEnd = s.left + (s.shuttles - s.shuttle - 1) * s.dur,
-    next = s.tm && s.level < bt.shuttles(s.m, s.p).length;
+    next = s.tm && s.next;
   g.setFont("6x8").setFontAlign(0, -1);
   if (late) g.setColor(dark ? "#f44" : "#c00");
   if (next) g.setColor(cL);
-  g.drawString(next ? "NEXT " + levelKmh(s.level + 1, s.p) + "km/h " + fmtIncline(s.m, s.level + 1, s.p, s.tm) + " " + Math.max(0, lvEnd).toFixed(0) + "s" :
-    (late ? "LATE " + tn.x + (tn.mw ? "" : "/" + tn.of) : s.m + "m") + "  " + Math.max(0, s.left).toFixed(1) + "s", cx, by + 22);
+  g.drawString(next ? "NEXT " + levelKmh(next, s.p) + "km/h " + fmtIncline(s.m, next, s.p, s.tm) + " " + Math.max(0, lvEnd).toFixed(0) + "s" :
+    (late ? "LATE " + tn.x + (tn.mw ? "" : "/" + tn.of) : s.m + "m") + "  " + Math.max(0, s.left).toFixed(1) + "s" + (s.alt && s.next ? "  NEXT " + s.next : ""), cx, by + 22);
   g.setColor(g.theme.fg);
   // heart rate and target speed side by side, the same size
   var ry = by + 32;
@@ -321,22 +337,28 @@ function showMenu(stopAt, sel) {
         // the police test is on 15m only: another course, the standard speeds
         onchange: function (v) {
           settings.m = courses[v];
-          if (bt.isPolice(settings.p) && settings.m != 15) m.Speeds.value = settings.p = 0;
+          if (bt.isPolice(settings.p) && settings.m != 15) { settings.p = bt.withAlt(0, bt.alt(settings.p)); m.Speeds.value = 0; }
           storage.writeJSON(SETTINGS, settings);
           require("beeptest.sync").state();
         }
       },
       "Speeds": {
-        value: typeof settings.p != "number" ? speeds.length - 1 : speeds.indexOf(settings.p),
+        value: typeof bt.base(settings.p) != "number" ? speeds.length - 1 : speeds.indexOf(bt.base(settings.p)),
         min: 0, max: speeds.length - 1,
         format: function (v) { return fmtProg(speeds[v]); },
         // (and the police test sets the course to 15m)
         onchange: function (v) {
-          settings.p = speeds[v];
+          settings.p = bt.withAlt(speeds[v], bt.alt(settings.p));
           if (bt.isPolice(settings.p)) m.Course.value = courses.indexOf(settings.m = 15);
           storage.writeJSON(SETTINGS, settings);
           require("beeptest.sync").state();
         }
+      },
+      // after each new level, a few levels back for part of one (how many
+      // and how long is set on the phone, and stays as it is)
+      "Alternating": {
+        value: !!bt.alt(settings.p),
+        onchange: function (v) { settings.p = bt.withAlt(settings.p, v ? settings.al || "2x50" : undefined); storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
       },
       "GPS speed": {
         value: !!settings.gps,
@@ -346,7 +368,7 @@ function showMenu(stopAt, sel) {
       "Treadmill": {
         // (the incline's options, set on the phone, stay as they are)
         value: !!onTm(),
-        onchange: function (v) { settings.tm = bt.tmSet(settings.tm) & ~bt.TM_ON | (v ? bt.TM_ON : 0); storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); again(4); }
+        onchange: function (v) { settings.tm = bt.tmSet(settings.tm) & ~bt.TM_ON | (v ? bt.TM_ON : 0); storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); again(5); }
       },
       "Results": showHistory,
       "Exit": function () { load(); }
@@ -366,7 +388,7 @@ function showMenu(stopAt, sel) {
             else if (v == 1) { settings.miss = bt.misses(settings.miss) || bt.MISS; settings.mw = true; }
             else { settings.miss = v - 1; delete settings.mw; }
             storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state();
-            if (!was != !v) again(5);
+            if (!was != !v) again(6);
           }
         }
       };

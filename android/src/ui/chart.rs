@@ -45,8 +45,35 @@ const OTHER: [Color32; 4] = [
     Color32::from_rgb(0x4c, 0xa0, 0x4c),
 ];
 
+/// The lines of tests alternating levels, picked by the course, the speeds
+/// and how they alternate: a magenta, a green, an ochre and a brown.
+const ALTERNATING: [Color32; 4] = [
+    Color32::from_rgb(0xb8, 0x3f, 0xa8),
+    Color32::from_rgb(0x3f, 0x7d, 0x3a),
+    Color32::from_rgb(0xc9, 0x8a, 0x12),
+    Color32::from_rgb(0x7a, 0x4a, 0x2e),
+];
+
+/// A number of the speeds `p`'s own, to pick a colour by.
+fn own_number(p: Prog) -> u64 {
+    match p.base() {
+        Prog::Preset(i) => u64::from(i),
+        Prog::Custom { start, inc } => (start * 100.0 + inc * 7.0) as u64,
+        Prog::Table(t) => t
+            .iter()
+            .map(|(v, n)| (v * 100.0) as u64 + u64::from(n))
+            .sum(),
+        // (Never a base.)
+        Prog::Alternating(_) => 0,
+    }
+}
+
 /// The colour of the line for course `m` and speed progression `p`.
 pub fn series_color(m: u32, p: Prog) -> Color32 {
+    if let Some(alt) = p.alt() {
+        let k = u64::from(m) + own_number(p) + u64::from(alt.back) + u64::from(alt.pct) / 5;
+        return ALTERNATING[(k % ALTERNATING.len() as u64) as usize];
+    }
     match (m, p) {
         (_, p) if p.is_police() => POLICE,
         (20, Prog::Preset(i @ (1 | 2))) => OTHER_20[i as usize - 1],
@@ -55,17 +82,7 @@ pub fn series_color(m: u32, p: Prog) -> Color32 {
         (15, Prog::Preset(4)) => OTHER_15[2],
         (15, Prog::Preset(_)) => COURSE_15,
         (20, Prog::Preset(_)) => super::ACCENT,
-        (m, p) => {
-            let k = match p {
-                Prog::Preset(i) => u64::from(i),
-                Prog::Custom { start, inc } => (start * 100.0 + inc * 7.0) as u64,
-                Prog::Table(t) => t
-                    .iter()
-                    .map(|(v, n)| (v * 100.0) as u64 + u64::from(n))
-                    .sum(),
-            };
-            OTHER[((u64::from(m) + k) % OTHER.len() as u64) as usize]
-        }
+        (m, p) => OTHER[((u64::from(m) + own_number(p)) % OTHER.len() as u64) as usize],
     }
 }
 
@@ -852,6 +869,14 @@ mod tests {
             vec![(10_000_000, 5.0 + 4.0 / f64::from(n5))]
         );
         assert_eq!(series_label(15, Prog::POLICE), "15 m, UK police test");
+        // Alternating levels: a colour of its own, the server's too
+        // (`test_type_test.exs`), police test or not.
+        let alt = |p: Prog| p.with_alt(Some(crate::tables::Alt::default()));
+        assert_eq!(
+            series_color(20, alt(Prog::STANDARD)),
+            Color32::from_rgb(0xb8, 0x3f, 0xa8)
+        );
+        assert_ne!(series_color(15, alt(Prog::POLICE)), POLICE);
         // 8.5, 9.0, 9.5... (4): its own line and colour, shown before 8.5,
         // 9.5, 10.0... (2), as Settings has them, and counted on its own
         // tables (9.4 is 4 of level 9's 11 shuttles on 20 m).

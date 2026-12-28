@@ -37,7 +37,8 @@ defmodule Beep.Results.TestType do
 
   @doc """
   A result's type, from the entry the phone synced (its `m`, `p` and `tm`): `{m, prog, tm}`, where
-  `prog` is `{:preset, i}`, `{:custom, start, inc}` or `{:table, text, [{speed, shuttles}]}`.
+  `prog` is `{:preset, i}`, `{:custom, start, inc}` or `{:table, text, [{speed, shuttles}]}`, or
+  `{:alternating, prog, back, percent}` on one of those.
   """
   def of(entry) when is_map(entry) do
     {course_of(entry["m"]), prog(entry["p"]), tm_kind(entry["tm"])}
@@ -68,7 +69,27 @@ defmodule Beep.Results.TestType do
     _ -> {:preset, 0}
   end
 
+  # Alternating levels (`tables::Alt`): "a2x50:0", 2 levels back for 50% of one, on the speeds after
+  # the colon as the phone writes them in text.
+  def prog("a" <> rest) do
+    [alt, base] = String.split(rest, ":", parts: 2)
+    [back, pct] = String.split(alt, "x")
+    {:alternating, prog_of_text(base), parse_int(back), parse_int(pct)}
+  rescue
+    _ -> {:preset, 0}
+  end
+
   def prog(_), do: {:preset, 0}
+
+  # The speeds in their text form (`Prog::text`): "0", "8.5+0.25", "t8.5x7;9x8".
+  defp prog_of_text("t" <> _ = text), do: prog(text)
+
+  defp prog_of_text(text) do
+    case String.split(text, "+") do
+      [start, inc] -> prog([parse_float(start), parse_float(inc)])
+      [i] -> prog(parse_int(i))
+    end
+  end
 
   defp round2(n), do: Float.floor(n * 100.0 + 0.5) / 100.0
 
@@ -114,14 +135,15 @@ defmodule Beep.Results.TestType do
 
   @doc """
   The type as text, to key it by (on the page, in the filter): `"20/0/0"`, the course, the
-  progression as the phone writes it (`Prog::text`: `"0"`, `"8.5+0.25"`, `"t8.5x7;9x8"`) and the
-  treadmill setting.
+  progression as the phone writes it (`Prog::text`: `"0"`, `"8.5+0.25"`, `"t8.5x7;9x8"`,
+  `"a2x50:0"`) and the treadmill setting.
   """
   def key({m, p, tm}), do: "#{m}/#{prog_text(p)}/#{tm}"
 
   defp prog_text({:preset, i}), do: Integer.to_string(i)
   defp prog_text({:custom, start, inc}), do: "#{js_number(start)}+#{js_number(inc)}"
   defp prog_text({:table, text, _}), do: text
+  defp prog_text({:alternating, p, back, pct}), do: "a#{back}x#{pct}:#{prog_text(p)}"
 
   # A number as JavaScript writes it: 8, 8.5, 8.25.
   defp js_number(v) when v == trunc(v), do: Integer.to_string(trunc(v))
@@ -131,23 +153,26 @@ defmodule Beep.Results.TestType do
   What the filter's chip calls the type (`results::type_label`): "20 m"; on other speeds, as the
   watch's Speeds menu says them after the course, "20 m · 8.5, 9.5", "20 m · 8.5 +0.25" or
   "20 m · Table"; the police test, "UK police", or "UK police (printed)"
-  on the printed times; then on a treadmill "20 m · Treadmill", "20 m ·
+  on the printed times; then alternating levels, "20 m · Alternating" (2 back, 50%) or "20 m ·
+  Alternating (3 back, 40%)"; then on a treadmill "20 m · Treadmill", "20 m ·
   Treadmill (air)", "20 m · Treadmill 2.0%".
   """
   def label({m, p, tm}) do
-    course =
-      case p do
-        {:preset, @police} -> "UK police"
-        {:preset, @police_doc} -> "UK police (printed)"
-        {:preset, 0} -> "#{m} m"
-        p -> "#{m} m · #{short(p)}"
-      end
-
     case treadmill_short(tm) do
-      nil -> course
-      t -> "#{course} · #{t}"
+      nil -> course_label(m, p)
+      t -> "#{course_label(m, p)} · #{t}"
     end
   end
+
+  defp course_label(m, {:alternating, p, 2, 50}), do: course_label(m, p) <> " · Alternating"
+
+  defp course_label(m, {:alternating, p, back, pct}),
+    do: course_label(m, p) <> " · Alternating (#{back} back, #{pct}%)"
+
+  defp course_label(_m, {:preset, @police}), do: "UK police"
+  defp course_label(_m, {:preset, @police_doc}), do: "UK police (printed)"
+  defp course_label(m, {:preset, 0}), do: "#{m} m"
+  defp course_label(m, p), do: "#{m} m · #{short(p)}"
 
   defp short({:preset, i}) do
     {a, b} = Map.get(@pairs, i, {8.0, 9.0})
@@ -209,12 +234,14 @@ defmodule Beep.Results.TestType do
   @other_20 ["#8e5ce0", "#1fa59a", "#009cc8"]
   @other_15 ["#c84cb4", "#9a8a1c", "#c08c00"]
   @other ["#3a9ad9", "#a86a3c", "#e06a9a", "#4ca04c"]
+  @alternating ["#b83fa8", "#3f7d3a", "#c98a12", "#7a4a2e"]
   @treadmill ["#5e7288", "#2f8f6f", "#b0563a", "#9c4f7a", "#6b8e23", "#8a7048"]
 
   @doc """
   The colour of the type's dots (`chart::kind_color`), as `#rrggbb`: the 20 m standard test the
   phone's accent blue, 15 m orange, the police test a police blue, the other presets each their
-  own, other courses and custom speeds one of four, and on a treadmill one of six.
+  own, other courses and custom speeds one of four, alternating levels one of four more, and on a
+  treadmill one of six.
   """
   def color({m, p, 0}), do: series_color(m, p)
 
@@ -229,6 +256,9 @@ defmodule Beep.Results.TestType do
     Enum.at(@treadmill, rem(own + other, length(@treadmill)))
   end
 
+  defp series_color(m, {:alternating, p, back, pct}),
+    do: Enum.at(@alternating, rem(m + own_number(p) + back + div(pct, 5), length(@alternating)))
+
   defp series_color(_m, {:preset, i}) when i in [@police, @police_doc], do: @police_blue
   defp series_color(20, {:preset, i}) when i in [1, 2], do: Enum.at(@other_20, i - 1)
   defp series_color(15, {:preset, i}) when i in [1, 2], do: Enum.at(@other_15, i - 1)
@@ -237,26 +267,19 @@ defmodule Beep.Results.TestType do
   defp series_color(15, {:preset, _}), do: @course_15
   defp series_color(20, {:preset, _}), do: @accent
 
-  defp series_color(m, p) do
-    k =
-      case p do
-        {:preset, i} ->
-          i
+  defp series_color(m, p), do: Enum.at(@other, rem(m + own_number(p), length(@other)))
 
-        {:custom, start, inc} ->
-          trunc(start * 100.0 + inc * 7.0)
+  # A number of the speeds' own, to pick a colour by (`chart::own_number`).
+  defp own_number({:preset, i}), do: i
+  defp own_number({:custom, start, inc}), do: trunc(start * 100.0 + inc * 7.0)
 
-        {:table, _, levels} ->
-          levels |> Enum.map(fn {v, n} -> trunc(v * 100.0) + n end) |> Enum.sum()
-      end
-
-    Enum.at(@other, rem(m + k, length(@other)))
-  end
+  defp own_number({:table, _, levels}),
+    do: levels |> Enum.map(fn {v, n} -> trunc(v * 100.0) + n end) |> Enum.sum()
 
   @doc """
   The order the phone lists types in (`chart::progress_series`): 20 m, then 15 m, then other
-  courses by length; the presets in the order they're shown, then custom speeds, then tables;
-  between two lines before a treadmill.
+  courses by length; the presets in the order they're shown, then custom speeds, then tables,
+  then alternating levels by their speeds; between two lines before a treadmill.
   """
   def sort_key({m, p, tm}) do
     rank =
@@ -266,15 +289,13 @@ defmodule Beep.Results.TestType do
         _ -> 2
       end
 
-    prog =
-      case p do
-        {:preset, i} -> {0, Enum.find_index(@shown, &(&1 == i)) || 99, i}
-        {:custom, start, inc} -> {1, start, inc}
-        {:table, _, levels} -> {2, levels, 0}
-      end
-
-    {rank, m, prog, tm}
+    {rank, m, prog_order(p), tm}
   end
+
+  defp prog_order({:preset, i}), do: {0, Enum.find_index(@shown, &(&1 == i)) || 99, i}
+  defp prog_order({:custom, start, inc}), do: {1, start, inc}
+  defp prog_order({:table, _, levels}), do: {2, levels, 0}
+  defp prog_order({:alternating, p, back, pct}), do: {3, prog_order(p), {back, pct}}
 
   @doc """
   Where a score of `level.shuttle` is in levels on an `m` metre course in progression `p`
@@ -287,7 +308,11 @@ defmodule Beep.Results.TestType do
     level + share
   end
 
-  @doc "The shuttles in each level, level 1 first (`tables::shuttles`)."
+  @doc """
+  The shuttles in each level, level 1 first (`tables::shuttles`); alternating levels have their
+  speeds' (a step back runs fewer, and scores nothing).
+  """
+  def shuttles(m, {:alternating, p, _, _}), do: shuttles(m, p)
   def shuttles(_m, {:preset, i}) when i in [@police, @police_doc], do: @police_shuttles
   def shuttles(_m, {:table, _, levels}), do: Enum.map(levels, &elem(&1, 1))
 

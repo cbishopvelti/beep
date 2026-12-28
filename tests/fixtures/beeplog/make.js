@@ -130,6 +130,10 @@ const LOGS = {
   // shuttles, as from 0.0.10: the start line's fifth field is the table's
   // string), on its levels: level 2 is one shuttle, level 4 twelve.
   table: test({ start: 1781776800000, tz: -60, m: 18, prog: TABLES.T21, dur: 200, gps: true, seed: 12 }),
+  // Alternating levels on the standard 20 m test (as from 0.0.27: the start
+  // line's fifth field is "a2x50:0"), stopped in the step back to level 2
+  // after level 4: a lap for each time a level is run, scoring 5.0.
+  alternating: test({ start: 1781863200000, tz: -60, m: 20, prog: "a2x50:0", dur: 350, seed: 13 }),
   // The watch stopped before it wrote the end (no result).
   unfinished: test({ start: 1781000000000, tz: -120, m: 15, dur: 45, unfinished: true, seed: 5 }),
   // Readings below 50% confidence, which min50 leaves out.
@@ -239,6 +243,10 @@ for (const t of [TABLES.T3, TABLES.T21, TABLES.T1])
 CASES.push([10, TABLES.SHORT]);
 // speeds on both edges, off the 0.5 grid, and ones with no exact double
 CASES.push([20, "t8.25x1;10x2"], [20, "t3.01x1;24.99x2"], [15, "t9.1x8;9.2x8;9.3x8"], [5, "t25x99"]);
+// alternating levels: on the standard speeds, the police test, custom speeds
+// and tables, back 1 to 20 levels for 1 to 100% of the level
+CASES.push([20, "a2x50:0"], [15, "a2x50:0"], [20, "a2x50:3"], [15, "a3x33:5"], [18, "a3x40:8.5+0.25"], [20, "a1x100:4"],
+  [20, "a20x1:0"], [20, "a2x50:" + TABLES.T3], [18, "a4x75:" + TABLES.T21], [20, "a2x50:" + TABLES.T1]);
 const tables = [];
 for (const [m, prog] of CASES) {
   const rows = [];
@@ -281,6 +289,15 @@ const STRINGS = [
   "tInfinityx7", "tinfx7", "tNaNx7", "t8.5xNaN", "t8.5x7;2x7", "t8.5x7;9x100", "",
   "t" + new Array(300).fill("9x8").join(";")
 ];
+// Alternating levels' strings, and whether lib.js takes each.
+const ALTS = [
+  "a2x50:0", "a1x1:5", "a20x100:3", "a2x50:8.5+0.25", "a10x5:10+0", "a2x50:" + TABLES.T21, "a2x50:t8.5x7",
+  // refused
+  "a0x50:0", "a21x50:0", "a2x0:0", "a2x101:0", "a2.5x50:0", "a2x50.5:0", "a02x50:0", "a2x050:0", "a+2x50:0", "a-2x50:0",
+  "a2x50:", "a2x50", "a2x50:6", "a2x50:00", "a2x50: 0", "a2x50:0 ", " a2x50:0", "a2x50:-1", "a2x50:0.5", "a2x50:NaN",
+  "a2x50:2+", "a2x50:+2", "a2x50:2+1", "a2x50:8.50+0.25", "a2x50:8.5+0.25+1", "a2x50:t8.50x7", "a2x50:t",
+  "a2x50:a2x50:0", "a2:0", "ax50:0", "a2x:0", "a2x50x1:0", "A2x50:0", "a2X50:0", "a", "a:", "a:0", "a1e1x50:0"
+].map(p => ({ p: p, ok: T.prog(p) === p }));
 const ends = (m, p) => T.table(m, p).at.slice(1);
 const strings = STRINGS.map(p => {
   const ok = T.prog(p) === p;
@@ -301,6 +318,7 @@ const made = [[18, [8.5, 0.25]], [20, [8, 0.5]], [15, [6, 1]], [20, [10, 0]], [2
 });
 fs.writeFileSync(path.join(DIR, "../table-strings.json"), "{\"strings\": [\n" +
   strings.map(c => JSON.stringify(c)).join(",\n") + "\n],\n\"made\": [\n" +
-  made.map(c => JSON.stringify(c)).join(",\n") + "\n]}\n");
+  made.map(c => JSON.stringify(c)).join(",\n") + "\n],\n\"alts\": [\n" +
+  ALTS.map(c => JSON.stringify(c)).join(",\n") + "\n]}\n");
 console.log(`wrote ${strings.length} table strings (${strings.filter(c => c.ok).length} valid) and ${made.length} ` +
   `tables made of custom speeds in ${path.relative(process.cwd(), path.join(DIR, ".."))}/table-strings.json`);

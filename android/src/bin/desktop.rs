@@ -50,7 +50,11 @@
 //!   past 5.4), `result-edit` (`result` with the score editor open, a
 //!   level down and two shuttles up from the recorded score, not yet
 //!   Done) or `result-edited` (`result` with that score saved, on a watch
-//!   that keeps edits, 0.0.11, not synced yet), `result-note` (`result`
+//!   that keeps edits, 0.0.11, not synced yet), `settings-alternating`,
+//!   `levels-alternating` and `test-alternating` (alternating levels on the
+//!   standard speeds, 2 back for 50%; with `--running` the watch in the
+//!   step back to level 5 after level 7), `results-alternating` and
+//!   `result-alternating` (a test of them kept), `result-note` (`result`
 //!   with a note saved on it, which Results then shows too), or `settings-heart`
 //!   (Settings with the maximum heart rate's box tapped: with
 //!   `BEEP_KEYBOARD=<px>`, a keyboard that tall is pretended).
@@ -157,6 +161,14 @@ fn main() -> eframe::Result {
                 ))
             } else if running && page == "test-police" {
                 Some(FakeWatch::new(&store, 15, Prog::POLICE, false, past_5_4()))
+            } else if running && page == "test-alternating" {
+                Some(FakeWatch::new(
+                    &store,
+                    20,
+                    alternating(),
+                    false,
+                    step_back(),
+                ))
             } else if running && page != "test-done" {
                 Some(FakeWatch::new(
                     &store,
@@ -165,7 +177,7 @@ fn main() -> eframe::Result {
                     false,
                     mid_level(),
                 ))
-            } else if page == "test" || page == "test-police" {
+            } else if matches!(page.as_str(), "test" | "test-police" | "test-alternating") {
                 // There, with no test.
                 Some(FakeWatch::idle())
             } else {
@@ -178,6 +190,8 @@ fn main() -> eframe::Result {
                 // the police test, 8 of the standard one.)
                 let (t, bpm) = if page == "test-police" {
                     (past_5_4(), 112 + 7 * 5)
+                } else if page == "test-alternating" {
+                    (step_back(), 112 + 7 * 7)
                 } else {
                     (mid_level(), 112 + 7 * 8)
                 };
@@ -382,6 +396,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             let _ = store.save_watch_state(&beep_android::store::WatchState {
                 version: Some("0.0.10".into()),
                 table: true,
+                alt: false,
                 ..watch
             });
             platform::dispatch(Input::SetTest {
@@ -396,6 +411,38 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             }
         }
         "test" | "test-countdown" | "test-phone" => app.open(Page::Test),
+        "settings-alternating" | "levels-alternating" | "test-alternating" => {
+            let watch = store.watch_state();
+            let _ = store.save_watch_state(&beep_android::store::WatchState { alt: true, ..watch });
+            platform::dispatch(Input::SetTest {
+                m: Some(20),
+                p: Some(alternating()),
+                gps: None,
+                beep: None,
+            });
+            if page == "test-alternating" {
+                app.open(Page::Test);
+            } else {
+                app.open(Page::Settings);
+            }
+            if page == "levels-alternating" {
+                app.show_levels(20, alternating());
+            }
+        }
+        // A test of alternating levels kept, stopped in the step back
+        // after level 7.
+        "results-alternating" | "result-alternating" => {
+            let start = beep_android::health::now_s() - 3600;
+            let (log, mut entry) =
+                beep_android::ui::demo::test_log(start, 20, alternating(), 87, false, 7);
+            entry.f = run::phone_log_name(start * 1000);
+            let _ = store.add_phone_result(&entry, &log);
+            app.open(if page == "results-alternating" {
+                Page::Results
+            } else {
+                Page::Result(entry.f)
+            });
+        }
         // The UK police test, its roles' standards on the rings.
         "test-police" => {
             platform::dispatch(Input::SetTest {
@@ -517,6 +564,18 @@ fn mid_level() -> f64 {
     let p = Prog::STANDARD;
     let half = tables::shuttles(20, p)[7] / 2;
     tables::level_start(20, 8, p) + (f64::from(half) + 0.35) * tables::shuttle_time(20, 8, p)
+}
+
+/// Alternating levels as they're set at first, on the standard speeds.
+fn alternating() -> Prog {
+    Prog::STANDARD.with_alt(Some(tables::Alt::default()))
+}
+
+/// Seconds into a 20 m test of [`alternating`] that are in the step back to
+/// level 5 after level 7: its 3rd shuttle, of 5.
+fn step_back() -> f64 {
+    let p = alternating();
+    tables::level_end(20, 7, p) + 2.4 * tables::shuttle_time(20, 5, p)
 }
 
 /// Seconds into the UK police test that are just past 5.4 (the standard

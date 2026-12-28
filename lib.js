@@ -16,7 +16,8 @@ var HISTORY = "beeptest.json";
 //   4: 8.5, 9.0, 9.5...
 //   5: the UK police 15m test on the College's printed times (POLICE_DOC)
 // or a custom one, [start, inc]: start km/h at level 1, inc more each level,
-// or a custom table, "t8.5x7;9x8": each level's km/h and shuttles (parseT).
+// or a custom table, "t8.5x7;9x8": each level's km/h and shuttles (parseT),
+// or alternating levels on any of those, "a2x50:0" (parseA).
 // Each level lasts about a minute, so shorter courses need more shuttles per level.
 // A preset keeps its index for good (results, logs and the phone have it):
 // a new one goes on the end, and PROGS.length is how many there are.
@@ -49,7 +50,7 @@ var POLICE_DT = {
   s: [6.9, 6.4, 6.1, 5.6, 5.5].concat(POLICE_T.s.slice(5))
 };
 // The police test's table for progression p (either timing), or undefined
-function polT(p) { return p === POLICE ? POLICE_T : p === POLICE_DOC ? POLICE_DT : undefined; }
+function polT(p) { p = base(p); return p === POLICE ? POLICE_T : p === POLICE_DOC ? POLICE_DT : undefined; }
 // A custom table (made on the phone): "t", then 1 to 21 levels joined
 // with ";", each <km/h>x<shuttles>, km/h 3 to 25 with at most 2 decimals
 // and shuttles 1 to 99, numbers as String() writes them ("t8.5x7;9x8").
@@ -77,15 +78,57 @@ function parseT(p, once) {
   if (!once) tab1 = x;
   return x;
 }
+// Alternating levels (0.0.27): after each new level from 2 up but the last,
+// back to the level b below it (never below level 1) for c percent of that
+// level's shuttles (to the nearest, a half up, 1 at the least), then on to
+// the next new one: with b 2, levels 1, 2, 1, 3, 1, 4, 2, 5, 3, 6, 4...
+// Its progression is a string, "a<b>x<c>:" then the speeds' own as text
+// (progText), "a2x50:0", "a3x40:8.5+0.25", "a2x50:t8.5x7;9x8": b a whole
+// number 1 to 20, c 1 to 100. As a table, valid only as it prints. The last
+// parsed is kept (as tab1, and once the same).
+var ALT = "2x50", alt1; // b and c until the phone sets them
+function parseA(p, once) {
+  if (alt1 && alt1.k === p) return alt1;
+  if (typeof p != "string" || p[0] != "a") return;
+  // (lengths first: too long a number is an error on the watch)
+  var i = p.indexOf(":"), a, b, c, q = p.slice(i + 1);
+  if (i < 0 || i > 7 || q[0] != "t" && q.length > 20) return;
+  a = p.slice(1, i).split("x");
+  b = +a[0];
+  c = +a[1];
+  if (!(b >= 1 && b <= 20 && c >= 1 && c <= 100 && b == Math.floor(b) && c == Math.floor(c))) return;
+  if (q[0] == "t") q = parseT(q, once) && q;
+  else q = prog(q.indexOf("+") > 0 ? q.split("+").map(function (x) { return +x; }) : +q);
+  if (q === undefined || "a" + b + "x" + c + ":" + progText(q) != p) return;
+  a = { k: p, b: b, c: c, p: q };
+  if (!once) alt1 = a;
+  return a;
+}
+// The speeds a progression runs on: an alternating one's own, else itself
+function base(p) { var a = parseA(p); return a ? a.p : p; }
+// How a progression alternates, "2x50", or undefined
+function alt(p) { var a = parseA(p); return a && a.b + "x" + a.c; }
+// Progression p's speeds alternating as a ("2x50"; ALT for none valid), or
+// with a undefined not alternating
+function withAlt(p, a) {
+  p = base(p);
+  if (a === undefined) return p;
+  return prog("a" + a + ":" + progText(p)) || "a" + ALT + ":" + progText(p);
+}
+// With n shuttles per level and alternation a (parseA's), the shuttles of
+// the step back after level l: 0 for none
+function backs(n, a, l) {
+  return a && l > 1 && l < n.length ? Math.max(1, Math.floor((n[Math.max(1, l - a.b) - 1] * a.c + 50) / 100)) : 0;
+}
 // A course (whole metres, 5 to 100), else undefined
 function course(m) {
   return typeof m == "number" && m == Math.floor(m) && m >= 5 && m <= 100 ? m : undefined;
 }
 // A speed progression: a preset (an index into PROGS: a pair, or POLICE), a
 // custom [start, inc] (each rounded to 2 decimals; start 3 to 25, inc 0 to
-// 5) or a custom table (its string), else undefined
+// 5), a custom table or alternating levels (its string), else undefined
 function prog(p) {
-  if (typeof p == "string") return parseT(p) ? p : undefined;
+  if (typeof p == "string") return parseT(p) || parseA(p) ? p : undefined;
   if (typeof p == "number") return (PROGS[p] || polT(p)) && p == Math.floor(p) ? p : undefined;
   if (!Array.isArray(p) || p.length != 2 || typeof p[0] != "number" || typeof p[1] != "number") return;
   var s = Math.round(p[0] * 100) / 100, i = Math.round(p[1] * 100) / 100 || 0; // (not -0)
@@ -97,6 +140,7 @@ function courseFor(m, p) { return polT(prog(p)) ? 15 : course(m) || 20; }
 // "0", "8.5+0.25", a table as itself
 function progText(p) { return p && typeof p == "object" ? p[0] + "+" + p[1] : String(p || 0); }
 function speed(l, p) { // km/h at level l of progression p
+  p = base(p);
   if (polT(p)) return 15 * 3.6 / polT(p).s[l - 1];
   if (typeof p == "string") return parseT(p).v[l - 1];
   if (p && typeof p == "object") return p[0] + p[1] * (l - 1);
@@ -150,37 +194,47 @@ function tmSet(v) {
 // A course and progression's table: n, shuttles per level (TESTS for the
 // standard speeds on 20 or 15m, POLICE_T's for the police test, a custom
 // table's own; else the fewest that make a level last over a minute, the
-// rule the standard 20m table follows), and when each level starts (at[l -
-// 1], and at[n.length] the end) and how many shuttles come before it (c).
-// Only the last one is kept: custom ones can be anything.
+// rule the standard 20m table follows); q, the levels in the order they're
+// run (1, 2, 3... but for alternating ones, whose steps back are in it too,
+// negative: 1, 2, -1, 3, -1, 4, -2...), and when each of those starts
+// (at[i], and at[q.length] the end) and how many shuttles come before it
+// (c). Only the last one is kept: custom ones can be anything.
 var made = {};
 function table(m, p) {
   p = prog(p) || 0;
   m = courseFor(m, p);
   var k = m + "/" + p;
   if (made.k == k) return made;
-  var n = polT(p) ? polT(p).n : typeof p == "string" ? parseT(p).n : !p && TESTS[m], at = [0], c = [0], t = 0, l, s, d;
+  var a = parseA(p), b = base(p), q = [], at = [0], c = [0], t = 0, i, l, s, d;
+  var n = polT(b) ? polT(b).n : typeof b == "string" ? parseT(b).n : !b && TESTS[m];
   if (!n) {
     n = [];
     for (l = 1; l <= LEVELS; l++) n.push(Math.floor(60 / shuttleTime(m, l, p)) + 1);
   }
   // the same additions position() makes, so its times are the same
   for (l = 1; l <= n.length; l++) {
-    d = shuttleTime(m, l, p);
-    for (s = 0; s < n[l - 1]; s++) t += d;
-    at.push(t);
-    c.push(c[l - 1] + n[l - 1]);
+    q.push(l);
+    if (backs(n, a, l)) q.push(-Math.max(1, l - a.b));
   }
-  made = { k: k, n: n, at: at, c: c };
+  for (i = 0; i < q.length; i++) {
+    d = shuttleTime(m, Math.abs(q[i]), b);
+    l = q[i] > 0 ? n[q[i] - 1] : backs(n, a, q[i - 1]);
+    for (s = 0; s < l; s++) t += d;
+    at.push(t);
+    c.push(c[i] + l);
+  }
+  made = { k: k, n: n, q: q, at: at, c: c };
   return made;
 }
 function shuttles(m, p) { return table(m, p).n; }
 // A test's course and shuttles per level ({m, n}), as courseFor() and
-// shuttles() give them, without making its table or keeping it in made or
-// tab1: for an old result's test while another runs (sync.js's edits),
-// whose table then stays kept for its cues.
+// shuttles() give them, without making its table or keeping it in made,
+// tab1 or alt1: for an old result's test while another runs (sync.js's
+// edits), whose table then stays kept for its cues.
 function counts(m, p) {
-  var t = typeof p == "string" && parseT(p, 1), n, l;
+  var a = parseA(p, 1), t, n, l;
+  if (a) p = a.p;
+  t = typeof p == "string" && parseT(p, 1);
   if (t) return { m: course(m) || 20, n: t.n };
   p = prog(p) || 0;
   m = courseFor(m, p);
@@ -192,31 +246,51 @@ function counts(m, p) {
   }
   return { m: m, n: n };
 }
+// The metres run once a test scores l.s (s from 1): every shuttle of the
+// levels before (and of the steps back between them), and s. As counts():
+// nothing kept.
+function ran(m, p, l, s) {
+  var a = parseA(p, 1), c = counts(m, p), i;
+  for (i = 1; i < l; i++) s += c.n[i - 1] + backs(c.n, a, i);
+  return s * c.m;
+}
 // Where the test is t seconds after the start.
 // level/shuttle: current level and shuttles completed in it; total: shuttles completed;
-// shuttleStart/nextAt: start and end (s) of the shuttle being run now.
+// shuttleStart/nextAt: start and end (s) of the shuttle being run now;
+// of: the shuttles it runs at this level now; next: the level it goes to
+// after this one (none on the last); up: in a step back (alternating
+// levels), the level run before it, the highest reached.
 function position(m, t, pr) {
-  var T = table(m, pr), tab = T.n, L = tab.length, l = 1;
+  var T = table(m, pr), q = T.q, L = q.length, i = 0, l = T.n.length, r;
   pr = prog(pr) || 0;
   m = courseFor(m, pr);
   // the level this is in: the first that ends after t
-  while (l < L && !(T.at[l] > t)) l++;
-  if (T.at[l] > t) {
-    var d = shuttleTime(m, l, pr), at = T.at[l - 1], total = T.c[l - 1];
-    for (var s = 0; s < tab[l - 1]; s++) {
-      if (at + d > t) return { level: l, shuttle: s, total: total, shuttleStart: at, nextAt: at + d, done: false };
+  while (i < L - 1 && !(T.at[i + 1] > t)) i++;
+  if (T.at[i + 1] > t) {
+    l = Math.abs(q[i]);
+    var d = shuttleTime(m, l, pr), at = T.at[i], total = T.c[i], n = T.c[i + 1] - total;
+    for (var s = 0; s < n; s++) {
+      if (at + d > t) {
+        r = { level: l, shuttle: s, total: total, shuttleStart: at, nextAt: at + d, done: false, of: n };
+        if (i < L - 1) r.next = Math.abs(q[i + 1]);
+        if (q[i] < 0) r.up = q[i - 1];
+        return r;
+      }
       at += d;
       total++;
     }
+    l = T.n.length;
   }
-  return { level: L, shuttle: tab[L - 1], total: T.c[L], shuttleStart: T.at[L], nextAt: T.at[L], done: true };
+  return { level: l, shuttle: T.n[l - 1], total: T.c[L], shuttleStart: T.at[L], nextAt: T.at[L], done: true, of: T.n[l - 1] };
 }
 
 // The result is the last fully completed shuttle, a level run to its end
 // counting as the next level reached (7.0, not 6.9; the last level's end
-// stays its last shuttle, there being no level after it)
+// stays its last shuttle, there being no level after it). A step back
+// scores nothing: stopped in one, it's the level run before it to its end.
 function result(m, p, pr) {
   var tab = shuttles(m, pr);
+  if (p.up) return { l: p.up + 1, s: 0 };
   if (p.done) return { l: tab.length, s: tab[tab.length - 1] };
   if (p.shuttle > 0 || p.level > 1) return { l: p.level, s: p.shuttle };
   return { l: 0, s: 0 };
@@ -419,9 +493,9 @@ function turns(v, t) {
 
 // When the beep after the g-th shuttle went (s from the start)
 function beepAt(g) {
-  var T = table(st.m, st.p), l = 1;
-  while (l < T.n.length && T.c[l] < g) l++;
-  return T.at[l - 1] + (g - T.c[l - 1]) * shuttleTime(st.m, l, st.p);
+  var T = table(st.m, st.p), i = 0;
+  while (i < T.q.length - 1 && T.c[i + 1] < g) i++;
+  return T.at[i] + (g - T.c[i]) * shuttleTime(st.m, Math.abs(T.q[i]), st.p);
 }
 
 // The late beeps that count: in the whole test with st.mt, else in a row
@@ -742,7 +816,7 @@ exports.status = function () {
   if (!st) return;
   var t = now(), p = position(st.m, t, st.p);
   return {
-    m: st.m, t: t, level: p.level, shuttle: p.shuttle, shuttles: shuttles(st.m, st.p)[p.level - 1], p: st.p || 0,
+    m: st.m, t: t, level: p.level, shuttle: p.shuttle, shuttles: p.of, next: p.next, up: p.up, alt: alt(st.p), p: st.p || 0,
     total: p.total, dist: p.total * st.m, speed: speed(p.level, st.p),
     left: p.nextAt - t, dur: p.nextAt - p.shuttleStart, bpm: hr.bpm,
     gps: st.gps, gpsSpeed: gps.speed, f: st.file, turn: turnInfo(), tm: st.tm || 0
@@ -773,6 +847,10 @@ exports.TM_QUIET = TM_QUIET;
 exports.tmBrake = tmBrake;
 exports.shuttles = shuttles;
 exports.counts = counts;
+exports.ran = ran;
+exports.base = base;
+exports.alt = alt;
+exports.withAlt = withAlt;
 // The tables kept, for the tests: made's key and tab1's string.
 exports.kept = function () { return [made.k, tab1 && tab1.k]; };
 exports.PROGS = PROGS;

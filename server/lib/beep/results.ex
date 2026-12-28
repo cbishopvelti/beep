@@ -201,7 +201,22 @@ defmodule Beep.Results do
     "Custom table, " <> say(first)
   end
 
+  # Alternating levels: "a2x50:0", on the speeds after the colon.
+  defp speeds("a" <> _ = text) do
+    case TestType.prog(text) do
+      {:alternating, p, back, pct} ->
+        "#{speeds_of(p)} · alternating (#{back} back, #{pct}%)"
+
+      _ ->
+        "Other speeds"
+    end
+  end
+
   defp speeds(_), do: "Other speeds"
+
+  defp speeds_of({:preset, i}), do: speeds(i)
+  defp speeds_of({:custom, start, inc}), do: speeds([start, inc])
+  defp speeds_of({:table, text, _}), do: speeds(text)
 
   defp say(speeds), do: Enum.map_join(speeds, ", ", &kmh/1) <> "... km/h"
 

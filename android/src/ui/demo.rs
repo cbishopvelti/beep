@@ -221,6 +221,7 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         },
         // Custom tables came with 0.0.10.
         table: crate::watch_app::newer(version, "0.0.9"),
+        alt: crate::watch_app::newer(version, "0.0.26"),
         // Edited scores, with 0.0.11.
         edit: crate::watch_app::newer(version, "0.0.10"),
         // Moving a test's start to the phone's, with 0.0.14.

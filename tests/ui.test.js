@@ -39,7 +39,7 @@ test("button on the start screen opens the menu and never starts a test", async 
   await open(h);
   press(h, 150);
   assert.eq(h.eval("view"), "menu");
-  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "GPS speed", "Treadmill", "Auto stop", "Count late", "Results", "Exit"]);
+  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "Alternating", "GPS speed", "Treadmill", "Auto stop", "Count late", "Results", "Exit"]);
   assert(!h.eval(`${BT}.active()`));
   assert.eq(h.eval("MENU.Course.format(MENU.Course.value)"), "20m");
   assert.eq(h.eval("MENU.Course.max"), 1, "only 20m and 15m");
@@ -201,18 +201,18 @@ test("Auto stop: Warn only and Count late in the test, remembered and passed to 
 test("the menu: Auto stop and Count late hidden on a treadmill, Count late with Auto stop off; built again as they change, and when the phone changes a setting", async h => {
   await open(h);
   press(h, 150);
-  const items = ["Start test", "Course", "Speeds", "GPS speed", "Treadmill"];
+  const items = ["Start test", "Course", "Speeds", "Alternating", "GPS speed", "Treadmill"];
   h.tx('MENU["Auto stop"].onchange(0)');
   await h.wait(100);
   assert.eq(menuItems(h), items.concat(["Auto stop", "Results", "Exit"]), "no Count late with Auto stop off");
-  assert.eq(h.eval("MENU[''].selected"), 5, "Auto stop still chosen");
+  assert.eq(h.eval("MENU[''].selected"), 6, "Auto stop still chosen");
   h.tx('MENU["Auto stop"].onchange(3)');
   await h.wait(100);
   assert.eq(menuItems(h), items.concat(["Auto stop", "Count late", "Results", "Exit"]));
   h.tx('MENU.Treadmill.onchange(true)');
   await h.wait(100);
   assert.eq(menuItems(h), items.concat(["Results", "Exit"]), "nothing to see turns on a treadmill");
-  assert.eq(h.eval("MENU[''].selected"), 4, "Treadmill still chosen");
+  assert.eq(h.eval("MENU[''].selected"), 5, "Treadmill still chosen");
   // the phone turns it off: the menu shows it at once
   await h.connect();
   await h.gb({ t: "beeptest-set", tm: 6, m: 15 });
@@ -685,6 +685,80 @@ test("the police test: the start screen, countdown, running screen and result sa
   press(h, 150);
   h.tx("MENU.Results()");
   assert(/ police 5\.4$/.test(menuItems(h)[0]), menuItems(h)[0]);
+});
+
+// ---------- alternating levels ----------
+
+test("menu: Alternating keeps the speeds and how they alternate, and Speeds and Course keep it on", async h => {
+  await open(h);
+  press(h, 150);
+  const file = () => h.eval('require("Storage").readJSON("beeptest.settings.json")');
+  assert.eq(h.eval("MENU.Alternating.value"), false);
+  h.tx("MENU.Alternating.onchange(true)");
+  assert.eq(file().p, "a2x50:0", "2 back and half a level at first");
+  h.tx("MENU.Speeds.value=1;MENU.Speeds.onchange(1)");
+  assert.eq(file().p, "a2x50:1");
+  h.tx("MENU.Speeds.value=4;MENU.Speeds.onchange(4)");
+  assert.eq([file().p, file().m], ["a2x50:3", 15]);
+  h.tx("MENU.Course.value=0;MENU.Course.onchange(0)");
+  assert.eq([file().p, file().m], ["a2x50:0", 20], "the police test is on 15m: the standard speeds");
+  assert.eq(h.eval("MENU.Speeds.value"), 0);
+  h.tx("MENU.Alternating.onchange(false)");
+  assert.eq(file().p, 0);
+  // as the phone set it last
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:20,p:"a4x25:8.5+0.25"})');
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Alternating.value,MENU.Speeds.format(MENU.Speeds.value)]"), [true, "8.5 +0.25"]);
+  h.tx("MENU.Alternating.onchange(false)");
+  assert.eq(file().p, [8.5, 0.25]);
+  h.tx("MENU.Alternating.onchange(true)");
+  assert.eq(file().p, "a4x25:8.5+0.25");
+  assert.eq(h.errors, []);
+});
+
+test("alternating levels: the start screen, a step back and the next level on the running screen, the result and Results", async h => {
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:20,p:"a2x50:0"})');
+  await open(h);
+  spyDraw(h);
+  h.tx("showReady()");
+  let drawn = h.eval("DRAWN");
+  assert(drawn.includes("8.0, 9.0... 2 back 50%"), "start screen: " + drawn);
+  // in level 4, then the step back to level 2 after it
+  startAgo(h, 20, 300, { p: '"a2x50:0"' });
+  await open(h);
+  spyDraw(h);
+  h.tx("drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["LEVEL", "4", "6/9"]) assert(drawn.includes(s), `level 4: ${s}: ${drawn}`);
+  assert(drawn.some(s => /^20m +\d\.\ds +NEXT 2$/.test(s)), "next: " + drawn);
+  h.tx(`${BT}.cancel()`);
+  startAgo(h, 20, 350, { p: '"a2x50:0"' });
+  await open(h);
+  spyDraw(h);
+  h.tx("drawRun()");
+  drawn = h.eval("DRAWN");
+  for (const s of ["BACK TO", "2", "4/4", "9.0"]) assert(drawn.includes(s), `step back: ${s}: ${drawn}`);
+  assert(drawn.some(s => /NEXT 5$/.test(s)), "next: " + drawn);
+  assert(h.eval('g.setFont("6x8").stringWidth("LATE 1/2  8.0s  NEXT 10")') <= 176, "fits");
+  press(h, 150);
+  h.tx('DRAWN=[];MENU["Stop & save"]()');
+  drawn = h.eval("DRAWN");
+  for (const s of ["5.0", "8.0, 9.0... 2 back 50%"]) assert(drawn.includes(s), `result: ${s}: ${drawn}`);
+  tap(h);
+  press(h, 150);
+  h.tx("MENU.Results()");
+  assert(/ 20m alt 5\.0$/.test(menuItems(h)[0]), menuItems(h)[0]);
+  for (const p of ['"a20x100:5"', JSON.stringify("a20x100:" + TABLES.T3), '"a20x100:18.25+0.25"'])
+    assert(h.eval(`g.setFont("6x8").stringWidth(fmtSpeeds(${p}))`) <= 176, "fits: " + p);
+  // on a treadmill the next level's speed is the step back's
+  h.tx(`${BT}.start(20,{p:"a2x50:0",tm:7,start:Date.now()-300000})`);
+  await open(h);
+  spyDraw(h);
+  h.tx("drawRun()");
+  drawn = h.eval("DRAWN");
+  assert(drawn.some(s => /^NEXT 9\.0km\/h /.test(s)), "treadmill: " + drawn);
+  assert.eq(h.errors, []);
 });
 
 // ---------- a custom table (made on the phone) ----------

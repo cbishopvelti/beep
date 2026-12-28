@@ -135,6 +135,26 @@ incline makes up for the turns you no longer do:
 * It leaves out the extra speed between turns that the turns cost you in the real test.
   Treadmills often stop at 12% or 15%: past that, set the most yours has.
 
+### Alternating levels
+
+A test that steps back to an easier level after each new one: levels 1, 2, 1, 3, 1, 4, 2, 5, 3,
+6, 4... It works on any course and speeds, the UK police test, a table of your own and a treadmill
+included, from watch app 0.0.27. Turn on **Alternating levels** in the phone app's Settings, or
+**Alternating** in the watch's menu; how it alternates is set on the phone:
+
+* **Levels back**: how far each step back goes, 1 to 20 levels (2 at first), never below level 1.
+* **Step back length**: how much of the level it goes back to is run, 1 to 100% of its shuttles
+  (50% at first), to the nearest whole shuttle, a half rounded up, and always at least one: half of
+  7 is 4, half of 9 is 5. The new levels are always run in full.
+
+A step back starts with the 3 buzzes of any level, and the phone says "Back to level 3." The last
+level has no step back after it. **Only the new levels score**: stopping in the step back after
+level 5 scores 6.0, as level 5 was run to its end. The distance and time count every shuttle run.
+
+A test that alternates has its own results: they're compared, and have a personal best, only with
+tests on the same course and speeds that alternate the same way, with a filter chip of their own
+("20 m · Alternating").
+
 ### Buttons and swipes
 
 | | Short press | Long press or swipe right |
@@ -438,6 +458,11 @@ corrected on the phone only; the watch shows them.
   whole test** counts them whether in a row or not (both need Beep Test 0.0.17 on a watch).
   With a watch it needs Beep Test 0.0.15 there, and says so on an older one; a test on the
   phone alone uses the phone's own sensors.
+* **Alternating levels**: a step back to an easier level after each new one
+  ([Alternating levels](#alternating-levels)). Under it while it's on, the order that gives,
+  **Levels back** (typed or with **-** and **+**) and **Step back length** (typed, or a slider by
+  5%). It needs Beep Test 0.0.27 on a watch, and says so on an older one, which leaves such tests to
+  the phone alone.
 * **Treadmill**: run the test on a treadmill ([Treadmill](#treadmill)). Under it while it's on:
   **Fixed incline** (off: each level's own; on: an **Incline** box, 0.0% to 15.0%, typed or
   stepped by 0.1%), and with each level's own
