@@ -94,7 +94,7 @@
 
 use crate::beeplog;
 use crate::link::{self, Hist};
-use crate::tables::{self, Prog, Score};
+use crate::tables::{self, Alt, Prog, Score};
 use crate::targets::Target;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -487,7 +487,7 @@ impl Merged {
 }
 
 /// What the watch last said in a `state` event, kept in `watch.json`
-/// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`,
+/// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`, `alt`,
 /// `edit`, `shift`, `miss`, `tm`, `mt`, `mw`, `sn`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
 /// anything; `p` stays `None` while
 /// the watch's app has no Speeds setting (its `state` has no `p`).
@@ -514,6 +514,9 @@ pub struct WatchState {
     /// Its last `state` said it runs custom tables (`table` `"1"`, 0.0.10
     /// on): the phone may send it one.
     pub table: bool,
+    /// Its last `state` said it runs alternating levels (`alt` `"1"`,
+    /// 0.0.27 on): the phone may send it them.
+    pub alt: bool,
     /// Its last `state` said it keeps a score edited on the phone (`edit`
     /// `"1"`, 0.0.11 on): the phone may send it `beeptest-edit`.
     pub edit: bool,
@@ -559,6 +562,7 @@ impl WatchState {
             live: self.live,
             presets: self.presets,
             table: self.table,
+            alt: self.alt,
         }
     }
 }
@@ -574,6 +578,11 @@ pub struct TestSettings {
     /// The course, metres ([`crate::tables::is_course`]).
     pub m: u32,
     pub p: Prog,
+    /// How [`TestSettings::p`] alternates levels, or did last: what
+    /// Settings' Alternating levels switch turns on ([`Alt::default`] at
+    /// first). The phone's alone (the watch has what `p` says). In
+    /// `test.json` as `"alt"`, `"2x50"`.
+    pub alt: Alt,
     /// The watch records GPS speed.
     pub gps: bool,
     /// Beep on the phone (Settings' switch, on by default; the phone's
@@ -669,6 +678,7 @@ impl Default for TestSettings {
         TestSettings {
             m: 20,
             p: Prog::STANDARD,
+            alt: Alt::default(),
             gps: false,
             beep: true,
             ring: RingLevels::default(),
@@ -1618,6 +1628,7 @@ impl Store {
                     0
                 }),
             table: v.get("table").and_then(Value::as_bool).unwrap_or(false),
+            alt: v.get("alt").and_then(Value::as_bool).unwrap_or(false),
             edit: v.get("edit").and_then(Value::as_bool).unwrap_or(false),
             shift: v.get("shift").and_then(Value::as_bool).unwrap_or(false),
             miss: v
@@ -1664,6 +1675,7 @@ impl Store {
                 (state.presets > crate::tables::POLICE).then_some(Value::from(true)),
             );
             put("table", state.table.then_some(Value::from(true)));
+            put("alt", state.alt.then_some(Value::from(true)));
             put("edit", state.edit.then_some(Value::from(true)));
             put("shift", state.shift.then_some(Value::from(true)));
             put("miss", state.miss.map(Value::from));
@@ -1781,6 +1793,10 @@ impl Store {
                 .filter(|m| tables::is_course(*m))
                 .unwrap_or(d.m),
             p,
+            alt: p
+                .alt()
+                .or_else(|| v.get("alt").and_then(Value::as_str).and_then(Alt::parse))
+                .unwrap_or_default(),
             gps: v.get("gps").and_then(Value::as_bool).unwrap_or(d.gps),
             beep: v.get("beep").and_then(Value::as_bool).unwrap_or(d.beep),
             ring: v
@@ -1831,6 +1847,7 @@ impl Store {
         update_json(&self.test_path(), |o| {
             o.insert("m".into(), tables::course_for(s.m, s.p).into());
             o.insert("p".into(), s.p.json());
+            o.insert("alt".into(), s.p.alt().unwrap_or(s.alt).text().into());
             o.insert("gps".into(), s.gps.into());
             o.insert("beep".into(), s.beep.into());
             o.insert("ring".into(), s.ring.json());
@@ -2276,6 +2293,7 @@ mod tests {
             live: false,
             presets: 0,
             table: false,
+            alt: false,
             edit: true,
             shift: true,
             miss: Some(4),
@@ -2898,6 +2916,7 @@ mod tests {
             mw: false,
             m: 18,
             p: Prog::custom(8.5, 0.25).unwrap(),
+            alt: Alt::new(3, 40).unwrap(),
             gps: true,
             beep: false,
             ring: RingLevels::Best,

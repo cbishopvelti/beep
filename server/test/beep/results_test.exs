@@ -97,4 +97,19 @@ defmodule Beep.ResultsTest do
     assert [%{speeds: "8.5, 8.75, 9.0... km/h"}, %{speeds: "Custom table, 8.5, 9.0, 9.5... km/h"}] =
              Results.list(user.id)
   end
+
+  test "alternating levels are said after their speeds" do
+    for {p, words} <- [
+          {"a2x50:0", "8.0, 9.0, 9.5... km/h · alternating (2 back, 50%)"},
+          {"a3x40:8.5+0.25", "8.5, 8.75, 9.0... km/h · alternating (3 back, 40%)"},
+          {"a2x50:3", "UK police test · alternating (2 back, 50%)"},
+          {"a2x50:t8.5x7;9x8;9.5x8",
+           "Custom table, 8.5, 9.0, 9.5... km/h · alternating (2 back, 50%)"},
+          {"a?", "Other speeds"}
+        ] do
+      user = user_fixture()
+      Results.put(user.id, %{@entry | "p" => p})
+      assert [%{speeds: ^words}] = Results.list(user.id)
+    end
+  end
 end

@@ -241,6 +241,11 @@ pub struct Mark {
 /// ready or counting down.
 pub fn achieved(s: &Snapshot, standard: Score) -> bool {
     let reached = match (s.phase, &s.result) {
+        // (A step back comes after a level run to its end.)
+        (Phase::Running, _) if s.back_from.is_some() => Score {
+            level: s.back_from.unwrap_or_default() + 1,
+            shuttle: 0,
+        },
         (Phase::Running, _) => Score {
             level: s.level,
             shuttle: s.shuttle,
@@ -893,7 +898,12 @@ pub fn place(
             .collect()
     };
     let (outer_marks, mut inner_marks) = (
-        outer_marks(s.level, outer.seg, labels),
+        // (A step back's shuttles reach no target.)
+        if s.back_from.is_some() {
+            Vec::new()
+        } else {
+            outer_marks(s.level, outer.seg, labels)
+        },
         inner_marks_of(&shuttles, inner.seg, labels),
     );
     inner_marks.extend(pb.and_then(|pb| pb_mark(&shuttles, inner.seg, pb)));

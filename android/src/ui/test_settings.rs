@@ -22,6 +22,9 @@
 //!   min") and, as the two steppers would mean nothing, **Start again from
 //!   a starting speed** takes their place (it asks first: the edited
 //!   levels go, [`start_again`]).
+//! - **Alternating levels** ([`alternating`]): a switch, with any speeds,
+//!   and while it's on how many levels back each step back goes and how much
+//!   of that level it runs.
 //! - **Treadmill** ([`treadmill`]: Fixed incline, or each level's own with
 //!   braking, its effort, air resistance and body weight; Shuttle beeps)
 //!   and **Auto stop** with its two switches.
@@ -60,7 +63,7 @@ use crate::link;
 use crate::platform;
 use crate::store::{Pending, RingLevels, TestSettings, WatchState};
 use crate::sync::Input;
-use crate::tables::{self, Prog};
+use crate::tables::{self, Alt, Prog};
 use egui::{RichText, Sense, Vec2};
 
 /// The Other distance's stepper, metres.
@@ -205,6 +208,8 @@ pub(super) fn start_again_dialog(app: &mut App, ctx: &egui::Context) {
         return;
     };
     let back = start_again(&t);
+    // (Alternating levels go on, on the new speeds.)
+    let alt = app.view.settings.p.alt();
     let (mut yes, mut no) = (false, false);
     let modal = dialog::modal(ctx, "start_again").show(ctx, |ui| {
         dialog::begin(ui);
@@ -231,7 +236,7 @@ pub(super) fn start_again_dialog(app: &mut App, ctx: &egui::Context) {
     if yes {
         platform::dispatch(Input::SetTest {
             m: None,
-            p: Some(back),
+            p: Some(back.with_alt(alt)),
             gps: None,
             beep: None,
         });
@@ -293,6 +298,110 @@ fn auto_stop(ui: &mut egui::Ui, set: &TestSettings, watch: &WatchState) -> Optio
     ui.add(egui::Label::new(RichText::new(words).small().weak()).wrap());
     chosen
 }
+
+/// How many levels a line of [`order_words`] names.
+const ORDER_SHOWN: usize = 11;
+
+/// The order alternating levels are run in, for the line under their
+/// switch: "Levels 1, 2, 1, 3, 1, 4, 2, 5, 3, 6, 4..."
+pub fn order_words(m: u32, p: Prog) -> String {
+    let stages = tables::stages(m, p);
+    let levels: Vec<String> = stages
+        .iter()
+        .take(ORDER_SHOWN)
+        .map(|s| s.level.to_string())
+        .collect();
+    let more = if stages.len() > ORDER_SHOWN {
+        "..."
+    } else {
+        "."
+    };
+    format!("Levels {}{more}", levels.join(", "))
+}
+
+/// What a step back's length comes to, for the line under its slider, by
+/// the level the first goes back to: "Back at level 1: 4 of its 7
+/// shuttles." `None` for a test with no steps back (two levels or fewer).
+pub fn step_back_words(m: u32, p: Prog) -> Option<String> {
+    let s = tables::stages(m, p)
+        .into_iter()
+        .find(|s| s.back_from.is_some())?;
+    let of = tables::shuttles(m, p)[s.level as usize - 1];
+    Some(format!(
+        "Back at level {}: {} of its {of} shuttles.",
+        s.level, s.shuttles
+    ))
+}
+
+/// Settings' Alternating levels switch and, while it's on, the order that
+/// gives, how many levels back each step back goes (a stepper) and how much
+/// of that level it runs (a box and a slider, 5% a step). `p` is the speeds
+/// on an `m` metre course, alternating or not, and `last` how they did when
+/// they last did; `p` changed, and how the change goes, if it did.
+fn alternating(ui: &mut egui::Ui, m: u32, p: Prog, last: Alt) -> Option<(Prog, Sent)> {
+    use super::heart::{Change, Number};
+    let mut on = p.alt().is_some();
+    if toggle::show(ui, &mut on, ALTERNATING).changed() {
+        return Some((p.with_alt(on.then_some(last)), Sent::Now));
+    }
+    let weak = |ui: &mut egui::Ui, words: String| {
+        ui.add(egui::Label::new(RichText::new(words).small().weak()).wrap());
+    };
+    let Some(alt) = p.alt() else {
+        weak(
+            ui,
+            "Steps back to an easier level after each new one.".into(),
+        );
+        return None;
+    };
+    weak(ui, order_words(m, p));
+    let (mut back, mut pct) = (u32::from(alt.back), u32::from(alt.pct));
+    ui.indent("alternating", |ui| {
+        let (lo, hi) = (u32::from(Alt::BACK.0), u32::from(Alt::BACK.1));
+        match super::heart::stepper(
+            ui,
+            "Levels back",
+            Number::whole(LEVELS_BACK, Some(back), "", (lo, hi)),
+            ("Fewer levels back", back > lo),
+            ("More levels back", back < hi),
+        ) {
+            Some(Change::By(d)) => back = back.saturating_add_signed(d),
+            Some(Change::To(n)) => back = n,
+            None => {}
+        }
+        back = back.clamp(lo, hi);
+        let (lo, hi) = (u32::from(Alt::PCT.0), u32::from(Alt::PCT.1));
+        let number = Number::whole(BACK_LENGTH, Some(pct), "%", (lo, hi));
+        if let Some(n) = super::heart::number_row(ui, "Step back length", number) {
+            pct = n.clamp(lo, hi);
+        }
+        ui.spacing_mut().slider_width = ui.available_width();
+        // (On its own number, a whole step: one typed between two stays
+        // until the slider moves.)
+        let mut slid = (pct + 2) / 5 * 5;
+        slid = slid.max(5);
+        let slider = egui::Slider::new(&mut slid, 5..=hi)
+            .step_by(5.0)
+            .show_value(false);
+        let slider = ui.add(slider);
+        slider.widget_info(|| egui::WidgetInfo::slider(true, f64::from(pct), BACK_SLIDER));
+        if slider.changed() {
+            pct = slid;
+        }
+        if let Some(words) = step_back_words(m, p) {
+            weak(ui, words);
+        }
+    });
+    let next = Alt::new(back as u8, pct as u8)?;
+    (next != alt).then(|| (p.with_alt(Some(next)), Sent::Held))
+}
+
+/// The switch for alternating levels ([`tables::Alt`]).
+pub(crate) const ALTERNATING: &str = "Alternating levels";
+/// Its boxes and slider.
+pub(crate) const LEVELS_BACK: &str = "Levels back, number";
+pub(crate) const BACK_LENGTH: &str = "Step back length, %";
+pub(crate) const BACK_SLIDER: &str = "Step back length slider";
 
 /// Settings' Treadmill switch and what it does, and while it's on, under
 /// it: the Incline stepper (each level's own, or a fixed one), and with
@@ -666,7 +775,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let pending = app.view.pending;
     let st = &mut app.test_settings;
     let m = st.draft_m.unwrap_or(stored.m);
-    let p = st.draft_p.unwrap_or(stored.p);
+    let whole = st.draft_p.unwrap_or(stored.p);
+    // The speeds on their own, and how they alternate levels.
+    let (p, alt) = (whole.base(), whole.alt());
     if !tables::COURSES.contains(&m) {
         st.other_m = Some(m);
     }
@@ -675,6 +786,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut set_m = None;
     let mut set_p = None;
+    let mut set_whole = None;
     let mut tm = st.draft_tm.unwrap_or(stored.tm);
     let mut tm_changed = None;
     // Auto stop as stepped, before it goes.
@@ -777,7 +889,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 ("Faster start", start < START.1),
             );
             if dir != 0 {
-                st.draft_p = Prog::custom(step(start, dir, START), inc).or(st.draft_p);
+                let next = Prog::custom(step(start, dir, START), inc);
+                st.draft_p = next.map(|p| p.with_alt(alt)).or(st.draft_p);
                 st.at = now;
             }
             let dir = stepper(
@@ -788,7 +901,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 ("Bigger increase", inc < INC.1),
             );
             if dir != 0 {
-                st.draft_p = Prog::custom(start, step(inc, dir, INC)).or(st.draft_p);
+                let next = Prog::custom(start, step(inc, dir, INC));
+                st.draft_p = next.map(|p| p.with_alt(alt)).or(st.draft_p);
                 st.at = now;
             }
         }
@@ -816,15 +930,24 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         // What that gives, in a line, and every level behind the button.
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            let words = RichText::new(levels::summary(m, p)).small().weak();
+            let words = RichText::new(levels::summary(m, whole)).small().weak();
             show_levels = levels::line_with_button(ui, words);
             if p.is_police() {
                 ui.add(
-                    egui::Label::new(RichText::new(levels::police_standard(p)).small().weak())
+                    egui::Label::new(RichText::new(levels::police_standard(whole)).small().weak())
                         .wrap(),
                 );
             }
         });
+        ui.add_space(2.0);
+        match alternating(ui, tables::course_for(m, p), whole, stored.alt) {
+            Some((p, Sent::Now)) => set_whole = Some(p),
+            Some((p, Sent::Held)) => {
+                st.draft_p = Some(p);
+                st.at = now;
+            }
+            None => {}
+        }
         ui.add_space(2.0);
         tm_changed = treadmill(ui, &mut tm, &watch);
         // No turns on a treadmill: nothing for Auto stop to see.
@@ -840,11 +963,18 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         // How it stands with the watch.
-        let set = TestSettings { m, p, ..stored };
+        let set = TestSettings {
+            m,
+            p: whole,
+            ..stored
+        };
         if too_old(&watch, &set) {
             ui.add(
                 egui::Label::new(
-                    RichText::new(if p == Prog::POLICE_DOC {
+                    RichText::new(if alt.is_some() && watch.takes(m, p) {
+                        "Alternating levels need Beep Test 0.0.27 on the watch: update it to \
+                         run them there. Until then they're the phone's alone."
+                    } else if p == Prog::POLICE_DOC {
                         "The watch's Beep Test is too old for the police test's printed times: \
                          update it to run them there. Until then they're the phone's alone."
                     } else if p.is_police() {
@@ -887,6 +1017,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             .wrap(),
         );
     });
+    // (Other speeds go on alternating levels.)
+    let mut set_p = set_p.map(|p: Prog| p.with_alt(alt)).or(set_whole);
     if set_m.is_some() || set_p.is_some() {
         // A chip replaces what the steppers gathered for its own setting;
         // the other's goes with it, now.
@@ -930,9 +1062,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         if p.is_own() {
             // What the steppers gathered goes first: the levels are of it.
             app.test_settings.flush();
-            app.edit_levels(m, p);
+            app.edit_levels(m, whole);
         } else {
-            app.show_levels(m, p);
+            app.show_levels(m, whole);
         }
     }
     if let Some(t) = ask_start_again {

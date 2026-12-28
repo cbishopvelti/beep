@@ -80,6 +80,13 @@
   "tcx50": "table.min50.tcx",
   "csv": "table.csv"
  },
+ "alternating": {
+  "resultText": "20m beep test result 5.0, 860 m",
+  "fileBase": "beeptest-20m-2026-06-19-11-00",
+  "tcx": "alternating.tcx",
+  "tcx50": "alternating.min50.tcx",
+  "csv": "alternating.csv"
+ },
  "unfinished": {
   "resultText": "15m beep test (incomplete log)",
   "fileBase": "beeptest-15m-2026-06-09-12-13",

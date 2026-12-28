@@ -149,9 +149,9 @@ impl Row {
 }
 
 /// How long `level` of `p` lasts on an `m` metre course, seconds: from its
-/// start to the next's (the end of the test after the last).
+/// start to its end, run as a new level.
 pub fn lasts(m: u32, level: u32, p: Prog) -> f64 {
-    tables::level_start(m, level + 1, p) - tables::level_start(m, level, p)
+    tables::level_end(m, level, p) - tables::level_start(m, level, p)
 }
 
 /// Every level of `p` on an `m` metre course (15 m for the police test,
@@ -173,7 +173,7 @@ pub fn rows(m: u32, p: Prog) -> Vec<Row> {
                 } else {
                     format!("{each:.2}")
                 },
-                time: super::duration(tables::level_start(m, l + 1, p)),
+                time: super::duration(tables::level_end(m, l, p)),
                 lasts: super::duration(lasts(m, l, p)),
                 metres: tables::total_shuttles(m, l, n, p) * m,
                 targets: 0,
@@ -266,7 +266,7 @@ impl Editing {
     /// custom speeds stay custom speeds).
     pub fn done(&self, m: u32, p: Prog) -> Option<Prog> {
         let t = self.table(m, p)?;
-        (self.adding || t != tables::Table::of(m, p)).then_some(Prog::Table(t))
+        (self.adding || t != tables::Table::of(m, p)).then_some(on_table(t, p))
     }
 
     /// What it gives on an `m` metre course with progression `p` (custom
@@ -294,8 +294,8 @@ impl Editing {
         let Some(t) = self.table(m, p) else {
             return String::new();
         };
-        let t = Prog::Table(t);
-        let end = tables::level_start(m, self.level + 1, t);
+        let t = on_table(t, p);
+        let end = tables::level_end(m, self.level, t);
         let metres = tables::total_shuttles(m, self.level, self.shuttles, t) * m;
         format!(
             "{each:.2} s a shuttle. Level {} ends at {}, {metres} m in.",
@@ -313,7 +313,22 @@ pub fn remove_last(m: u32, p: Prog) -> Option<Prog> {
     if t.levels() < tables::levels(p) {
         return None;
     }
-    t.without_last().map(Prog::Table)
+    t.without_last().map(|t| on_table(t, p))
+}
+
+/// The table `t` in place of the speeds of `p`, alternating levels as it
+/// does.
+fn on_table(t: tables::Table, p: Prog) -> Prog {
+    Prog::Table(t).with_alt(p.alt())
+}
+
+/// What's said under the table with alternating levels: "After each new
+/// level, back 2 for 50% of its shuttles. Time and metres count those too."
+pub fn alt_note(alt: tables::Alt) -> String {
+    format!(
+        "After each new level, back {} for {}% of its shuttles. Time and metres count those too.",
+        alt.back, alt.pct
+    )
 }
 
 /// What's said under custom speeds that pass 25 km/h, with `kept` of
@@ -347,10 +362,15 @@ pub fn summary(m: u32, p: Prog) -> String {
         format!("{last} levels")
     };
     let own = if p.is_table() { "Your own table: " } else { "" };
-    if first == top {
-        format!("{own}{levels} at {first} kmh, {mins} min")
+    let alt = if p.alt().is_some() {
+        " with the steps back"
     } else {
-        format!("{own}{levels}, {first} to {top} kmh, {mins} min")
+        ""
+    };
+    if first == top {
+        format!("{own}{levels} at {first} kmh, {mins} min{alt}")
+    } else {
+        format!("{own}{levels}, {first} to {top} kmh, {mins} min{alt}")
     }
 }
 
@@ -371,7 +391,7 @@ pub fn police_standard(p: Prog) -> String {
 
 /// What's said under the police test's table, on `p`'s times.
 pub fn police_note(p: Prog) -> String {
-    let times = if p == Prog::POLICE_DOC {
+    let times = if p.base() == Prog::POLICE_DOC {
         "Levels 1 to 5 are the College of Policing's printed times, the rest its recording's."
     } else {
         "The times are the College of Policing's own recording, to level 17."
@@ -790,6 +810,10 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
             WHERE_NOTE.to_string()
         } else {
             NOTE.to_string()
+        };
+        let note = match p.alt() {
+            Some(alt) => format!("{note} {}", alt_note(alt)),
+            None => note,
         };
         let note_h = ui
             .painter()
@@ -1667,5 +1691,34 @@ mod tests {
                 assert!(measure(cell, &t.font) <= *w, "{cell:?} in {w}");
             }
         }
+    }
+
+    /// Alternating levels: a row a level still, its times with the steps
+    /// back before it, and an edit keeps alternating.
+    #[test]
+    fn alternating_levels_count_the_steps_back() {
+        let alt = tables::Alt::new(2, 50);
+        let p = Prog::STANDARD.with_alt(alt);
+        let (all, plain) = (rows(20, p), rows(20, Prog::STANDARD));
+        assert_eq!(all.len(), 21);
+        // Level 3: levels 1, 2, 1 for 4 of its shuttles at 9 s, and 3.
+        assert_eq!((all[2].shuttles, all[2].metres), (8, 27 * 20));
+        assert_eq!(
+            all[2].time,
+            super::super::duration(63.0 + 64.0 + 36.0 + 8.0 * 7.2 / 0.95)
+        );
+        assert!(all.iter().zip(&plain).all(|(a, b)| a.lasts == b.lasts));
+        assert_eq!(
+            summary(20, p),
+            "21 levels, 8.0 to 18.5 kmh, 33 min with the steps back"
+        );
+        let e = Editing {
+            shuttles: 9,
+            ..Editing::level(20, p, 1).unwrap()
+        };
+        let edited = e.done(20, p).unwrap();
+        assert!(edited.is_table() && edited.alt() == alt);
+        assert_eq!(remove_last(20, edited).unwrap().alt(), alt);
+        assert_eq!(Editing::level(20, p, 1).unwrap().done(20, p), None);
     }
 }

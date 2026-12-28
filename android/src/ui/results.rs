@@ -29,7 +29,7 @@ use crate::link;
 use crate::platform;
 use crate::store::{Kind, LogState, TestResult};
 use crate::sync::{Input, Progress};
-use crate::tables::Prog;
+use crate::tables::{Alt, Prog};
 use egui::{Frame, Margin, RichText};
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -330,19 +330,29 @@ pub(crate) fn test_types(results: &[TestResult]) -> Vec<Kind> {
 /// What the filter calls a test type, short enough for a chip: "20 m";
 /// on other speeds, how the watch's Speeds menu says them after the
 /// course, "20 m · 8.5, 9.5", "20 m · 8.5 +0.25" or "20 m · Table"; the
-/// police test (always on 15 m), "UK police" ("UK police (printed)" on its printed times); then on a treadmill
+/// police test (always on 15 m), "UK police" ("UK police (printed)" on its
+/// printed times); then alternating levels, "20 m · Alternating" (as
+/// they're set at first) or "20 m · Alternating (3 back, 40%)"; then on a
+/// treadmill
 /// [`treadmill_short`], "20 m · Treadmill" (as it's set at first),
 /// "20 m · Treadmill (air)", "20 m · Treadmill 2.0%".
 pub(crate) fn type_label((m, p, tm): Kind) -> String {
-    let course = if p == Prog::POLICE_DOC {
+    let speeds = p.base();
+    let mut course = if speeds == Prog::POLICE_DOC {
         "UK police (printed)".into()
-    } else if p.is_police() {
+    } else if speeds.is_police() {
         "UK police".into()
-    } else if p == Prog::STANDARD {
+    } else if speeds == Prog::STANDARD {
         format!("{m} m")
     } else {
         format!("{m} m · {}", p.short())
     };
+    if let Some(alt) = p.alt() {
+        course.push_str(" · Alternating");
+        if alt != Alt::default() {
+            course.push_str(&format!(" ({})", alt.words()));
+        }
+    }
     match treadmill_short(tm) {
         Some(t) => format!("{course} · {t}"),
         None => course,
@@ -758,6 +768,14 @@ mod tests {
         let custom = Prog::custom(8.5, 0.25).unwrap();
         assert_eq!(type_label((25, custom, 0)), "25 m · 8.5 +0.25");
         // On a treadmill: what its incline counted, or the fixed one.
+        // Alternating levels, how only when it isn't as they're set at first.
+        let alt = |p: Prog, back, pct| type_label((20, p.with_alt(Alt::new(back, pct)), 0));
+        assert_eq!(alt(Prog::STANDARD, 2, 50), "20 m · Alternating");
+        assert_eq!(
+            alt(custom, 3, 40),
+            "20 m · 8.5 +0.25 · Alternating (3 back, 40%)"
+        );
+        assert_eq!(alt(Prog::POLICE, 2, 50), "UK police · Alternating");
         assert_eq!(type_label((20, Prog::STANDARD, 7)), "20 m · Treadmill");
         assert_eq!(
             type_label((20, Prog::STANDARD, 5)),

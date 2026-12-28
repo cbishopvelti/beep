@@ -555,12 +555,14 @@ fn police_turns_roles_on(was: Prog, set: &mut TestSettings) {
 /// presets any can (one without the Speeds setting ignores it), custom
 /// speeds need the live link, a preset past those needs the watch to have
 /// it (`presets`, [`State::presets`]: the police test from 0.0.8, 8.5, 9.0,
-/// 9.5... from 0.0.9), and a custom table needs it to say `table` (0.0.10).
+/// 9.5... from 0.0.9), a custom table needs it to say `table` (0.0.10), and
+/// alternating levels `alt` (0.0.27).
 /// What it can't take stays pending, on the phone alone.
 fn prog_ok(p: Prog, can: tables::Can) -> bool {
     match p {
         Prog::Preset(i) if i >= tables::CLASSIC_PRESETS => i < can.presets,
         Prog::Table(_) => can.table,
+        Prog::Alternating(_) => can.alt && prog_ok(p.base(), can),
         _ => can.live || !p.is_custom(),
     }
 }
@@ -793,7 +795,7 @@ impl Engine {
         match (m, p) {
             (_, Some(q)) if q.is_police() => m = Some(tables::POLICE_COURSE),
             (Some(c), None) if set.p.is_police() && c != tables::POLICE_COURSE => {
-                p = Some(Prog::STANDARD);
+                p = Some(Prog::STANDARD.with_alt(set.p.alt()));
             }
             _ => {}
         }
@@ -1112,6 +1114,7 @@ impl Engine {
             live: s.live,
             presets: s.presets,
             table: s.table,
+            alt: s.alt,
         };
         let (m_ok, p_ok) = (course_ok(set.m, s.live), prog_ok(set.p, can));
         let m = if tables::is_course(s.m) {
@@ -1386,6 +1389,7 @@ impl Engine {
             live: s.live,
             presets: s.presets,
             table: s.table,
+            alt: s.alt,
             edit: s.edit,
             shift: s.shift,
             miss: s.miss,
@@ -1785,6 +1789,7 @@ mod tests {
             live: false,
             presets: 3,
             table: false,
+            alt: false,
             edit: false,
             shift: false,
             miss: None,

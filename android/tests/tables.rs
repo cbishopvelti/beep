@@ -7,7 +7,8 @@
 //! `[start, inc]`, its JSON form), 8.5, 9.0, 9.5... (`p` 4) on 20, 15 and
 //! 18 m, the UK police 15 m test (`p` 3, its own table, always on 15
 //! m), and custom tables (`p` its text, `"t8.5x7;9x8;9.5x8"`): one of 3
-//! levels and one of 21 with uneven shuttles, on 20 m and another course.
+//! levels and one of 21 with uneven shuttles, on 20 m and another course,
+//! and alternating levels (`p` `"a2x50:0"`) on each of those.
 
 use beep_android::tables::{self, Prog};
 use std::path::Path;
@@ -169,6 +170,23 @@ fn table_strings_are_taken_or_refused_as_lib_js_does() {
         }
     }
     assert!(ok >= 20 && bad >= 60, "{ok} valid, {bad} refused");
+
+    // Alternating levels' strings too.
+    let (mut ok, mut bad) = (0, 0);
+    for c in all["alts"].as_array().unwrap() {
+        let s = c["p"].as_str().unwrap();
+        let taken = Prog::parse_text(s);
+        assert_eq!(taken.is_some(), c["ok"] == true, "{s:?}");
+        assert_eq!(taken, Prog::from_json(&serde_json::Value::from(s)), "{s:?}");
+        match taken {
+            Some(p) => {
+                assert_eq!(p.text(), s);
+                ok += 1;
+            }
+            None => bad += 1,
+        }
+    }
+    assert!(ok >= 7 && bad >= 30, "{ok} valid, {bad} refused");
 
     let made = all["made"].as_array().unwrap();
     assert!(made.len() >= 6);

@@ -681,6 +681,67 @@ test("custom table: run to its end after the last level, every cue on the table'
   assert.near(log.end.t, 12.5, 0.06);
 });
 
+// ---------- alternating levels ("a2x50:0": back 2 levels for 50% of one) ----------
+
+/* The levels run, in order, as [level, shuttles, in a step back], by
+   asking position() at the start of each shuttle */
+function order(h, m, p) {
+  return h.eval(`(function(b,o,t,r,k){while(!(r=b.position(${m},t,${q(p)})).done){` +
+    `if(!r.shuttle)o.push([r.level,r.of,r.up?1:0]);t=r.nextAt+1e-6;}return o;})(${BT},[],0)`);
+}
+
+test("alternating levels: 1, 2, 1, 3, 1, 4, 2, 5, 3, 6, 4... with 2 back, the steps back half as long", async h => {
+  const run = order(h, 20, "a2x50:0");
+  assert.eq(run.slice(0, 11).map(r => r[0]), [1, 2, 1, 3, 1, 4, 2, 5, 3, 6, 4]);
+  assert.eq(run.length, 21 + 19, "a step back after each level from 2 to 20");
+  assert.eq(run[run.length - 1], [21, 16, 0], "the last level ends it");
+  // half of 7 and of 9 shuttles is a whole one more (3.5: 4, 4.5: 5)
+  assert.eq(run.slice(0, 11).map(r => r[1]), [7, 8, 4, 8, 4, 9, 4, 9, 4, 10, 5]);
+  assert.eq(run.map(r => r[2]).slice(0, 5), [0, 0, 1, 0, 1]);
+  // other steps and lengths, at least a shuttle, never below level 1
+  assert.eq(order(h, 20, "a1x100:0").slice(0, 7).map(r => r.slice(0, 2)), [[1, 7], [2, 8], [1, 7], [3, 8], [2, 8], [4, 9], [3, 8]]);
+  assert.eq(order(h, 20, "a20x1:0").filter(r => r[2]).every(r => r[0] == 1 && r[1] == 1), true);
+  assert.eq(order(h, 15, "a3x33:3").slice(0, 8).map(r => r.slice(0, 2)), [[1, 7], [2, 8], [1, 2], [3, 8], [1, 2], [4, 8], [1, 2], [5, 9]]);
+  assert.eq(order(h, 20, "a2x50:" + TABLES.T1), [[1, 5, 0]], "a table of one level has nowhere to go back to");
+});
+
+test("alternating levels: the strings shared with the phone, taken and refused alike", async h => {
+  const fx = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "fixtures/table-strings.json"), "utf8"));
+  for (const c of fx.alts) assert.eq(h.eval(`${BT}.prog(${q(c.p)})===${q(c.p)}`), c.ok, JSON.stringify(c.p));
+  assert.eq(h.eval(`[${BT}.withAlt(3,"4x20"),${BT}.withAlt([8.5,0.25],"nope"),${BT}.withAlt("a4x20:3"),${BT}.alt("a4x20:3"),${BT}.base("a4x20:3")]`),
+    ["a4x20:3", "a2x50:8.5+0.25", 3, "4x20", 3]);
+  // an old result's counts leave the running test's table kept
+  h.eval(`${BT}.shuttles(18,${q("a2x50:" + TABLES.T21)})`);
+  const kept = h.eval(`${BT}.kept()`);
+  assert.eq(h.eval(`[${BT}.counts(20,${q("a2x50:" + TABLES.T3)}).n,${BT}.ran(20,${q("a2x50:" + TABLES.T3)},3,1)]`), [[7, 8, 8], 20 * (7 + 8 + 4 + 1)]);
+  assert.eq(h.eval(`${BT}.kept()`), kept);
+});
+
+test("alternating levels: a test stopped in a step back scores the level before it to its end, and the log has the level run", async h => {
+  // 4 to its end is 324.2 s; 350 s is in the step back to level 2 (after 3 shuttles of 7.2 s... at 8 s each)
+  startAgo(h, 20, 350, { p: q("a2x50:0") });
+  const s = h.eval(`${BT}.status()`), f = s.f;
+  assert.eq([s.level, s.shuttle, s.shuttles, s.up, s.next, s.alt, s.speed], [2, 3, 4, 4, 5, "2x50", 9]);
+  assert.eq(readFile(h, f).split("\n")[0].split(",").slice(3), ["20", "a2x50:0"]);
+  const r = h.eval(`${BT}.stop(false)`);
+  assert.eq([r.l, r.s, r.d, r.p], [5, 0, 43 * 20, "a2x50:0"]);
+  assert.eq(readFile(h, f).trim().split("\n").slice(-2)[0].split(",").slice(3, 5), ["2", "3"]);
+  assert.eq(h.errors, []);
+});
+
+test("alternating levels: run to its end, a level's cue at each change of level", async h => {
+  // levels of 2, 1 and 2 shuttles (3, 2.5 and 2 s): 1, 2, 1 (one shuttle), 3
+  spyBuzz(h);
+  h.tx(`${BT}.start(10,{p:${q("a1x50:" + TABLES.SHORT)}})`);
+  await h.wait(17000);
+  assert.eq(h.eval(`${BT}.active()`), false);
+  const t = h.eval('require("Storage").readJSON("beeptest.json")')[0];
+  assert.eq([t.l, t.s, t.d, t.dur], [3, 2, 60, 16]);
+  const buzz = h.eval("BUZZ"), at = buzz.map(b => +(b[0] - buzz[0][0]).toFixed(1));
+  for (const x of [0, 6, 8.5, 11.5]) assert.eq(at.filter(a => a > x - 0.06 && a < x + 0.95).length, 3, `a level's cue at ${x}: ${at}`);
+  assert.eq(h.errors, []);
+});
+
 // ---------- the UK police 15 m test (progression 3) ----------
 
 /* Its table, written out here rather than read from lib.js: [shuttles,

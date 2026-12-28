@@ -69,7 +69,8 @@ defmodule Beep.Heart do
   Where each level starts in a log, and where the test stopped: `{[{level, start s}], {end s,
   level, shuttle}}`, for drawing a test by level (`BeepWeb.HeartChart`). A level starts at its
   first sample (the first at 0), as the phone's level rows (`beeplog::level_rows`); the stop is
-  the `end` line's, or the last sample's when there's none. `nil` for a log without samples.
+  the `end` line's, or the last sample's when there's none. A step back of alternating levels is
+  part of the level it comes after. `nil` for a log without samples.
   """
   def levels(log) when is_binary(log) do
     lines = String.split(log, ["\r\n", "\n"], trim: true)
@@ -91,6 +92,7 @@ defmodule Beep.Heart do
           |> Enum.chunk_by(&elem(&1, 1))
           |> Enum.map(fn [{t, level, _} | _] -> {level, t} end)
           |> List.replace_at(0, {first, 0.0})
+          |> new_levels()
 
         {t, level, shuttle} = List.last(samples)
         {starts, stop || {t, level, shuttle}}
@@ -98,6 +100,16 @@ defmodule Beep.Heart do
   end
 
   def levels(_log), do: nil
+
+  # Without the levels stepped back to: only each past every one before it.
+  defp new_levels([{first, _} = start | rest]) do
+    {new, _} =
+      Enum.flat_map_reduce(rest, first, fn {level, _} = at, highest ->
+        if level > highest, do: {[at], level}, else: {[], highest}
+      end)
+
+    [start | new]
+  end
 
   defp end_line("end," <> rest) do
     with [t, level, shuttle | _] <- String.split(rest, ","),
