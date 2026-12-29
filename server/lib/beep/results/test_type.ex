@@ -326,6 +326,30 @@ defmodule Beep.Results.TestType do
     end
   end
 
+  @doc """
+  The shuttles of the step back after level `l - 1` that a test of `distance` metres scoring `l.0`
+  was stopped in (or at the end of), 0 for any other score or test (`tables::Point::of`): it got
+  further than `l.0`, and is written "8.0+3".
+  """
+  def step_back(m, l, 0, {:alternating, p, back, pct}, distance)
+      when is_integer(m) and m > 0 and is_integer(distance) and l > 2 do
+    n = shuttles(m, p)
+    part = fn level -> back_shuttles(n, level, back, pct) end
+
+    if l <= length(n) do
+      before = Enum.sum(Enum.take(n, l - 1)) + Enum.sum(for i <- 2..(l - 2)//1, do: part.(i))
+      (div(distance, m) - before) |> max(0) |> min(part.(l - 1))
+    else
+      0
+    end
+  end
+
+  def step_back(_m, _l, _s, _p, _distance), do: 0
+
+  # The step back after `level` (`tables::Alt::shuttles`): to the nearest shuttle, a half up.
+  defp back_shuttles(n, level, back, pct),
+    do: max(div(Enum.at(n, max(level - back, 1) - 1) * pct + 50, 100), 1)
+
   defp speed(1, {:preset, i}), do: elem(Map.get(@pairs, i, {8.0, 9.0}), 0)
   defp speed(l, {:preset, i}), do: elem(Map.get(@pairs, i, {8.0, 9.0}), 1) + 0.5 * (l - 2)
   defp speed(l, {:custom, start, inc}), do: start + inc * (l - 1)

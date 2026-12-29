@@ -1270,6 +1270,67 @@ impl Score {
     }
 }
 
+/// How far a test got: its score, and with alternating levels the shuttles
+/// run of the step back before the score's level, stopped in it (or at its
+/// end). "8.0+3" is level 7 run to its end and 3 shuttles of the step back
+/// after it: further than 8.0, not as far as 8.1. What a personal best is,
+/// and where it's marked. A result says it by its distance, which counts
+/// every shuttle ([`Point::of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Point {
+    pub score: Score,
+    pub back: u32,
+}
+
+impl From<Score> for Point {
+    fn from(score: Score) -> Point {
+        Point { score, back: 0 }
+    }
+}
+
+impl Point {
+    /// Where a test of `dist` metres that scored `score` got to.
+    pub fn of(m: u32, p: Prog, score: Score, dist: u32) -> Point {
+        let of = step_back(m, p, score);
+        let past = |of: u32| {
+            (dist / course_for(m, p).max(1))
+                .saturating_sub(total_shuttles(m, score.level, 0, p))
+                .min(of)
+        };
+        Point {
+            score,
+            back: of.map_or(0, past),
+        }
+    }
+
+    /// The shuttles run to it in all.
+    pub fn total(self, m: u32, p: Prog) -> u32 {
+        total_shuttles(m, self.score.level, self.score.shuttle, p) + self.back
+    }
+
+    /// "9.4", or "8.0+3".
+    pub fn text(self) -> String {
+        if self.back > 0 {
+            format!("{}+{}", self.score.text(), self.back)
+        } else {
+            self.score.text()
+        }
+    }
+}
+
+/// The shuttles of the step back that a test scoring `score` can have been
+/// stopped in: the one before its level, with nothing run of the level yet.
+/// `None` where there's none.
+pub fn step_back(m: u32, p: Prog, score: Score) -> Option<u32> {
+    if p.alt().is_none() || score.shuttle > 0 {
+        return None;
+    }
+    stages(m, p)
+        .iter()
+        .find(|s| s.back_from.is_some_and(|from| from + 1 == score.level))
+        .map(|s| s.shuttles)
+}
+
 /// The result scored at position `pos` on an `m` metre course in
 /// progression `p`, as `lib.js` `result(m, pos, p)`: the last fully
 /// completed shuttle, a level run to its end counting as the next level
@@ -2370,6 +2431,39 @@ mod tests {
                 assert!(f64::from(n - 1) * each <= 60.0 || n == 1);
             }
         }
+    }
+
+    /// Alternating levels: a test stopped in a step back got further than
+    /// the level before it, by its distance, and not as far as the next.
+    #[test]
+    fn a_point_says_how_far_into_a_step_back() {
+        let p = pr(0).with_alt(Some(Alt::default()));
+        // At every shuttle's end, further than at the one before.
+        let mut last = Point::default();
+        for b in &boundaries(20, p)[1..] {
+            let pos = position(20, b.t + 1e-6, p);
+            let point = Point::of(20, p, result(20, &pos, p), pos.total * 20);
+            assert!(point > last, "{last:?} then {point:?}");
+            assert_eq!(point.total(20, p), pos.total, "{point:?}");
+            last = point;
+        }
+        let at = |level, shuttle, shuttles: u32| {
+            Point::of(20, p, Score { level, shuttle }, shuttles * 20).text()
+        };
+        // 40 to the end of level 4, 4 in the step back to level 2.
+        assert_eq!((at(5, 0, 40), at(5, 0, 41)), ("5.0".into(), "5.0+1".into()));
+        assert_eq!(
+            (at(5, 0, 44), at(5, 0, 99)),
+            ("5.0+4".into(), "5.0+4".into())
+        );
+        assert_eq!((at(5, 1, 45), at(2, 0, 7)), ("5.1".into(), "2.0".into()));
+        assert_eq!(at(0, 0, 0), "0.0");
+        // None in any other test, whatever its distance.
+        let score = Score {
+            level: 5,
+            shuttle: 0,
+        };
+        assert_eq!(Point::of(20, pr(0), score, 9999), score.into());
     }
 
     #[test]

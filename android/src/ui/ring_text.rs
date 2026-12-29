@@ -80,7 +80,7 @@
 //! [`paint`], [`paint_spokes`] and [`paint_glyphs`].
 
 use crate::run::{Phase, Snapshot};
-use crate::tables::{self, Alt, Score};
+use crate::tables::{self, Alt, Point, Score};
 use crate::targets::Label;
 use egui::{Color32, FontId, Pos2, Rect, Vec2};
 use std::f32::consts::{PI, TAU};
@@ -211,6 +211,7 @@ impl Segments {
     }
 
     /// How many levels it shows, each once.
+    #[cfg(test)]
     pub fn levels(self) -> u32 {
         if self.alt.is_some() {
             (self.n + 2) / 2
@@ -219,15 +220,25 @@ impl Segments {
         }
     }
 
-    /// Where the test is on the whole test's ring at `shuttle` of `level`'s
-    /// `of`. With alternating levels, a level's start (its 0, scored as the
-    /// level before ends) is before the step back between the two.
-    fn level_at(self, level: u32, shuttle: u32, of: u32) -> f32 {
-        if self.alt.is_some() && shuttle == 0 && level > 1 {
-            return self.bounds(self.of_level(level - 1)).1;
-        }
-        let (a0, a1) = self.bounds(self.of_level(level));
-        a0 + (a1 - a0) * (shuttle as f32 / of.max(1) as f32).clamp(0.0, 1.0)
+    /// Where the test is on the whole test's ring once it got to `to`, with
+    /// `shuttles` in each level; `None` past what the ring shows. With
+    /// alternating levels, a level's start (its 0, scored as the level
+    /// before ends) is before the step back between the two, or as far into
+    /// that as `to` is.
+    fn point_at(self, to: Point, shuttles: &[u32]) -> Option<f32> {
+        let Score { level, shuttle } = to.score;
+        let of = |level: u32| shuttles.get((level as usize).checked_sub(1)?).copied();
+        let (i, done, of) = match self.alt {
+            Some(alt) if shuttle == 0 && level > 1 && to.back > 0 => {
+                let of = alt.shuttles(of(alt.level(level - 1))?);
+                (self.of_level(level - 1) + 1, to.back, of)
+            }
+            Some(_) if shuttle == 0 && level > 1 => (self.of_level(level - 1), 1, 1),
+            _ => (self.of_level(level), shuttle, of(level)?),
+        };
+        let (a0, a1) = self.bounds(i);
+        let into = (done as f32 / of.max(1) as f32).clamp(0.0, 1.0);
+        (level > 0 && i < self.n).then_some(a0 + (a1 - a0) * into)
     }
 
     /// Where gap `k` is, in turns: the middle of it, between segment
@@ -307,7 +318,7 @@ pub struct Mark {
     pub at: f32,
     pub on_gap: bool,
     pub text: String,
-    pub standard: Score,
+    pub standard: Point,
     pub done: bool,
     /// The runner's personal best on this test type, not a role's
     /// standard ([`pb_mark`]).
@@ -318,18 +329,25 @@ pub struct Mark {
 /// running, once the shuttles completed so far reach it; done, by its
 /// result's score (none while that's still to come from the watch); never
 /// ready or counting down.
-pub fn achieved(s: &Snapshot, standard: Score) -> bool {
+pub fn achieved(s: &Snapshot, standard: Point) -> bool {
     let reached = match (s.phase, &s.result) {
         // (A step back comes after a level run to its end.)
-        (Phase::Running, _) if s.back_from.is_some() => Score {
-            level: s.back_from.unwrap_or_default() + 1,
-            shuttle: 0,
+        (Phase::Running, _) if s.back_from.is_some() => Point {
+            score: Score {
+                level: s.back_from.unwrap_or_default() + 1,
+                shuttle: 0,
+            },
+            back: s.shuttle,
         },
-        (Phase::Running, _) => Score {
-            level: s.level,
-            shuttle: s.shuttle,
+        // (And a level after all of the step back before it.)
+        (Phase::Running, _) => Point {
+            score: Score {
+                level: s.level,
+                shuttle: s.shuttle,
+            },
+            back: u32::MAX,
         },
-        (Phase::Done, Some(r)) if !r.unheard => r.score,
+        (Phase::Done, Some(r)) if !r.unheard => r.point(),
         _ => return false,
     };
     standard <= reached
@@ -353,16 +371,17 @@ pub fn inner_marks(seg: Segments) -> Vec<Mark> {
 pub fn inner_marks_of(shuttles: &[u32], seg: Segments, labels: &[Label]) -> Vec<Mark> {
     let marks = labels
         .iter()
-        .filter(|l| l.level >= 1 && l.level <= seg.levels())
+        .filter(|l| l.level >= 1)
         .filter_map(|l| {
             let of = *shuttles.get(l.level as usize - 1)?;
+            let standard = Point::from(Score {
+                level: l.level,
+                shuttle: l.shuttle.min(of),
+            });
             Some(Mark {
-                at: seg.level_at(l.level, l.shuttle, of),
+                at: seg.point_at(standard, shuttles)?,
                 on_gap: false,
-                standard: Score {
-                    level: l.level,
-                    shuttle: l.shuttle.min(of),
-                },
+                standard,
                 text: l.text(),
                 done: false,
                 pb: false,
@@ -400,10 +419,10 @@ pub fn outer_marks(level: u32, seg: Segments, labels: &[Label]) -> Vec<Mark> {
             .map(|l| Mark {
                 at: l.shuttle.min(seg.n) as f32 / seg.n.max(1) as f32,
                 on_gap: true,
-                standard: Score {
+                standard: Point::from(Score {
                     level: l.level,
                     shuttle: l.shuttle.min(seg.n),
-                },
+                }),
                 text: l.text(),
                 done: false,
                 pb: false,
@@ -412,19 +431,15 @@ pub fn outer_marks(level: u32, seg: Segments, labels: &[Label]) -> Vec<Mark> {
     )
 }
 
-/// The runner's personal best (`pb`, the best result's score on the test
+/// The runner's personal best (`pb`, how far the best result got on the test
 /// type being run) on the whole test's ring (`seg`), for a test
 /// whose levels have `shuttles` each: where the fill is when the test
 /// reaches it, as a standard's mark is ([`inner_marks_of`]), written
-/// "PB 9.4". `None` when the ring doesn't show its level (it grows to it as
+/// "PB 9.4", or "PB 8.0+3" in a step back. `None` when the ring doesn't show its level (it grows to it as
 /// the test does) or it's no score at all.
-pub fn pb_mark(shuttles: &[u32], seg: Segments, pb: Score) -> Option<Mark> {
-    if pb.level == 0 || pb.level > seg.levels() {
-        return None;
-    }
-    let of = *shuttles.get(pb.level as usize - 1)?;
+pub fn pb_mark(shuttles: &[u32], seg: Segments, pb: Point) -> Option<Mark> {
     Some(Mark {
-        at: seg.level_at(pb.level, pb.shuttle, of),
+        at: seg.point_at(pb, shuttles)?,
         on_gap: false,
         text: format!("{PB} {}", pb.text()),
         standard: pb,
@@ -956,7 +971,7 @@ pub struct Middle<'a> {
 pub fn place(
     labels: &[Label],
     s: &Snapshot,
-    pb: Option<Score>,
+    pb: Option<Point>,
     outer: Ring,
     inner: Ring,
     font: &Measure<'_>,
@@ -1290,7 +1305,7 @@ mod tests {
             at: 0.0,
             on_gap: false,
             text: String::new(),
-            standard: Score::default(),
+            standard: Point::default(),
             done: false,
             pb: false,
         }
@@ -1370,14 +1385,29 @@ mod tests {
         // 1, 2, 1, 3, 1, 4, 2, 5: level 4's is the sixth, 5's the eighth.
         let seg = Segments::alternating(5, false, Alt::default(), 100.0, 2.0);
         let shuttles = tables::shuttles(20, p);
-        let at = |level, shuttle| pb_mark(&shuttles, seg, Score { level, shuttle }).map(|m| m.at);
+        let at =
+            |level, shuttle| pb_mark(&shuttles, seg, Score { level, shuttle }.into()).map(|m| m.at);
         assert_eq!(at(5, 0), Some(seg.bounds(5).1), "before the step back");
         assert_eq!(at(1, 0), Some(seg.bounds(0).0));
         let (a0, a1) = seg.bounds(7);
         let half = shuttles[4] / 2;
         let into = half as f32 / shuttles[4] as f32;
         assert_eq!(at(5, half), Some(a0 + (a1 - a0) * into));
-        assert_eq!(at(6, 0), None, "not on the ring yet");
+        assert_eq!(at(6, 0), Some(a1), "as level 5 ends");
+        assert_eq!(at(6, 1), None, "not on the ring yet");
+        // In a step back: 3 of the 4 shuttles of the one after level 4 (to
+        // level 2), and not on the ring after the last level it shows
+        // unless that's being run.
+        let back = |seg, level, back| {
+            let score = Score { level, shuttle: 0 };
+            pb_mark(&shuttles, seg, Point { score, back })
+        };
+        let m = back(seg, 5, 3).unwrap();
+        let (b0, b1) = seg.bounds(6);
+        assert_eq!((m.at, m.text.as_str()), (b0 + (b1 - b0) * 0.75, "PB 5.0+3"));
+        assert_eq!(back(seg, 6, 2), None);
+        let past = Segments::alternating(5, true, Alt::default(), 100.0, 2.0);
+        assert!(back(past, 6, 2).unwrap().at > past.bounds(7).1);
         // The police roles' of level 5, all of those on it, in its segment.
         let marks = inner_marks(seg);
         assert!(!marks.is_empty());
@@ -1591,10 +1621,10 @@ mod tests {
         // ring of 10 levels: in level 9's segment, 4/11 of the way.
         let shuttles = tables::shuttles(20, Prog::STANDARD);
         let seg = Segments::new(10, 120.0, 2.0);
-        let pb = Score {
+        let pb = Point::from(Score {
             level: 9,
             shuttle: 4,
-        };
+        });
         let m = pb_mark(&shuttles, seg, pb).unwrap();
         let (a0, a1) = seg.bounds(8);
         assert!(close(m.at, a0 + (a1 - a0) * 4.0 / 11.0), "{}", m.at);
@@ -1603,12 +1633,12 @@ mod tests {
         assert_eq!(pb_mark(&shuttles, Segments::new(8, 120.0, 2.0), pb), None);
         assert!(pb_mark(&shuttles, Segments::new(9, 120.0, 2.0), pb).is_some());
         // No score at all: none.
-        assert_eq!(pb_mark(&shuttles, seg, Score::default()), None);
+        assert_eq!(pb_mark(&shuttles, seg, Point::default()), None);
         // An edited score past its level's shuttles: at the level's end.
-        let past = Score {
+        let past = Point::from(Score {
             level: 2,
             shuttle: 20,
-        };
+        });
         assert!(close(
             pb_mark(&shuttles, seg, past).unwrap().at,
             seg.bounds(1).1
@@ -1620,10 +1650,10 @@ mod tests {
         with_font(font_size(15.0), |font| {
             with_middle(340.0, &[], |middle| {
                 let (outer, inner) = rings(340.0, 9, 10);
-                let pb = Some(Score {
+                let pb = Some(Point::from(Score {
                     level: 6,
                     shuttle: 3,
-                });
+                }));
                 let at = |level, shuttle| shown(Prog::STANDARD, Phase::Running, level, shuttle);
                 // The roles off: the personal best alone, inside the ring.
                 let l = place(&[], &at(5, 6), pb, outer, inner, font, middle);
@@ -1806,7 +1836,7 @@ mod tests {
             level: 5,
             shuttle: 6,
         };
-        assert_eq!(marks[1].standard, at_end);
+        assert_eq!(marks[1].standard, at_end.into());
         let outer = outer_marks(5, Segments::new(6, 150.0, 2.0), &police());
         let texts: Vec<&str> = outer.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(
@@ -2207,10 +2237,10 @@ mod tests {
 
     #[test]
     fn a_standard_is_achieved_once_its_shuttle_is_completed() {
-        let officers = Score {
+        let officers = Point::from(Score {
             level: 5,
             shuttle: 4,
-        };
+        });
         let at = |phase, l, s| achieved(&shown(Prog::POLICE, phase, l, s), officers);
         // Running: the shuttle before, no; the shuttle itself just
         // completed, and anything after it, yes.
@@ -2232,10 +2262,10 @@ mod tests {
         assert!(!at(Phase::Ready, 5, 4));
         assert!(!at(Phase::Countdown, 6, 0));
         // Any standard, 1.1 say: once its shuttle is completed, not before.
-        let first = Score {
+        let first = Point::from(Score {
             level: 1,
             shuttle: 1,
-        };
+        });
         let s = |l, sh| shown(Prog::POLICE, Phase::Running, l, sh);
         assert!(!achieved(&s(1, 0), first) && achieved(&s(1, 1), first));
     }

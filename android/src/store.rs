@@ -94,7 +94,7 @@
 
 use crate::beeplog;
 use crate::link::{self, Hist};
-use crate::tables::{self, Alt, Prog, Score};
+use crate::tables::{self, Alt, Point, Prog, Score};
 use crate::targets::Target;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -157,9 +157,20 @@ impl Entry {
         self.tm & link::TM_ON != 0
     }
 
-    /// The result as `level.shuttle`: "9.4".
+    /// How far it got: its score, and the shuttles run of a step back it
+    /// was stopped in (alternating levels), by its distance.
+    pub fn point(&self) -> Point {
+        let score = Score {
+            level: self.l,
+            shuttle: self.s,
+        };
+        Point::of(self.m, self.p, score, self.d)
+    }
+
+    /// The result as `level.shuttle`, "9.4", or "8.0+3" stopped 3 shuttles
+    /// into the step back after level 7.
     pub fn score_text(&self) -> String {
-        format!("{}.{}", self.l, self.s)
+        self.point().text()
     }
 
     /// Shuttles completed in all (`crate::tables::total_shuttles`).
@@ -1148,14 +1159,10 @@ impl Store {
             .collect()
     }
 
-    /// The personal best on tests of `kind`: the score of its best result
+    /// The personal best on tests of `kind`: how far its best result got
     /// ([`Store::bests`], an edited score's), `None` with none.
-    pub fn personal_best(&self, kind: Kind) -> Option<crate::tables::Score> {
-        let e = self.best_entries().remove(&kind)?;
-        Some(crate::tables::Score {
-            level: e.l,
-            shuttle: e.s,
-        })
+    pub fn personal_best(&self, kind: Kind) -> Option<Point> {
+        Some(self.best_entries().remove(&kind)?.point())
     }
 
     /// [`Store::bests`]' entries.

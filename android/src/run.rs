@@ -100,7 +100,7 @@
 
 use crate::link::{self, Ended, Live, LiveRun};
 use crate::store::{Entry, Say, Store, TestSettings, WatchState};
-use crate::tables::{self, Boundary, Prog, Score};
+use crate::tables::{self, Boundary, Point, Prog, Score};
 use crate::turns::{Motion, OnYou, Turned, Turns};
 
 /// How often `beeptest-live` goes again while the Test page shows, s.
@@ -462,6 +462,14 @@ pub struct Finished {
     /// The treadmill setting it ran on (0 off one), as the snapshot's
     /// `tm`: what Done says of it, whatever Settings has since.
     pub tm: u32,
+}
+
+impl Finished {
+    /// How far it got: its score, and the shuttles run of a step back it
+    /// was stopped in.
+    pub fn point(&self) -> Point {
+        Point::of(self.m, self.p, self.score, self.dist)
+    }
 }
 
 /// Turn detection's count, as the Test page shows it.
@@ -1706,13 +1714,14 @@ fn role_boundaries(m: u32, p: Prog, labels: &[crate::targets::Label]) -> Vec<(us
 /// The boundary of an `m` metre test at speeds `p` at which it passes
 /// personal best `pb`: its own shuttle's end, where the ring's fill
 /// crosses the PB line (a 9.4 as 9.4 is completed; a 7.0, as level 6
-/// ends). `None` for a best of the whole test (nothing past it), or none
+/// ends; a 7.0+2, two shuttles into the step back after it). `None` for a best of the whole test (nothing past it), or none
 /// (0.0).
-fn pb_boundary(m: u32, p: Prog, pb: Score) -> Option<usize> {
+fn pb_boundary(m: u32, p: Prog, pb: Point) -> Option<usize> {
+    let Point { score, back } = pb;
     let tab = tables::shuttles(tables::course_for(m, p), p);
-    let i = (pb.level as usize).checked_sub(1)?;
+    let i = (score.level as usize).checked_sub(1)?;
     let of = *tab.get(i)?;
-    let done = tables::total_shuttles(m, pb.level, pb.shuttle.min(of), p);
+    let done = tables::total_shuttles(m, score.level, score.shuttle.min(of), p) + back;
     let last = tab.len() as u32;
     let total = tables::total_shuttles(m, last, *tab.last()?, p);
     (done > 0 && done < total).then_some(done as usize)
@@ -3099,10 +3108,10 @@ mod tests {
         );
         assert_eq!(
             t.store.personal_best((20, p, 0)),
-            Some(Score {
+            Some(Point::from(Score {
                 level: 3,
                 shuttle: 2
-            })
+            }))
         );
         // The next: the bell as 3.2 is completed, not before.
         let dir = t._dir;
@@ -3147,7 +3156,7 @@ mod tests {
         let p = Prog::STANDARD;
         let tab = tables::shuttles(20, p);
         let before = |l: usize| tab[..l - 1].iter().sum::<u32>() as usize;
-        let at = |level, shuttle| pb_boundary(20, p, Score { level, shuttle });
+        let at = |level, shuttle| pb_boundary(20, p, Score { level, shuttle }.into());
         assert_eq!(at(9, 4), Some(before(9) + 4));
         assert_eq!(at(7, 0), Some(before(7)));
         assert_eq!(at(1, 1), Some(1));
@@ -4265,7 +4274,7 @@ mod tests {
             names: vec!["A".into()],
         };
         assert_eq!(role_boundaries(20, p, &[label]), [(33, vec!["A".into()])]);
-        let pb = |level, shuttle| pb_boundary(20, p, Score { level, shuttle });
+        let pb = |level, shuttle| pb_boundary(20, p, Score { level, shuttle }.into());
         assert_eq!((pb(4, 2), pb(4, 0)), (Some(33), Some(27)));
         assert_eq!((pb(21, 16), pb(0, 0)), (None, None));
         // Stopped in the step back after it: 5.0, and what was run.
@@ -4281,5 +4290,14 @@ mod tests {
         let at = format!("{:.1},0,0,2,0,800.0\n", tables::level_end(20, 4, p));
         assert!(log.contains(&at), "{at}: {log}");
         assert_eq!(entry.total_shuttles(), 40, "5.0: as level 4 ends");
+        // That's further than 5.0: the personal best is 2 shuttles into the
+        // step back, and is passed there.
+        assert_eq!(
+            (done.point().text(), entry.score_text()),
+            ("5.0+2".into(), "5.0+2".into())
+        );
+        let pb = t.store.personal_best((20, p, 0)).unwrap();
+        assert_eq!(pb, entry.point());
+        assert_eq!(pb_boundary(20, p, pb), Some(42));
     }
 }

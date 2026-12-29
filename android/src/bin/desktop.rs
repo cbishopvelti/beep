@@ -421,6 +421,9 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                 beep: None,
             });
             if page == "test-alternating" {
+                // A best stopped 3 shuttles into the step back after level
+                // 8, for its line on the ring.
+                keep_alternating(store, 86_400, 101);
                 app.open(Page::Test);
             } else {
                 app.open(Page::Settings);
@@ -432,15 +435,11 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         // A test of alternating levels kept, stopped in the step back
         // after level 7.
         "results-alternating" | "result-alternating" => {
-            let start = beep_android::health::now_s() - 3600;
-            let (log, mut entry) =
-                beep_android::ui::demo::test_log(start, 20, alternating(), 87, false, 7);
-            entry.f = run::phone_log_name(start * 1000);
-            let _ = store.add_phone_result(&entry, &log);
+            let f = keep_alternating(store, 3600, 85);
             app.open(if page == "results-alternating" {
                 Page::Results
             } else {
-                Page::Result(entry.f)
+                Page::Result(f)
             });
         }
         // The UK police test, its roles' standards on the rings.
@@ -569,6 +568,17 @@ fn mid_level() -> f64 {
 /// Alternating levels as they're set at first, on the standard speeds.
 fn alternating() -> Prog {
     Prog::STANDARD.with_alt(Some(tables::Alt::default()))
+}
+
+/// Keeps a 20 m test of [`alternating`] run `ago` seconds ago, stopped after
+/// `shuttles`: its log's name.
+fn keep_alternating(store: &beep_android::store::Store, ago: i64, shuttles: u32) -> String {
+    let start = beep_android::health::now_s() - ago;
+    let (log, mut entry) =
+        beep_android::ui::demo::test_log(start, 20, alternating(), shuttles, false, 7);
+    entry.f = run::phone_log_name(start * 1000);
+    let _ = store.add_phone_result(&entry, &log);
+    entry.f
 }
 
 /// Seconds into a 20 m test of [`alternating`] that are in the step back to
