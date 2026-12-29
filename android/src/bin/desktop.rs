@@ -26,7 +26,8 @@
 //!
 //! - `BEEP_PAGE`: the page to open: `results`, `progress` (Results' chart
 //!   on its own page), `progress-3m` (that over the last 3 months, the
-//!   newest result's dot tapped), `result` (the newest with
+//!   newest result's dot tapped), `progress-shared` (over all time, with
+//!   tests over one another, which share a dot), `result` (the newest with
 //!   its log), `result-gps`, `result-arriving`, `result-nolog`, `delete`
 //!   (a result with Delete's confirm), `menu`, `watch`, `watch-app` (a
 //!   watch that has never said which Beep Test it has, with the button
@@ -391,6 +392,12 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         // The progress chart on its own page, over all the results, or
         // the last 3 months with the newest one's dot tapped.
         "progress" => app.show_progress(beep_android::ui::progress::Range::All, false),
+        // It with tests over one another, which share a dot.
+        "progress-shared" => {
+            let now = beep_android::health::now_s();
+            let _ = beep_android::ui::demo::share_dots(store, now);
+            app.show_progress(beep_android::ui::progress::Range::All, true);
+        }
         "progress-3m" => app.show_progress(beep_android::ui::progress::Range::Months3, true),
         "menu" => {
             app.open(Page::Results);

@@ -228,53 +228,41 @@ defmodule Beep.Results.TestType do
     end
   end
 
-  @accent "#4f7cff"
-  @course_15 "#e87a2e"
-  @police_blue "#2b4fb8"
-  @other_20 ["#8e5ce0", "#1fa59a", "#009cc8"]
-  @other_15 ["#c84cb4", "#9a8a1c", "#c08c00"]
-  @other ["#3a9ad9", "#a86a3c", "#e06a9a", "#4ca04c"]
-  @alternating ["#b83fa8", "#3f7d3a", "#c98a12", "#7a4a2e"]
-  @treadmill ["#5e7288", "#2f8f6f", "#b0563a", "#9c4f7a", "#6b8e23", "#8a7048"]
+  # The types' colours (`chart::PALETTE`): blue, orange, green, magenta, turquoise, purple, red,
+  # gold, pink and brown, chosen to be told apart as small dots, the first ones the furthest apart.
+  @palette ~w(#2f6fed #f07a1a #1b7f2a #d21fa4 #12c4b0 #7429b0 #c4161c #dcb400 #f58ac6 #6b4a1e)
+  # The palette's first three are kept for these, while the others last.
+  @own_colors %{
+    {20, {:preset, 0}, 0} => 0,
+    {15, {:preset, 0}, 0} => 1,
+    {15, {:preset, @police}, 0} => 2
+  }
 
   @doc """
-  The colour of the type's dots (`chart::kind_color`), as `#rrggbb`: the 20 m standard test the
-  phone's accent blue, 15 m orange, the police test a police blue, the other presets each their
-  own, other courses and custom speeds one of four, alternating levels one of four more, and on a
-  treadmill one of six.
+  Each type's colour (`chart::kind_colors`), `%{type => "#rrggbb"}`, for `types` in the order they
+  were first run: 20 m blue, 15 m orange and the police test green, and every other type the first
+  colour no type before it has, so no two are alike until there are more than ten (then the
+  colours go round again). Give it every type the account has, not only the ones on show: a type
+  then keeps its colour whatever the filter, and a new one doesn't change the others'.
   """
-  def color({m, p, 0}), do: series_color(m, p)
-
-  def color({m, p, tm}) do
-    own =
-      case fixed(tm) do
-        nil -> div(rem(tm, 8), 2)
-        f -> 4 + div(f, 5)
-      end
-
-    other = if(m != 20, do: 1, else: 0) + if(p != {:preset, 0}, do: 1, else: 0)
-    Enum.at(@treadmill, rem(own + other, length(@treadmill)))
+  def colors(types) do
+    types
+    |> Enum.uniq()
+    |> Enum.reduce({%{}, %{}}, fn type, {colors, used} ->
+      i = slot(@own_colors[type], used)
+      {Map.put(colors, type, Enum.at(@palette, i)), Map.update(used, i, 1, &(&1 + 1))}
+    end)
+    |> elem(0)
   end
 
-  defp series_color(m, {:alternating, p, back, pct}),
-    do: Enum.at(@alternating, rem(m + own_number(p) + back + div(pct, 5), length(@alternating)))
+  # The type's own colour if nothing has it, or the least used, those nobody owns first.
+  defp slot(own, used) when own != nil and not is_map_key(used, own), do: own
 
-  defp series_color(_m, {:preset, i}) when i in [@police, @police_doc], do: @police_blue
-  defp series_color(20, {:preset, i}) when i in [1, 2], do: Enum.at(@other_20, i - 1)
-  defp series_color(15, {:preset, i}) when i in [1, 2], do: Enum.at(@other_15, i - 1)
-  defp series_color(20, {:preset, 4}), do: Enum.at(@other_20, 2)
-  defp series_color(15, {:preset, 4}), do: Enum.at(@other_15, 2)
-  defp series_color(15, {:preset, _}), do: @course_15
-  defp series_color(20, {:preset, _}), do: @accent
-
-  defp series_color(m, p), do: Enum.at(@other, rem(m + own_number(p), length(@other)))
-
-  # A number of the speeds' own, to pick a colour by (`chart::own_number`).
-  defp own_number({:preset, i}), do: i
-  defp own_number({:custom, start, inc}), do: trunc(start * 100.0 + inc * 7.0)
-
-  defp own_number({:table, _, levels}),
-    do: levels |> Enum.map(fn {v, n} -> trunc(v * 100.0) + n end) |> Enum.sum()
+  defp slot(_own, used) do
+    n = map_size(@own_colors)
+    free = Enum.to_list(n..(length(@palette) - 1)) ++ Enum.to_list(0..(n - 1))
+    Enum.min_by(free, &Map.get(used, &1, 0))
+  end
 
   @doc """
   The order the phone lists types in (`chart::progress_series`): 20 m, then 15 m, then other

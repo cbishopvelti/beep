@@ -87,7 +87,7 @@ fn the_chart_opens_on_its_own_page_with_a_range_and_its_dots_results() {
     let newest = store.results().into_iter().next().unwrap();
     assert_eq!(
         harness.state().progress_state(),
-        (Range::Months3, Some(newest.entry.f.as_str()))
+        (Range::Months3, std::slice::from_ref(&newest.entry.f))
     );
     assert!(
         harness
@@ -108,7 +108,7 @@ fn the_chart_opens_on_its_own_page_with_a_range_and_its_dots_results() {
     assert!(on(&harness, "3 months"));
     assert_eq!(
         harness.state().progress_state().1,
-        Some(newest.entry.f.as_str())
+        std::slice::from_ref(&newest.entry.f)
     );
     harness.get_by_label("Back").click();
     harness.run_steps(3);
@@ -122,4 +122,24 @@ fn the_chart_opens_on_its_own_page_with_a_range_and_its_dots_results() {
     assert!(harness.state_mut().back());
     harness.run_steps(3);
     assert_eq!(harness.state().page(), &Page::Results);
+
+    // A dot two tests share: the newest one's, at the chart's right end,
+    // with another type's on it. A tap on it shows both.
+    ui::demo::share_dots(&store, now).unwrap();
+    harness.state_mut().show_progress(Range::All, false);
+    harness.run_steps(3);
+    let chart = harness.get_by_label("Progress chart").rect();
+    let mut y = chart.top();
+    while harness.state().progress_state().1.is_empty() {
+        assert!(y < chart.bottom(), "no dot at the chart's right end");
+        let at = egui::pos2(chart.right() - 9.0, y);
+        harness.hover_at(at);
+        harness.drag_at(at);
+        harness.drop_at(at);
+        harness.run_steps(3);
+        y += 10.0;
+    }
+    let picked = harness.state().progress_state().1.to_vec();
+    assert_eq!(picked.len(), 2, "{picked:?}");
+    assert_eq!(harness.get_all_by_label_contains("Result ").count(), 2);
 }

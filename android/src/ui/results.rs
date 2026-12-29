@@ -203,7 +203,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let types = test_types(&app.view.results);
     app.results.keep(&types);
     if types.len() >= 2
-        && let Some(tap) = type_filter(ui, &types, &app.results.filter)
+        && let Some(tap) = type_filter(ui, &app.view.results, &types, &app.results.filter)
     {
         app.results.tap(tap, &types);
     }
@@ -240,7 +240,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             if types.len() < 2 {
                 let items: Vec<_> = series
                     .iter()
-                    .map(|s| (chart::kind_color(s.kind()), chart::kind_label(s.kind())))
+                    .map(|s| (s.color, chart::kind_label(s.kind())))
                     .collect();
                 chart::legend(ui, &items);
             }
@@ -271,7 +271,7 @@ pub struct State {
     /// In the order they were picked; empty for all of them.
     pub filter: Vec<Kind>,
     pub range: super::progress::Range,
-    pub picked: Option<String>,
+    pub picked: Vec<String>,
 }
 
 /// A chip of the filter tapped ([`type_filter`]).
@@ -387,7 +387,14 @@ pub(crate) fn treadmill_short(tm: u32) -> Option<String> {
 /// dots on the chart, so it's the chart's key too; as many types lit as
 /// are picked (`on`, none for All). Small chips ([`chip::FILTER`]), close
 /// together, so a phone's width holds most of them. What was tapped.
-pub(super) fn type_filter(ui: &mut egui::Ui, types: &[Kind], on: &[Kind]) -> Option<Tap> {
+/// `results` are all there are, which the colours go by.
+pub(super) fn type_filter(
+    ui: &mut egui::Ui,
+    results: &[TestResult],
+    types: &[Kind],
+    on: &[Kind],
+) -> Option<Tap> {
+    let colors = chart::kind_colors(results);
     let mut tapped = None;
     filter_row(ui, |ui| {
         if chip::choice(ui, ALL, on.is_empty(), chip::FILTER).clicked() {
@@ -395,7 +402,10 @@ pub(super) fn type_filter(ui: &mut egui::Ui, types: &[Kind], on: &[Kind]) -> Opt
         }
         for &k in types {
             let text = type_label(k);
-            let dot = chart::kind_color(k);
+            let dot = colors
+                .iter()
+                .find(|c| c.0 == k)
+                .map_or(chart::PALETTE[0], |c| c.1);
             if chip::choice_dot(ui, &text, on.contains(&k), chip::FILTER, dot).clicked() {
                 tapped = Some(Tap::Type(k));
             }
