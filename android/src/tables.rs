@@ -1083,6 +1083,23 @@ pub fn stages(m: u32, p: Prog) -> Vec<Stage> {
     out
 }
 
+/// When each of the [`stages`] starts, seconds after the start of the test,
+/// and how long it takes: the same sums as [`position`].
+pub fn stage_spans(m: u32, p: Prog) -> Vec<(f64, f64)> {
+    let m = course_for(m, p);
+    let mut at = 0.0;
+    stages(m, p)
+        .iter()
+        .map(|s| {
+            let (from, d) = (at, shuttle_time(m, s.level, p));
+            for _ in 0..s.shuttles {
+                at += d;
+            }
+            (from, at - from)
+        })
+        .collect()
+}
+
 /// When `level` starts, seconds after the start of the test on an `m` metre
 /// course in progression `p`: 0 for level 1, the end of the last level for
 /// one past the table. With alternating levels, when it starts as a new

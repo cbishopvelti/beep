@@ -151,6 +151,9 @@ A step back starts with the 3 buzzes of any level, and the phone says "Back to l
 level has no step back after it. **Only the new levels score**: stopping in the step back after
 level 5 scores 6.0, as level 5 was run to its end. The distance and time count every shuttle run.
 
+On the phone's Test page the inner ring, the whole test's, shows the levels in the order you run
+them, each step back a shorter segment of its own.
+
 A test that alternates has its own results: they're compared, and have a personal best, only with
 tests on the same course and speeds that alternate the same way, with a filter chip of their own
 ("20 m · Alternating").

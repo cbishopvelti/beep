@@ -71,7 +71,8 @@
 //!
 //! **The numbers** ([`numbers`]), with any test: each segment of the outer
 //! ring has its shuttle's number in its middle, and each of the innermost
-//! its level's, written along the ring as the labels are, in the same
+//! its level's (with alternating levels, the level stepped back to in a
+//! step back's), written along the ring as the labels are, in the same
 //! font; none where it would be over a label's text or a label's tick
 //! ([`label_spans`], [`tick_spans`]), or wouldn't fit its segment.
 //!
@@ -79,7 +80,7 @@
 //! [`paint`], [`paint_spokes`] and [`paint_glyphs`].
 
 use crate::run::{Phase, Snapshot};
-use crate::tables::{self, Score};
+use crate::tables::{self, Alt, Score};
 use crate::targets::Label;
 use egui::{Color32, FontId, Pos2, Rect, Vec2};
 use std::f32::consts::{PI, TAU};
@@ -131,13 +132,23 @@ pub fn font_size(w: f32) -> Option<f32> {
 
 /// A ring's segments as the Test page draws them: `n` of them, with `gap`
 /// (a fraction of a turn) between each two. Gap `k` (1 to `n`) is the one at
-/// `k / n` of a turn, between segment `k - 1` and segment `k` (gap `n` is
-/// at twelve o'clock).
+/// `k / n` of a turn ([`Segments::edge`]), between segment `k - 1` and
+/// segment `k` (gap `n` is at twelve o'clock).
+///
+/// With alternating levels (`alt`) the whole test's ring has a segment each
+/// time a level is run, in that order (`tables::stages`): level 1, level 2,
+/// a step back, level 3, a step back... A step back's is as much shorter as
+/// it runs of its level, but never under [`BACK_LEAST`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Segments {
     pub n: u32,
     pub gap: f32,
+    pub alt: Option<Alt>,
 }
+
+/// The shortest a step back's segment is, of a level's: its number still
+/// fits on the usual ring.
+const BACK_LEAST: f32 = 0.35;
 
 impl Segments {
     /// `n` segments on a ring of radius `r` with gaps `gap_px` points long
@@ -146,15 +157,90 @@ impl Segments {
         Segments {
             n,
             gap: (gap_px / (r * TAU)).min(0.3 / n as f32),
+            alt: None,
         }
+    }
+
+    /// The whole test's ring of `levels` levels alternating as `alt`, to the
+    /// end of the last of them, or with `past` of the step back after it.
+    pub fn alternating(levels: u32, past: bool, alt: Alt, r: f32, gap_px: f32) -> Segments {
+        let mut seg = Segments {
+            n: 0,
+            gap: 0.0,
+            alt: Some(alt),
+        };
+        seg.n = seg.of_level(levels) + 1 + u32::from(past && levels > 1);
+        let least = seg.back_share() / seg.units(seg.n);
+        seg.gap = (gap_px / (r * TAU)).min(0.3 * least);
+        seg
+    }
+
+    /// How long a step back's segment is, of a level's.
+    fn back_share(self) -> f32 {
+        self.alt
+            .map_or(1.0, |a| (f32::from(a.pct) / 100.0).max(BACK_LEAST))
+    }
+
+    /// How long the first `k` segments are, in levels.
+    fn units(self, k: u32) -> f32 {
+        if self.alt.is_none() {
+            return k as f32;
+        }
+        // (Segments 2, 4, 6... are the steps back.)
+        let backs = k.saturating_sub(1) / 2;
+        (k - backs) as f32 + backs as f32 * self.back_share()
+    }
+
+    /// Which segment `level` run as a new one is.
+    pub fn of_level(self, level: u32) -> u32 {
+        match level {
+            0 | 1 => 0,
+            l if self.alt.is_some() => 2 * l - 3,
+            l => l - 1,
+        }
+    }
+
+    /// The number of segment `i`: its place, or with alternating levels the
+    /// level it is.
+    pub fn number(self, i: u32) -> u32 {
+        match self.alt {
+            Some(alt) if i >= 2 && i.is_multiple_of(2) => alt.level(i / 2 + 1),
+            Some(_) if i > 0 => (i + 3) / 2,
+            _ => i + 1,
+        }
+    }
+
+    /// How many levels it shows, each once.
+    pub fn levels(self) -> u32 {
+        if self.alt.is_some() {
+            (self.n + 2) / 2
+        } else {
+            self.n
+        }
+    }
+
+    /// Where the test is on the whole test's ring at `shuttle` of `level`'s
+    /// `of`. With alternating levels, a level's start (its 0, scored as the
+    /// level before ends) is before the step back between the two.
+    fn level_at(self, level: u32, shuttle: u32, of: u32) -> f32 {
+        if self.alt.is_some() && shuttle == 0 && level > 1 {
+            return self.bounds(self.of_level(level - 1)).1;
+        }
+        let (a0, a1) = self.bounds(self.of_level(level));
+        a0 + (a1 - a0) * (shuttle as f32 / of.max(1) as f32).clamp(0.0, 1.0)
+    }
+
+    /// Where gap `k` is, in turns: the middle of it, between segment
+    /// `k - 1` and segment `k`.
+    pub fn edge(self, k: u32) -> f32 {
+        self.units(k) / self.units(self.n)
     }
 
     /// Segment `i`'s ends, from and to, in turns, its gaps all open.
     pub fn bounds(self, i: u32) -> (f32, f32) {
-        let n = self.n as f32;
         (
-            i as f32 / n + self.gap / 2.0,
-            (i + 1) as f32 / n - self.gap / 2.0,
+            self.edge(i) + self.gap / 2.0,
+            self.edge(i + 1) - self.gap / 2.0,
         )
     }
 
@@ -162,15 +248,14 @@ impl Segments {
     /// the middle of a closed gap beside it.
     pub fn ends(self, i: u32, closed: &[u32]) -> (f32, f32) {
         let (a0, a1) = self.bounds(i);
-        let n = self.n as f32;
         (
             if closed.contains(&i) {
-                i as f32 / n
+                self.edge(i)
             } else {
                 a0
             },
             if closed.contains(&(i + 1)) {
-                (i + 1) as f32 / n
+                self.edge(i + 1)
             } else {
                 a1
             },
@@ -198,16 +283,10 @@ impl Segments {
     /// The segment `turn` is on (with the gaps `closed` closed), or `None`
     /// in a gap.
     pub fn at(self, turn: f32, closed: &[u32]) -> Option<u32> {
-        let i = ((turn * self.n as f32).floor().max(0.0) as u32).min(self.n.saturating_sub(1));
-        // Near an end, the segment either side.
-        [i.checked_sub(1), Some(i), Some(i + 1)]
-            .into_iter()
-            .flatten()
-            .filter(|&j| j < self.n)
-            .find(|&j| {
-                let (e0, e1) = self.ends(j, closed);
-                (e0..=e1).contains(&turn)
-            })
+        (0..self.n).find(|&j| {
+            let (e0, e1) = self.ends(j, closed);
+            (e0..=e1).contains(&turn)
+        })
     }
 }
 
@@ -267,20 +346,18 @@ pub fn inner_marks(seg: Segments) -> Vec<Mark> {
     )
 }
 
-/// The targets `labels` on the whole test's ring of `seg.n` levels, for a
+/// The targets `labels` on the whole test's ring (`seg`), for a
 /// test whose levels have `shuttles` each: each whose level it shows, in
 /// its level's segment at the fraction of it the target's shuttles are (at
 /// its end for one past them).
 pub fn inner_marks_of(shuttles: &[u32], seg: Segments, labels: &[Label]) -> Vec<Mark> {
     let marks = labels
         .iter()
-        .filter(|l| l.level >= 1 && l.level <= seg.n)
+        .filter(|l| l.level >= 1 && l.level <= seg.levels())
         .filter_map(|l| {
             let of = *shuttles.get(l.level as usize - 1)?;
-            let (a0, a1) = seg.bounds(l.level - 1);
-            let into = (l.shuttle as f32 / of.max(1) as f32).clamp(0.0, 1.0);
             Some(Mark {
-                at: a0 + (a1 - a0) * into,
+                at: seg.level_at(l.level, l.shuttle, of),
                 on_gap: false,
                 standard: Score {
                     level: l.level,
@@ -336,20 +413,18 @@ pub fn outer_marks(level: u32, seg: Segments, labels: &[Label]) -> Vec<Mark> {
 }
 
 /// The runner's personal best (`pb`, the best result's score on the test
-/// type being run) on the whole test's ring of `seg.n` levels, for a test
+/// type being run) on the whole test's ring (`seg`), for a test
 /// whose levels have `shuttles` each: where the fill is when the test
 /// reaches it, as a standard's mark is ([`inner_marks_of`]), written
 /// "PB 9.4". `None` when the ring doesn't show its level (it grows to it as
 /// the test does) or it's no score at all.
 pub fn pb_mark(shuttles: &[u32], seg: Segments, pb: Score) -> Option<Mark> {
-    if pb.level == 0 || pb.level > seg.n {
+    if pb.level == 0 || pb.level > seg.levels() {
         return None;
     }
     let of = *shuttles.get(pb.level as usize - 1)?;
-    let (a0, a1) = seg.bounds(pb.level - 1);
-    let into = (pb.shuttle as f32 / of.max(1) as f32).clamp(0.0, 1.0);
     Some(Mark {
-        at: a0 + (a1 - a0) * into,
+        at: seg.level_at(pb.level, pb.shuttle, of),
         on_gap: false,
         text: format!("{PB} {}", pb.text()),
         standard: pb,
@@ -749,8 +824,8 @@ pub fn tick_spans(spokes: &[Spoke], r: f32) -> Vec<(f32, f32)> {
     spokes.iter().map(|s| (s.at - tick, s.at + tick)).collect()
 }
 
-/// The number of each of `ring`'s segments (1 for the first, clockwise
-/// from twelve o'clock), in the segment's middle, along the ring (turned
+/// The number of each of `ring`'s segments ([`Segments::number`]: 1 for the
+/// first, clockwise from twelve o'clock), in the segment's middle, along the ring (turned
 /// over on the lower half, as the labels are): none for a segment too short
 /// for its number, or where it would be over one of `taken` (see
 /// [`label_spans`]), or with no font.
@@ -762,7 +837,8 @@ pub fn numbers(ring: Ring, font: &Measure<'_>, taken: &[(f32, f32)]) -> Vec<Numb
     let pad = NUMBER_PAD * size / per_turn;
     (0..ring.seg.n)
         .filter_map(|i| {
-            let text = (i + 1).to_string();
+            let n = ring.seg.number(i);
+            let text = n.to_string();
             let edges = (font.edges)(&text);
             let width = edges.last().copied().unwrap_or(0.0) / per_turn;
             let (a0, a1) = ring.seg.bounds(i);
@@ -793,7 +869,7 @@ pub fn numbers(ring: Ring, font: &Measure<'_>, taken: &[(f32, f32)]) -> Vec<Numb
                 })
                 .collect();
             Some(Number {
-                n: i + 1,
+                n,
                 from,
                 to,
                 glyphs,
@@ -842,10 +918,9 @@ fn whole_roles(text: &str, room: f32, edges: &dyn Fn(&str) -> Vec<f32>) -> Strin
 /// `placed` is over, in order: not the gap at a label's own mark, nor the
 /// one at twelve o'clock.
 pub fn closed_gaps(seg: Segments, placed: &[Placed]) -> Vec<u32> {
-    let n = seg.n as f32;
     (1..seg.n)
         .filter(|&k| {
-            let at = k as f32 / n;
+            let at = seg.edge(k);
             let (g0, g1) = (at - seg.gap / 2.0, at + seg.gap / 2.0);
             placed
                 .iter()
@@ -1251,6 +1326,63 @@ mod tests {
                 unheard: false,
             }),
             ..ready
+        }
+    }
+
+    /// Alternating levels on the whole test's ring: a segment each time a
+    /// level is run, numbered with it, a step back's as much shorter as it
+    /// is, round the whole ring; and the marks in the new levels' segments,
+    /// a level's 0 at the end of the one before, ahead of the step back.
+    #[test]
+    fn alternating_levels_have_a_segment_a_step_back() {
+        let p = tables::Prog::STANDARD;
+        for (back, pct) in [(2, 50), (1, 100), (20, 1), (3, 75)] {
+            let alt = Alt::new(back, pct).unwrap();
+            let p = p.with_alt(Some(alt));
+            let stages = tables::stages(20, p);
+            for levels in 1..=21 {
+                for past in [false, true] {
+                    let seg = Segments::alternating(levels, past, alt, 100.0, 2.0);
+                    let case = format!("{back} back {pct}%, {levels} levels, past {past}");
+                    assert_eq!(seg.levels(), levels, "{case}");
+                    assert_eq!((seg.edge(0), seg.edge(seg.n)), (0.0, 1.0), "{case}");
+                    let first = seg.edge(1);
+                    for i in 0..seg.n {
+                        let (a0, a1) = seg.bounds(i);
+                        assert!(a0 < a1, "{case}: segment {i}");
+                        assert_eq!(seg.at((a0 + a1) / 2.0, &[]), Some(i), "{case}");
+                        // (Past level 21 there is none, nor on the ring.)
+                        let Some(stage) = stages.get(i as usize) else {
+                            assert!(past && levels == 21, "{case}");
+                            continue;
+                        };
+                        assert_eq!(seg.number(i), stage.level, "{case}: segment {i}");
+                        let share = (seg.edge(i + 1) - seg.edge(i)) / first;
+                        let want = match stage.back_from {
+                            Some(_) => (f32::from(pct) / 100.0).max(BACK_LEAST),
+                            None => 1.0,
+                        };
+                        assert!((share - want).abs() < 1e-3, "{case}: segment {i}: {share}");
+                    }
+                }
+            }
+        }
+        // 1, 2, 1, 3, 1, 4, 2, 5: level 4's is the sixth, 5's the eighth.
+        let seg = Segments::alternating(5, false, Alt::default(), 100.0, 2.0);
+        let shuttles = tables::shuttles(20, p);
+        let at = |level, shuttle| pb_mark(&shuttles, seg, Score { level, shuttle }).map(|m| m.at);
+        assert_eq!(at(5, 0), Some(seg.bounds(5).1), "before the step back");
+        assert_eq!(at(1, 0), Some(seg.bounds(0).0));
+        let (a0, a1) = seg.bounds(7);
+        let half = shuttles[4] / 2;
+        let into = half as f32 / shuttles[4] as f32;
+        assert_eq!(at(5, half), Some(a0 + (a1 - a0) * into));
+        assert_eq!(at(6, 0), None, "not on the ring yet");
+        // The police roles' of level 5, all of those on it, in its segment.
+        let marks = inner_marks(seg);
+        assert!(!marks.is_empty());
+        for m in &marks {
+            assert!(m.at > a0 && m.at <= a1, "{m:?}");
         }
     }
 
