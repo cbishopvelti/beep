@@ -1,6 +1,6 @@
 //! Settings' "Say at each new level" (in the Beep test section, under Beep
 //! on the phone), shown for every test: a title and three switches, each
-//! on at first, for what the phone says as each new level of a test begins
+//! on at first, for what the phone says as each level of a test begins, level 1 at its start
 //! (`crate::run::NewLevel::words`): **The level**, **Its speed**, and
 //! **Heart rate over the last level** (the mean of what the watch sent
 //! over it). Whether the phone beeps or not: the watch may be doing the

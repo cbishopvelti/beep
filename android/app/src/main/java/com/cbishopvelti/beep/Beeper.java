@@ -30,12 +30,13 @@ import java.util.Locale;
  * The Rust side decides when: a cue that's late is never played.
  *
  * The voice is Android's text to speech, made as a test starts
- * ({@link #voice}) so it's ready by the first new level, and let go with
- * the tones. A line is said on the media volume once the cues just played
+ * ({@link #voice}) so it's ready by the start, when level 1 is said, and
+ * let go with the tones. A line is said on the media volume once the cues just played
  * are over (the level's two beeps, and the bell when it comes with them),
- * a new one cutting one still being said short. Without a voice ready
- * (none installed, none for any language, still starting) nothing is
- * said, and that's logged once. The test ending ({@link #screen} off)
+ * a new one cutting one still being said short. An engine still starting
+ * then says it as soon as it's ready, up to {@link #WAIT_MS} late. Without
+ * a voice (none installed, none for any language) nothing is said, and
+ * that's logged once. The test ending ({@link #screen} off)
  * drops a line still waiting and stops one being said. The screen going
  * off or the app leaving it doesn't: the test beeps and speaks on.
  *
@@ -74,6 +75,8 @@ public final class Beeper {
     private static final long RELEASE_MS = 3000;
     /** The pause between the cues just played and what's said after them. */
     private static final long SAY_AFTER_MS = 150;
+    /** How late a line may be said, the engine having still been starting. */
+    private static final long WAIT_MS = 4000;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     /** What the line waiting to be said is posted under, on {@link #MAIN}. */
     private static final Object LINE = new Object();
@@ -94,6 +97,10 @@ public final class Beeper {
     private static TextToSpeech voice;
     /** It started, with a voice to speak in. */
     private static boolean voiceReady;
+    /** The line due while the engine was starting, for {@link #ready} to say. */
+    private static String unsaid;
+    /** Until when it's worth saying, {@link SystemClock#uptimeMillis}. */
+    private static long unsaidUntil;
     /** Why there's no voice has been logged, for this engine. */
     private static boolean told;
 
@@ -184,31 +191,39 @@ public final class Beeper {
             once("voice: " + e);
             return;
         }
+        String late;
         synchronized (Beeper.class) {
             // Not if it was let go meanwhile.
             voiceReady = voice == engine;
+            late = SystemClock.uptimeMillis() <= unsaidUntil ? unsaid : null;
+            unsaid = null;
+        }
+        if (late != null) {
+            speak(late);
         }
     }
 
     /**
      * Says {@code text} once the cues just played are over (the Rust side
      * plays them first), cutting short whatever is still being said. Never
-     * waits on the engine: without a voice ready it says nothing (and
-     * starts one, should there be none, for the next). A line still
-     * waiting is dropped for it.
+     * waits on the engine: one still starting says it when it's ready, if
+     * that's soon ({@link #WAIT_MS}), and one is started should there be
+     * none. A line still waiting is dropped for it.
      */
     public static synchronized void say(Context context, final String text) {
         if (voice == null) {
             once("voice: not started");
             voice(context);
-            return;
         }
         long wait = Math.max(0, quietAt - SystemClock.uptimeMillis()) + SAY_AFTER_MS;
         MAIN.removeCallbacksAndMessages(LINE);
         MAIN.postAtTime(() -> speak(text), LINE, SystemClock.uptimeMillis() + wait);
     }
 
-    /** Says {@code text} now, if the voice is ready and the test still on. */
+    /**
+     * Says {@code text} now, on the main thread, if the test is still on: or
+     * leaves it for {@link #ready} when the voice isn't yet.
+     */
     private static void speak(String text) {
         TextToSpeech engine;
         synchronized (Beeper.class) {
@@ -216,10 +231,13 @@ public final class Beeper {
                 return;
             }
             if (voice == null || !voiceReady) {
-                once("voice: not ready: nothing said");
+                once("voice: not ready yet");
+                unsaid = text;
+                unsaidUntil = SystemClock.uptimeMillis() + WAIT_MS;
                 return;
             }
             engine = voice;
+            unsaid = null;
         }
         try {
             if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "level") != TextToSpeech.SUCCESS) {
@@ -239,6 +257,7 @@ public final class Beeper {
         TextToSpeech engine;
         synchronized (Beeper.class) {
             engine = voice;
+            unsaid = null;
         }
         if (engine != null) {
             try {
