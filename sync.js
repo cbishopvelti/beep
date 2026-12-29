@@ -121,7 +121,7 @@ function tombstones() {
    custom table, "t8.5x7;9x8" (from 0.0.10), and edit "1": it keeps a
    score edited on the phone (beeptest-edit, from 0.0.11), and shift "1":
    it takes beeptest-shift (from 0.0.14), and pause "1": it takes
-   beeptest-pause and beeptest-resume (from 0.0.31), and miss: the auto stop
+   beeptest-pause and beeptest-resume (from 0.0.33), and miss: the auto stop
    setting (turn detection: beeps missed in a row that stop a test, "0"
    off, "1" to "5"; from 0.0.15), and tm: treadmill mode (lib.js tmSet:
    1 on, 2 the incline counts braking, 4 it adds air resistance, a fixed incline and the body weight, added
@@ -132,7 +132,8 @@ function tombstones() {
    include, and alt "1": it takes alternating levels, "a2x50:0" (from 0.0.27), and cd: the seconds
    a test counts down before it starts ("1" to "60"; from 0.0.29, and its presence says the app
    has the setting, and takes a beeptest-start with a cd over 10), and bat: the battery now, percent, and
-   chg "1" while it's charging, else "0" (from 0.0.30). A preset p is left out until
+   chg "1" while it's charging, else "0" (from 0.0.30), and altmax: the longest
+   step back it takes, percent of its level ("200" from 0.0.32; 100 without it). A preset p is left out until
    a phone has said it knows it (beeptest-sync's presets, or police for p
    3), a table until one has said table 1, and alternating levels until one
    has said alt 1: a phone app from before it
@@ -158,6 +159,7 @@ function state(n) {
     presets: String(b.PROGS.length),
     table: "1",
     alt: "1",
+    altmax: String(b.ALTMAX),
     edit: "1",
     shift: "1",
     pause: "1",

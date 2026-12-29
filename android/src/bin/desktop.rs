@@ -58,6 +58,8 @@
 //!   with a note saved on it, which Results then shows too), or `settings-heart`
 //!   (Settings with the maximum heart rate's box tapped: with
 //!   `BEEP_KEYBOARD=<px>`, a keyboard that tall is pretended).
+//! - `BEEP_ALT`: how the alternating pages' levels alternate, `2x200` (2
+//!   back for 200%); `2x50` unset.
 //! - `BEEP_TARGETS`: the runner's own targets, saved as the Levels pop-up
 //!   would: `9.5 My best;5.2 Warm up`. With a levels page, `BEEP_OPEN_LEVEL`
 //!   opens a level's row to its targets, and `BEEP_TARGET_EDIT` the target
@@ -405,7 +407,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             let _ = store.save_watch_state(&beep_android::store::WatchState {
                 version: Some("0.0.10".into()),
                 table: true,
-                alt: false,
+                alt: 0,
                 ..watch
             });
             platform::dispatch(Input::SetTest {
@@ -422,7 +424,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         "test" | "test-countdown" | "test-phone" => app.open(Page::Test),
         "settings-alternating" | "levels-alternating" | "test-alternating" => {
             let watch = store.watch_state();
-            let _ = store.save_watch_state(&beep_android::store::WatchState { alt: true, ..watch });
+            let _ = store.save_watch_state(&beep_android::store::WatchState { alt: 200, ..watch });
             platform::dispatch(Input::SetTest {
                 m: Some(20),
                 p: Some(alternating()),
@@ -430,6 +432,9 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                 beep: None,
             });
             if page == "test-alternating" {
+                // A best stopped 3 shuttles into the step back after level
+                // 8, for its line on the ring.
+                keep_alternating(store, 86_400, 101);
                 app.open(Page::Test);
             } else {
                 app.open(Page::Settings);
@@ -441,15 +446,11 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         // A test of alternating levels kept, stopped in the step back
         // after level 7.
         "results-alternating" | "result-alternating" => {
-            let start = beep_android::health::now_s() - 3600;
-            let (log, mut entry) =
-                beep_android::ui::demo::test_log(start, 20, alternating(), 87, false, 7);
-            entry.f = run::phone_log_name(start * 1000);
-            let _ = store.add_phone_result(&entry, &log);
+            let f = keep_alternating(store, 3600, 85);
             app.open(if page == "results-alternating" {
                 Page::Results
             } else {
-                Page::Result(entry.f)
+                Page::Result(f)
             });
         }
         // The UK police test, its roles' standards on the rings.
@@ -576,9 +577,23 @@ fn mid_level() -> f64 {
     tables::level_start(20, 8, p) + (f64::from(half) + 0.35) * tables::shuttle_time(20, 8, p)
 }
 
-/// Alternating levels as they're set at first, on the standard speeds.
+/// Alternating levels on the standard speeds, as `BEEP_ALT` says or 2 back for
+/// 50%.
 fn alternating() -> Prog {
-    Prog::STANDARD.with_alt(Some(tables::Alt::default()))
+    let alt = std::env::var("BEEP_ALT").ok();
+    let alt = alt.and_then(|a| tables::Alt::parse(&a));
+    Prog::STANDARD.with_alt(alt.or(tables::Alt::new(2, 50)))
+}
+
+/// Keeps a 20 m test of [`alternating`] run `ago` seconds ago, stopped after
+/// `shuttles`: its log's name.
+fn keep_alternating(store: &beep_android::store::Store, ago: i64, shuttles: u32) -> String {
+    let start = beep_android::health::now_s() - ago;
+    let (log, mut entry) =
+        beep_android::ui::demo::test_log(start, 20, alternating(), shuttles, false, 7);
+    entry.f = run::phone_log_name(start * 1000);
+    let _ = store.add_phone_result(&entry, &log);
+    entry.f
 }
 
 /// Seconds into a 20 m test of [`alternating`] that are in the step back to

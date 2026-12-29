@@ -712,13 +712,13 @@ test("menu: Alternating keeps the speeds and how they alternate, and Speeds and 
   const file = () => h.eval('require("Storage").readJSON("beeptest.settings.json")');
   assert.eq(h.eval("MENU.Alternating.value"), false);
   h.tx("MENU.Alternating.onchange(true)");
-  assert.eq(file().p, "a2x50:0", "2 back and half a level at first");
+  assert.eq(file().p, "a2x100:0", "2 back and a whole level at first");
   h.tx("MENU.Speeds.value=1;MENU.Speeds.onchange(1)");
-  assert.eq(file().p, "a2x50:1");
+  assert.eq(file().p, "a2x100:1");
   h.tx("MENU.Speeds.value=4;MENU.Speeds.onchange(4)");
-  assert.eq([file().p, file().m], ["a2x50:3", 15]);
+  assert.eq([file().p, file().m], ["a2x100:3", 15]);
   h.tx("MENU.Course.value=0;MENU.Course.onchange(0)");
-  assert.eq([file().p, file().m], ["a2x50:0", 20], "the police test is on 15m: the standard speeds");
+  assert.eq([file().p, file().m], ["a2x100:0", 20], "the police test is on 15m: the standard speeds");
   assert.eq(h.eval("MENU.Speeds.value"), 0);
   h.tx("MENU.Alternating.onchange(false)");
   assert.eq(file().p, 0);

@@ -67,6 +67,7 @@ use crate::store::{Pending, RingLevels, TestSettings, WatchState};
 use crate::sync::Input;
 use crate::tables::{self, Alt, Prog};
 use egui::{RichText, Sense, Vec2};
+use std::cmp::Ordering;
 
 /// The Other distance's stepper, metres.
 pub const OTHER_COURSE: (u32, u32) = (5, 50);
@@ -366,16 +367,22 @@ pub fn order_words(m: u32, p: Prog) -> String {
 
 /// What a step back's length comes to, for the line under its slider, by
 /// the level the first goes back to: "Back at level 1: 4 of its 7
-/// shuttles." `None` for a test with no steps back (two levels or fewer).
+/// shuttles.", "all of its 7 shuttles." or "14 shuttles, its 7 and 7 more." `None` for a test with no steps back (two levels or fewer).
 pub fn step_back_words(m: u32, p: Prog) -> Option<String> {
     let s = tables::stages(m, p)
         .into_iter()
         .find(|s| s.back_from.is_some())?;
     let of = tables::shuttles(m, p)[s.level as usize - 1];
-    Some(format!(
-        "Back at level {}: {} of its {of} shuttles.",
-        s.level, s.shuttles
-    ))
+    let run = match s.shuttles.cmp(&of) {
+        Ordering::Less => format!("{} of its {of} shuttles", s.shuttles),
+        Ordering::Equal => format!("all of its {of} shuttles"),
+        Ordering::Greater => format!(
+            "{} shuttles, its {of} and {} more",
+            s.shuttles,
+            s.shuttles - of
+        ),
+    };
+    Some(format!("Back at level {}: {run}.", s.level))
 }
 
 /// Settings' Alternating levels switch and, while it's on, the order that
@@ -1020,7 +1027,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         if too_old(&watch, &set) {
             ui.add(
                 egui::Label::new(
-                    RichText::new(if alt.is_some() && watch.takes(m, p) {
+                    RichText::new(if alt.is_some() && watch.alt > 0 && watch.takes(m, p) {
+                        "Step backs longer than a level need Beep Test 0.0.32 on the watch: \
+                         update it to run them there. Until then they're the phone's alone."
+                    } else if alt.is_some() && watch.takes(m, p) {
                         "Alternating levels need Beep Test 0.0.27 on the watch: update it to \
                          run them there. Until then they're the phone's alone."
                     } else if p == Prog::POLICE_DOC {

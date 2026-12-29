@@ -565,13 +565,14 @@ fn police_turns_roles_on(was: Prog, set: &mut TestSettings) {
 /// speeds need the live link, a preset past those needs the watch to have
 /// it (`presets`, [`State::presets`]: the police test from 0.0.8, 8.5, 9.0,
 /// 9.5... from 0.0.9), a custom table needs it to say `table` (0.0.10), and
-/// alternating levels `alt` (0.0.27).
+/// alternating levels `alt` (0.0.27), and `altmax` for a step back longer
+/// than its level (0.0.32).
 /// What it can't take stays pending, on the phone alone.
 fn prog_ok(p: Prog, can: tables::Can) -> bool {
     match p {
         Prog::Preset(i) if i >= tables::CLASSIC_PRESETS => i < can.presets,
         Prog::Table(_) => can.table,
-        Prog::Alternating(_) => can.alt && prog_ok(p.base(), can),
+        Prog::Alternating(_) => p.alt().is_some_and(|a| a.pct <= can.alt) && prog_ok(p.base(), can),
         _ => can.live || !p.is_custom(),
     }
 }
@@ -1850,7 +1851,7 @@ mod tests {
             live: false,
             presets: 3,
             table: false,
-            alt: false,
+            alt: 0,
             edit: false,
             shift: false,
             pause: true,

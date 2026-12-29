@@ -84,9 +84,9 @@ function parseT(p, once) {
 // the next new one: with b 2, levels 1, 2, 1, 3, 1, 4, 2, 5, 3, 6, 4...
 // Its progression is a string, "a<b>x<c>:" then the speeds' own as text
 // (progText), "a2x50:0", "a3x40:8.5+0.25", "a2x50:t8.5x7;9x8": b a whole
-// number 1 to 20, c 1 to 100. As a table, valid only as it prints. The last
+// number 1 to 20, c 1 to ALTMAX (to 100 before 0.0.32). As a table, valid only as it prints. The last
 // parsed is kept (as tab1, and once the same).
-var ALT = "2x50", alt1; // b and c until the phone sets them
+var ALT = "2x100", ALTMAX = 200, alt1; // b and c until the phone sets them
 function parseA(p, once) {
   if (alt1 && alt1.k === p) return alt1;
   if (typeof p != "string" || p[0] != "a") return;
@@ -96,7 +96,7 @@ function parseA(p, once) {
   a = p.slice(1, i).split("x");
   b = +a[0];
   c = +a[1];
-  if (!(b >= 1 && b <= 20 && c >= 1 && c <= 100 && b == Math.floor(b) && c == Math.floor(c))) return;
+  if (!(b >= 1 && b <= 20 && c >= 1 && c <= ALTMAX && b == Math.floor(b) && c == Math.floor(c))) return;
   if (q[0] == "t") q = parseT(q, once) && q;
   else q = prog(q.indexOf("+") > 0 ? q.split("+").map(function (x) { return +x; }) : +q);
   if (q === undefined || "a" + b + "x" + c + ":" + progText(q) != p) return;
@@ -929,6 +929,8 @@ exports.counts = counts;
 exports.ran = ran;
 exports.base = base;
 exports.alt = alt;
+exports.ALT = ALT;
+exports.ALTMAX = ALTMAX;
 exports.withAlt = withAlt;
 // The tables kept, for the tests: made's key and tab1's string.
 exports.kept = function () { return [made.k, tab1 && tab1.k]; };

@@ -63,12 +63,23 @@ pub const MAX_DEL: usize = 30;
 /// `tm` treadmill mode. `state`'s `pause` says that it takes
 /// [`pause_line`], and `live`'s `ps` whether its test is paused; `state`'s
 /// `cd` is the countdown, `bat` and `chg` the watch's battery.
-pub const EXTRAS: [&str; 42] = [
+pub const EXTRAS: [&str; 43] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
-    "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn", "alt", "pause", "ps",
-    "cd", "bat", "chg",
+    "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn", "alt", "altmax",
+    "pause", "ps", "cd", "bat", "chg",
 ];
+/// How long a step back of alternating levels a `state`'s watch app takes,
+/// percent: `altmax`, 100 with `alt` `"1"` alone, 0 without it.
+fn alt_max(extras: &BTreeMap<String, String>) -> u8 {
+    if extras.get("alt").is_none_or(|l| l != "1") {
+        return 0;
+    }
+    extras
+        .get("altmax")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(tables::Alt::PCT_AT_FIRST)
+}
 /// The treadmill setting (`tm`, 0 to [`MAX_TM`]): these added up. On.
 pub const TM_ON: u32 = 1;
 /// The incline counts braking as well as speeding up again (twice the work).
@@ -579,7 +590,7 @@ pub fn stop_line(cancel: bool) -> String {
 /// test's cues, its log and its turn detection, the test paused as of `at`
 /// seconds in (2 decimals). `n` counts the test's pauses from 1; `live`
 /// answers with it ([`LiveRun::ps`]). Only to a watch whose `state` says
-/// `pause` (0.0.31).
+/// `pause` (0.0.33).
 pub fn pause_line(n: u32, at: f64) -> String {
     gb(&format!(
         "{{\"t\":\"beeptest-pause\",\"n\":{n},\"at\":{at:.2}}}"
@@ -626,15 +637,17 @@ pub struct State {
     pub presets: u32,
     /// The watch app can run custom tables (`table` `"1"`, from 0.0.10).
     pub table: bool,
-    /// It runs alternating levels (`alt` `"1"`, 0.0.27 on).
-    pub alt: bool,
+    /// It runs alternating levels (`alt` `"1"`, 0.0.27 on), with a step
+    /// back this long at most, percent of its level (`altmax`, 0.0.32 on;
+    /// 100 without it); 0 for none.
+    pub alt: u8,
     /// The watch app keeps a score edited on the phone (`edit` `"1"`, from
     /// 0.0.11): the phone may send it [`edit_line`].
     pub edit: bool,
     /// The watch app moves a test's start when asked (`shift` `"1"`, from
     /// 0.0.14): the phone may send it [`shift_line`].
     pub shift: bool,
-    /// It pauses a test when asked (`pause` `"1"`, from 0.0.31):
+    /// It pauses a test when asked (`pause` `"1"`, from 0.0.33):
     /// [`pause_line`].
     pub pause: bool,
     /// Its Auto stop setting (`miss`, from 0.0.15: beeps missed in a row
@@ -1001,7 +1014,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                     extras.get("police").is_some_and(|l| l == "1"),
                 ),
                 table: extras.get("table").is_some_and(|l| l == "1"),
-                alt: extras.get("alt").is_some_and(|l| l == "1"),
+                alt: alt_max(extras),
                 edit: extras.get("edit").is_some_and(|l| l == "1"),
                 shift: extras.get("shift").is_some_and(|l| l == "1"),
                 pause: extras.get("pause").is_some_and(|l| l == "1"),
@@ -1687,7 +1700,7 @@ mod tests {
                 live: false,
                 presets: 3,
                 table: false,
-                alt: false,
+                alt: 0,
                 edit: false,
                 shift: false,
                 pause: false,
@@ -2339,7 +2352,7 @@ mod tests {
         }
     }
 
-    /// 0.0.31 says `pause` "1": it pauses a test when asked, and says so in
+    /// 0.0.33 says `pause` "1": it pauses a test when asked, and says so in
     /// `live`'s `ps`.
     #[test]
     fn pause_in_state_its_lines_and_its_answer() {
@@ -2436,6 +2449,27 @@ mod tests {
         );
         assert_eq!((cd_line(0), cd_line(99)), (cd_line(1), cd_line(60)));
         assert!(start_line(20, Prog::STANDARD, false, 45).contains("\"cd\":45"));
+    }
+
+    /// How long a step back of alternating levels the watch app takes: none
+    /// without `alt` (before 0.0.27), 100% without `altmax` (before 0.0.32).
+    #[test]
+    fn alternating_levels_in_state() {
+        let mut s = state();
+        let alt = |e: &BTreeMap<String, String>| match parse_event(e) {
+            Ok(WatchEvent::State(st)) => st.alt,
+            other => panic!("{other:?}"),
+        };
+        s.insert("altmax".into(), "200".into());
+        assert_eq!(alt(&s), 0);
+        s.insert("alt".into(), "1".into());
+        for (v, want) in [("200", 200), ("150", 150), ("", 100), ("999", 100)] {
+            s.insert("altmax".into(), v.into());
+            assert_eq!(alt(&s), want, "{v:?}");
+        }
+        s.remove("altmax");
+        assert_eq!(alt(&s), 100);
+        assert!(EXTRAS.contains(&"alt") && EXTRAS.contains(&"altmax"));
     }
 
     /// 0.0.15's turn detection: `state`'s `miss` (Auto stop, 0 to 5),
