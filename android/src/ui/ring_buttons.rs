@@ -278,6 +278,19 @@ pub(crate) fn show(
     let down = all()
         .find(|r| r.is_pointer_button_down_on())
         .and_then(|r| on(r.interact_pointer_pos()));
+    // (A finger that has begun to hold one goes on until it lifts or slides
+    // off: egui lets go of what it's on after 0.8 s, for a context menu.)
+    let down = down.or_else(|| {
+        held.and_then(|_| {
+            ui.input(|i| {
+                i.pointer
+                    .interact_pos()
+                    .filter(|_| i.pointer.primary_down())
+            })
+        })
+        .and_then(|p| on(Some(p)))
+        .filter(|&i| buttons[i].hold)
+    });
     let over = down.or_else(|| all().find_map(|r| on(r.hover_pos())));
     let clicked = each.iter().position(|r| r.clicked()).or_else(|| {
         opening

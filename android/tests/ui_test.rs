@@ -106,13 +106,24 @@ fn double_tap(harness: &mut Harness<'_, App>, at: egui::Pos2) {
 }
 
 /// A finger held down on `label` for `s` seconds (by the button's lower
-/// inner corner, which the rectangle round the one under it reaches).
+/// inner corner, which the rectangle round the one under it reaches), as a
+/// touch screen says it: egui lets go of what a finger is on after 0.8 s.
 fn hold(harness: &mut Harness<'_, App>, label: &str, s: f64) {
     let at = harness.get_by_label(label).rect().right_bottom() - egui::vec2(3.0, 3.0);
+    let touch = |phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: at,
+        force: None,
+    };
+    harness.event(touch(egui::TouchPhase::Start));
     harness.hover_at(at);
     harness.drag_at(at);
     wait(harness, s);
+    harness.event(touch(egui::TouchPhase::End));
     harness.drop_at(at);
+    harness.event(egui::Event::PointerGone);
     harness.step();
 }
 
