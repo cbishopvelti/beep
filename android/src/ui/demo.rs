@@ -237,6 +237,8 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         // How Auto stop counts, with 0.0.17.
         mt: crate::watch_app::newer(version, "0.0.16").then_some(false),
         mw: crate::watch_app::newer(version, "0.0.16").then_some(false),
+        // The countdown, with 0.0.29.
+        cd: crate::watch_app::newer(version, "0.0.28").then_some(crate::link::COUNTDOWN),
     })?;
     health::seen(dir, Link::Watch, now_s - 240);
     health::seen(dir, Link::Synced, now_s - 26 * 3600);

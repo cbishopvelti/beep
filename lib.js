@@ -422,6 +422,10 @@ var mag;                 // the readings: {t: when this block ends, c: its [x, y
 // A misses setting: 0 (off) to 5, else MISS
 function misses(v) { return typeof v == "number" && v >= 0 && v <= 5 && v == Math.floor(v) ? v : MISS; }
 
+// The countdown before a test (0.0.29), whole seconds: 1 to MAX_CD, else CD
+var CD = 3, MAX_CD = 60;
+function cdSet(v) { return typeof v == "number" && v >= 1 && v <= MAX_CD && v == Math.floor(v) ? v : CD; }
+
 function onMag(r) {
   var t = getTime(), b = mag, s, i;
   if (!st || !st.tn) return;
@@ -856,6 +860,8 @@ exports.kept = function () { return [made.k, tab1 && tab1.k]; };
 exports.PROGS = PROGS;
 exports.misses = misses;
 exports.MISS = MISS;
+exports.cdSet = cdSet;
+exports.MAX_CD = MAX_CD;
 exports.POLICE = POLICE;
 exports.POLICE_DOC = POLICE_DOC;
 exports.isPolice = function (p) { return !!polT(p); };

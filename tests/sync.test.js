@@ -45,7 +45,7 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", alt: "1", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0", sn: "" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", alt: "1", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0", cd: "3", sn: "" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
 });
@@ -1187,10 +1187,27 @@ test("start: saves the settings, arms a test cd s ahead, answers live and state,
   assert.eq(h.eval("HRM_USERS"), { beeptest: 1 });
 });
 
-test("start: cd 0 starts now; cd 10; anything else is 3", async h => {
+test("set: cd (the countdown) 1 to 60 s, a bad one ignored; state says it, 3 unless set; a start's own cd isn't kept", async h => {
+  await h.connect();
+  await h.gb({ t: "beeptest-set", m: 20 });
+  assert.eq(last(h).cd, "3", "3 unless set");
+  await h.gb({ t: "beeptest-set", cd: 45 });
+  assert.eq(settingsFile(h), { m: 20, cd: 45 });
+  assert.eq(last(h).cd, "45");
+  for (const cd of [0, 61, -1, 1.5, "3", null, true]) {
+    await h.gb({ t: "beeptest-set", cd });
+    assert.eq(settingsFile(h).cd, 45, "a bad cd is ignored: " + JSON.stringify(cd));
+  }
+  await h.load("beeptest.app.js");
+  await h.gb({ t: "beeptest-start", m: 20, p: 0, gps: false, cd: 7 });
+  assert.near(+ours(h).filter(e => e.event == "live").pop().t, -7, 0.06);
+  assert.eq(settingsFile(h).cd, 45);
+});
+
+test("start: cd 0 starts now; cd 10, 60; anything else is 3", async h => {
   await h.connect();
   await h.load("beeptest.app.js");
-  for (const [cd, want] of [[0, 0], [10, -10], [11, -3], [-1, -3], [2.5, -3], ["3", -3], [null, -3], [undefined, -3]]) {
+  for (const [cd, want] of [[0, 0], [10, -10], [60, -60], [61, -3], [-1, -3], [2.5, -3], ["3", -3], [null, -3], [undefined, -3]]) {
     const from = ours(h).length;
     await h.gb({ t: "beeptest-start", m: 20, p: 0, gps: false, cd });
     const live = ours(h).slice(from).find(e => e.event == "live");

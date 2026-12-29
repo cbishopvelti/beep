@@ -499,7 +499,7 @@ impl Merged {
 
 /// What the watch last said in a `state` event, kept in `watch.json`
 /// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`, `alt`,
-/// `edit`, `shift`, `miss`, `tm`, `mt`, `mw`, `sn`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
+/// `edit`, `shift`, `miss`, `tm`, `mt`, `mw`, `cd`, `sn`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
 /// anything; `p` stays `None` while
 /// the watch's app has no Speeds setting (its `state` has no `p`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -546,6 +546,9 @@ pub struct WatchState {
     /// app hasn't got them.
     pub mt: Option<bool>,
     pub mw: Option<bool>,
+    /// Its countdown before a test, s (`cd`, 0.0.29 on); `None` while its
+    /// app hasn't got the setting.
+    pub cd: Option<u32>,
     /// The last `beeptest-set` of a phone's it had taken (`sn`, 0.0.25
     /// on: [`link::State::sn`]), `""` for none; `None` while its app
     /// doesn't say. With it the phone names each change it sends
@@ -634,6 +637,10 @@ pub struct TestSettings {
     /// Auto stop only warns (Settings' "Warn only"): a late beep is cued,
     /// the test goes on. Goes to the watch.
     pub mw: bool,
+    /// The countdown before a test, s (Settings' stepper, 1 to
+    /// [`link::MAX_COUNTDOWN`], [`link::COUNTDOWN`] at first): the phone's
+    /// tests' and the watch's. Goes to the watch.
+    pub cd: u32,
     /// The runner's own targets (the Levels pop-up's; `crate::targets`),
     /// in order. The phone's alone. In `test.json` as `"targets"`.
     pub targets: Vec<Target>,
@@ -700,6 +707,7 @@ impl Default for TestSettings {
             tm: link::DEFAULT_TM,
             mt: false,
             mw: false,
+            cd: link::COUNTDOWN,
             targets: Vec::new(),
         }
     }
@@ -829,11 +837,21 @@ pub struct Pending {
     pub tm: bool,
     /// `mt` and `mw` (they go together: [`link::late_line`]).
     pub late: bool,
+    pub cd: bool,
+}
+
+/// A countdown in `test.json` or `watch.json`: 1 to
+/// [`link::MAX_COUNTDOWN`] s.
+fn cd_json(v: &serde_json::Map<String, Value>) -> Option<u32> {
+    v.get("cd")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| (1..=link::MAX_COUNTDOWN).contains(n))
 }
 
 impl Pending {
     pub fn any(self) -> bool {
-        self.m || self.p || self.gps || self.miss || self.tm || self.late
+        self.m || self.p || self.gps || self.miss || self.tm || self.late || self.cd
     }
 }
 
@@ -1646,6 +1664,7 @@ impl Store {
             tm: v.get("tm").and_then(tm_json),
             mt: v.get("mt").and_then(Value::as_bool),
             mw: v.get("mw").and_then(Value::as_bool),
+            cd: cd_json(&v),
             sn: v.get("sn").and_then(Value::as_str).map(str::to_string),
             run: v
                 .get("run")
@@ -1689,6 +1708,7 @@ impl Store {
             put("tm", state.tm.map(Value::from));
             put("mt", state.mt.map(Value::from));
             put("mw", state.mw.map(Value::from));
+            put("cd", state.cd.map(Value::from));
             put("sn", state.sn.clone().map(Value::from));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
@@ -1824,6 +1844,7 @@ impl Store {
             tm: v.get("tm").and_then(tm_json).unwrap_or(d.tm),
             mt: v.get("mt").and_then(Value::as_bool).unwrap_or(d.mt),
             mw: v.get("mw").and_then(Value::as_bool).unwrap_or(d.mw),
+            cd: cd_json(&v).unwrap_or(d.cd),
             targets: crate::targets::from_json(v.get("targets")),
         };
         // The police test is on 15 m, whatever the file says.
@@ -1837,6 +1858,7 @@ impl Store {
             miss: flag("miss"),
             tm: flag("tm"),
             late: flag("late"),
+            cd: flag("cd"),
         };
         (settings, pending)
     }
@@ -1866,10 +1888,11 @@ impl Store {
             o.insert("tm".into(), s.tm.into());
             o.insert("mt".into(), s.mt.into());
             o.insert("mw".into(), s.mw.into());
+            o.insert("cd".into(), s.cd.into());
             o.insert("targets".into(), crate::targets::json(&s.targets));
             o.insert(
                 "pending".into(),
-                json!({"m": pending.m, "p": pending.p, "gps": pending.gps, "miss": pending.miss, "tm": pending.tm, "late": pending.late}),
+                json!({"m": pending.m, "p": pending.p, "gps": pending.gps, "miss": pending.miss, "tm": pending.tm, "late": pending.late, "cd": pending.cd}),
             );
         })
     }
@@ -2293,6 +2316,7 @@ mod tests {
         let s = WatchState {
             mt: None,
             mw: None,
+            cd: Some(12),
             version: Some("0.0.6".into()),
             m: Some(15),
             gps: Some(true),
@@ -2921,6 +2945,7 @@ mod tests {
         let s = TestSettings {
             mt: false,
             mw: false,
+            cd: 45,
             m: 18,
             p: Prog::custom(8.5, 0.25).unwrap(),
             alt: Alt::new(3, 40).unwrap(),
@@ -2941,6 +2966,7 @@ mod tests {
         };
         let pending = Pending {
             late: false,
+            cd: true,
             m: true,
             p: false,
             gps: true,

@@ -10,7 +10,6 @@ var bt = global.beepTest = require("beeptest");
 bt.resume(); // in case the boot file didn't run (it usually has already)
 var SETTINGS = "beeptest.settings.json";
 var HISTORY = "beeptest.json";
-var COUNTDOWN = 3;
 
 /* The settings: m the course, p the speeds (an index into bt.PROGS,
    bt.POLICE, the UK police test, always on 15m, custom [start, inc] or a
@@ -22,7 +21,8 @@ var COUNTDOWN = 3;
    warnings only, the test isn't stopped), tm (treadmill mode, lib.js
    tmSet: bt.TM_ON on, with no turns, so no turn detection, and each
    level's incline shown, and the incline's options, bt.TM_BRAKE and
-   bt.TM_AIR, chosen on the phone); cm and cp the
+   bt.TM_AIR, chosen on the phone), cd (the countdown before a test, 1 to 60
+   s, default 3: bt.cdSet); cm and cp the
    last custom course and speeds the phone set, which
    Course and Speeds offer after the standard ones. Speeds lists the presets
    by their speeds, not their index (a new one has the next index): 8, 9 /
@@ -34,6 +34,7 @@ function readSettings() {
   s.p = bt.prog(s.p) || 0;
   s.m = bt.courseFor(s.m, s.p);
   if (s.tm !== undefined) s.tm = bt.tmSet(s.tm);
+  if (s.cd !== undefined) s.cd = bt.cdSet(s.cd);
   if (s.mt !== true) delete s.mt;
   if (s.mw !== true) delete s.mw;
   if (s.m != 20 && s.m != 15) s.cm = s.m;
@@ -185,12 +186,12 @@ function showReady() {
 }
 
 // ---------- countdown ----------
-// The engine counts down to a start COUNTDOWN s from now (a buzz a second,
+// The engine counts down to a start settings.cd s from now (a buzz a second,
 // the heart rate monitor already on, so there's a reading at the start),
 // and its "start" event brings up the countdown screen (below), as for a
 // test the phone starts. It carries on at the clock, like the test.
 function startCountdown() {
-  bt.start(settings.m, { gps: settings.gps, p: settings.p, ms: bt.misses(settings.miss), mt: settings.mt, mw: settings.mw, tm: bt.tmSet(settings.tm), start: (getTime() + COUNTDOWN) * 1000 });
+  bt.start(settings.m, { gps: settings.gps, p: settings.p, ms: bt.misses(settings.miss), mt: settings.mt, mw: settings.mw, tm: bt.tmSet(settings.tm), start: (getTime() + bt.cdSet(settings.cd)) * 1000 });
 }
 
 // The countdown screen, from the engine's status (t < 0). It redraws on
@@ -370,6 +371,13 @@ function showMenu(stopAt, sel) {
         value: !!onTm(),
         onchange: function (v) { settings.tm = bt.tmSet(settings.tm) & ~bt.TM_ON | (v ? bt.TM_ON : 0); storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); again(5); }
       },
+      // the seconds from a tap to the start, set on the phone too
+      "Countdown": {
+        value: bt.cdSet(settings.cd),
+        min: 1, max: bt.MAX_CD,
+        format: function (v) { return v + "s"; },
+        onchange: function (v) { settings.cd = v; storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
+      },
       "Results": showHistory,
       "Exit": function () { load(); }
     };
@@ -397,9 +405,9 @@ function showMenu(stopAt, sel) {
         format: function (v) { return v ? "Whole test" : "In a row"; },
         onchange: function (v) { if (v) settings.mt = true; else delete settings.mt; storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
       };
-      // (in their place, before Results)
-      var rest = { "Results": m.Results, "Exit": m.Exit };
-      delete m.Results; delete m.Exit;
+      // (in their place, before Countdown)
+      var rest = { "Countdown": m.Countdown, "Results": m.Results, "Exit": m.Exit };
+      delete m.Countdown; delete m.Results; delete m.Exit;
       for (var k in after) m[k] = after[k];
       for (k in rest) m[k] = rest[k];
     }
