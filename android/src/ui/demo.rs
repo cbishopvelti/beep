@@ -221,7 +221,14 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         },
         // Custom tables came with 0.0.10.
         table: crate::watch_app::newer(version, "0.0.9"),
-        alt: crate::watch_app::newer(version, "0.0.26"),
+        // Alternating levels, with 0.0.27; longer than a level, 0.0.31.
+        alt: if crate::watch_app::newer(version, "0.0.30") {
+            crate::tables::Alt::PCT.1
+        } else if crate::watch_app::newer(version, "0.0.26") {
+            crate::tables::Alt::PCT_AT_FIRST
+        } else {
+            0
+        },
         // Edited scores, with 0.0.11.
         edit: crate::watch_app::newer(version, "0.0.10"),
         // Moving a test's start to the phone's, with 0.0.14.

@@ -137,8 +137,8 @@ pub fn font_size(w: f32) -> Option<f32> {
 ///
 /// With alternating levels (`alt`) the whole test's ring has a segment each
 /// time a level is run, in that order (`tables::stages`): level 1, level 2,
-/// a step back, level 3, a step back... A step back's is as much shorter as
-/// it runs of its level, but never under [`BACK_LEAST`].
+/// a step back, level 3, a step back... A step back's is as much shorter
+/// (or longer) as it runs of its level, but never under [`BACK_LEAST`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Segments {
     pub n: u32,
@@ -170,7 +170,7 @@ impl Segments {
             alt: Some(alt),
         };
         seg.n = seg.of_level(levels) + 1 + u32::from(past && levels > 1);
-        let least = seg.back_share() / seg.units(seg.n);
+        let least = seg.back_share().min(1.0) / seg.units(seg.n);
         seg.gap = (gap_px / (r * TAU)).min(0.3 * least);
         seg
     }
@@ -1351,7 +1351,7 @@ mod tests {
     #[test]
     fn alternating_levels_have_a_segment_a_step_back() {
         let p = tables::Prog::STANDARD;
-        for (back, pct) in [(2, 50), (1, 100), (20, 1), (3, 75)] {
+        for (back, pct) in [(2, 50), (1, 100), (20, 1), (3, 75), (2, 200)] {
             let alt = Alt::new(back, pct).unwrap();
             let p = p.with_alt(Some(alt));
             let stages = tables::stages(20, p);
@@ -1383,7 +1383,7 @@ mod tests {
             }
         }
         // 1, 2, 1, 3, 1, 4, 2, 5: level 4's is the sixth, 5's the eighth.
-        let seg = Segments::alternating(5, false, Alt::default(), 100.0, 2.0);
+        let seg = Segments::alternating(5, false, Alt::new(2, 50).unwrap(), 100.0, 2.0);
         let shuttles = tables::shuttles(20, p);
         let at =
             |level, shuttle| pb_mark(&shuttles, seg, Score { level, shuttle }.into()).map(|m| m.at);
@@ -1406,7 +1406,7 @@ mod tests {
         let (b0, b1) = seg.bounds(6);
         assert_eq!((m.at, m.text.as_str()), (b0 + (b1 - b0) * 0.75, "PB 5.0+3"));
         assert_eq!(back(seg, 6, 2), None);
-        let past = Segments::alternating(5, true, Alt::default(), 100.0, 2.0);
+        let past = Segments::alternating(5, true, Alt::new(2, 50).unwrap(), 100.0, 2.0);
         assert!(back(past, 6, 2).unwrap().at > past.bounds(7).1);
         // The police roles' of level 5, all of those on it, in its segment.
         let marks = inner_marks(seg);

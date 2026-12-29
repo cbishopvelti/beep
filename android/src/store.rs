@@ -526,8 +526,9 @@ pub struct WatchState {
     /// on): the phone may send it one.
     pub table: bool,
     /// Its last `state` said it runs alternating levels (`alt` `"1"`,
-    /// 0.0.27 on): the phone may send it them.
-    pub alt: bool,
+    /// 0.0.27 on), with a step back this long at most, percent
+    /// (`altmax`): the phone may send it them. 0 for none.
+    pub alt: u8,
     /// Its last `state` said it keeps a score edited on the phone (`edit`
     /// `"1"`, 0.0.11 on): the phone may send it `beeptest-edit`.
     pub edit: bool,
@@ -1653,7 +1654,14 @@ impl Store {
                     0
                 }),
             table: v.get("table").and_then(Value::as_bool).unwrap_or(false),
-            alt: v.get("alt").and_then(Value::as_bool).unwrap_or(false),
+            // (`true` from before it was how long.)
+            alt: match v.get("alt") {
+                Some(Value::Bool(true)) => Alt::PCT_AT_FIRST,
+                n => n
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u8::try_from(n).ok())
+                    .unwrap_or(0),
+            },
             edit: v.get("edit").and_then(Value::as_bool).unwrap_or(false),
             shift: v.get("shift").and_then(Value::as_bool).unwrap_or(false),
             miss: v
@@ -1701,7 +1709,7 @@ impl Store {
                 (state.presets > crate::tables::POLICE).then_some(Value::from(true)),
             );
             put("table", state.table.then_some(Value::from(true)));
-            put("alt", state.alt.then_some(Value::from(true)));
+            put("alt", (state.alt > 0).then_some(Value::from(state.alt)));
             put("edit", state.edit.then_some(Value::from(true)));
             put("shift", state.shift.then_some(Value::from(true)));
             put("miss", state.miss.map(Value::from));
@@ -2303,6 +2311,23 @@ mod tests {
         );
     }
 
+    /// `watch.json` from before it had how long a step back the watch takes.
+    #[test]
+    fn a_watch_that_alternates_from_before_takes_a_whole_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        for (json, want) in [
+            (r#"{"v":"0.0.27","alt":true}"#, 100),
+            (r#"{"v":"0.0.31","alt":200}"#, 200),
+            (r#"{"v":"0.0.26"}"#, 0),
+        ] {
+            std::fs::write(dir.path().join("watch.json"), json).unwrap();
+            assert_eq!(store.watch_state().alt, want, "{json}");
+            store.save_watch_state(&store.watch_state()).unwrap();
+            assert_eq!(store.watch_state().alt, want, "{json}, saved");
+        }
+    }
+
     #[test]
     fn watch_state_and_theme_keep_other_keys() {
         let dir = tempfile::tempdir().unwrap();
@@ -2324,7 +2349,7 @@ mod tests {
             live: false,
             presets: 0,
             table: false,
-            alt: false,
+            alt: 0,
             edit: true,
             shift: true,
             miss: Some(4),

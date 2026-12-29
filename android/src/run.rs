@@ -4292,7 +4292,7 @@ mod tests {
     /// and the log has a sample at its start.
     #[test]
     fn a_step_back_is_beeped_said_and_logged() {
-        let p = Prog::STANDARD.with_alt(Some(tables::Alt::default()));
+        let p = Prog::STANDARD.with_alt(tables::Alt::new(2, 50));
         let mut t = T::new(false);
         t.settings.p = p;
         t.go(Input::Start);

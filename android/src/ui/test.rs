@@ -1818,7 +1818,7 @@ mod tests {
     /// each time a level is run.
     #[test]
     fn a_step_back_keeps_the_levels_reached() {
-        let p = Prog::STANDARD.with_alt(Some(tables::Alt::default()));
+        let p = Prog::STANDARD.with_alt(tables::Alt::new(2, 50));
         // Level 4 run, two shuttles into the step back to level 2.
         let t = tables::level_end(20, 4, p) + 2.5 * tables::shuttle_time(20, 2, p);
         let at = tables::position(20, t, p);
@@ -2347,7 +2347,7 @@ mod tests {
     /// was run.
     #[test]
     fn the_test_ring_fills_in_the_order_levels_are_run() {
-        let p = Prog::STANDARD.with_alt(Some(tables::Alt::default()));
+        let p = Prog::STANDARD.with_alt(tables::Alt::new(2, 50));
         let at = |t: f64| {
             let at = tables::position(20, t, p);
             Snapshot {

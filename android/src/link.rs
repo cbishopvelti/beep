@@ -61,11 +61,22 @@ pub const MAX_DEL: usize = 30;
 /// `live`'s `sh`); `state`'s and `live`'s `miss` and `live`'s `late` are
 /// turn detection's (Auto stop; `mt` and `mw` how it counts), and their
 /// `tm` treadmill mode, and `state`'s `cd` the countdown.
-pub const EXTRAS: [&str; 38] = [
+pub const EXTRAS: [&str; 39] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
-    "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn", "alt", "cd",
+    "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn", "alt", "altmax", "cd",
 ];
+/// How long a step back of alternating levels a `state`'s watch app takes,
+/// percent: `altmax`, 100 with `alt` `"1"` alone, 0 without it.
+fn alt_max(extras: &BTreeMap<String, String>) -> u8 {
+    if extras.get("alt").is_none_or(|l| l != "1") {
+        return 0;
+    }
+    extras
+        .get("altmax")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(tables::Alt::PCT_AT_FIRST)
+}
 /// The treadmill setting (`tm`, 0 to [`MAX_TM`]): these added up. On.
 pub const TM_ON: u32 = 1;
 /// The incline counts braking as well as speeding up again (twice the work).
@@ -602,8 +613,10 @@ pub struct State {
     pub presets: u32,
     /// The watch app can run custom tables (`table` `"1"`, from 0.0.10).
     pub table: bool,
-    /// It runs alternating levels (`alt` `"1"`, 0.0.27 on).
-    pub alt: bool,
+    /// It runs alternating levels (`alt` `"1"`, 0.0.27 on), with a step
+    /// back this long at most, percent of its level (`altmax`, 0.0.31 on;
+    /// 100 without it); 0 for none.
+    pub alt: u8,
     /// The watch app keeps a score edited on the phone (`edit` `"1"`, from
     /// 0.0.11): the phone may send it [`edit_line`].
     pub edit: bool,
@@ -937,7 +950,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                     extras.get("police").is_some_and(|l| l == "1"),
                 ),
                 table: extras.get("table").is_some_and(|l| l == "1"),
-                alt: extras.get("alt").is_some_and(|l| l == "1"),
+                alt: alt_max(extras),
                 edit: extras.get("edit").is_some_and(|l| l == "1"),
                 shift: extras.get("shift").is_some_and(|l| l == "1"),
                 miss: extras.get("miss").and_then(|v| small(v, MAX_MISS)),
@@ -1585,7 +1598,7 @@ mod tests {
                 live: false,
                 presets: 3,
                 table: false,
-                alt: false,
+                alt: 0,
                 edit: false,
                 shift: false,
                 miss: None,
@@ -2295,6 +2308,27 @@ mod tests {
         );
         assert_eq!((cd_line(0), cd_line(99)), (cd_line(1), cd_line(60)));
         assert!(start_line(20, Prog::STANDARD, false, 45).contains("\"cd\":45"));
+    }
+
+    /// How long a step back of alternating levels the watch app takes: none
+    /// without `alt` (before 0.0.27), 100% without `altmax` (before 0.0.31).
+    #[test]
+    fn alternating_levels_in_state() {
+        let mut s = state();
+        let alt = |e: &BTreeMap<String, String>| match parse_event(e) {
+            Ok(WatchEvent::State(st)) => st.alt,
+            other => panic!("{other:?}"),
+        };
+        s.insert("altmax".into(), "200".into());
+        assert_eq!(alt(&s), 0);
+        s.insert("alt".into(), "1".into());
+        for (v, want) in [("200", 200), ("150", 150), ("", 100), ("999", 100)] {
+            s.insert("altmax".into(), v.into());
+            assert_eq!(alt(&s), want, "{v:?}");
+        }
+        s.remove("altmax");
+        assert_eq!(alt(&s), 100);
+        assert!(EXTRAS.contains(&"alt") && EXTRAS.contains(&"altmax"));
     }
 
     /// 0.0.15's turn detection: `state`'s `miss` (Auto stop, 0 to 5),

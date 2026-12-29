@@ -230,20 +230,24 @@ impl Eq for Prog {}
 pub struct Alt {
     /// Levels back, 1 to 20.
     pub back: u8,
-    /// How much of the level it's back to is run, percent, 1 to 100.
+    /// How much of the level it's back to is run, percent, 1 to 200 (twice
+    /// its shuttles).
     pub pct: u8,
 }
 
 impl Default for Alt {
-    /// Two levels back, for half of one.
+    /// Two levels back, for all of one.
     fn default() -> Alt {
-        Alt { back: 2, pct: 50 }
+        Alt { back: 2, pct: 100 }
     }
 }
 
 impl Alt {
     pub const BACK: (u8, u8) = (1, 20);
-    pub const PCT: (u8, u8) = (1, 100);
+    pub const PCT: (u8, u8) = (1, 200);
+    /// The longest step back a watch app takes that says `alt` but not how
+    /// long (`altmax`): 0.0.27 to 0.0.30.
+    pub const PCT_AT_FIRST: u8 = 100;
 
     /// `None` out of range.
     pub fn new(back: u8, pct: u8) -> Option<Alt> {
@@ -808,8 +812,9 @@ pub struct Can {
     pub presets: u32,
     /// Custom tables (`table` `"1"`, 0.0.10 on).
     pub table: bool,
-    /// Alternating levels (`alt` `"1"`, 0.0.27 on).
-    pub alt: bool,
+    /// Alternating levels: the longest step back, percent (`alt` `"1"`,
+    /// 0.0.27 on, and `altmax`, 0.0.31 on); 0 for none.
+    pub alt: u8,
 }
 
 /// Whether a watch app that can do `can` can run a test on an `m` metre
@@ -819,7 +824,7 @@ pub fn watch_takes(m: u32, p: Prog, can: Can) -> bool {
     match p {
         Prog::Preset(i) if i >= CLASSIC_PRESETS => i < can.presets,
         Prog::Table(_) => can.table,
-        Prog::Alternating(_) => can.alt && watch_takes(m, p.base(), can),
+        Prog::Alternating(a) => a.alt.pct <= can.alt && watch_takes(m, p.base(), can),
         _ => can.live || is_classic(m, p),
     }
 }
@@ -1586,7 +1591,7 @@ mod tests {
             live,
             presets,
             table: false,
-            alt: false,
+            alt: 0,
         }
     }
 
@@ -2352,7 +2357,7 @@ mod tests {
             live: true,
             presets: 5,
             table,
-            alt: false,
+            alt: 0,
         };
         assert!(watch_takes(20, p, can(true)) && watch_takes(18, p, can(true)));
         assert!(!watch_takes(20, p, can(false)));
@@ -2437,7 +2442,7 @@ mod tests {
     /// the level before it, by its distance, and not as far as the next.
     #[test]
     fn a_point_says_how_far_into_a_step_back() {
-        let p = pr(0).with_alt(Some(Alt::default()));
+        let p = pr(0).with_alt(Alt::new(2, 50));
         // At every shuttle's end, further than at the one before.
         let mut last = Point::default();
         for b in &boundaries(20, p)[1..] {
@@ -2642,6 +2647,8 @@ mod tests {
         let of = |pct, n| Alt::new(2, pct).unwrap().shuttles(n);
         assert_eq!([of(50, 7), of(50, 9), of(33, 9), of(1, 7)], [4, 5, 3, 1]);
         assert_eq!([of(100, 7), of(25, 10), of(24, 10)], [7, 3, 2]);
+        assert_eq!([of(150, 7), of(200, 7), of(200, 99)], [11, 14, 198]);
+        assert_eq!((Alt::new(2, 0), Alt::new(2, 201)), (None, None));
         // Too short for a step back.
         let two = Prog::Table(Table::parse("t8.5x7;9x8").unwrap()).with_alt(Alt::new(1, 50));
         assert_eq!(stages(20, two).len(), 2);
@@ -2651,16 +2658,20 @@ mod tests {
             "8.0, 9.0, 9.5... kmh · alternating (2 back, 50%)"
         );
         assert_ne!(p, Prog::STANDARD);
-        assert_eq!((p.base(), p.alt()), (Prog::STANDARD, Some(Alt::default())));
+        assert_eq!((p.base(), p.alt()), (Prog::STANDARD, Alt::new(2, 50)));
         assert_eq!(p.with_alt(None), Prog::STANDARD);
         let police = Prog::POLICE.with_alt(Alt::new(2, 50));
         assert!(police.is_police() && course_for(20, police) == 15);
         // Only a watch that says it can takes one.
         let new = Can {
-            alt: true,
+            alt: 100,
             ..can(true, 6)
         };
         assert!(watch_takes(20, p, new) && !watch_takes(20, p, can(true, 6)));
+        // (And a step back no longer than it says.)
+        let long = p.with_alt(Alt::new(2, 105));
+        assert!(!watch_takes(20, long, new));
+        assert!(watch_takes(20, long, Can { alt: 200, ..new }));
         assert!(!watch_takes(20, two, new), "nor a table from no such watch");
     }
 

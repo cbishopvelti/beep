@@ -153,7 +153,7 @@ defmodule Beep.Results.TestType do
   What the filter's chip calls the type (`results::type_label`): "20 m"; on other speeds, as the
   watch's Speeds menu says them after the course, "20 m · 8.5, 9.5", "20 m · 8.5 +0.25" or
   "20 m · Table"; the police test, "UK police", or "UK police (printed)"
-  on the printed times; then alternating levels, "20 m · Alternating" (2 back, 50%) or "20 m ·
+  on the printed times; then alternating levels, "20 m · Alternating" (2 back, 100%) or "20 m ·
   Alternating (3 back, 40%)"; then on a treadmill "20 m · Treadmill", "20 m ·
   Treadmill (air)", "20 m · Treadmill 2.0%".
   """
@@ -164,7 +164,7 @@ defmodule Beep.Results.TestType do
     end
   end
 
-  defp course_label(m, {:alternating, p, 2, 50}), do: course_label(m, p) <> " · Alternating"
+  defp course_label(m, {:alternating, p, 2, 100}), do: course_label(m, p) <> " · Alternating"
 
   defp course_label(m, {:alternating, p, back, pct}),
     do: course_label(m, p) <> " · Alternating (#{back} back, #{pct}%)"

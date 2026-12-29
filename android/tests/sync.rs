@@ -556,7 +556,7 @@ fn junk(rng: &mut Rng) -> BTreeMap<String, String> {
     // nor `sn`, the last `beeptest-set` taken, nor `cd`, the countdown.)
     let caps = [
         "police", "presets", "table", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn", "alt",
-        "cd",
+        "altmax", "cd",
     ];
     for key in link::EXTRAS.iter().skip(1).filter(|k| !caps.contains(k)) {
         if rng.chance(0.6) {

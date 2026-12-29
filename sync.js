@@ -130,7 +130,8 @@ function tombstones() {
    says the app has it), so the phone can tell which of its changes the settings here already
    include, and alt "1": it takes alternating levels, "a2x50:0" (from 0.0.27), and cd: the seconds
    a test counts down before it starts ("1" to "60"; from 0.0.29, and its presence says the app
-   has the setting, and takes a beeptest-start with a cd over 10). A preset p is left out until
+   has the setting, and takes a beeptest-start with a cd over 10), and altmax: the longest step
+   back it takes, percent of its level ("200" from 0.0.31; 100 without it). A preset p is left out until
    a phone has said it knows it (beeptest-sync's presets, or police for p
    3), a table until one has said table 1, and alternating levels until one
    has said alt 1: a phone app from before it
@@ -156,6 +157,7 @@ function state(n) {
     presets: String(b.PROGS.length),
     table: "1",
     alt: "1",
+    altmax: String(b.ALTMAX),
     edit: "1",
     shift: "1",
     miss: String(s.miss),

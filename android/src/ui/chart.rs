@@ -871,7 +871,7 @@ mod tests {
         assert_eq!(series_label(15, Prog::POLICE), "15 m, UK police test");
         // Alternating levels: a colour of its own, the server's too
         // (`test_type_test.exs`), police test or not.
-        let alt = |p: Prog| p.with_alt(Some(crate::tables::Alt::default()));
+        let alt = |p: Prog| p.with_alt(crate::tables::Alt::new(2, 50));
         assert_eq!(
             series_color(20, alt(Prog::STANDARD)),
             Color32::from_rgb(0xb8, 0x3f, 0xa8)
