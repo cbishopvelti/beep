@@ -574,15 +574,15 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
         }
         (Phase::Running, Some(p)) => {
             let rejoin = match p.now {
-                Some((level, shuttle)) => format!("Rejoin\nat {level}.{shuttle}"),
-                None => "Rejoin\nover".into(),
+                Some((level, shuttle)) => format!("Rejoin at {level}.{shuttle}"),
+                None => "Rejoin over".into(),
             };
             vec![
                 (
                     Act::Delete,
                     Button {
                         hold: true,
-                        ..Button::new(TopLeft, "Delete\nhold", Look::Delete)
+                        ..Button::new(TopLeft, "Delete hold", Look::Delete)
                     },
                 ),
                 (Act::Finish, Button::new(TopRight, "Finish", Look::Finish)),
@@ -591,7 +591,7 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
                     enabled(
                         Button::new(
                             BottomLeft,
-                            format!("Resume\nat {}", level_words(s).0),
+                            format!("Resume at {}", level_words(s).0),
                             Look::Plain,
                         ),
                         p.can_resume,
@@ -607,16 +607,13 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
             ]
         }
         (Phase::Done, _) if s.result.is_none() => {
-            vec![(Act::New, Button::new(BottomRight, "New\ntest", Look::Main))]
+            vec![(Act::New, Button::new(BottomRight, "New test", Look::Main))]
         }
         (Phase::Done, _) => vec![
-            (Act::New, Button::new(BottomLeft, "New\ntest", Look::Plain)),
+            (Act::New, Button::new(BottomLeft, "New test", Look::Plain)),
             (
                 Act::See,
-                enabled(
-                    Button::new(BottomRight, "See the\nresult", Look::Main),
-                    here,
-                ),
+                enabled(Button::new(BottomRight, "See the result", Look::Main), here),
             ),
         ],
     }

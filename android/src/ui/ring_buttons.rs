@@ -7,10 +7,13 @@
 //! round it (where the rings are). A button with [`Button::hold`] does
 //! nothing when tapped: it's held down for [`HOLD_S`], its colour going
 //! across it from the left meanwhile, and letting go (or sliding off it)
-//! sooner starts it over. The words on the left are aligned left.
+//! sooner starts it over. The words follow the ring, on one line in the
+//! middle of the tile (Chris, 29 Dec), all the buttons' as large.
 
 use super::{ACCENT, GREEN, RED, medium};
-use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+use egui::epaint::TextShape;
+use egui::{Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+use std::sync::Arc;
 
 /// How long a button that's held has to be, s.
 pub const HOLD_S: f64 = 1.0;
@@ -23,14 +26,22 @@ const OVER: f32 = 8.0;
 const TILE: (f32, f32) = (0.32, 0.27);
 /// How round its corners are, points: all of them alike with "Rounder test
 /// buttons" on, and only the outer one with it off, the rest [`TIGHT`].
+/// By rings [`FULL`] across: less by smaller ones, so there's room for the
+/// words.
 const ROUND: f32 = 18.0;
+const FULL: f32 = 340.0;
 const TIGHT: f32 = 7.0;
 /// The words' size, as a fraction of the rings', before the phone's text
 /// size, and the least they're shrunk to so as to fit, points.
-const WORDS: f32 = 0.05;
-const WORDS_MIN: f32 = 9.0;
-/// The room the words keep from the button's edges, points.
-const PAD: f32 = 6.0;
+const WORDS: f32 = 0.043;
+const WORDS_MIN: f32 = 7.0;
+/// The room the words keep from the button's edge, points.
+const PAD: f32 = 4.0;
+/// How far the middle of the words is from the ring, of the way to the
+/// corner.
+const WORDS_AT: f32 = 0.25;
+/// The height of a capital, of the words' size: they're centred by that.
+const CAPITAL: f32 = 0.69;
 
 /// Which corner a button is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,11 +53,6 @@ pub(crate) enum Corner {
 }
 
 impl Corner {
-    /// Whether it's on the left, its words aligned to that side.
-    fn left(self) -> bool {
-        matches!(self, Corner::TopLeft | Corner::BottomLeft)
-    }
-
     /// The way there from the middle.
     fn way(self) -> Vec2 {
         match self {
@@ -74,7 +80,8 @@ pub(crate) enum Look {
 #[derive(Debug, Clone)]
 pub(crate) struct Button {
     pub corner: Corner,
-    /// What it says, on one line or two.
+    /// What it says: drawn on it, and what it's called (TalkBack, and the
+    /// tests).
     pub words: String,
     pub look: Look,
     pub enabled: bool,
@@ -91,11 +98,6 @@ impl Button {
             enabled: true,
             hold: false,
         }
-    }
-
-    /// What it's called (TalkBack, and the tests): its words on one line.
-    fn name(&self) -> String {
-        self.words.replace('\n', " ")
     }
 }
 
@@ -114,6 +116,8 @@ pub(crate) struct Tile {
     size: Vec2,
     /// How far from the centre it keeps.
     r: f32,
+    /// How round its outer corner is ([`ROUND`]).
+    curve: f32,
     /// All its corners are as round as the outer one
     /// ([`crate::store::TestSettings::round`]).
     round: bool,
@@ -126,8 +130,9 @@ impl Tile {
     /// there's room for a round end between the ring and the space's edge.
     pub fn new(corner: Corner, (half, d): (Vec2, f32), round: bool) -> Tile {
         let r = d / 2.0 + GAP;
+        let curve = ROUND * (d / FULL).min(1.0);
         let arm = |along: f32, side: f32| {
-            let end = across(r + ROUND, side - ROUND) - ROUND;
+            let end = across(r + curve, side - curve) - curve;
             (along - end).min(d * TILE.0)
         };
         Tile {
@@ -139,6 +144,7 @@ impl Tile {
                 Vec2::splat(d * TILE.1)
             },
             r,
+            curve,
             round,
         }
     }
@@ -196,7 +202,7 @@ impl Tile {
         corners.extend([
             (Vec2::new(to.0, to.1), TIGHT),
             (Vec2::new(inn.x, out.y), TIGHT),
-            (out, ROUND),
+            (out, self.curve),
         ]);
         let n = corners.len();
         let mut points = Vec::new();
@@ -225,12 +231,12 @@ impl Tile {
     fn outline_round(self) -> Vec<Vec2> {
         use std::f32::consts::{FRAC_PI_2, PI};
         // As if in the bottom right, then turned to its own.
-        let out = self.half - Vec2::splat(ROUND);
-        let end = self.half - self.size + Vec2::splat(ROUND);
+        let out = self.half - Vec2::splat(self.curve);
+        let end = self.half - self.size + Vec2::splat(self.curve);
         // The middles of what rounds each arm's end, by the ring (one with
         // the one by the edge, but where the arm is cut short).
-        let up = Vec2::new(across(self.r + ROUND, end.y).min(out.x), end.y);
-        let down = Vec2::new(end.x, across(self.r + ROUND, end.x).min(out.y));
+        let up = Vec2::new(across(self.r + self.curve, end.y).min(out.x), end.y);
+        let down = Vec2::new(end.x, across(self.r + self.curve, end.x).min(out.y));
         let mut points = Vec::new();
         let mut arc = |c: Vec2, r: f32, from: f32, to: f32, steps: usize| {
             points.extend((0..=steps).map(|k| {
@@ -238,12 +244,18 @@ impl Tile {
                 c + r * Vec2::new(a.cos(), a.sin())
             }));
         };
-        arc(Vec2::new(out.x, end.y), ROUND, 0.0, -FRAC_PI_2, 12);
-        arc(up, ROUND, -FRAC_PI_2, up.angle() - PI, 12);
+        arc(Vec2::new(out.x, end.y), self.curve, 0.0, -FRAC_PI_2, 12);
+        arc(up, self.curve, -FRAC_PI_2, up.angle() - PI, 12);
         arc(Vec2::ZERO, self.r, up.angle(), down.angle(), 48);
-        arc(down, ROUND, down.angle() - PI, -PI, 12);
-        arc(Vec2::new(end.x, out.y), ROUND, -PI, -PI - FRAC_PI_2, 12);
-        arc(out, ROUND, -PI - FRAC_PI_2, -2.0 * PI, 12);
+        arc(down, self.curve, down.angle() - PI, -PI, 12);
+        arc(
+            Vec2::new(end.x, out.y),
+            self.curve,
+            -PI,
+            -PI - FRAC_PI_2,
+            12,
+        );
+        arc(out, self.curve, -PI - FRAC_PI_2, -2.0 * PI, 12);
         // (Where two meet they have the same point.)
         points.dedup_by(|a, b| (*a - *b).length() < 0.05);
         let way = self.corner.way();
@@ -252,25 +264,21 @@ impl Tile {
 
     /// A point it can all be seen from, by its corner.
     fn heart(self) -> Vec2 {
-        self.corner.way() * (self.half - Vec2::splat(ROUND / 2.0))
+        self.corner.way() * (self.half - Vec2::splat(self.curve / 2.0))
     }
 
-    /// Where the middle of its words, `size` large, goes for them to be on
-    /// it: half way from its corner to the ring. `None` where they don't
-    /// fit.
-    pub fn place(self, size: Vec2) -> Option<Vec2> {
-        let way = self.corner.way();
-        let half = size / 2.0;
-        let fits = |c: Vec2| {
-            [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
-                .iter()
-                .all(|&(x, y)| self.has(c + Vec2::new(x * half.x, y * half.y), PAD))
-        };
-        // (A hair in, as being on the edge isn't being in it.)
-        let first = self.half - Vec2::splat(PAD + 0.01) - half;
-        let at = |i: usize| way * (first - Vec2::splat(i as f32 / 2.0));
-        let last = (0..100).take_while(|&i| fits(at(i))).last()?;
-        Some(at(last / 2))
+    /// The middle of its words, from the centre: how far, and the angle, half
+    /// way between the ends of its arms.
+    fn middle(self) -> (f32, f32) {
+        let end = self.half - self.size;
+        let from = end.y.atan2(across(self.r, end.y));
+        let to = across(self.r, end.x).atan2(end.x);
+        let corner = self.half.length() - self.curve * (2.0_f32.sqrt() - 1.0);
+        let r = self.r + WORDS_AT * (corner - self.r).min(self.size.length() / 2.0);
+        (
+            r,
+            (self.corner.way() * Vec2::angled((from + to) / 2.0)).angle(),
+        )
     }
 }
 
@@ -301,6 +309,13 @@ pub(crate) fn show(
 ) -> Option<usize> {
     let mut pressed = None;
     let mut holding = false;
+    let tiles: Vec<(Tile, &str)> = buttons
+        .iter()
+        .map(|b| (Tile::new(b.corner, (half, d), round), b.words.as_str()))
+        .collect();
+    let size = words_size(d, &tiles, &mut |text, font| {
+        ui.painter().layout_no_wrap(text, font, Color32::WHITE)
+    });
     for (i, b) in buttons.iter().enumerate() {
         let tile = Tile::new(b.corner, (half, d), round);
         // (A held button takes the drag too: a finger is never quite still,
@@ -316,7 +331,7 @@ pub(crate) fn show(
             sense,
         );
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, b.enabled, b.name())
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, b.enabled, &b.words)
         });
         let on = |p: Pos2| tile.has(p - c, 0.0);
         let mut down =
@@ -347,7 +362,7 @@ pub(crate) fn show(
             }
         }
         let over = down || response.hover_pos().is_some_and(on);
-        paint(ui, c, d, tile, b, over, share);
+        paint(ui, c, tile, b, (over, share), size);
     }
     if !holding {
         *held = None;
@@ -356,15 +371,14 @@ pub(crate) fn show(
 }
 
 /// Draws one: `over` under a finger (or the pointer), `share` of the
-/// holding done.
+/// holding done, its words `size` large ([`words_size`]).
 pub(crate) fn paint(
     ui: &egui::Ui,
     c: Pos2,
-    d: f32,
     tile: Tile,
     b: &Button,
-    over: bool,
-    share: f32,
+    (over, share): (bool, f32),
+    size: Option<f32>,
 ) {
     let visuals = ui.visuals();
     let page = visuals.panel_fill;
@@ -414,51 +428,111 @@ pub(crate) fn paint(
             if b.enabled { 0.15 } else { 0.3 },
         )
     };
-    if let Some((galley, at)) = words(d, tile, &b.words, ink, &mut |job| painter.layout_job(job)) {
-        let size = galley.size();
-        let side = if tile.corner.left() {
-            size.x / 2.0
-        } else {
-            0.0
-        };
-        let at = c + at - Vec2::new(side, size.y / 2.0);
-        painter.galley(at, galley.clone(), ink);
+    let write = |painter: &egui::Painter, size: f32, ink: Color32| {
+        for l in letters(tile, &b.words, size, &mut |text, font| {
+            painter.layout_no_wrap(text, font, ink)
+        }) {
+            let at = c + l.at;
+            let letter = painter.layout_no_wrap(l.chr.to_string(), words_font(size), ink);
+            painter.add(TextShape::new(at, letter, ink).with_angle(l.angle));
+        }
+    };
+    if let Some(size) = size {
+        write(painter, size, ink);
         if let Some(held) = &held {
             // (White where the red has reached them.)
-            held.galley_with_override_text_color(at, galley, Color32::WHITE);
+            write(held, size, Color32::WHITE);
         }
     }
 }
 
-/// The words laid out to fit on `tile` by rings `d` across, and where the
-/// middle of them goes, from the centre: smaller if they must be, and none
-/// when even [`WORDS_MIN`] is too large.
-pub(crate) fn words(
-    d: f32,
-    tile: Tile,
-    text: &str,
-    ink: Color32,
-    layout: &mut dyn FnMut(egui::text::LayoutJob) -> std::sync::Arc<egui::Galley>,
-) -> Option<(std::sync::Arc<egui::Galley>, Vec2)> {
+/// A letter of a button's words: turned by `angle` about `at`, its top left
+/// corner, from the rings' centre.
+pub(crate) struct Letter {
+    chr: char,
+    at: Vec2,
+    angle: f32,
+    /// Its corners, from the top of a capital to the line it's on.
+    corners: [Vec2; 4],
+}
+
+/// The words' font, `size` large.
+fn words_font(size: f32) -> FontId {
+    FontId::new(size, medium(1.0).family)
+}
+
+/// Lays text out on one line.
+type Layout<'a> = dyn FnMut(String, FontId) -> Arc<egui::Galley> + 'a;
+
+/// `text` at `size` along the ring on `tile`, upright: its bottom to the
+/// ring in the top corners, its top in the bottom ones.
+pub(crate) fn letters(tile: Tile, text: &str, size: f32, layout: &mut Layout<'_>) -> Vec<Letter> {
+    use std::f32::consts::FRAC_PI_2;
+    let font = words_font(size);
+    let (r, middle) = tile.middle();
+    let turn = if tile.corner.way().y > 0.0 { -1.0 } else { 1.0 };
+    let line = layout(text.into(), font);
+    let glyphs = line.rows.first().map_or(&[][..], |row| &row.glyphs);
+    let width = glyphs.last().map_or(0.0, |g| g.pos.x + g.advance_width);
+    let place = |g: &egui::epaint::text::Glyph| {
+        let along = g.pos.x + (g.advance_width - width) / 2.0;
+        let a = middle + turn * along / r;
+        let rot = egui::emath::Rot2::from_angle(a + turn * FRAC_PI_2);
+        // The middle of a capital there, on the ring's circle.
+        let heart = Vec2::new(g.advance_width / 2.0, g.pos.y - CAPITAL * size / 2.0);
+        let half = Vec2::new(g.advance_width, CAPITAL * size) / 2.0;
+        let on = r * Vec2::angled(a);
+        Letter {
+            chr: g.chr,
+            at: on - rot * heart,
+            angle: rot.angle(),
+            corners: [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                .map(|(x, y)| on + rot * (half * Vec2::new(x, y))),
+        }
+    };
+    glyphs
+        .iter()
+        .filter(|g| !g.chr.is_whitespace())
+        .map(place)
+        .collect()
+}
+
+/// How large the words of `buttons` are by rings `d` across: as large as
+/// all of them fit at, none when even [`WORDS_MIN`] is too large.
+pub(crate) fn words_size(d: f32, buttons: &[(Tile, &str)], layout: &mut Layout<'_>) -> Option<f32> {
     // (`medium` has the phone's text size in it.)
     let mut size = medium(d * WORDS).size;
-    loop {
-        let font = egui::FontId::new(size, medium(1.0).family);
-        let mut job = egui::text::LayoutJob::simple(text.into(), font, ink, f32::INFINITY);
-        job.halign = if tile.corner.left() {
-            egui::Align::LEFT
-        } else {
-            egui::Align::Center
-        };
-        let galley = layout(job);
-        if let Some(at) = tile.place(galley.size()) {
-            return Some((galley, at));
-        }
-        size -= 0.5;
-        if size < WORDS_MIN {
-            return None;
+    for &(tile, text) in buttons {
+        let outline = tile.outline();
+        while !letters(tile, text, size, layout)
+            .iter()
+            .flat_map(|l| l.corners)
+            .all(|p| inside(&outline, p, PAD))
+        {
+            size -= 0.25;
+            if size < WORDS_MIN {
+                return None;
+            }
         }
     }
+    Some(size)
+}
+
+/// Whether `p` is inside `outline`, `pad` or more from it.
+fn inside(outline: &[Vec2], p: Vec2, pad: f32) -> bool {
+    let mut within = false;
+    for (i, &a) in outline.iter().enumerate() {
+        let b = outline[(i + 1) % outline.len()];
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) {
+            within = !within;
+        }
+        let side = b - a;
+        let t = ((p - a).dot(side) / side.length_sq().max(1e-6)).clamp(0.0, 1.0);
+        if (p - a - t * side).length() < pad {
+            return false;
+        }
+    }
+    within
 }
 
 /// Fills `outline`, all of it in sight of `from` (it isn't convex).
@@ -508,23 +582,21 @@ mod tests {
                 for text in [
                     "Pause",
                     "Cancel",
-                    "New\ntest",
-                    "See the\nresult",
-                    "Delete\nhold",
+                    "New test",
+                    "See the result",
+                    "Delete hold",
                     "Finish",
-                    "Resume\nat 12.10",
-                    "Rejoin\nat 13.10",
+                    "Resume at 12.10",
+                    "Rejoin at 13.10",
                 ] {
                     for (corner, round) in ALL.iter().flat_map(|&c| [(c, true), (c, false)]) {
                         let tile = Tile::new(corner, (half, d), round);
                         let case = format!("{text:?} at {scale} on {width}, {round}");
-                        let (galley, at) = words(d, tile, text, Color32::WHITE, &mut |job| {
-                            ctx.fonts_mut(|f| f.layout_job(job))
+                        let size = words_size(d, &[(tile, text)], &mut |text, font| {
+                            ctx.fonts_mut(|f| f.layout_no_wrap(text, font, Color32::WHITE))
                         })
                         .unwrap_or_else(|| panic!("{case} doesn't fit"));
-                        let size = galley.job.sections[0].format.font_id.size;
                         assert!(size >= if d < 300.0 { 9.5 } else { 11.0 }, "{case}: {size}");
-                        assert!(tile.has(at, 0.0), "{case}");
                     }
                 }
                 // A fingertip across, corner to ring.
