@@ -231,6 +231,11 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         run: running.then(|| format!("beeptest.{}.csv", now_s - 95)),
         // Saying which of the phone's changes it has taken, with 0.0.25.
         sn: crate::watch_app::newer(version, "0.0.24").then(String::new),
+        // Its battery, with 0.0.30.
+        battery: crate::watch_app::newer(version, "0.0.29").then_some(crate::link::Battery {
+            percent: 82,
+            charging: false,
+        }),
         heard: Some(now_s - 240),
         // Treadmill mode, with 0.0.16.
         tm: crate::watch_app::newer(version, "0.0.15").then_some(crate::link::DEFAULT_TM),

@@ -80,6 +80,12 @@ fn status_page_boxes() {
     h.get_by_label("Gadgetbridge").click();
     h.run_steps(3);
     assert!(!watch_ble::direct(), "and back");
+    // The Battery row: how full, and when the watch said so.
+    h.get_by_label("82%");
+    tap(&mut h, "Battery");
+    h.get_by_label("Charging");
+    h.get_by_label("As of");
+    tap(&mut h, "Battery");
     // The Watch app row: the one on the watch (the same here) and the one
     // this app carries, each with when it was made.
     tap(&mut h, "Watch app");

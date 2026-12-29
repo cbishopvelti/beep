@@ -130,7 +130,8 @@ function tombstones() {
    says the app has it), so the phone can tell which of its changes the settings here already
    include, and alt "1": it takes alternating levels, "a2x50:0" (from 0.0.27), and cd: the seconds
    a test counts down before it starts ("1" to "60"; from 0.0.29, and its presence says the app
-   has the setting, and takes a beeptest-start with a cd over 10). A preset p is left out until
+   has the setting, and takes a beeptest-start with a cd over 10), and bat: the battery now, percent, and
+   chg "1" while it's charging, else "0" (from 0.0.30). A preset p is left out until
    a phone has said it knows it (beeptest-sync's presets, or police for p
    3), a table until one has said table 1, and alternating levels until one
    has said alt 1: a phone app from before it
@@ -163,7 +164,9 @@ function state(n) {
     mt: s.mt ? "1" : "0",
     mw: s.mw ? "1" : "0",
     cd: String(s.cd),
-    sn: tag(s.sn) || ""
+    sn: tag(s.sn) || "",
+    bat: String(E.getBattery()),
+    chg: Bangle.isCharging() ? "1" : "0"
   });
 }
 

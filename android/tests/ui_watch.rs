@@ -289,7 +289,8 @@ fn the_menu_the_watch_settings_and_the_theme() {
     watch_says(&[("v", "junk")]);
     harness.state_mut().open(Page::Status);
     harness.run_steps(3);
-    harness.get_by_label("Not known yet");
+    // (The Watch app row, and the Battery row: this watch doesn't say it.)
+    assert_eq!(harness.query_all_by_label("Not known yet").count(), 2);
     harness.get_by_label("not known yet");
     harness.get_by_label_contains("The watch says which it has each time it syncs");
     assert!(harness.query_by_label("Beep Test junk").is_none());

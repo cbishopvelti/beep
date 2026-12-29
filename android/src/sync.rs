@@ -1456,6 +1456,7 @@ impl Engine {
             mw: s.mw,
             cd: s.cd,
             sn: s.sn.clone(),
+            battery: s.battery,
         };
         if let Err(e) = store.save_watch_state(&saved) {
             warn("save", "watch.json", &e);
@@ -1844,6 +1845,7 @@ mod tests {
             del: del.iter().map(|s| s.to_string()).collect(),
             n: n.map(str::to_string),
             sn: None,
+            battery: None,
             live: false,
             presets: 3,
             table: false,
