@@ -246,7 +246,7 @@ impl Alt {
     pub const BACK: (u8, u8) = (1, 20);
     pub const PCT: (u8, u8) = (1, 200);
     /// The longest step back a watch app takes that says `alt` but not how
-    /// long (`altmax`): 0.0.27 to 0.0.30.
+    /// long (`altmax`): 0.0.27 to 0.0.31.
     pub const PCT_AT_FIRST: u8 = 100;
 
     /// `None` out of range.
@@ -813,7 +813,7 @@ pub struct Can {
     /// Custom tables (`table` `"1"`, 0.0.10 on).
     pub table: bool,
     /// Alternating levels: the longest step back, percent (`alt` `"1"`,
-    /// 0.0.27 on, and `altmax`, 0.0.31 on); 0 for none.
+    /// 0.0.27 on, and `altmax`, 0.0.32 on); 0 for none.
     pub alt: u8,
 }
 

@@ -94,7 +94,7 @@ fn alternating_levels_are_switched_on_and_set() {
     type_into(&mut h, LENGTH, "200");
     assert_eq!(p(), set(2, 200));
     h.get_by_label("Back at level 1: 14 shuttles, its 7 and 7 more.");
-    h.get_by_label_contains("Step backs longer than a level need Beep Test 0.0.31");
+    h.get_by_label_contains("Step backs longer than a level need Beep Test 0.0.32");
     type_into(&mut h, LENGTH, "50");
     assert_eq!(p(), set(2, 50));
     assert!(h.query_by_label_contains("Step backs longer").is_none());

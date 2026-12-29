@@ -45,9 +45,19 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", alt: "1", altmax: "200", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0", cd: "3", sn: "" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", alt: "1", altmax: "200", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0", cd: "3", sn: "", bat: "0", chg: "1" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
+});
+
+test("state says the battery: its level and whether it's charging", async h => {
+  await h.connect();
+  h.tx("E.getBattery=function(){return 82};Bangle.isCharging=function(){return false}");
+  await h.gb({ t: "beeptest-sync" });
+  assert.eq([last(h).bat, last(h).chg], ["82", "0"]);
+  h.tx("E.getBattery=function(){return 100};Bangle.isCharging=function(){return true}");
+  await h.gb({ t: "beeptest-sync" });
+  assert.eq([last(h).bat, last(h).chg], ["100", "1"]);
 });
 
 /* The history as the phone gets it: JSON (Storage.writeJSON leaves the

@@ -450,7 +450,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run, w.miss, w.tm),
         (
-            Some("0.0.31"),
+            Some("0.0.32"),
             Some(15),
             Some(true),
             None,
@@ -459,6 +459,14 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
         )
     );
     assert_eq!((w.mt, w.mw), (Some(false), Some(false)));
+    // The emulator's battery: empty, and on its charger.
+    assert_eq!(
+        w.battery,
+        Some(link::Battery {
+            percent: 0,
+            charging: true
+        })
+    );
     // The speeds: the exchange sets p 1, which a watch without the Speeds
     // setting ignores (its states have no p), and one with it says.
     let ps: Vec<Option<Prog>> = events

@@ -146,7 +146,7 @@ included, from watch app 0.0.27. Turn on **Alternating levels** in the phone app
 * **Levels back**: how far each step back goes, 1 to 20 levels (2 at first), never below level 1.
 * **Step back length**: how much of the level it goes back to is run, 1 to 200% of its shuttles
   (100% at first), to the nearest whole shuttle, a half rounded up, and always at least one: half of
-  7 is 4, half of 9 is 5. At 200% it's run twice over (over 100% needs watch app 0.0.31). The new
+  7 is 4, half of 9 is 5. At 200% it's run twice over (over 100% needs watch app 0.0.32). The new
   levels are always run in full.
 
 A step back starts with the 3 buzzes of any level, and the phone says "Back to level 3." The last

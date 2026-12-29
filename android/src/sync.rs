@@ -566,7 +566,7 @@ fn police_turns_roles_on(was: Prog, set: &mut TestSettings) {
 /// it (`presets`, [`State::presets`]: the police test from 0.0.8, 8.5, 9.0,
 /// 9.5... from 0.0.9), a custom table needs it to say `table` (0.0.10), and
 /// alternating levels `alt` (0.0.27), and `altmax` for a step back longer
-/// than its level (0.0.31).
+/// than its level (0.0.32).
 /// What it can't take stays pending, on the phone alone.
 fn prog_ok(p: Prog, can: tables::Can) -> bool {
     match p {
@@ -1457,6 +1457,7 @@ impl Engine {
             mw: s.mw,
             cd: s.cd,
             sn: s.sn.clone(),
+            battery: s.battery,
         };
         if let Err(e) = store.save_watch_state(&saved) {
             warn("save", "watch.json", &e);
@@ -1845,6 +1846,7 @@ mod tests {
             del: del.iter().map(|s| s.to_string()).collect(),
             n: n.map(str::to_string),
             sn: None,
+            battery: None,
             live: false,
             presets: 3,
             table: false,

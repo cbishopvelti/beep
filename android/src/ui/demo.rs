@@ -221,8 +221,8 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         },
         // Custom tables came with 0.0.10.
         table: crate::watch_app::newer(version, "0.0.9"),
-        // Alternating levels, with 0.0.27; longer than a level, 0.0.31.
-        alt: if crate::watch_app::newer(version, "0.0.30") {
+        // Alternating levels, with 0.0.27; longer than a level, 0.0.32.
+        alt: if crate::watch_app::newer(version, "0.0.31") {
             crate::tables::Alt::PCT.1
         } else if crate::watch_app::newer(version, "0.0.26") {
             crate::tables::Alt::PCT_AT_FIRST
@@ -238,6 +238,11 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         run: running.then(|| format!("beeptest.{}.csv", now_s - 95)),
         // Saying which of the phone's changes it has taken, with 0.0.25.
         sn: crate::watch_app::newer(version, "0.0.24").then(String::new),
+        // Its battery, with 0.0.30.
+        battery: crate::watch_app::newer(version, "0.0.29").then_some(crate::link::Battery {
+            percent: 82,
+            charging: false,
+        }),
         heard: Some(now_s - 240),
         // Treadmill mode, with 0.0.16.
         tm: crate::watch_app::newer(version, "0.0.15").then_some(crate::link::DEFAULT_TM),

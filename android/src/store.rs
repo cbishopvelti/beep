@@ -499,7 +499,7 @@ impl Merged {
 
 /// What the watch last said in a `state` event, kept in `watch.json`
 /// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`, `alt`,
-/// `edit`, `shift`, `miss`, `tm`, `mt`, `mw`, `cd`, `sn`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
+/// `edit`, `shift`, `miss`, `tm`, `mt`, `mw`, `cd`, `sn`, `bat`, `chg`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
 /// anything; `p` stays `None` while
 /// the watch's app has no Speeds setting (its `state` has no `p`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -555,6 +555,9 @@ pub struct WatchState {
     /// doesn't say. With it the phone names each change it sends
     /// ([`link::tagged`]).
     pub sn: Option<String>,
+    /// Its battery at `heard` (`bat` and `chg`, 0.0.30 on); `None` while
+    /// its app doesn't say.
+    pub battery: Option<link::Battery>,
     /// The running test's log file name, while one runs.
     pub run: Option<String>,
     /// When the phone got that `state`, Unix seconds. (`crate::health`'s
@@ -1674,6 +1677,14 @@ impl Store {
             mw: v.get("mw").and_then(Value::as_bool),
             cd: cd_json(&v),
             sn: v.get("sn").and_then(Value::as_str).map(str::to_string),
+            battery: v
+                .get("bat")
+                .and_then(Value::as_u64)
+                .filter(|&n| n <= 100)
+                .map(|n| link::Battery {
+                    percent: n as u8,
+                    charging: v.get("chg").and_then(Value::as_bool).unwrap_or(false),
+                }),
             run: v
                 .get("run")
                 .and_then(Value::as_str)
@@ -1718,6 +1729,8 @@ impl Store {
             put("mw", state.mw.map(Value::from));
             put("cd", state.cd.map(Value::from));
             put("sn", state.sn.clone().map(Value::from));
+            put("bat", state.battery.map(|b| Value::from(b.percent)));
+            put("chg", state.battery.map(|b| Value::from(b.charging)));
             put("run", state.run.clone().map(Value::from));
             put("heard", state.heard.map(Value::from));
         })
@@ -2318,7 +2331,7 @@ mod tests {
         let store = Store::open(dir.path()).unwrap();
         for (json, want) in [
             (r#"{"v":"0.0.27","alt":true}"#, 100),
-            (r#"{"v":"0.0.31","alt":200}"#, 200),
+            (r#"{"v":"0.0.32","alt":200}"#, 200),
             (r#"{"v":"0.0.26"}"#, 0),
         ] {
             std::fs::write(dir.path().join("watch.json"), json).unwrap();
@@ -2357,6 +2370,10 @@ mod tests {
             heard: Some(1_781_344_800),
             tm: None,
             sn: Some("1781344800123".into()),
+            battery: Some(link::Battery {
+                percent: 82,
+                charging: true,
+            }),
         };
         store.save_watch_state(&s).unwrap();
         assert_eq!(store.watch_state(), s);
@@ -2424,8 +2441,12 @@ mod tests {
                 && !file.contains_key("police")
                 && !file.contains_key("presets")
         );
-        // A watch without the Speeds setting: no p kept.
-        let old = WatchState { p: None, ..none };
+        // A watch without the Speeds setting, or its battery: neither kept.
+        let old = WatchState {
+            p: None,
+            battery: None,
+            ..none
+        };
         store.save_watch_state(&old).unwrap();
         assert_eq!(store.watch_state(), old);
         assert!(!read_object(&dir.path().join("watch.json")).contains_key("p"));

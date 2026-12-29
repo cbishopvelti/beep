@@ -60,11 +60,13 @@ pub const MAX_DEL: usize = 30;
 /// edited score, and `shift` that it takes [`shift_line`] (whose answer is
 /// `live`'s `sh`); `state`'s and `live`'s `miss` and `live`'s `late` are
 /// turn detection's (Auto stop; `mt` and `mw` how it counts), and their
-/// `tm` treadmill mode, and `state`'s `cd` the countdown.
-pub const EXTRAS: [&str; 39] = [
+/// `tm` treadmill mode, and `state`'s `cd` the countdown, `bat` and `chg` the
+/// watch's battery.
+pub const EXTRAS: [&str; 41] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
     "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn", "alt", "altmax", "cd",
+    "bat", "chg",
 ];
 /// How long a step back of alternating levels a `state`'s watch app takes,
 /// percent: `altmax`, 100 with `alt` `"1"` alone, 0 without it.
@@ -614,7 +616,7 @@ pub struct State {
     /// The watch app can run custom tables (`table` `"1"`, from 0.0.10).
     pub table: bool,
     /// It runs alternating levels (`alt` `"1"`, 0.0.27 on), with a step
-    /// back this long at most, percent of its level (`altmax`, 0.0.31 on;
+    /// back this long at most, percent of its level (`altmax`, 0.0.32 on;
     /// 100 without it); 0 for none.
     pub alt: u8,
     /// The watch app keeps a score edited on the phone (`edit` `"1"`, from
@@ -658,6 +660,19 @@ pub struct State {
     /// first; `None` from a watch app without it (or an `sn` that isn't
     /// up to [`MAX_NONCE_DIGITS`] digits).
     pub sn: Option<String>,
+    /// The watch's battery when it said this (`bat` and `chg`, from
+    /// 0.0.30); `None` from a watch app without them (or a `bat` that isn't
+    /// 0 to 100).
+    pub battery: Option<Battery>,
+}
+
+/// The watch's battery, as a `state` says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Battery {
+    /// How full, 0 to 100.
+    pub percent: u8,
+    /// On its charger (`chg` `"1"`).
+    pub charging: bool,
 }
 
 /// A `log` event: a piece of a file asked for with [`get_line`].
@@ -968,6 +983,15 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                         n.len() <= MAX_NONCE_DIGITS && n.bytes().all(|b| b.is_ascii_digit())
                     })
                     .cloned(),
+                battery: extras
+                    .get("bat")
+                    .filter(|v| v.len() <= 3)
+                    .and_then(|v| unsigned(v))
+                    .filter(|&n| n <= 100)
+                    .map(|n| Battery {
+                        percent: n as u8,
+                        charging: extras.get("chg").is_some_and(|c| c == "1"),
+                    }),
             }))
         }
         "live" => match get("st")? {
@@ -1576,6 +1600,32 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_battery() {
+        let with = |bat: Option<&str>, chg: Option<&str>| {
+            let mut s = state();
+            for (key, v) in [("bat", bat), ("chg", chg)] {
+                if let Some(v) = v {
+                    s.insert(key.into(), v.into());
+                }
+            }
+            match parse_event(&s) {
+                Ok(WatchEvent::State(s)) => s.battery.map(|b| (b.percent, b.charging)),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(with(Some("82"), Some("0")), Some((82, false)));
+        assert_eq!(with(Some("100"), Some("1")), Some((100, true)));
+        assert_eq!(with(Some("0"), None), Some((0, false)));
+        // A watch app from before it, or a level that isn't one: none, and
+        // the rest of the state still counts.
+        assert_eq!(with(None, None), None);
+        for junk in ["", "101", "-1", "8.5", "NaN"] {
+            assert_eq!(with(Some(junk), Some("1")), None, "{junk:?}");
+        }
+        assert!(EXTRAS.contains(&"bat") && EXTRAS.contains(&"chg"));
+    }
+
+    #[test]
     fn reads_events() {
         assert_eq!(
             parse_event(&state()),
@@ -1595,6 +1645,7 @@ mod tests {
                 del: vec!["beeptest.1781085600.csv".into(), "beeptest.2.csv".into()],
                 n: None,
                 sn: None,
+                battery: None,
                 live: false,
                 presets: 3,
                 table: false,
@@ -2311,7 +2362,7 @@ mod tests {
     }
 
     /// How long a step back of alternating levels the watch app takes: none
-    /// without `alt` (before 0.0.27), 100% without `altmax` (before 0.0.31).
+    /// without `alt` (before 0.0.27), 100% without `altmax` (before 0.0.32).
     #[test]
     fn alternating_levels_in_state() {
         let mut s = state();

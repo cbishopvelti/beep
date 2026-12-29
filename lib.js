@@ -84,7 +84,7 @@ function parseT(p, once) {
 // the next new one: with b 2, levels 1, 2, 1, 3, 1, 4, 2, 5, 3, 6, 4...
 // Its progression is a string, "a<b>x<c>:" then the speeds' own as text
 // (progText), "a2x50:0", "a3x40:8.5+0.25", "a2x50:t8.5x7;9x8": b a whole
-// number 1 to 20, c 1 to ALTMAX (to 100 before 0.0.31). As a table, valid only as it prints. The last
+// number 1 to 20, c 1 to ALTMAX (to 100 before 0.0.32). As a table, valid only as it prints. The last
 // parsed is kept (as tab1, and once the same).
 var ALT = "2x100", ALTMAX = 200, alt1; // b and c until the phone sets them
 function parseA(p, once) {

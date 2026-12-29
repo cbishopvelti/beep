@@ -1028,7 +1028,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.add(
                 egui::Label::new(
                     RichText::new(if alt.is_some() && watch.alt > 0 && watch.takes(m, p) {
-                        "Step backs longer than a level need Beep Test 0.0.31 on the watch: \
+                        "Step backs longer than a level need Beep Test 0.0.32 on the watch: \
                          update it to run them there. Until then they're the phone's alone."
                     } else if alt.is_some() && watch.takes(m, p) {
                         "Alternating levels need Beep Test 0.0.27 on the watch: update it to \
