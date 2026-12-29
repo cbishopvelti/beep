@@ -404,10 +404,10 @@ impl App {
         &self.results.filter
     }
 
-    /// The dates the progress chart's page covers, and the result whose
+    /// The dates the progress chart's page covers, and the results whose
     /// dot was tapped there.
-    pub fn progress_state(&self) -> (progress::Range, Option<&str>) {
-        (self.results.range, self.results.picked.as_deref())
+    pub fn progress_state(&self) -> (progress::Range, &[String]) {
+        (self.results.range, &self.results.picked)
     }
 
     /// Shows test types `filter` on Results, none for all of them (the
@@ -422,9 +422,10 @@ impl App {
         self.open(Page::Progress);
         self.results.range = range;
         self.results.picked = if pick_newest {
-            self.store.results().first().map(|r| r.entry.f.clone())
+            let results = self.store.results();
+            results.iter().take(1).map(|r| r.entry.f.clone()).collect()
         } else {
-            None
+            Vec::new()
         };
     }
 

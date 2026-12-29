@@ -1,8 +1,9 @@
 //! The progress chart on a page of its own, opened by tapping it on
 //! Results: taller, with chips for the dates it covers ([`Range`]: the
 //! last month, 3 months, 6 months, year, or all of them) under Results'
-//! test type chips (the same filter), and a dot tapped shows that result's
-//! card under it, which opens the result. Back (the arrow, the back key)
+//! test type chips (the same filter), and a dot tapped shows its result's
+//! card under it (or each one's, when it's several over one another), which
+//! opens the result. Back (the arrow, the back key)
 //! goes to Results; back from a result opened here comes here.
 
 use super::{App, Page, card, chart, chip, medium, results};
@@ -97,7 +98,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let types = results::test_types(&app.view.results);
     app.results.keep(&types);
     if types.len() >= 2
-        && let Some(tap) = results::type_filter(ui, &types, &app.results.filter)
+        && let Some(tap) = results::type_filter(ui, &app.view.results, &types, &app.results.filter)
     {
         app.results.tap(tap, &types);
     }
@@ -114,13 +115,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             && window.is_none_or(|(a, b)| (a..=b).contains(&r.entry.t.div_euclid(1000)))
     };
     let count = app.view.results.iter().filter(|r| shown(r)).count();
-    // A dot picked that the chips have since hidden: none.
-    let picked = app
-        .results
-        .picked
-        .clone()
-        .filter(|f| app.view.result(f).is_some_and(shown));
-    app.results.picked = picked.clone();
+    // Not those of the dot picked that the chips have since hidden.
+    let mut picked = std::mem::take(&mut app.results.picked);
+    picked.retain(|f| app.view.result(f).is_some_and(shown));
+    app.results.picked.clone_from(&picked);
     let height = chart_height(ui.ctx().content_rect().height());
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -143,41 +141,41 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 egui::Label::new(RichText::new(range.none_text()).weak()),
             );
         } else {
-            let (chart, tapped) =
-                chart::progress_in(ui, &series, height, window, picked.as_deref());
+            let (chart, tapped) = chart::progress_in(ui, &series, height, window, &picked);
             chart.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "Progress chart")
             });
             if let Some(f) = tapped {
-                app.results.picked = Some(f);
+                app.results.picked = f;
             }
             if types.len() < 2 {
                 let items: Vec<_> = series
                     .iter()
-                    .map(|s| (chart::kind_color(s.kind()), chart::kind_label(s.kind())))
+                    .map(|s| (s.color, chart::kind_label(s.kind())))
                     .collect();
                 chart::legend(ui, &items);
             }
         }
     });
     ui.add_space(4.0);
-    match app
+    let mut open = None;
+    let picked: Vec<&TestResult> = app
         .results
         .picked
-        .clone()
-        .and_then(|f| app.view.result(&f).cloned())
-    {
-        Some(r) => {
-            let best = app.view.is_best(&r);
-            if results::result_card(ui, &r, best, now) {
-                app.open(Page::Result(r.entry.f.clone()));
-            }
+        .iter()
+        .filter_map(|f| app.view.result(f))
+        .collect();
+    for r in &picked {
+        if results::result_card(ui, r, app.view.is_best(r), now) {
+            open = Some(r.entry.f.clone());
         }
-        None if count > 0 => {
-            ui.add_space(4.0);
-            ui.label(RichText::new("Tap a dot to see its result.").small().weak());
-        }
-        None => {}
+    }
+    if picked.is_empty() && count > 0 {
+        ui.add_space(4.0);
+        ui.label(RichText::new("Tap a dot to see its result.").small().weak());
+    }
+    if let Some(f) = open {
+        app.open(Page::Result(f));
     }
 }
 

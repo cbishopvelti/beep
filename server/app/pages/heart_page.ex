@@ -210,9 +210,18 @@ defmodule BeepWeb.HeartPage do
   end
 
   defp chart(user_id, count, filter, low, by_level) do
+    # By all the results, with heart rate or not, so a type is the colour it is on the Graph.
+    colors = user_id |> Results.list() |> Results.colors()
+
     user_id
     |> Results.with_logs()
-    |> HeartChart.build(count: count, filter: filter, low: low, by_level: by_level)
+    |> HeartChart.build(
+      count: count,
+      filter: filter,
+      low: low,
+      by_level: by_level,
+      colors: colors
+    )
   end
 
   defp whole(n) when is_integer(n), do: n

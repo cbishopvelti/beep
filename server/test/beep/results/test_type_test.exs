@@ -53,7 +53,6 @@ defmodule Beep.Results.TestTypeTest do
     assert TestType.label(alt) == "20 m · Alternating"
     assert TestType.shuttles(20, elem(alt, 1)) == TestType.shuttles(20, {:preset, 0})
     # (20 + 0 + 2 + 50/5) % 4, as the phone's.
-    assert TestType.color(alt) == "#b83fa8"
 
     for {p, label} <- [
           {"a3x40:8.5+0.25", "20 m · 8.5 +0.25 · Alternating (3 back, 40%)"},
@@ -80,15 +79,36 @@ defmodule Beep.Results.TestTypeTest do
     assert TestType.prog("a2x:0") == {:preset, 0}
   end
 
-  test "colours are the phone's" do
-    color = &TestType.color(type(&1))
+  # The same types and colours as the phone's (`chart.rs`, `each_type_has_its_own_colour`).
+  test "each type has its own colour, whatever comes after it" do
+    standard = type(%{"m" => 20, "p" => 0})
+    course_15 = type(%{"m" => 15, "p" => 0})
+    police = type(%{"m" => 15, "p" => 3})
+    printed = type(%{"m" => 15, "p" => 5})
+    treadmill = type(%{"m" => 20, "p" => 0, "tm" => 7})
+    alternating = type(%{"m" => 20, "p" => "a2x50:0"})
 
-    assert color.(%{"m" => 20, "p" => 0}) == "#4f7cff"
-    assert color.(%{"m" => 15, "p" => 0}) == "#e87a2e"
-    assert color.(%{"m" => 15, "p" => 3}) == "#2b4fb8"
-    assert color.(%{"m" => 15, "p" => 5}) == "#2b4fb8"
-    assert color.(%{"m" => 20, "p" => 1}) == "#8e5ce0"
-    assert color.(%{"m" => 20, "p" => 0, "tm" => 7}) == "#9c4f7a"
+    types = [treadmill, police, standard, printed, treadmill, alternating, course_15]
+    colors = TestType.colors(types)
+
+    assert colors == %{
+             standard => "#2f6fed",
+             course_15 => "#f07a1a",
+             police => "#1b7f2a",
+             treadmill => "#d21fa4",
+             printed => "#12c4b0",
+             alternating => "#7429b0"
+           }
+
+    # A type run later leaves the others as they were.
+    assert Map.take(TestType.colors(types ++ [type(%{"m" => 25, "p" => 0})]), types) == colors
+
+    # Ten types, ten colours; then they go round again, the first three last.
+    other = for m <- 30..41, do: type(%{"m" => m, "p" => 0})
+    ten = other |> Enum.take(10) |> TestType.colors() |> Map.values()
+    assert length(Enum.uniq(ten)) == 10
+    twelve = TestType.colors(other)
+    assert twelve[Enum.at(other, 10)] == "#d21fa4"
   end
 
   test "types sort as the phone lists them: 20 m, 15 m, then other courses; presets as shown" do

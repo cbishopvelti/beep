@@ -3,11 +3,13 @@ defmodule BeepWeb.Graph do
   The Graph page's chart, worked out on the server (`BeepWeb.GraphPage` draws it as SVG): a dot a
   result, over time across and up a level axis (`Beep.Results.TestType.level_position/4`: 7.5 of
   10 halfway up level 7), coloured by test type, as the phone's progress chart
-  (android/src/ui/chart.rs, `progress_scale_in`).
+  (android/src/ui/chart.rs, `progress_scale_in`). Results whose dots would cover each other share
+  one, a slice each.
 
   Dates are in this computer's time zone, as the Results page's.
   """
 
+  alias Beep.Results.TestType
   alias BeepWeb.ResultsFilter
 
   # The chart's size in SVG units; the page scales it to its width.
@@ -17,6 +19,11 @@ defmodule BeepWeb.Graph do
   @right 14
   @top 12
   @bottom 30
+
+  # A dot's radius, and what each more result in it adds, up to the biggest.
+  @dot 6
+  @dot_more 1.5
+  @dot_most 11
 
   @day 86_400
 
@@ -65,10 +72,18 @@ defmodule BeepWeb.Graph do
   @doc """
   The chart of `results` (as `Beep.Results.summary/1` gives them) with the types `filter` picks
   (`BeepWeb.ResultsFilter`), over `window` (`window/4`): `%{width, height, count, dots, x_ticks,
-  y_ticks, plot, from, to}`. `dots` are `%{id, x, y, color, title}`, oldest first; `from` and `to`
-  are the dates it covers, `"2026-12-01"`, for the date boxes.
+  y_ticks, plot, from, to}`. `dots` are `%{ids, x, y, r, color, slices, lines, title}`, oldest
+  first; `from` and `to` are the dates it covers, `"2026-12-01"`, for the date boxes.
+
+  A dot is one result, `color` its test type's, or several that would lie over one another (the
+  middle of one under another), a bit bigger: then `slices` has a slice of it for each, `%{d,
+  color}` (`d` an SVG path), and `lines` the lines (their outer ends, `%{x, y}`, from its middle)
+  between those of the same type, whose colour alone wouldn't tell them apart. `results` are all
+  of the user's, which the colours go by (`Beep.Results.colors/1`).
   """
   def build(results, filter, window) do
+    colors = Beep.Results.colors(results)
+
     shown =
       results
       |> Enum.filter(&ResultsFilter.shows?(filter, &1.type))
@@ -81,15 +96,10 @@ defmodule BeepWeb.Graph do
     py = fn l -> @top + (1 - (l - y0) / max(y1 - y0, 1.0e-9)) * (@h - @top - @bottom) end
 
     dots =
-      for r <- shown do
-        %{
-          id: r.id,
-          x: round1(px.(unix(r))),
-          y: round1(py.(r.level)),
-          color: Beep.Results.TestType.color(r.kind),
-          title: "#{r.score} · #{short_date(unix(r))}"
-        }
-      end
+      shown
+      |> Enum.map(&%{x: px.(unix(&1)), y: py.(&1.level), results: [&1]})
+      |> together()
+      |> Enum.map(&dot(&1, colors))
 
     %{
       width: @w,
@@ -103,6 +113,77 @@ defmodule BeepWeb.Graph do
       to: box_dates(shown, window) |> elem(1)
     }
   end
+
+  # The dots with those that lie over one another made one, at the middle of its results, over and
+  # over until none do (one made of two is bigger, and may reach a third).
+  defp together(dots) do
+    joined =
+      Enum.reduce(dots, [], fn dot, done ->
+        case Enum.split_while(done, &(not over?(&1, dot))) do
+          {_, []} -> [dot | done]
+          {before, [other | rest]} -> before ++ [join(other, dot) | rest]
+        end
+      end)
+      |> Enum.reverse()
+
+    if length(joined) == length(dots), do: joined, else: together(joined)
+  end
+
+  # Whether the middle of one is under the other.
+  defp over?(a, b) do
+    reach = max(radius(length(a.results)), radius(length(b.results)))
+    (a.x - b.x) ** 2 + (a.y - b.y) ** 2 <= reach ** 2
+  end
+
+  defp join(a, b) do
+    {n, m} = {length(a.results), length(b.results)}
+    mid = fn u, v -> (u * n + v * m) / (n + m) end
+    %{x: mid.(a.x, b.x), y: mid.(a.y, b.y), results: a.results ++ b.results}
+  end
+
+  defp radius(n), do: min(@dot + (n - 1) * @dot_more, @dot_most)
+
+  defp dot(%{x: x, y: y, results: results}, colors) do
+    # A type's slices side by side, its oldest first.
+    results = Enum.sort_by(results, &{TestType.sort_key(&1.kind), unix(&1)})
+    n = length(results)
+    r = radius(n)
+    # The outer end of slice i's start: from the bottom round clockwise, so of two the first is
+    # the left half.
+    edge = fn i ->
+      a = :math.pi() * (0.5 + 2 * i / n)
+      %{x: round1(x + r * :math.cos(a)), y: round1(y + r * :math.sin(a))}
+    end
+
+    slices =
+      for {result, i} <- Enum.with_index(results), n > 1 do
+        {a, b} = {edge.(i), edge.(i + 1)}
+
+        %{
+          d: "M#{round1(x)} #{round1(y)}L#{a.x} #{a.y}A#{r} #{r} 0 0 1 #{b.x} #{b.y}Z",
+          color: colors[result.kind]
+        }
+      end
+
+    lines =
+      for {result, i} <- Enum.with_index(results),
+          n > 1,
+          result.type == Enum.at(results, i - 1).type,
+          do: edge.(i)
+
+    %{
+      ids: Enum.map(results, & &1.id),
+      x: round1(x),
+      y: round1(y),
+      r: r,
+      color: colors[hd(results).kind],
+      slices: slices,
+      lines: lines,
+      title: Enum.map_join(results, "\n", &title/1)
+    }
+  end
+
+  defp title(r), do: "#{r.score} · #{short_date(unix(r))} · #{TestType.label(r.kind)}"
 
   # What the date boxes say: the window's first and last days, or the results' when it's open.
   defp box_dates([], nil), do: {nil, nil}

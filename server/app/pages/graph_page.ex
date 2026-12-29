@@ -4,7 +4,8 @@ defmodule BeepWeb.GraphPage do
   coloured by test type, as the phone's Progress page (`BeepWeb.Graph` works it out). Above it,
   the test type filter (`BeepWeb.ResultsFilter`, shared with Results) and the dates it covers:
   chips for the last month, 3 months, 6 months, year or all of them, and From and To boxes for
-  any other. A dot clicked shows that result under the chart. It follows the phones' syncs
+  any other. A dot clicked shows its result under the chart, or each of them when it's several that
+  lie over one another (it's split in slices then). It follows the phones' syncs
   without a reload, as Results does.
   """
 
@@ -42,7 +43,7 @@ defmodule BeepWeb.GraphPage do
       |> put_state(:from, chart.from)
       |> put_state(:to, chart.to)
       |> put_state(:chart, chart)
-      |> put_state(:picked, nil)
+      |> put_state(:picked, [])
       |> put_state(:seq, 0)
 
     {component, put_subscription(server, Results.channel(user.id))}
@@ -90,7 +91,13 @@ defmodule BeepWeb.GraphPage do
             <text id="graph-none" x={(@chart.plot.left + @chart.plot.right) / 2} y={(@chart.plot.top + @chart.plot.bottom) / 2} text-anchor="middle" font-size="14" fill="currentColor" fill-opacity="0.6">No results in these dates.</text>
           {/if}
           {%for d <- @chart.dots}
-            <circle class="graph-dot cursor-pointer" data-id={d.id} cx={d.x} cy={d.y} r={if @picked == d.id do 8 else 6 end} fill={d.color} stroke={if @picked == d.id do "currentColor" else "white" end} stroke-width="1.5" $click={:pick, id: d.id}><title>{d.title}</title></circle>
+            <g class="graph-dot cursor-pointer" data-ids={Enum.join(d.ids, " ")} $click={:pick, ids: d.ids}>
+              <title>{d.title}</title>
+              <circle cx={d.x} cy={d.y} r={d.r} fill={d.color} />
+              {%for s <- d.slices}<path class="graph-slice" d={s.d} fill={s.color} />{/for}
+              {%for l <- d.lines}<line class="graph-split" x1={d.x} y1={d.y} x2={l.x} y2={l.y} stroke="white" stroke-width="1.5" />{/for}
+              <circle cx={d.x} cy={d.y} r={if picked?(d, @picked) do d.r + 2 else d.r end} fill="none" stroke={if picked?(d, @picked) do "currentColor" else "white" end} stroke-width={if picked?(d, @picked) do 2 else 1.5 end} />
+            </g>
           {/for}
         </svg>
         {%if length(@types) == 1}
@@ -98,13 +105,13 @@ defmodule BeepWeb.GraphPage do
         {/if}
       </div>
       {%for r <- @results}
-        {%if r.id == @picked}
-          <div id="picked" class="mt-4 rounded-box border border-base-300 p-3">
+        {%if r.id in @picked}
+          <div class="picked mt-4 rounded-box border border-base-300 p-3">
             <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <span class="result-score text-2xl font-semibold tabular-nums">{r.score}</span>
               {%if r.recorded}<span class="text-sm text-base-content/70">Edited · recorded {r.recorded}</span>{/if}
               <span class="text-sm">{r.date}</span>
-              <button class="ml-auto btn btn-xs btn-ghost" $click={:pick, id: nil}>Close</button>
+              <button class="ml-auto btn btn-xs btn-ghost" $click={:close, id: r.id}>Close</button>
             </div>
             <p class="mt-1 flex items-center gap-1.5 text-sm text-base-content/70"><span class="inline-block size-2.5 shrink-0 rounded-full" style={"background-color: " <> r.color}></span>{r.test}</p>
             <p class="text-sm">{r.facts}</p>
@@ -125,6 +132,9 @@ defmodule BeepWeb.GraphPage do
       do: base <> " border-primary bg-primary/10",
       else: base <> " border-base-300 hover:border-base-content/40"
   end
+
+  # Whether a result of the dot is one of those shown under the chart.
+  def picked?(dot, picked), do: Enum.any?(dot.ids, &(&1 in picked))
 
   def count_text(1), do: "1 result"
   def count_text(n), do: "#{n} results"
@@ -153,7 +163,10 @@ defmodule BeepWeb.GraphPage do
     |> redraw()
   end
 
-  def action(:pick, %{id: id}, component), do: put_state(component, :picked, id)
+  def action(:pick, %{ids: ids}, component), do: put_state(component, :picked, ids)
+
+  def action(:close, %{id: id}, component),
+    do: put_state(component, :picked, List.delete(component.state.picked, id))
 
   # A phone synced, or a result was deleted.
   def action(:results_changed, _params, component), do: redraw(component)
@@ -161,7 +174,7 @@ defmodule BeepWeb.GraphPage do
   def action(:drawn, %{seq: seq} = params, component) do
     # Only the last one asked for (clicks quicker than the server answers).
     if seq == component.state.seq do
-      ids = Enum.map(params.chart.dots, & &1.id)
+      ids = Enum.flat_map(params.chart.dots, & &1.ids)
 
       component
       |> put_state(:results, params.results)
@@ -170,7 +183,7 @@ defmodule BeepWeb.GraphPage do
       |> put_state(:chart, params.chart)
       |> put_state(:from, params.chart.from)
       |> put_state(:to, params.chart.to)
-      |> put_state(:picked, if(component.state.picked in ids, do: component.state.picked))
+      |> put_state(:picked, Enum.filter(component.state.picked, &(&1 in ids)))
     else
       component
     end

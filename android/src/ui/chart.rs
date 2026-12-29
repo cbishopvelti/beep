@@ -15,102 +15,76 @@ use crate::store::{Kind, TestResult};
 use crate::tables::Prog;
 use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, TextStyle, Vec2, pos2};
 
-/// The 15 m course's line on the standard speeds (the 20 m one is the
-/// accent): an orange that reads on both themes.
-pub const COURSE_15: Color32 = Color32::from_rgb(0xe8, 0x7a, 0x2e);
-/// The lines on the other speed progressions, by progression (1, 2, then
-/// 4): on 20 m a violet, a teal and a cyan, on 15 m a magenta, an olive and
-/// a gold, all reading on both themes and apart from the accent, the orange
-/// and the heart rate's red.
-const OTHER_20: [Color32; 3] = [
-    Color32::from_rgb(0x8e, 0x5c, 0xe0),
-    Color32::from_rgb(0x1f, 0xa5, 0x9a),
-    Color32::from_rgb(0x00, 0x9c, 0xc8),
-];
-const OTHER_15: [Color32; 3] = [
-    Color32::from_rgb(0xc8, 0x4c, 0xb4),
-    Color32::from_rgb(0x9a, 0x8a, 0x1c),
-    Color32::from_rgb(0xc0, 0x8c, 0x00),
-];
-/// The UK police test's line (always on 15 m): a police blue.
-const POLICE: Color32 = Color32::from_rgb(0x2b, 0x4f, 0xb8);
 /// The heart rate's line.
 pub const HEART: Color32 = Color32::from_rgb(0xe0, 0x4a, 0x5a);
-/// The lines on any other course or custom speeds, picked by the course
-/// and speeds: a blue, a brown, a pink and a green.
-const OTHER: [Color32; 4] = [
-    Color32::from_rgb(0x3a, 0x9a, 0xd9),
-    Color32::from_rgb(0xa8, 0x6a, 0x3c),
-    Color32::from_rgb(0xe0, 0x6a, 0x9a),
-    Color32::from_rgb(0x4c, 0xa0, 0x4c),
+/// The test types' colours: blue, orange, green, magenta, turquoise,
+/// purple, red, gold, pink and brown, chosen to be told apart as small
+/// dots, the first ones the furthest apart. The server's Graph has the
+/// same (`Beep.Results.TestType.colors/1`): a change here goes there too.
+pub const PALETTE: [Color32; 10] = [
+    Color32::from_rgb(0x2f, 0x6f, 0xed),
+    Color32::from_rgb(0xf0, 0x7a, 0x1a),
+    Color32::from_rgb(0x1b, 0x7f, 0x2a),
+    Color32::from_rgb(0xd2, 0x1f, 0xa4),
+    Color32::from_rgb(0x12, 0xc4, 0xb0),
+    Color32::from_rgb(0x74, 0x29, 0xb0),
+    Color32::from_rgb(0xc4, 0x16, 0x1c),
+    Color32::from_rgb(0xdc, 0xb4, 0x00),
+    Color32::from_rgb(0xf5, 0x8a, 0xc6),
+    Color32::from_rgb(0x6b, 0x4a, 0x1e),
+];
+/// The types the palette's first colours are kept for, while the others
+/// last: 20 m, 15 m and the UK police test, between two lines.
+const OWN_COLORS: [Kind; 3] = [
+    (20, Prog::STANDARD, 0),
+    (15, Prog::STANDARD, 0),
+    (15, Prog::POLICE, 0),
 ];
 
-/// The lines of tests alternating levels, picked by the course, the speeds
-/// and how they alternate: a magenta, a green, an ochre and a brown.
-const ALTERNATING: [Color32; 4] = [
-    Color32::from_rgb(0xb8, 0x3f, 0xa8),
-    Color32::from_rgb(0x3f, 0x7d, 0x3a),
-    Color32::from_rgb(0xc9, 0x8a, 0x12),
-    Color32::from_rgb(0x7a, 0x4a, 0x2e),
-];
-
-/// A number of the speeds `p`'s own, to pick a colour by.
-fn own_number(p: Prog) -> u64 {
-    match p.base() {
-        Prog::Preset(i) => u64::from(i),
-        Prog::Custom { start, inc } => (start * 100.0 + inc * 7.0) as u64,
-        Prog::Table(t) => t
+/// The colour of each test type in `results`: 20 m blue, 15 m orange and
+/// the police test green, and every other type, in the order they were
+/// first run, the first colour no type before it has, so no two are alike
+/// until there are more than ten (then the colours go round again). Give
+/// it all the results, not only the ones on show: a type then keeps its
+/// colour whatever the filter, and a new one doesn't change the others'.
+pub fn kind_colors(results: &[TestResult]) -> Vec<(Kind, Color32)> {
+    let mut runs: Vec<(i64, Kind)> = results
+        .iter()
+        .map(|r| (r.entry.t, r.entry.kind()))
+        .collect();
+    runs.sort_by_key(|&(t, k)| (t, kind_order(k)));
+    let mut used = [0_usize; PALETTE.len()];
+    let mut out: Vec<(Kind, Color32)> = Vec::new();
+    for (_, kind) in runs {
+        if out.iter().any(|&(k, _)| k == kind) {
+            continue;
+        }
+        let own = OWN_COLORS
             .iter()
-            .map(|(v, n)| (v * 100.0) as u64 + u64::from(n))
-            .sum(),
-        // (Never a base.)
-        Prog::Alternating(_) => 0,
+            .position(|&k| k == kind)
+            .filter(|&i| used[i] == 0);
+        let i = own.unwrap_or_else(|| {
+            // The least used, those nobody owns first.
+            (OWN_COLORS.len()..PALETTE.len())
+                .chain(0..OWN_COLORS.len())
+                .min_by_key(|&i| used[i])
+                .unwrap_or(0)
+        });
+        used[i] += 1;
+        out.push((kind, PALETTE[i]));
     }
+    out
 }
 
-/// The colour of the line for course `m` and speed progression `p`.
-pub fn series_color(m: u32, p: Prog) -> Color32 {
-    if let Some(alt) = p.alt() {
-        let k = u64::from(m) + own_number(p) + u64::from(alt.back) + u64::from(alt.pct) / 5;
-        return ALTERNATING[(k % ALTERNATING.len() as u64) as usize];
-    }
-    match (m, p) {
-        (_, p) if p.is_police() => POLICE,
-        (20, Prog::Preset(i @ (1 | 2))) => OTHER_20[i as usize - 1],
-        (15, Prog::Preset(i @ (1 | 2))) => OTHER_15[i as usize - 1],
-        (20, Prog::Preset(4)) => OTHER_20[2],
-        (15, Prog::Preset(4)) => OTHER_15[2],
-        (15, Prog::Preset(_)) => COURSE_15,
-        (20, Prog::Preset(_)) => super::ACCENT,
-        (m, p) => OTHER[((u64::from(m) + own_number(p)) % OTHER.len() as u64) as usize],
-    }
-}
-
-/// The lines of tests on a treadmill, picked by the treadmill setting
-/// (by the options, or a fixed incline's half percents, from the fifth)
-/// and the course: a slate, a sea green, a rust, a plum, an olive and a brown.
-const TREADMILL: [Color32; 6] = [
-    Color32::from_rgb(0x5e, 0x72, 0x88),
-    Color32::from_rgb(0x2f, 0x8f, 0x6f),
-    Color32::from_rgb(0xb0, 0x56, 0x3a),
-    Color32::from_rgb(0x9c, 0x4f, 0x7a),
-    Color32::from_rgb(0x6b, 0x8e, 0x23),
-    Color32::from_rgb(0x8a, 0x70, 0x48),
-];
-
-/// The colour of a test type's line: [`series_color`] between two lines;
-/// on a treadmill one of [`TREADMILL`].
-pub fn kind_color((m, p, tm): Kind) -> Color32 {
-    if tm == 0 {
-        return series_color(m, p);
-    }
-    let own = match crate::link::tm_fixed(tm) {
-        None => (tm % 8 / 2) as usize,
-        // On by a colour every half a percent, so 1%, 2% and 3% differ.
-        Some(f) => 4 + (f / 5) as usize,
+/// The order test types are listed in: 20 m, then 15 m, then the other
+/// courses, shortest first; on each by the speeds ([`Prog`]'s order).
+fn kind_order((m, p, tm): Kind) -> (u32, u32, Prog, u32) {
+    let rank = match m {
+        20 => 0,
+        15 => 1,
+        _ => 2,
     };
-    let other = usize::from(m != 20) + usize::from(p != Prog::STANDARD);
-    TREADMILL[(own + other) % TREADMILL.len()]
+    (rank, m, p, tm)
 }
 
 /// What the key calls a test type's line: [`series_label`], and on a
@@ -184,6 +158,8 @@ pub struct Series {
     pub points: Vec<(i64, f64)>,
     /// Each point's result, by its log's file name.
     pub files: Vec<String>,
+    /// Its dots' colour ([`kind_colors`]).
+    pub color: Color32,
 }
 
 impl Series {
@@ -198,18 +174,13 @@ impl Series {
 /// and speeds), 20 m first, then 15 m, then the other courses, shortest
 /// first; on each the standard speeds first, then the other presets (in
 /// the order Settings shows them, by speed: [`Prog`]'s order), then custom
-/// speeds; each line oldest first.
+/// speeds; each line oldest first. `results` are all there are, which the
+/// colours go by ([`kind_colors`]): leave out lines after, not results.
 pub fn progress_series(results: &[TestResult]) -> Vec<Series> {
-    let rank = |m: u32| match m {
-        20 => 0,
-        15 => 1,
-        _ => 2,
-    };
-    let mut keys: Vec<Kind> = results.iter().map(|r| r.entry.kind()).collect();
-    keys.sort_by_key(|&(m, p, tm)| (rank(m), m, p, tm));
-    keys.dedup();
+    let mut keys = kind_colors(results);
+    keys.sort_by_key(|&(k, _)| kind_order(k));
     keys.into_iter()
-        .filter_map(|(m, p, tm)| {
+        .filter_map(|((m, p, tm), color)| {
             let mut dots: Vec<((i64, f64), String)> = results
                 .iter()
                 .filter(|r| r.entry.kind() == (m, p, tm))
@@ -226,6 +197,7 @@ pub fn progress_series(results: &[TestResult]) -> Vec<Series> {
                 tm,
                 points,
                 files,
+                color,
             };
             (!s.points.is_empty()).then_some(s)
         })
@@ -432,7 +404,7 @@ pub fn date_labels(
 /// The progress chart, `height` points high, the page's width; its
 /// response, which a tap on it opens it on a page of its own with.
 pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) -> egui::Response {
-    progress_in(ui, series, height, None, None).0
+    progress_in(ui, series, height, None, &[]).0
 }
 
 /// How near a tap must be to a dot to pick it, in points.
@@ -448,17 +420,127 @@ pub fn nearest(dots: &[Pos2], at: Pos2, radius: f32) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+/// A dot of the progress chart: one result, or several that would lie over
+/// one another.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dot {
+    /// Its middle.
+    pub at: Pos2,
+    /// Its results: which of the chart's lines each is on, and which of
+    /// that line's points it is.
+    pub results: Vec<(usize, usize)>,
+}
+
+impl Dot {
+    /// Its radius: bigger the more results are in it, up to a point.
+    pub fn radius(&self) -> f32 {
+        match self.results.len() {
+            0 | 1 => 4.0,
+            2 => 6.0,
+            3 => 7.0,
+            _ => 8.0,
+        }
+    }
+
+    /// Whether the middle of one is under the other.
+    fn over(&self, other: &Dot) -> bool {
+        self.at.distance(other.at) <= self.radius().max(other.radius())
+    }
+
+    /// Where its slice `i` starts, on its edge: from the bottom round
+    /// clockwise, so of two slices the first is the left half.
+    fn edge(&self, i: usize) -> Pos2 {
+        self.on_edge(i as f32 / self.results.len() as f32)
+    }
+
+    fn on_edge(&self, turn: f32) -> Pos2 {
+        let a = std::f32::consts::TAU * (0.25 + turn);
+        self.at + self.radius() * Vec2::new(a.cos(), a.sin())
+    }
+
+    /// The slices whose start needs a line drawn: those of the same test
+    /// type as the slice before, whose colour alone wouldn't tell them
+    /// apart.
+    pub fn splits(&self) -> Vec<usize> {
+        let n = self.results.len();
+        (0..n)
+            .filter(|&i| n > 1 && self.results[i].0 == self.results[(i + n - 1) % n].0)
+            .collect()
+    }
+
+    /// Draws it: a circle, or a slice in its colour for each result.
+    fn paint(&self, painter: &egui::Painter, series: &[Series]) {
+        let n = self.results.len();
+        // A white edge: the darkest colours show in the dark theme, and dots
+        // side by side keep apart.
+        painter.circle_filled(self.at, self.radius() + 1.0, Color32::WHITE);
+        painter.circle_filled(self.at, self.radius(), series[self.results[0].0].color);
+        if n < 2 {
+            return;
+        }
+        for (i, &(line, _)) in self.results.iter().enumerate() {
+            const STEPS: usize = 12;
+            let mut points = vec![self.at];
+            points.extend(
+                (0..=STEPS).map(|k| self.on_edge((i as f32 + k as f32 / STEPS as f32) / n as f32)),
+            );
+            painter.add(Shape::convex_polygon(
+                points,
+                series[line].color,
+                Stroke::NONE,
+            ));
+        }
+        for i in self.splits() {
+            painter.line_segment(
+                [self.at, self.edge(i)],
+                Stroke::new(1.5_f32, Color32::WHITE),
+            );
+        }
+    }
+}
+
+/// `dots` with those that lie over one another made one, in the middle of
+/// its results, over and over until none do (one made of two is bigger,
+/// and may reach a third); each one's results by line, oldest first. The
+/// server's Graph does the same (`BeepWeb.Graph`).
+pub fn together(mut dots: Vec<Dot>) -> Vec<Dot> {
+    loop {
+        let before = dots.len();
+        let mut done: Vec<Dot> = Vec::with_capacity(before);
+        for dot in dots {
+            match done.iter_mut().find(|d| d.over(&dot)) {
+                Some(d) => {
+                    let share =
+                        dot.results.len() as f32 / (dot.results.len() + d.results.len()) as f32;
+                    d.at = d.at.lerp(dot.at, share);
+                    d.results.extend(dot.results);
+                }
+                None => done.push(dot),
+            }
+        }
+        dots = done;
+        if dots.len() == before {
+            break;
+        }
+    }
+    for d in &mut dots {
+        d.results.sort_unstable();
+    }
+    dots
+}
+
 /// The progress chart over `range` (Unix s, from and to; `None` for from
 /// the first result to the last), `height` points high, the page's width,
-/// with the result `picked` (its log's file name) ringed. Its response,
-/// and the result whose dot was tapped.
+/// with the dots of the results `picked` (their logs' file names) ringed.
+/// Its response, and the results whose dot was tapped: one, or each of
+/// those that share it.
 pub fn progress_in(
     ui: &mut egui::Ui,
     series: &[Series],
     height: f32,
     range: Option<(i64, i64)>,
-    picked: Option<&str>,
-) -> (egui::Response, Option<String>) {
+    picked: &[String],
+) -> (egui::Response, Option<Vec<String>>) {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
     let plot = Rect::from_min_max(
@@ -516,36 +598,39 @@ pub fn progress_in(
             painter.text(pos2(x, y), align, text, font.clone(), weak);
         }
     }
-    let mut dots = Vec::new();
-    let mut ring = None;
-    for s in series {
-        let color = kind_color(s.kind());
-        for (&(t, y), f) in s.points.iter().zip(&s.files) {
-            if !shown(t) {
-                continue;
-            }
-            let p = scale.at(plot, t as f64, y);
-            // Dots alone: a line between them would say the score went up
-            // or down in between, which no test says.
-            painter.circle_filled(p, 3.5, color);
-            if picked == Some(f.as_str()) {
-                ring = Some((p, color));
-            }
-            dots.push((p, f));
-        }
+    // Dots alone: a line between them would say the score went up or down
+    // in between, which no test says.
+    let dots = together(
+        series
+            .iter()
+            .enumerate()
+            .flat_map(|(line, s)| s.points.iter().enumerate().map(move |(i, p)| (line, i, p)))
+            .filter(|(_, _, p)| shown(p.0))
+            .map(|(line, i, &(t, y))| Dot {
+                at: scale.at(plot, t as f64, y),
+                results: vec![(line, i)],
+            })
+            .collect(),
+    );
+    let file = |&(line, i): &(usize, usize)| &series[line].files[i];
+    for d in &dots {
+        d.paint(painter, series);
     }
-    if let Some((p, color)) = ring {
-        painter.circle_stroke(p, 7.0, Stroke::new(2.0_f32, color));
+    for d in &dots {
+        if d.results.iter().any(|r| picked.contains(file(r))) {
+            let ink = ui.visuals().text_color();
+            painter.circle_stroke(d.at, d.radius() + 3.5, Stroke::new(1.5_f32, ink));
+        }
     }
     let tapped = response
         .clicked()
         .then(|| response.interact_pointer_pos())
         .flatten()
         .and_then(|at| {
-            let at_dots: Vec<Pos2> = dots.iter().map(|d| d.0).collect();
+            let at_dots: Vec<Pos2> = dots.iter().map(|d| d.at).collect();
             nearest(&at_dots, at, PICK_RADIUS)
         })
-        .map(|i| dots[i].1.clone());
+        .map(|i| dots[i].results.iter().map(|r| file(r).clone()).collect());
     (response, tapped)
 }
 
@@ -814,17 +899,9 @@ mod tests {
         assert_eq!(series[1].points[1], (6_000_000, 9.0 + 4.0 / 11.0));
         assert_eq!(series[3].points, vec![(5_000_000, 7.0 + 1.0 / 13.0)]);
         // Each line its own colour, and its own words in the key.
-        let colors: Vec<Color32> = series.iter().map(|s| series_color(s.m, s.p)).collect();
+        let colors: Vec<Color32> = series.iter().map(|s| s.color).collect();
         for (i, c) in colors.iter().enumerate() {
             assert!(!colors[..i].contains(c), "{colors:?}");
-        }
-        let all: Vec<Color32> = [20, 15]
-            .into_iter()
-            .flat_map(|m| [0, 1, 2, 4].map(move |p| series_color(m, Prog::Preset(p))))
-            .chain([series_color(15, Prog::POLICE)])
-            .collect();
-        for (i, c) in all.iter().enumerate() {
-            assert!(!all[..i].contains(c) && *c != HEART, "{all:?}");
         }
         assert_eq!(series_label(20, Prog::STANDARD), "20 m");
         assert_eq!(series_label(15, pr(2)), "15 m, 8.5, 9.5, 10.0... kmh");
@@ -869,14 +946,6 @@ mod tests {
             vec![(10_000_000, 5.0 + 4.0 / f64::from(n5))]
         );
         assert_eq!(series_label(15, Prog::POLICE), "15 m, UK police test");
-        // Alternating levels: a colour of its own, the server's too
-        // (`test_type_test.exs`), police test or not.
-        let alt = |p: Prog| p.with_alt(Some(crate::tables::Alt::default()));
-        assert_eq!(
-            series_color(20, alt(Prog::STANDARD)),
-            Color32::from_rgb(0xb8, 0x3f, 0xa8)
-        );
-        assert_ne!(series_color(15, alt(Prog::POLICE)), POLICE);
         // 8.5, 9.0, 9.5... (4): its own line and colour, shown before 8.5,
         // 9.5, 10.0... (2), as Settings has them, and counted on its own
         // tables (9.4 is 4 of level 9's 11 shuttles on 20 m).
@@ -891,9 +960,90 @@ mod tests {
         );
         assert_eq!(series[1].points, vec![(11_000_000, 9.0 + 4.0 / 11.0)]);
         assert_eq!(series_label(20, pr(4)), "20 m, 8.5, 9.0, 9.5... kmh");
-        for (m, p) in keys {
-            assert_ne!(series_color(m, p), HEART);
+    }
+
+    // The same types and colours as the server's (`test_type_test.exs`,
+    // "each type has its own colour").
+    #[test]
+    fn each_type_has_its_own_colour() {
+        let of = |t: i64, (m, p, tm): Kind| {
+            let mut r = on(t, m, 0, 5, 1);
+            r.entry.p = p;
+            r.entry.tm = tm;
+            r
+        };
+        let std = Prog::STANDARD;
+        let alternating = std.with_alt(Some(crate::tables::Alt::default()));
+        let kinds: [Kind; 7] = [
+            (20, std, 7),
+            (15, Prog::POLICE, 0),
+            (20, std, 0),
+            (15, Prog::Preset(5), 0),
+            (20, std, 7),
+            (20, alternating, 0),
+            (15, std, 0),
+        ];
+        let mut results: Vec<TestResult> = (1..).zip(kinds).map(|(t, k)| of(t, k)).collect();
+        // However they're listed, they go by when they were run.
+        results.reverse();
+        let colors = kind_colors(&results);
+        assert_eq!(
+            colors,
+            [
+                ((20, std, 7), PALETTE[3]),
+                ((15, Prog::POLICE, 0), PALETTE[2]),
+                ((20, std, 0), PALETTE[0]),
+                ((15, Prog::Preset(5), 0), PALETTE[4]),
+                ((20, alternating, 0), PALETTE[5]),
+                ((15, std, 0), PALETTE[1]),
+            ]
+        );
+        // A type run later leaves the others as they were.
+        results.push(of(100, (25, std, 0)));
+        assert_eq!(kind_colors(&results)[..6], colors);
+        assert_eq!(kind_colors(&results)[6].1, PALETTE[6]);
+        // Ten types, ten colours, none the heart rate's; then they go round
+        // again, the first three last.
+        let many: Vec<TestResult> = (0..12).map(|i| of(i, (30 + i as u32, std, 0))).collect();
+        let colors: Vec<Color32> = kind_colors(&many).iter().map(|k| k.1).collect();
+        for (i, c) in colors[..10].iter().enumerate() {
+            assert!(!colors[..i].contains(c) && *c != HEART, "{colors:?}");
         }
+        assert_eq!(colors[10], PALETTE[3]);
+    }
+
+    #[test]
+    fn dots_over_one_another_are_one_with_a_slice_each() {
+        let dot = |x: f32, line: usize, i: usize| Dot {
+            at: pos2(x, 10.0),
+            results: vec![(line, i)],
+        };
+        // Apart, or only touching: each its own.
+        let apart = vec![dot(10.0, 0, 0), dot(17.0, 0, 1)];
+        assert_eq!(together(apart.clone()), apart);
+        assert!(apart[0].splits().is_empty());
+        // The same type: one bigger dot, with a line from edge to edge.
+        let two = together(vec![dot(10.0, 0, 0), dot(12.0, 0, 1)]);
+        assert_eq!(two.len(), 1);
+        assert_eq!((two[0].at, two[0].results.len()), (pos2(11.0, 10.0), 2));
+        assert!(two[0].radius() > apart[0].radius());
+        assert_eq!(two[0].splits(), [0, 1]);
+        assert!(two[0].edge(0).distance(pos2(11.0, 16.0)) < 0.01);
+        assert!(two[0].edge(1).distance(pos2(11.0, 4.0)) < 0.01);
+        // Two types: no line. Two of one and one of another: a line between
+        // the two, whichever way they came.
+        assert!(
+            together(vec![dot(10.0, 1, 0), dot(12.0, 0, 0)])[0]
+                .splits()
+                .is_empty()
+        );
+        let three = together(vec![dot(10.0, 0, 0), dot(11.0, 1, 0), dot(12.0, 0, 1)]);
+        assert_eq!(three[0].results, [(0, 0), (0, 1), (1, 0)]);
+        assert_eq!(three[0].splits(), [1]);
+        // One that a bigger dot reaches joins it: 4.5 from the two's middle.
+        let reached = together(vec![dot(10.0, 0, 0), dot(12.0, 0, 1), dot(15.5, 0, 2)]);
+        assert_eq!(reached.len(), 1);
+        assert_eq!(reached[0].splits(), [0, 1, 2]);
     }
 
     #[test]

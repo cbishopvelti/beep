@@ -137,10 +137,12 @@ defmodule BeepWeb.ResultsPage do
 
   # Plain maps of text: the page's state goes to the browser.
   defp rows(results) do
+    colors = Results.colors(results)
+
     for r <- results do
       %{
         type: r.type,
-        color: Beep.Results.TestType.color(r.kind),
+        color: colors[r.kind],
         id: r.id,
         score: r.score,
         recorded: r.recorded,

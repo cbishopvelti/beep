@@ -41,6 +41,9 @@ defmodule BeepWeb.HeartChart do
   type keys, none for every type: `BeepWeb.ResultsFilter`) and `:low` (true: readings below
   `Beep.Heart.low_confidence/0` too).
 
+  `:colors` are the test types' colours, `Beep.Results.colors/1` of all the user's results (of these
+  when not given).
+
   With `:by_level` true, each test is drawn by level rather than by time (`along_levels/3`).
 
   Gives `%{w, h, plot, lines, shown, x_ticks, x_label, bands, by_level, y_ticks, types, filter,
@@ -63,7 +66,11 @@ defmodule BeepWeb.HeartChart do
       end
 
     with_hr = Enum.filter(read, fn {_, readings, _} -> readings != [] end)
-    types = Results.types(Enum.map(with_hr, &elem(&1, 0)))
+
+    colors =
+      Keyword.get_lazy(opts, :colors, fn -> Results.colors(Enum.map(results, &elem(&1, 0))) end)
+
+    types = Results.types(Enum.map(with_hr, &elem(&1, 0)), colors)
     filter = ResultsFilter.keep(Keyword.get(opts, :filter, []), Enum.map(types, & &1.key))
 
     of_type = fn {r, _, _} -> ResultsFilter.shows?(filter, r.type) end
@@ -98,7 +105,7 @@ defmodule BeepWeb.HeartChart do
           date: BeepWeb.ResultsPage.short_date(r.at),
           test: TestType.label(r.kind),
           facts: facts(r),
-          color: if(one_type?, do: @heart, else: TestType.color(r.kind)),
+          color: if(one_type?, do: @heart, else: colors[r.kind]),
           opacity: fmt(opacity),
           # Under another line picked in the key.
           dim: fmt(max(opacity * 0.35, 0.06)),
