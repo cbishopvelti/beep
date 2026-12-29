@@ -35,11 +35,28 @@ test("tap starts a 3 s countdown, then the test", async h => {
   assert.eq(h.eval(`${BT}.status().m`), 20);
 });
 
+test("Countdown: 3 s at first, 1 to 60 in the menu, remembered and used, and shown on the screen", async h => {
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("[MENU.Countdown.value,MENU.Countdown.min,MENU.Countdown.max,MENU.Countdown.format(12)]"), [3, 1, 60, "12s"]);
+  h.tx("MENU.Countdown.onchange(12)");
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.settings.json").cd'), 12);
+  await h.load("beeptest.app.js");
+  spyDraw(h);
+  tap(h);
+  assert.near(h.eval(`${BT}.status().t`), -12, 0.05);
+  assert(h.eval("DRAWN").map(String).includes("12"), "drawn: " + h.eval("DRAWN"));
+  await h.wait(11800);
+  assert.eq(h.eval("view"), "countdown");
+  await h.wait(300);
+  assert.eq(h.eval("view"), "run");
+});
+
 test("button on the start screen opens the menu and never starts a test", async h => {
   await open(h);
   press(h, 150);
   assert.eq(h.eval("view"), "menu");
-  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "Alternating", "GPS speed", "Treadmill", "Auto stop", "Count late", "Results", "Exit"]);
+  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "Alternating", "GPS speed", "Treadmill", "Auto stop", "Count late", "Countdown", "Results", "Exit"]);
   assert(!h.eval(`${BT}.active()`));
   assert.eq(h.eval("MENU.Course.format(MENU.Course.value)"), "20m");
   assert.eq(h.eval("MENU.Course.max"), 1, "only 20m and 15m");
@@ -204,21 +221,21 @@ test("the menu: Auto stop and Count late hidden on a treadmill, Count late with 
   const items = ["Start test", "Course", "Speeds", "Alternating", "GPS speed", "Treadmill"];
   h.tx('MENU["Auto stop"].onchange(0)');
   await h.wait(100);
-  assert.eq(menuItems(h), items.concat(["Auto stop", "Results", "Exit"]), "no Count late with Auto stop off");
+  assert.eq(menuItems(h), items.concat(["Auto stop", "Countdown", "Results", "Exit"]), "no Count late with Auto stop off");
   assert.eq(h.eval("MENU[''].selected"), 6, "Auto stop still chosen");
   h.tx('MENU["Auto stop"].onchange(3)');
   await h.wait(100);
-  assert.eq(menuItems(h), items.concat(["Auto stop", "Count late", "Results", "Exit"]));
+  assert.eq(menuItems(h), items.concat(["Auto stop", "Count late", "Countdown", "Results", "Exit"]));
   h.tx('MENU.Treadmill.onchange(true)');
   await h.wait(100);
-  assert.eq(menuItems(h), items.concat(["Results", "Exit"]), "nothing to see turns on a treadmill");
+  assert.eq(menuItems(h), items.concat(["Countdown", "Results", "Exit"]), "nothing to see turns on a treadmill");
   assert.eq(h.eval("MENU[''].selected"), 5, "Treadmill still chosen");
   // the phone turns it off: the menu shows it at once
   await h.connect();
   await h.gb({ t: "beeptest-set", tm: 6, m: 15 });
   await h.wait(100);
   assert.eq(h.eval("view"), "menu");
-  assert.eq(menuItems(h), items.concat(["Auto stop", "Count late", "Results", "Exit"]));
+  assert.eq(menuItems(h), items.concat(["Auto stop", "Count late", "Countdown", "Results", "Exit"]));
   assert.eq([h.eval("MENU.Treadmill.value"), h.eval("MENU.Course.format(MENU.Course.value)")], [false, "15m"]);
 });
 
