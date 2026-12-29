@@ -524,7 +524,7 @@ pub struct WatchState {
     /// `"1"`, 0.0.14 on): the phone may send it `beeptest-shift`, and a
     /// test started on the phone keeps the phone's time (`crate::run`).
     pub shift: bool,
-    /// Its last `state` said it can pause a test (`pause` `"1"`, 0.0.29 on).
+    /// Its last `state` said it can pause a test (`pause` `"1"`, 0.0.30 on).
     pub pause: bool,
     /// Its Auto stop setting (`miss`, 0.0.15 on: beeps missed in a row
     /// that stop a test, 0 off); `None` while its app has no turn

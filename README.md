@@ -403,7 +403,7 @@ there's only **Pause**, which stops the beeps (and the watch's buzzes) and shows
 * **Delete**, in red: throws the test away. Hold it for a second; a tap does nothing.
 
 If you've scrolled the rings off the screen, **Pause** is at the foot of it. A test left paused for an
-hour ends by itself, and is kept. A watch app from before 0.0.29 can't pause, so its test goes on
+hour ends by itself, and is kept. A watch app from before 0.0.30 can't pause, so its test goes on
 buzzing: the phone says so, and only Rejoin and Finish go on from there. When a test is over the page
 shows your result, with **See the result** and **New test**; leave the page, and it's a new test when
 you come back.

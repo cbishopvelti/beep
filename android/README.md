@@ -545,7 +545,7 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
 - **Pause** keeps the test as it was (`Snapshot::paused`) while its clock runs on underneath, and
   sends `beeptest-pause`; Resume moves the start later by the pause, Rejoin doesn't, and both send
   `beeptest-resume`. Until the watch's `live` agrees (`ps`) its time isn't followed, and after 2 s
-  it's told again; one that went on by its own menu is followed. A watch app before 0.0.29 isn't
+  it's told again; one that went on by its own menu is followed. A watch app before 0.0.30 isn't
   told, and only Rejoin goes on then. Finish while paused scores the test as of the pause, and so
   does an hour of it (`run.rs`, "Pausing").
 - **Stop** sends `beeptest-stop` (Finish) or `beeptest-stop` with `cancel` (Cancel, Delete) for a test in step

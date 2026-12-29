@@ -4714,7 +4714,7 @@ mod tests {
         );
     }
 
-    /// A watch app that can't pause (before 0.0.29) isn't told: its test
+    /// A watch app that can't pause (before 0.0.30) isn't told: its test
     /// runs on, so the phone can only rejoin it.
     #[test]
     fn with_a_watch_that_cant_pause_only_rejoin_goes_on() {

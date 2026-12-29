@@ -120,7 +120,7 @@ function tombstones() {
    custom table, "t8.5x7;9x8" (from 0.0.10), and edit "1": it keeps a
    score edited on the phone (beeptest-edit, from 0.0.11), and shift "1":
    it takes beeptest-shift (from 0.0.14), and pause "1": it takes
-   beeptest-pause and beeptest-resume (from 0.0.29), and miss: the auto stop
+   beeptest-pause and beeptest-resume (from 0.0.30), and miss: the auto stop
    setting (turn detection: beeps missed in a row that stop a test, "0"
    off, "1" to "5"; from 0.0.15), and tm: treadmill mode (lib.js tmSet:
    1 on, 2 the incline counts braking, 4 it adds air resistance, a fixed incline and the body weight, added

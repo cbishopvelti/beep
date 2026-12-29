@@ -564,7 +564,7 @@ pub fn stop_line(cancel: bool) -> String {
 /// test's cues, its log and its turn detection, the test paused as of `at`
 /// seconds in (2 decimals). `n` counts the test's pauses from 1; `live`
 /// answers with it ([`LiveRun::ps`]). Only to a watch whose `state` says
-/// `pause` (0.0.29).
+/// `pause` (0.0.30).
 pub fn pause_line(n: u32, at: f64) -> String {
     gb(&format!(
         "{{\"t\":\"beeptest-pause\",\"n\":{n},\"at\":{at:.2}}}"
@@ -619,7 +619,7 @@ pub struct State {
     /// The watch app moves a test's start when asked (`shift` `"1"`, from
     /// 0.0.14): the phone may send it [`shift_line`].
     pub shift: bool,
-    /// It pauses a test when asked (`pause` `"1"`, from 0.0.29):
+    /// It pauses a test when asked (`pause` `"1"`, from 0.0.30):
     /// [`pause_line`].
     pub pause: bool,
     /// Its Auto stop setting (`miss`, from 0.0.15: beeps missed in a row
@@ -2265,7 +2265,7 @@ mod tests {
         }
     }
 
-    /// 0.0.29 says `pause` "1": it pauses a test when asked, and says so in
+    /// 0.0.30 says `pause` "1": it pauses a test when asked, and says so in
     /// `live`'s `ps`.
     #[test]
     fn pause_in_state_its_lines_and_its_answer() {
