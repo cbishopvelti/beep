@@ -62,7 +62,7 @@ pub(crate) enum Look {
     Main,
     /// An outline.
     Plain,
-    /// Filled, green.
+    /// Filled, green, its words in the page's colour.
     Finish,
     /// An outline, red, which the holding fills.
     Delete,
@@ -327,7 +327,8 @@ pub(crate) fn paint(
         outline,
         Stroke::new(1.5_f32, if filled { fill } else { color }),
     ));
-    let ink = if !b.enabled && filled {
+    let ink = if filled && (!b.enabled || b.look == Look::Finish) {
+        // (Finish's is the page's: Chris, 29 Dec.)
         page
     } else if filled {
         Color32::WHITE
