@@ -94,6 +94,7 @@ mod pull;
 mod result;
 mod result_edit;
 mod results;
+mod ring_buttons;
 mod ring_text;
 mod roles;
 mod say;
@@ -190,8 +191,6 @@ pub(crate) enum Dialog {
         f: String,
         score: crate::tables::Score,
     },
-    /// "Cancel this test?" on the Test page.
-    CancelTest,
     /// Settings' watch picker, looking since then (and whether the scan was
     /// started).
     Picker { since: Instant, scanning: bool },
@@ -843,7 +842,7 @@ impl App {
         // room already covers them.
         let below = if covered > 0.0 { 0.0 } else { bottom };
         if self.page == Page::Test {
-            test::running_buttons(self, ctx, bottom);
+            test::foot_buttons(self, ctx, bottom);
         }
         egui::CentralPanel::default()
             .frame(
@@ -915,7 +914,6 @@ impl App {
         server::delete_dialog(self, ctx);
         server::link_dialog(self, ctx);
         result_edit::dialog(self, ctx);
-        test::cancel_dialog(self, ctx);
         settings::picker(self, ctx);
         levels::dialog(self, ctx);
         heart::dialog(self, ctx);

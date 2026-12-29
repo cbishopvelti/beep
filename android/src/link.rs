@@ -60,11 +60,12 @@ pub const MAX_DEL: usize = 30;
 /// edited score, and `shift` that it takes [`shift_line`] (whose answer is
 /// `live`'s `sh`); `state`'s and `live`'s `miss` and `live`'s `late` are
 /// turn detection's (Auto stop; `mt` and `mw` how it counts), and their
-/// `tm` treadmill mode.
-pub const EXTRAS: [&str; 37] = [
+/// `tm` treadmill mode. `state`'s `pause` says that it takes
+/// [`pause_line`], and `live`'s `ps` whether its test is paused.
+pub const EXTRAS: [&str; 39] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
-    "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn", "alt",
+    "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn", "alt", "pause", "ps",
 ];
 /// The treadmill setting (`tm`, 0 to [`MAX_TM`]): these added up. On.
 pub const TM_ON: u32 = 1;
@@ -559,6 +560,27 @@ pub fn stop_line(cancel: bool) -> String {
     }
 }
 
+/// `\x10GB({"t":"beeptest-pause","n":1,"at":95.20})\n`: the watch stops its
+/// test's cues, its log and its turn detection, the test paused as of `at`
+/// seconds in (2 decimals). `n` counts the test's pauses from 1; `live`
+/// answers with it ([`LiveRun::ps`]). Only to a watch whose `state` says
+/// `pause` (0.0.29).
+pub fn pause_line(n: u32, at: f64) -> String {
+    gb(&format!(
+        "{{\"t\":\"beeptest-pause\",\"n\":{n},\"at\":{at:.2}}}"
+    ))
+}
+
+/// `\x10GB({"t":"beeptest-resume","n":1,"d":12.30})\n`: pause `n` is over,
+/// the test's start moved `d` seconds later (2 decimals): as long as the
+/// pause was, to go on from where it was paused, or 0, to be where it would
+/// be without it.
+pub fn resume_line(n: u32, d: f64) -> String {
+    gb(&format!(
+        "{{\"t\":\"beeptest-resume\",\"n\":{n},\"d\":{d:.2}}}"
+    ))
+}
+
 /// The console line that hands `json` to the watch's `GB()`: Ctrl-P first,
 /// which keeps the console from echoing it.
 fn gb(json: &str) -> String {
@@ -597,6 +619,9 @@ pub struct State {
     /// The watch app moves a test's start when asked (`shift` `"1"`, from
     /// 0.0.14): the phone may send it [`shift_line`].
     pub shift: bool,
+    /// It pauses a test when asked (`pause` `"1"`, from 0.0.29):
+    /// [`pause_line`].
+    pub pause: bool,
     /// Its Auto stop setting (`miss`, from 0.0.15: beeps missed in a row
     /// that stop a test, 0 off): `None` from a watch app without turn
     /// detection (or a `miss` that isn't 0 to [`MAX_MISS`]).
@@ -716,6 +741,9 @@ pub struct LiveRun {
     /// `n`, and the seconds the watch moved the start by (0 when it
     /// didn't). `t` is already by the moved start.
     pub sh: Option<(u32, f64)>,
+    /// Whether it's paused (`ps`); `None` for one never paused, and from a
+    /// watch app that can't be.
+    pub ps: Option<PauseState>,
     /// Its Auto stop (`miss`): beeps missed in a row that stop it; `None`
     /// with it off, or from a watch app without turn detection.
     pub miss: Option<u8>,
@@ -731,6 +759,27 @@ pub struct LiveRun {
     /// with [`TM_ON`]; 0 off one): no turn detection, each level's incline
     /// shown.
     pub tm: u32,
+}
+
+/// The pause of a test on the watch (`ps`, `"<n>:<at>"`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PauseState {
+    /// The last [`pause_line`]'s number that it had.
+    pub n: u32,
+    /// Where the test is paused, s since its start; `None` (nothing after
+    /// the colon) when it has gone on.
+    pub at: Option<f64>,
+}
+
+/// `ps`'s: `None` when it isn't one.
+fn paused(s: &str) -> Option<PauseState> {
+    let (n, at) = s.split_once(':')?;
+    let n = (n.len() <= 6).then(|| unsigned(n)).flatten()? as u32;
+    let at = match at {
+        "" => None,
+        at => Some(signed_decimal(at).filter(|t| (0.0..=MAX_LIVE_T).contains(t))?),
+    };
+    Some(PauseState { n, at })
 }
 
 /// A `state` switch: `"1"` on, `"0"` off, `None` missing (a watch app
@@ -923,6 +972,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 alt: extras.get("alt").is_some_and(|l| l == "1"),
                 edit: extras.get("edit").is_some_and(|l| l == "1"),
                 shift: extras.get("shift").is_some_and(|l| l == "1"),
+                pause: extras.get("pause").is_some_and(|l| l == "1"),
                 miss: extras.get("miss").and_then(|v| small(v, MAX_MISS)),
                 tm: extras.get("tm").and_then(|v| tm_text(v)),
                 mt: flag(extras, "mt"),
@@ -978,6 +1028,7 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                     bpm,
                     gs,
                     sh,
+                    ps: extras.get("ps").and_then(|v| paused(v)),
                     miss: extras
                         .get("miss")
                         .and_then(|v| small(v, MAX_MISS))
@@ -1565,6 +1616,7 @@ mod tests {
                 alt: false,
                 edit: false,
                 shift: false,
+                pause: false,
                 miss: None,
                 tm: None,
             }))
@@ -2051,6 +2103,7 @@ mod tests {
                 bpm: 0,
                 gs: None,
                 sh: None,
+                ps: None,
                 miss: None,
                 late: None,
                 tm: 0,
@@ -2209,6 +2262,43 @@ mod tests {
         match parse_event(&live(&[])) {
             Ok(WatchEvent::Live(Live::Run(r))) => assert_eq!(r.sh, None),
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// 0.0.29 says `pause` "1": it pauses a test when asked, and says so in
+    /// `live`'s `ps`.
+    #[test]
+    fn pause_in_state_its_lines_and_its_answer() {
+        let mut s = state();
+        for (v, want) in [(None, false), (Some("1"), true), (Some("0"), false)] {
+            if let Some(v) = v {
+                s.insert("pause".into(), v.into());
+            }
+            match parse_event(&s) {
+                Ok(WatchEvent::State(st)) => assert_eq!(st.pause, want, "{v:?}"),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(EXTRAS.contains(&"pause") && EXTRAS.contains(&"ps"));
+        assert_eq!(
+            pause_line(1, 95.2),
+            "\u{10}GB({\"t\":\"beeptest-pause\",\"n\":1,\"at\":95.20})\n"
+        );
+        assert_eq!(
+            resume_line(2, 12.3),
+            "\u{10}GB({\"t\":\"beeptest-resume\",\"n\":2,\"d\":12.30})\n"
+        );
+        let ps = |v: &str| match parse_event(&live(&[("ps", v)])) {
+            Ok(WatchEvent::Live(Live::Run(r))) => Ok(r.ps),
+            Ok(other) => panic!("{other:?}"),
+            Err(e) => Err(e),
+        };
+        let at = |n, at| Ok(Some(PauseState { n, at }));
+        assert_eq!(ps("1:95.20"), at(1, Some(95.2)));
+        assert_eq!(ps("2:"), at(2, None));
+        assert_eq!(ps(""), Ok(None));
+        for bad in ["1", ":", ":5", "a:5", "1:x", "1:-1", "1:1:1", "1234567:1"] {
+            assert!(!matches!(ps(bad), Ok(Some(_))), "{bad:?}");
         }
     }
 

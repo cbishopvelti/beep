@@ -216,6 +216,14 @@ impl Turns {
             .map_or(0.0, |b| b.t)
     }
 
+    /// The test goes on at `t` after a pause: the runner may have turned any
+    /// way in it, so the next beep can't be told.
+    pub fn resumed(&mut self, t: f64) {
+        self.unseen = tables::position(self.m, t, self.p).total + 1;
+        self.sd = 0;
+        self.last = None;
+    }
+
     /// A reading, `t` s into the test (negative in the countdown).
     pub fn motion(&mut self, r: &Motion, t: f64) -> Option<Turned> {
         match *r {

@@ -221,12 +221,12 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
     { event: "live", st: "idle", f: L1, end: "cancelled" }, { event: "live", st: "idle", f: "", end: "" },
     { event: "live", st: "idle", f: L2, end: "saved" }]);
   const run = f => live.filter(e => e.st == "run" && e.f == f);
-  assert.eq(run(L1)[0], { event: "live", st: "run", f: L1, m: "18", p: "8.5+0.25", gps: "false", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", mt: "", mw: "" });
+  assert.eq(run(L1)[0], { event: "live", st: "run", f: L1, m: "18", p: "8.5+0.25", gps: "false", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", ps: "", mt: "", mw: "" });
   // the answers to the phone's moves: the start that much sooner
   assert.eq(live.filter(e => e.sh).map(e => [e.f, e.t, e.sh]), [[L1, "-2.77", "1:-0.08"], [L2, "-2.70", "1:-0.10"]]);
   assert(states.every(e => e.shift == "1"), "a watch that takes beeptest-shift");
   assert(run(L1).length >= 5 && run(L2).length >= 12, "every second: " + run(L1).length + ", " + run(L2).length);
-  assert.eq(run(L2)[0], { event: "live", st: "run", f: L2, m: "18", p: "8.5+0.25", gps: "true", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", mt: "", mw: "" });
+  assert.eq(run(L2)[0], { event: "live", st: "run", f: L2, m: "18", p: "8.5+0.25", gps: "true", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", ps: "", mt: "", mw: "" });
   assert.eq(run(L2).slice(1).map(e => e.gs).filter(g => g != "11.3"), [], "GPS speed, 1 decimal, once there's a fix");
   for (const r of live.filter(e => e.st == "run")) assert(/^-?\d+\.\d\d$/.test(r.t), "t with 2 decimals: " + r.t);
   for (const r of [run(L1), run(L2)])
@@ -239,7 +239,7 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
   const pol = all.slice(police);
   assert.eq(pol.filter(e => e.event == "state").map(e => [e.m, e.gps, e.p, e.run, e.police]),
     [["15", "false", "3", "", "1"], ["15", "false", "3", L3, "1"], ["15", "false", "3", "", "1"]]);
-  assert.eq(pol.filter(e => e.event == "live"), [{ event: "live", st: "run", f: L3, m: "15", p: "3", gps: "false", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", mt: "", mw: "" }]);
+  assert.eq(pol.filter(e => e.event == "live"), [{ event: "live", st: "run", f: L3, m: "15", p: "3", gps: "false", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", ps: "", mt: "", mw: "" }]);
   assert.eq(pol.filter(e => e.event == "logend").map(e => e.f), ["beeptest.json", L3]);
   const phist = JSON.parse(pol.filter(e => e.f == "beeptest.json" && e.event == "log").map(e => e.d).join(""));
   assert.eq([phist.length, phist[0].f, phist[0].m, phist[0].p, phist[0].l, phist[0].s, phist[0].d], [4, L3, 15, 3, 17, 14, 2670], "the police test, to its end");
@@ -255,7 +255,7 @@ test("tests/fixtures/watch-lines.txt is what the watch prints for the scripted e
   assert.eq(tlive.filter(e => e.st == "idle"), [{ event: "live", st: "idle", f: "", end: "" },
     { event: "live", st: "idle", f: L4, end: "saved" }, { event: "live", st: "idle", f: "", end: "" }]);
   const trun = tlive.filter(e => e.st == "run");
-  assert.eq(trun[0], { event: "live", st: "run", f: L4, m: "10", p: TABLES.SHORT, gps: "false", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", mt: "", mw: "" });
+  assert.eq(trun[0], { event: "live", st: "run", f: L4, m: "10", p: TABLES.SHORT, gps: "false", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", ps: "", mt: "", mw: "" });
   assert(trun.length >= 16 && trun.every(e => e.f == L4 && e.p == TABLES.SHORT && e.m == "10"), "every second: " + trun.length);
   assert(+trun[trun.length - 1].t > 11.9 && +trun[trun.length - 1].t < 12.5, "the last before its end: " + trun[trun.length - 1].t);
   assert.eq(tab.filter(e => e.event == "logend").map(e => e.f), ["beeptest.json", L4]);
@@ -305,7 +305,8 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
      live (and state when it stopped a test); the others, state */
   const answers = {
     "beeptest-get": ["log", "logend", "busy"], "beeptest-live": ["live"], "beeptest-start": ["live", "state"],
-    "beeptest-stop": ["live", "state"], "beeptest-shift": ["live"]
+    "beeptest-stop": ["live", "state"], "beeptest-shift": ["live"],
+    "beeptest-pause": ["live"], "beeptest-resume": ["live"]
   };
   // A's entry in the history (beeptest-edit answers nothing: the sync after it does)
   const entryOf = f => (h.eval('require("Storage").readJSON("beeptest.json",1)') || []).find(e => e.f == f);
@@ -322,7 +323,8 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
     assert(/^beeptest-/.test(m.t), "a Beep Test message: " + m.t);
     seen[m.t] = 1;
     // A Stop & save after the start (one in the countdown is a cancel)
-    if (m.t == "beeptest-stop" && !m.cancel)
+    // (and a pause once it has started)
+    if (m.t == "beeptest-stop" && !m.cancel || m.t == "beeptest-pause")
       for (let i = 0; i < 100 && !(h.eval(`(${BT}.status()||{t:-1}).t`) >= 0.5); i++) await h.wait(100);
     const from = ours(h).length;
     h.emu.tx(line + "\n");
@@ -362,7 +364,7 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
       started = live[0].f;
       assert(/^beeptest\.\d+\.csv$/.test(started), "the test's log: " + started);
       assert.eq(live[0], { event: "live", st: "run", f: started, m: String(m.m), p: text(m.p), gps: String(m.gps),
-        t: (-m.cd).toFixed(2), bpm: "0", gs: "", miss: state.miss, late: "", tm: +state.tm & 1 ? state.tm : "",
+        t: (-m.cd).toFixed(2), bpm: "0", gs: "", miss: state.miss, late: "", tm: +state.tm & 1 ? state.tm : "", ps: "",
         mt: state.miss != "0" && !(+state.tm & 1) && state.mt == "1" ? "1" : "", mw: state.miss != "0" && !(+state.tm & 1) && state.mw == "1" ? "1" : "" }, "the test started: " + line);
       assert.eq(state.run, started, "state says it's running");
       // the app opens, to show the countdown
@@ -376,6 +378,11 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
       assert.eq([live[0].st, live[0].f, live[0].sh], ["run", started, m.n + ":" + m.d.toFixed(2)], "the start moved: " + line);
       assert(+live[0].t < 0, "in its countdown: " + live[0].t);
     }
+    if (m.t == "beeptest-pause" || m.t == "beeptest-resume") {
+      const paused = m.t == "beeptest-pause";
+      assert.eq([live.length, live[0].f, live[0].ps], [1, started, m.n + ":" + (paused ? m.at.toFixed(2) : "")], "paused, or gone on: " + line);
+      assert.eq(h.eval(`${BT}.status().paused`), paused, "and the test is: " + line);
+    }
     if (m.t == "beeptest-stop") {
       // stopped and saved, or cancelled (no result)
       assert.eq(live, [{ event: "live", st: "idle", f: started, end: m.cancel ? "cancelled" : "saved" }], "the test ended: " + line);
@@ -386,7 +393,7 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
     if (m.t == "beeptest-sync" || m.t == "beeptest-set") assert.eq(sent[0].n, m.n || "", `${m.t}'s state echoes its n`);
   }
   for (const t of ["beeptest-sync", "beeptest-get", "beeptest-set", "beeptest-live", "beeptest-start", "beeptest-stop", "beeptest-edit",
-    "beeptest-shift"])
+    "beeptest-shift", "beeptest-pause", "beeptest-resume"])
     assert(seen[t], "a " + t + " line");
   // and every kind of the new ones the phone sends
   const has = f => lines.some(l => f(JSON.parse(l.slice(4, -1))));

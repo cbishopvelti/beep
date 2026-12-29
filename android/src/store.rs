@@ -488,7 +488,7 @@ impl Merged {
 
 /// What the watch last said in a `state` event, kept in `watch.json`
 /// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`, `alt`,
-/// `edit`, `shift`, `miss`, `tm`, `mt`, `mw`, `sn`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
+/// `edit`, `shift`, `pause`, `miss`, `tm`, `mt`, `mw`, `sn`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
 /// anything; `p` stays `None` while
 /// the watch's app has no Speeds setting (its `state` has no `p`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -524,6 +524,8 @@ pub struct WatchState {
     /// `"1"`, 0.0.14 on): the phone may send it `beeptest-shift`, and a
     /// test started on the phone keeps the phone's time (`crate::run`).
     pub shift: bool,
+    /// Its last `state` said it can pause a test (`pause` `"1"`, 0.0.29 on).
+    pub pause: bool,
     /// Its Auto stop setting (`miss`, 0.0.15 on: beeps missed in a row
     /// that stop a test, 0 off); `None` while its app has no turn
     /// detection.
@@ -1631,6 +1633,7 @@ impl Store {
             alt: v.get("alt").and_then(Value::as_bool).unwrap_or(false),
             edit: v.get("edit").and_then(Value::as_bool).unwrap_or(false),
             shift: v.get("shift").and_then(Value::as_bool).unwrap_or(false),
+            pause: v.get("pause").and_then(Value::as_bool).unwrap_or(false),
             miss: v
                 .get("miss")
                 .and_then(Value::as_u64)
@@ -1678,6 +1681,7 @@ impl Store {
             put("alt", state.alt.then_some(Value::from(true)));
             put("edit", state.edit.then_some(Value::from(true)));
             put("shift", state.shift.then_some(Value::from(true)));
+            put("pause", state.pause.then_some(Value::from(true)));
             put("miss", state.miss.map(Value::from));
             put("tm", state.tm.map(Value::from));
             put("mt", state.mt.map(Value::from));
@@ -2296,6 +2300,7 @@ mod tests {
             alt: false,
             edit: true,
             shift: true,
+            pause: true,
             miss: Some(4),
             run: Some(A.into()),
             heard: Some(1_781_344_800),

@@ -11,7 +11,8 @@ shuttle, a green bar for the shuttle (it fills over one shuttle and empties over
 empty at each buzz) and a blue one for the level, your heart rate and the target speed in
 km/h side by side, and the distance so far.
 Press the button for a menu: before a test it has the course, speeds, GPS speed and past
-results; during a test **Back to test**, **Stop & save** and **Cancel test**.
+results; during a test **Back to test**, **Stop & save** and **Cancel test**, and while it's
+paused from the phone app **Resume** and **Rejoin**.
 
 ## Install
 
@@ -360,14 +361,15 @@ on the watch, and it says so if the watch hasn't the room, or if the watch didn'
 
 ### Running a test from the phone
 
-Open **Test** from the menu. The big ring is **Start**; under it are the test it will run
-(**Change** goes to Settings) and how it stands with the watch. Tap Start, put the phone
-down where you can see it, and run. There are three rings: two thin ones and, inside them, a wide one. The outer one is the level, with a segment for each of its
+Open **Test** from the menu. Tap **Start**, in the opening at the bottom of the rings (or anywhere
+in them); under them are the test it will run
+(**Change** goes to Settings) and how it stands with the watch. Put the phone
+down where you can see it, and run. There are three rings, each running from the bottom left over the top to the bottom right: two thin ones and, inside them, a wide one. The outer one is the level, with a segment for each of its
 shuttles. The middle one is the shuttle you're running: it fills over one shuttle and drains over
 the next, turn about, reaching full or empty at each beep; the first shuttle of every level fills it. The innermost one is the whole test, a segment for
 each level: the levels you've run are filled, and the one you're running fills as you run its shuttles. It
 shows 10 levels (or as many as **Test ring levels** in Settings says), and when you get past them it
-adds a segment for each new level and shares the circle out again, up to all the test's levels (21, the police
+adds a segment for each new level and shares the ring out again, up to all the test's levels (21, the police
 test's 13). Each segment has its number in it: the shuttle's on the outer ring, the level's on the
 innermost. While you run, with a watch that hears your heart and your maximum heart rate set in Settings,
 the rings are in the colour of your heart rate as you ran each part: the two thin ones in a continuous range
@@ -389,13 +391,27 @@ it, cut short where the next one starts. The box under them has the level, the
 shuttle and the seconds to the next beep, then your heart rate, the level's
 speed (and your GPS speed, if the watch records it), the test's average, lowest and highest heart
 rate so far (each in its zone's colour), the distance and the time. Under the box is a graph of
-your heart rate through the test so far, with the levels marked, its line in the zones' colours. **Stop & save**
-ends the test and keeps it; **Cancel** throws it away (once it has started, it asks first). While a test runs the two stay at the foot of the screen, with the page scrolling over them. When it's over the page
-shows your result, with **See the result** and **New test**.
+your heart rate through the test so far, with the levels marked, its line in the zones' colours.
+
+The buttons are in the rings' opening. In the countdown there's **Cancel**; while the test runs
+there's only **Pause**, which stops the beeps (and the watch's buzzes) and shows, instead of itself:
+
+* **Resume at 5.4**: goes on from where you paused, the next beep as far off as it was then.
+* **Rejoin at 6.2**: goes on from where the test would be by now if you had never paused it (the
+  number counts on while you wait).
+* **Finish**: ends the test and keeps it, with the score you had when you paused.
+* **Delete**, in red: throws the test away. Hold it for a second; a tap does nothing.
+
+If you've scrolled the rings off the screen, **Pause** is at the foot of it. A test left paused for an
+hour ends by itself, and is kept. A watch app from before 0.0.29 can't pause, so its test goes on
+buzzing: the phone says so, and only Rejoin and Finish go on from there. When a test is over the page
+shows your result, with **See the result** and **New test**; leave the page, and it's a new test when
+you come back.
 
 **In step with the watch** means the phone and the watch run the same test: Start on the phone
 opens Beep Test on the watch and starts its countdown with the phone's, a test started on the
-watch shows on the phone, and Stop & save or Cancel on either ends it on both. The watch keeps
+watch shows on the phone, and pausing it, or ending it on either, does so on both (a paused one can
+be resumed from the watch's menu too). The watch keeps
 the result and its heart rate log as usual, and they come over with the next sync. If the test
 ends on the watch while the phone isn't listening (the app in the background, or the watch out
 of range), the phone shows it as ended on the watch, and its score once the result has come

@@ -64,7 +64,7 @@
 //! - **A test the watch reports** while the phone runs none (ready, or
 //!   showing a result) is shown: the phone follows it. One the phone runs
 //!   alone is never taken over.
-//! - **Stopping**: Stop & save or Cancel on the phone ends the phone's test
+//! - **Stopping**: Finish, or Cancel or Delete, on the phone ends the phone's test
 //!   at once and, in step with the watch, sends `beeptest-stop` (a Stop
 //!   before the start is a Cancel). A `live` saying the followed test ended
 //!   (`st` `idle` with its `f`) ends it on the phone, and so does a `state`
@@ -74,8 +74,21 @@
 //!   followed again (the watch's `live` sent before it heard the stop can
 //!   still come) until the watch's `idle` for it: the watch's events come
 //!   in order, so a `live` of that name after it is a new test.
+//! - **Pausing** (Chris, 29 Dec): Pause stops the cues and turn detection
+//!   and shows the test as it was then ([`Paused`]), but its clock runs on
+//!   underneath, so that it can go on in either of two ways
+//!   ([`Input::Resume`]): from where it was paused (the start moves later by
+//!   as long as the pause was) or, `rejoin`, where it would be by now, as if
+//!   it had never been paused. Finish while paused is a Stop as of the
+//!   pause. The watch is told of each (`beeptest-pause`, to a watch whose
+//!   `state` has `pause`), with the pause's number `n`, and says in each
+//!   `live` how its own is (`ps`): one that doesn't agree after
+//!   [`TELL_S`] is told again, one that resumed by itself (its menu) is
+//!   followed, and a `live` sent before it heard says nothing of the
+//!   time. A watch too old to pause runs on, so then only Rejoin can go on
+//!   ([`Paused::can_resume`]). Paused for [`PAUSE_MAX_S`], the test ends.
 //! - **Closing the app** ([`Input::Closed`]: swiped away in Recents) ends
-//!   the test as Stop & save does, the watch's too, playing nothing: the
+//!   the test as Finish does, the watch's too, playing nothing: the
 //!   watch, hearing nothing more, would otherwise run on alone.
 //! - **An end the phone didn't hear**: a followed test the watch no longer
 //!   has, with no `idle` saying how it ended, isn't given a score by the
@@ -121,6 +134,12 @@ pub const UI_GONE_S: f64 = 3.0;
 /// the phone asked it for and then ran alone is that one, s (its
 /// `beeptest-start` came late: [`JOIN_WAIT_S`] or more).
 const ASKED_WINDOW_S: (f64, f64) = (-2.0, JOIN_WAIT_S + 5.0);
+/// How long the watch has to say it paused or resumed before it's told
+/// again, s.
+const TELL_S: f64 = 2.0;
+/// A test paused this long is forgotten: it ends, as of the pause, s (the
+/// watch's own, lib.js `PAUSE_MAX`, is as long).
+pub const PAUSE_MAX_S: f64 = 3600.0;
 /// The countdown of a test started on the phone, s.
 pub const COUNTDOWN_S: f64 = link::COUNTDOWN as f64;
 /// How fast the page's clock catches up with a better idea of when the
@@ -342,8 +361,13 @@ pub struct Clock {
 pub enum Input {
     /// Start pressed: a test of the phone's settings.
     Start,
-    /// Stop & save (`cancel` false) or Cancel (true).
+    /// Finish (`cancel` false), or Cancel or Delete (true).
     Stop { cancel: bool },
+    /// Pause, while a test runs.
+    Pause,
+    /// Go on from where it was paused, or (`rejoin`) from where it would be
+    /// had it not been.
+    Resume { rejoin: bool },
     /// "New test" on a finished one: back to ready.
     New,
     /// The Test page is showing (or not any more).
@@ -365,7 +389,7 @@ pub enum Input {
     /// the phone waits for is here now, or isn't coming.
     Synced,
     /// The app is being closed (swiped away in Recents): the test ends as
-    /// Stop & save ends it, the watch's with it, so the watch doesn't run
+    /// Finish ends it, the watch's with it, so the watch doesn't run
     /// on alone. Nothing is played: the app is going.
     Closed,
 }
@@ -377,6 +401,8 @@ impl Input {
             self,
             Input::Start
                 | Input::Stop { .. }
+                | Input::Pause
+                | Input::Resume { .. }
                 | Input::New
                 | Input::Page(_)
                 | Input::Frame
@@ -477,10 +503,24 @@ pub struct Late {
     pub mw: bool,
 }
 
+/// A paused test, for the Test page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paused {
+    /// The level and shuttle it would be in by now, for Rejoin; `None` when
+    /// it would be over.
+    pub now: Option<(u32, u32)>,
+    /// It can go on from where it was paused: not with a watch that can't
+    /// pause (its test went on).
+    pub can_resume: bool,
+}
+
 /// Everything the Test page draws, at one moment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     pub phase: Phase,
+    /// Running, but paused: where it is (`t`, `level`...) is where it was
+    /// then.
+    pub paused: Option<Paused>,
     pub watch: WatchLine,
     /// The test's course, speeds and GPS setting (ready: the phone's
     /// settings).
@@ -623,6 +663,19 @@ struct Test {
     /// type ([`pb_boundary`]), worked out for that type (the course, speeds
     /// and treadmill setting can change as the watch's test is followed).
     pb: Option<(crate::store::Kind, Option<usize>)>,
+    /// Paused.
+    paused: Option<Pause>,
+    /// The last pause's number, 0 before the first.
+    pauses: u32,
+    /// What the watch was last told of it, and when (mono s).
+    told: Option<(String, f64)>,
+}
+
+/// A pause.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Pause {
+    /// Where the test was, s since its start.
+    t: f64,
 }
 
 /// Lining the watch's test up with the phone's, for a test started on the
@@ -695,6 +748,9 @@ impl Test {
             boundaries: tables::boundaries(m, p),
             rates: Vec::new(),
             pb: None,
+            paused: None,
+            pauses: 0,
+            told: None,
         }
     }
 
@@ -717,6 +773,79 @@ impl Test {
         } else {
             (from + moved).min(self.origin)
         }
+    }
+
+    /// How far the test got by `now`, s since its start: its time, or where
+    /// it was paused.
+    fn reached(&self, now: f64) -> f64 {
+        self.paused.map_or_else(|| self.t(now), |p| p.t)
+    }
+
+    /// Goes on after a pause, from `d` s before where the clock has got to.
+    fn resume(&mut self, d: f64, now: f64) {
+        let Some(p) = self.paused.take() else {
+            return;
+        };
+        self.origin += d;
+        if let Some((from, _)) = &mut self.slew {
+            *from += d;
+        }
+        self.wall_origin_ms += (d * 1000.0).round() as i64;
+        // (No cue for what went by meanwhile.)
+        self.cue_t = if d > 0.0 { p.t } else { self.t(now) };
+        let t = self.t(now);
+        if let Some(turns) = &mut self.turns {
+            turns.resumed(t);
+        }
+    }
+
+    /// Tells the watch, if it's in step and can pause.
+    fn tell(&mut self, line: String, watch: &WatchState, now: f64, out: &mut Out) {
+        if self.following().is_some() && can_live(watch) && watch.pause {
+            out.lines.push(line.clone());
+            self.told = Some((line, now));
+        }
+    }
+
+    /// What a `live` says of the watch's pause ([`LiveRun::ps`]) beside the
+    /// phone's: whether they agree, so that its time means something. One
+    /// that hasn't heard is told again; one that paused before the phone
+    /// followed it, or resumed by itself, is taken after.
+    fn agree(&mut self, r: &LiveRun, now: f64, out: &mut Out) -> bool {
+        let ps = r.ps.unwrap_or_default();
+        let on = ps.at.is_some();
+        if ps.n > self.pauses {
+            // From before this app started.
+            self.pauses = ps.n;
+            self.paused = ps.at.map(|t| Pause { t });
+            self.told = None;
+            return true;
+        }
+        if ps.n == self.pauses {
+            if on == self.paused.is_some() {
+                self.told = None;
+                return true;
+            }
+            if !on {
+                // Resumed on the watch, either way: its time says which.
+                log::info!("test: resumed on the watch (t {})", r.t);
+                let d = self.t(now) - r.t;
+                self.resume(0.0, now);
+                self.origin = now - r.t;
+                self.slew = None;
+                self.wall_origin_ms += (d * 1000.0).round() as i64;
+                self.cue_t = r.t;
+                return true;
+            }
+        }
+        if let Some((line, at)) = &mut self.told
+            && now - *at >= TELL_S
+        {
+            log::info!("test: the watch hasn't heard: told again");
+            *at = now;
+            out.lines.push(line.clone());
+        }
+        false
     }
 
     /// A better idea of the origin, at `now`: the clock catches up with it
@@ -1001,6 +1130,8 @@ impl Run {
         match input {
             Input::Start => self.start(watch, settings, now, &mut out),
             Input::Stop { cancel } => self.stop(store, cancel, watch, now, &mut out),
+            Input::Pause => self.pause(watch, now, &mut out),
+            Input::Resume { rejoin } => self.resume(rejoin, watch, now, &mut out),
             Input::Closed => {
                 if self.active() {
                     log::info!("test: the app is closing: stop");
@@ -1015,6 +1146,11 @@ impl Run {
             }
             Input::Page(on) => {
                 self.showing = on;
+                // Leaving a finished test is done with it: Test is a new
+                // one next (Chris, 29 Dec).
+                if !on && matches!(self.state, State::Done(_)) {
+                    self.state = State::Ready;
+                }
                 // (Off goes from the frame, once no test is active.)
                 if on && can_live(watch) {
                     out.lines.push(link::live_line(true));
@@ -1074,6 +1210,9 @@ impl Run {
         let State::Test(test) = &mut self.state else {
             return;
         };
+        if test.paused.is_some() {
+            return;
+        }
         let at: Vec<f64> = readings.iter().map(|r| test.t(r.t())).collect();
         let Some(turns) = test.turns.as_mut() else {
             return;
@@ -1143,7 +1282,7 @@ impl Run {
             {
                 test.follow_watch("no answer to a move");
             }
-            let ended = ui.then(|| {
+            let ended = (ui && test.paused.is_none()).then(|| {
                 test.cues(now.mono, store, settings, out);
                 test.t(now.mono)
             });
@@ -1161,6 +1300,12 @@ impl Run {
                 && t >= length
             {
                 self.end(store, t, true, out);
+            } else if let State::Test(test) = &self.state
+                && let Some(p) = test.paused
+                && test.t(now.mono) - p.t >= PAUSE_MAX_S
+            {
+                log::info!("test: paused too long: stop");
+                self.stop(store, false, watch, now, out);
             }
         }
         if can_live(watch)
@@ -1222,11 +1367,47 @@ impl Run {
         self.state = State::Test(Box::new(test));
     }
 
+    fn pause(&mut self, watch: &WatchState, now: Clock, out: &mut Out) {
+        let State::Test(test) = &mut self.state else {
+            return;
+        };
+        let t = test.t(now.mono);
+        if test.paused.is_some() || t < 0.0 {
+            return;
+        }
+        // (As the watch is told it, so that both have the same.)
+        let t = (t * 100.0).floor() / 100.0;
+        log::info!("test: paused at {t:.2} s");
+        test.paused = Some(Pause { t });
+        test.pauses += 1;
+        test.tell(link::pause_line(test.pauses, t), watch, now.mono, out);
+    }
+
+    fn resume(&mut self, rejoin: bool, watch: &WatchState, now: Clock, out: &mut Out) {
+        let State::Test(test) = &mut self.state else {
+            return;
+        };
+        let Some(p) = test.paused else {
+            return;
+        };
+        if !rejoin && test.following().is_some() && !watch.pause {
+            return; // the watch's test went on
+        }
+        let d = if rejoin {
+            0.0
+        } else {
+            ((test.t(now.mono) - p.t) * 100.0).round() / 100.0
+        };
+        log::info!("test: resumed, {d:.2} s later");
+        test.resume(d, now.mono);
+        test.tell(link::resume_line(test.pauses, d), watch, now.mono, out);
+    }
+
     fn stop(&mut self, store: &Store, cancel: bool, watch: &WatchState, now: Clock, out: &mut Out) {
         let State::Test(test) = &self.state else {
             return;
         };
-        let t = test.t(now.mono);
+        let t = test.reached(now.mono);
         let sent = out.lines.len();
         match &test.with {
             With::Following { f } => {
@@ -1333,7 +1514,7 @@ impl Run {
                     return;
                 }
                 let followed = followed.to_string();
-                let t = test.t(now.mono);
+                let t = test.reached(now.mono);
                 let completed = t >= tables::test_length(test.m, test.p);
                 match end {
                     Some(Ended::Saved) => {
@@ -1365,7 +1546,7 @@ impl Run {
                 if run.as_deref() == Some(f) {
                     return;
                 }
-                let t = test.t(now.mono);
+                let t = test.reached(now.mono);
                 let completed = t >= tables::test_length(test.m, test.p);
                 self.ended_unheard(store, t, completed, out);
                 self.unheard.state_seen = true;
@@ -1453,6 +1634,16 @@ impl Run {
             return;
         }
         let estimate = now.mono - r.t;
+        // Whether the watch is paused, or not, as the phone is: until it
+        // is, its time is of before it heard.
+        let agree = match &mut self.state {
+            State::Test(test)
+                if test.following() == Some(&r.f) && can_live(watch) && watch.pause =>
+            {
+                test.agree(&r, now.mono, out)
+            }
+            _ => true,
+        };
         // The test the phone asked for and then ran alone, that the watch
         // started late: cancelled there, never followed.
         let free = match &self.state {
@@ -1480,7 +1671,7 @@ impl Run {
                 With::Alone => return,
                 With::Following { f } if *f == r.f => {
                     // (Not while the phone keeps its own time.)
-                    if test.align.is_none() && (test.rejoin || estimate < test.origin) {
+                    if agree && test.align.is_none() && (test.rejoin || estimate < test.origin) {
                         test.rejoin = false;
                         test.retime(estimate, now.mono);
                     }
@@ -1515,6 +1706,10 @@ impl Run {
             );
             test.anchored = true;
             test.countdown = COUNTDOWN_S.max(-r.t);
+            if let Some(ps) = r.ps {
+                test.pauses = ps.n;
+                test.paused = ps.at.map(|t| Pause { t });
+            }
             self.state = State::Test(Box::new(test));
         }
         let State::Test(test) = &mut self.state else {
@@ -1527,12 +1722,14 @@ impl Run {
             test.follow_watch("the watch app changed");
         }
         // Given up with this one: the watch's time from it.
-        if test.rejoin {
+        if test.rejoin && agree {
             test.rejoin = false;
             test.retime(estimate, now.mono);
         }
         test.heard = Some(now.mono);
-        test.heard_rate(r.bpm, r.t);
+        if agree && test.paused.is_none() {
+            test.heard_rate(r.bpm, r.t);
+        }
         test.bpm = Some((r.bpm, now.mono));
         test.gs = r.gs.map(|g| (g, now.mono));
         test.late = r.miss.zip(r.late).map(|(of, x)| Late {
@@ -1566,6 +1763,7 @@ impl Run {
         };
         let mut s = Snapshot {
             phase: Phase::Ready,
+            paused: None,
             watch: idle_line(WatchLine::InStep),
             m: settings.m,
             p: settings.p,
@@ -1618,8 +1816,15 @@ impl Run {
                 }
             }
             State::Test(test) => {
-                let t = test.t(now);
+                let t = test.reached(now);
                 let pos = tables::position(test.m, t, test.p);
+                s.paused = test.paused.map(|_| {
+                    let by_now = tables::position(test.m, test.t(now), test.p);
+                    Paused {
+                        now: (!by_now.done).then(|| (by_now.level, by_now.shuttle + 1)),
+                        can_resume: test.following().is_none() || watch.pause,
+                    }
+                });
                 let recent = |at: f64| now - at < READING_S && now >= at;
                 s.phase = if t < 0.0 {
                     Phase::Countdown
@@ -1910,6 +2115,7 @@ mod tests {
             bpm,
             gs: None,
             sh: None,
+            ps: None,
             miss: None,
             late: None,
             tm: 0,
@@ -2025,6 +2231,7 @@ mod tests {
             bpm: 0,
             gs: None,
             sh: Some((n, moved)),
+            ps: None,
             miss: None,
             late: None,
             tm: 0,
@@ -2777,6 +2984,7 @@ mod tests {
             bpm: 150,
             gs: None,
             sh: None,
+            ps: None,
             miss: None,
             late: None,
             tm: 0,
@@ -4281,5 +4489,264 @@ mod tests {
         let at = format!("{:.1},0,0,2,0,800.0\n", tables::level_end(20, 4, p));
         assert!(log.contains(&at), "{at}: {log}");
         assert_eq!(entry.total_shuttles(), 40, "5.0: as level 4 ends");
+    }
+
+    /// Paused: silent, and where it was; then on from there, the next beeps
+    /// as long after as they were, or where it would be by now.
+    #[test]
+    fn a_paused_test_goes_on_from_the_pause_or_where_it_would_be() {
+        let mut t = T::new(false);
+        t.go(Input::Start);
+        // (In the countdown there's only Cancel.)
+        t.go(Input::Pause);
+        assert_eq!(t.snap().paused, None);
+        // Beeps at 9, 18, 27... s: paused at 12.
+        assert_eq!(t.frames(1003.0 + 12.0, 0.1).len(), 4);
+        t.go(Input::Pause);
+        assert!(t.frames(1003.0 + 42.0, 0.1).is_empty(), "silent");
+        let s = t.snap();
+        assert_eq!((s.phase, s.level, s.shuttle), (Phase::Running, 1, 1));
+        assert!((s.t - 12.0).abs() < 0.02, "{}", s.t);
+        let paused = s.paused.unwrap();
+        // (42 s is the fifth shuttle.)
+        assert_eq!(paused.now, Some((1, 5)));
+        assert!(paused.can_resume);
+        // On from 12: the beep of 18 is 6 s from now.
+        t.go(Input::Resume { rejoin: false });
+        let s = t.snap();
+        assert!(s.paused.is_none() && (s.t - 12.0).abs() < 0.02, "{}", s.t);
+        let cues = t.frames(1003.0 + 49.0, 0.05);
+        assert_eq!(cues.len(), 1, "{cues:?}");
+        assert!((cues[0].0 - 1051.0).abs() < 0.07, "{cues:?}");
+        // At 19 s now; paused to 40, and rejoined: there, those of 27 and
+        // 36 not played, and 45's 5 s from now.
+        t.go(Input::Pause);
+        t.frames(t.now + 21.0, 0.1);
+        t.go(Input::Resume { rejoin: true });
+        let s = t.snap();
+        assert!((s.t - 40.0).abs() < 0.05, "{}", s.t);
+        assert_eq!((s.level, s.shuttle), (1, 4));
+        let from = t.now;
+        let cues = t.frames(from + 6.0, 0.05);
+        assert_eq!(cues.len(), 1, "{cues:?}");
+        assert!((cues[0].0 - from - 5.0).abs() < 0.1, "{cues:?}");
+        // (Neither does anything to a test that isn't paused.)
+        let before = t.snap();
+        t.go(Input::Resume { rejoin: false });
+        assert_eq!(t.snap(), before);
+    }
+
+    /// Finish while paused: the score of where it was paused, and its log's
+    /// to there; Delete keeps nothing.
+    #[test]
+    fn a_paused_test_is_finished_as_of_the_pause_or_deleted() {
+        let mut t = T::new(false);
+        t.go(Input::Start);
+        t.frames(1003.0 + 30.0, 0.5);
+        t.go(Input::Pause);
+        t.frames(1003.0 + 100.0, 0.5);
+        let out = t.go(Input::Stop { cancel: false });
+        assert_eq!(out.cues, [Cue::End]);
+        let done = t.snap().result.unwrap();
+        assert_eq!((done.score.text(), done.dist), ("1.3".to_string(), 60));
+        assert!((done.dur - 30.0).abs() < 0.1, "{}", done.dur);
+        let log = t.store.log(done.f.as_deref().unwrap()).unwrap();
+        assert!(log.samples.iter().all(|s| s.t <= 30.0));
+
+        let mut t = T::new(false);
+        t.go(Input::Start);
+        t.frames(1003.0 + 30.0, 0.5);
+        t.go(Input::Pause);
+        t.go(Input::Stop { cancel: true });
+        assert_eq!(t.snap().phase, Phase::Ready);
+        assert!(t.store.results().is_empty());
+
+        // Paused past the test's end: there's nowhere to rejoin it, but it
+        // still goes on from the pause. Forgotten for an hour, it's saved.
+        let mut t = T::new(false);
+        t.go(Input::Start);
+        t.frames(1003.0 + 30.0, 0.5);
+        t.go(Input::Pause);
+        t.frames(1003.0 + 30.0 + PAUSE_MAX_S - 1.0, 60.0);
+        let paused = t.snap().paused.unwrap();
+        assert_eq!((paused.now, paused.can_resume), (None, true));
+        t.frames(1003.0 + 31.0 + PAUSE_MAX_S, 0.5);
+        let s = t.snap();
+        assert_eq!(s.phase, Phase::Done);
+        assert_eq!(s.result.unwrap().score.text(), "1.3");
+    }
+
+    /// The runner standing still, or anywhere, in a pause isn't late for the
+    /// beep it goes on to.
+    #[test]
+    fn a_pause_is_never_turned_late() {
+        for rejoin in [false, true] {
+            let mut t = T::new(false);
+            t.go(Input::Start);
+            frames_carried(&mut t, "", 1003.0 + 52.0);
+            t.go(Input::Pause);
+            frames_carried(&mut t, "still", 1003.0 + 70.5);
+            t.go(Input::Resume { rejoin });
+            let until = t.now + 40.0;
+            let cues = frames_carried(&mut t, "", until);
+            assert!(
+                cues.iter().all(|c| c.1 != Cue::Late && c.1 != Cue::End),
+                "{rejoin}: {cues:?}"
+            );
+            assert!(cues.len() >= 4, "{rejoin}: {cues:?}");
+        }
+    }
+
+    /// A `live` for F, `t` s in, `ps` how it's paused.
+    fn live_ps(t: f64, n: u32, at: Option<f64>) -> Input {
+        let Input::Live(Live::Run(r)) = live_of(F, t, 150) else {
+            unreachable!()
+        };
+        Input::Live(Live::Run(LiveRun {
+            ps: Some(link::PauseState { n, at }),
+            ..r
+        }))
+    }
+
+    /// The lines sent but the live link's.
+    fn told(out: Out) -> Vec<String> {
+        out.lines
+            .into_iter()
+            .filter(|l| !l.contains("beeptest-live"))
+            .collect()
+    }
+
+    /// The watch in step is told of a pause and of going on, and again
+    /// until its `live` says it has; what it says of the time meanwhile
+    /// isn't followed.
+    #[test]
+    fn the_watch_is_told_of_a_pause_until_it_says_so() {
+        let mut t = T::new(true);
+        t.watch.pause = true;
+        t.go(run_event(30.0, 150));
+        t.now += 2.0;
+        assert_eq!(told(t.go(Input::Pause)), [link::pause_line(1, 32.0)]);
+        assert!(t.snap().paused.unwrap().can_resume);
+        // From before it heard: not told again yet; still so after 2 s, it
+        // is.
+        t.now += 0.5;
+        assert!(told(t.go(run_event(32.5, 150))).is_empty());
+        t.now += 2.0;
+        assert_eq!(
+            told(t.go(run_event(34.5, 150))),
+            [link::pause_line(1, 32.0)]
+        );
+        t.now += 0.5;
+        assert!(told(t.go(live_ps(35.0, 1, Some(32.0)))).is_empty());
+        t.now += 9.0;
+        assert!(told(t.go(live_ps(44.0, 1, Some(32.0)))).is_empty());
+        assert!((t.snap().t - 32.0).abs() < 1e-9);
+        // On from there, 12 s later than it was: the watch's start too.
+        t.now += 0.0;
+        assert_eq!(
+            told(t.go(Input::Resume { rejoin: false })),
+            [link::resume_line(1, 12.0)]
+        );
+        assert!((t.snap().t - 32.0).abs() < 1e-6);
+        // Its live from before it heard says 45 s: not followed.
+        t.now += 1.0;
+        t.go(live_ps(45.0, 1, Some(32.0)));
+        assert!((t.snap().t - 33.0).abs() < 1e-6);
+        t.now += 1.5;
+        assert_eq!(
+            told(t.go(live_ps(46.5, 1, Some(32.0)))),
+            [link::resume_line(1, 12.0)]
+        );
+        t.now += 0.5;
+        assert!(told(t.go(live_ps(35.0, 1, None))).is_empty());
+        assert!((t.snap().t - 35.0).abs() < 1e-6);
+        assert_eq!(t.snap().bpm, Some(150));
+        // The next is number 2; rejoined, nothing moves.
+        t.now += 1.0;
+        assert_eq!(told(t.go(Input::Pause)), [link::pause_line(2, 36.0)]);
+        t.now += 5.0;
+        t.go(live_ps(41.0, 2, Some(36.0)));
+        assert_eq!(
+            told(t.go(Input::Resume { rejoin: true })),
+            [link::resume_line(2, 0.0)]
+        );
+        assert!((t.snap().t - 41.0).abs() < 1e-6);
+        // Finished while paused, as of then.
+        t.go(live_ps(41.0, 2, None));
+        t.go(Input::Pause);
+        t.now += 20.0;
+        assert_eq!(
+            told(t.go(Input::Stop { cancel: false })),
+            [link::stop_line(false)]
+        );
+        assert_eq!(t.snap().result.unwrap().score.text(), "1.4");
+    }
+
+    /// The watch's own menu goes on with a paused test, either way: the
+    /// phone does the same. And a test the watch has paused as the phone
+    /// starts to follow it is paused here.
+    #[test]
+    fn a_test_the_watch_goes_on_with_goes_on_here() {
+        for by_then in [41.0, 32.0] {
+            let mut t = T::new(true);
+            t.watch.pause = true;
+            t.go(run_event(32.0, 150));
+            t.go(Input::Pause);
+            t.now += 9.0;
+            t.go(live_ps(41.0, 1, Some(32.0)));
+            assert!(t.snap().paused.is_some());
+            assert!(told(t.go(live_ps(by_then, 1, None))).is_empty());
+            let s = t.snap();
+            assert!(
+                s.paused.is_none() && (s.t - by_then).abs() < 1e-6,
+                "{}",
+                s.t
+            );
+        }
+        let mut t = T::new(true);
+        t.watch.pause = true;
+        t.go(live_ps(50.0, 3, Some(32.0)));
+        let s = t.snap();
+        assert!(s.paused.is_some() && (s.t - 32.0).abs() < 1e-9);
+        assert_eq!(
+            told(t.go(Input::Resume { rejoin: false })),
+            [link::resume_line(3, 18.0)]
+        );
+    }
+
+    /// A watch app that can't pause (before 0.0.29) isn't told: its test
+    /// runs on, so the phone can only rejoin it.
+    #[test]
+    fn with_a_watch_that_cant_pause_only_rejoin_goes_on() {
+        let mut t = T::new(true);
+        t.go(run_event(32.0, 150));
+        assert!(told(t.go(Input::Pause)).is_empty());
+        assert!(!t.snap().paused.unwrap().can_resume);
+        t.now += 9.0;
+        t.go(run_event(41.0, 150));
+        assert!(told(t.go(Input::Resume { rejoin: false })).is_empty());
+        assert!(t.snap().paused.is_some());
+        assert!(told(t.go(Input::Resume { rejoin: true })).is_empty());
+        let s = t.snap();
+        assert!(s.paused.is_none() && (s.t - 41.0).abs() < 1e-6);
+    }
+
+    /// Leaving the page of a finished test is done with it: Test is a new
+    /// one after (Chris, 29 Dec). One that's running goes on.
+    #[test]
+    fn leaving_a_finished_test_makes_way_for_a_new_one() {
+        let mut t = T::new(false);
+        t.go(Input::Page(true));
+        t.go(Input::Start);
+        t.frames(1003.0 + 20.0, 0.5);
+        t.go(Input::Page(false));
+        t.go(Input::Page(true));
+        assert_eq!(t.snap().phase, Phase::Running);
+        t.go(Input::Stop { cancel: false });
+        assert_eq!(t.snap().phase, Phase::Done);
+        t.go(Input::Page(false));
+        t.go(Input::Page(true));
+        assert_eq!(t.snap().phase, Phase::Ready);
+        assert_eq!(t.store.results().len(), 1);
     }
 }

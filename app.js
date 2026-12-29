@@ -273,6 +273,9 @@ function drawRun() {
   if (next) g.setColor(cL);
   g.drawString(next ? "NEXT " + levelKmh(next, s.p) + "km/h " + fmtIncline(s.m, next, s.p, s.tm) + " " + Math.max(0, lvEnd).toFixed(0) + "s" :
     (late ? "LATE " + tn.x + (tn.mw ? "" : "/" + tn.of) : s.m + "m") + "  " + Math.max(0, s.left).toFixed(1) + "s" + (s.alt && s.next ? "  NEXT " + s.next : ""), cx, by + 22);
+  if (s.paused) {
+    g.clearRect(R.x, by + 21, R.x2, by + 31).setColor(dark ? "#fc0" : "#a50").drawString("PAUSED  " + s.m + "m", cx, by + 22);
+  }
   g.setColor(g.theme.fg);
   // heart rate and target speed side by side, the same size
   var ry = by + 32;
@@ -295,6 +298,7 @@ Bangle.on("beeptest", function (e) {
   if (e.type == "start") showRun();
   else if (e.type == "done" && on) showResult(e.data, showReady);
   else if (e.type == "cancel" && on) showReady();
+  else if ((e.type == "pause" || e.type == "unpause") && view == "menu" && menuOf == "main") showMenu();
 });
 
 // ---------- menu ----------
@@ -309,7 +313,7 @@ function showMenu(stopAt, sel) {
     // the moment the button was pressed counts as dropping out
     if (typeof stopAt != "number") stopAt = bt.status().t;
     m = {
-      "": { title: "Test running", back: showRun },
+      "": { title: bt.status().paused ? "Test paused" : "Test running", back: showRun },
       "Back to test": showRun,
       "Stop & save": function () {
         var res = bt.stop(false, stopAt);
@@ -323,6 +327,11 @@ function showMenu(stopAt, sel) {
         });
       }
     };
+    // paused, from the phone: on from there, or where it'd be by now
+    if (bt.status().paused) {
+      m["Resume"] = function () { bt.unpause(); showRun(); };
+      m["Rejoin"] = function () { bt.unpause(undefined, 0); showRun(); };
+    }
   } else {
     // a change that shows or hides items (Treadmill, Auto stop) builds it
     // again, with the item changed still chosen

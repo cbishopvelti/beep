@@ -2,7 +2,7 @@
 //! can be (`crate::run`; what it draws is [`crate::run::Snapshot`], from
 //! [`platform::test_snapshot`]). Four states:
 //!
-//! - **Ready**: a large ring that is the Start button, the test that will
+//! - **Ready**: large rings, all of them the Start button, the test that will
 //!   run (course and speeds, with a link to Settings, where they're set,
 //!   and the Levels button, which opens its every level: `ui/levels.rs`),
 //!   and a line on the watch: in step with it, not connected (the phone
@@ -11,7 +11,9 @@
 //!   instead (the engine follows it).
 //! - **Countdown**: the ring drains over the countdown, the seconds in the
 //!   middle, "Get ready", and Cancel.
-//! - **Running**: three rings, close together, two thin ones and inside
+//! - **Running**: three rings, open at the bottom, where the page's buttons
+//!   are in every state (`ui/ring_buttons.rs`, [`buttons`]; Chris, 29 Dec),
+//!   close together, two thin ones and inside
 //!   them a wide one. The outer one is the level: a segment a shuttle of
 //!   it, filled as they're run. The middle one is the shuttle being run:
 //!   it fills over one shuttle and drains over the next, turn about,
@@ -35,8 +37,10 @@
 //!   GPS speed under it when it records it and has a fix; on a treadmill
 //!   the incline), the heart rate (from the watch, "--" without one) with
 //!   the test's average heart rate beside it, the
-//!   test's lowest and highest heart rate, the distance and the time; Stop
-//!   & save, and Cancel, which asks first.
+//!   test's lowest and highest heart rate, the distance and the time.
+//!   Its one button is Pause. Paused, the page stays as it was then, with
+//!   Resume (from there), Rejoin (where the test would be by now), Finish
+//!   and Delete, which is held, instead.
 //! - **Done**: nothing in the middle (the roles' spokes have it all), and
 //!   in the box the score, large ("7.10", "level 7, shuttle 10" under it),
 //!   the distance and time, "See the result" (once the
@@ -44,7 +48,8 @@
 //!   the sync for the watch's) and "New test". A test that ended on the
 //!   watch while the phone wasn't hearing it has no score until the
 //!   watch's result comes (`Finished::unheard`); one cancelled on the
-//!   watch is back to Ready, which says so.
+//!   watch is back to Ready, which says so. Leaving the page is done with
+//!   the test: it's Ready on coming back.
 //!
 //! Ready and counting down, the whole test's ring is its levels, empty;
 //! done, it is the levels reached.
@@ -79,14 +84,15 @@
 //! `beeptest-live`), and the engine keeps the screen on while a test counts
 //! down or runs. A tap does one thing: the Start ring takes a
 //! tap only while the page is ready and has been for [`SETTLE_S`], and so do
-//! the buttons of each state, so a double tap on Start (or on Stop) can't
+//! the buttons of each state, so a double tap on Start (or on Finish) can't
 //! start a second test (or open what comes after).
 
 use super::chart;
 use super::heart::Fill;
-use super::ring_text::{self, Segments};
+use super::ring_buttons::{self, Button, Look};
+use super::ring_text::{self, ROUND, Segments};
 use super::status::{self, Dot};
-use super::{AMBER, App, BOLD, Dialog, GREEN, Page, RED, card, dialog, medium, text_scale};
+use super::{AMBER, App, BOLD, GREEN, Page, RED, card, medium, text_scale};
 use crate::beeplog;
 use crate::platform;
 use crate::run::{self, Finished, Phase, Snapshot, WatchLine};
@@ -94,7 +100,6 @@ use crate::store::{Entry, RingLevels};
 use crate::sync::Input;
 use crate::tables::{self, Prog, Score};
 use egui::{Color32, FontFamily, FontId, Pos2, RichText, Sense, Shape, Stroke, Vec2};
-use std::f32::consts::TAU;
 
 /// The rings' widest, points.
 pub const RING_MAX: f32 = 340.0;
@@ -108,6 +113,9 @@ const RING_GAP: f32 = 0.01;
 /// room the wide ring leaves it: the longest of it (a "21.21", a countdown
 /// from 10) still fits inside.
 const MIDDLE: f32 = 0.86;
+/// Paused, with a watch whose Beep Test can't be.
+const NO_WATCH_PAUSE: &str = "The watch's Beep Test is too old to pause, so its test goes on: \
+     Rejoin, or Finish. Update it to resume from where you paused.";
 /// What the box calls the level in a step back of alternating levels.
 pub(crate) const STEP_BACK: &str = "Step back";
 /// The gap between two segments of a ring (a level's shuttles, the test's
@@ -122,16 +130,24 @@ pub const SETTLE_S: f64 = 0.4;
 /// The page's own state.
 #[derive(Debug, Default)]
 pub(crate) struct State {
-    /// The phase last drawn, and when it began (egui's time).
-    phase: Option<(Phase, f64)>,
+    /// The phase last drawn (and whether it was paused), and when it began
+    /// (egui's time).
+    phase: Option<((Phase, bool), f64)>,
+    /// When the button being held was pressed.
+    held: Option<f64>,
+    /// The rings' buttons were scrolled off the screen in the last frame.
+    away: bool,
 }
 
 impl State {
-    /// Notes the phase drawn at `now`.
-    fn see(&mut self, phase: Phase, now: f64) {
+    /// Notes what's drawn at `now`: whether it has shown long enough for a
+    /// tap to count.
+    fn see(&mut self, s: &Snapshot, now: f64) -> bool {
+        let phase = (s.phase, s.paused.is_some());
         if self.phase.is_none_or(|(p, _)| p != phase) {
             self.phase = Some((phase, now));
         }
+        self.settled(now)
     }
 
     /// Whether the phase has shown long enough for a tap to count.
@@ -280,10 +296,10 @@ pub(crate) fn beep_words(left: f64) -> String {
 
 /// The part of the shuttle's ring (the middle one) that is drawn, as (from,
 /// to) fractions of
-/// the circle clockwise from twelve o'clock. The countdown drains it: what
-/// is left of it runs up to twelve. Then the shuttles take turns, so the
+/// the ring from where it starts. The countdown drains it: what
+/// is left of it runs up to its end. Then the shuttles take turns, so the
 /// ring doesn't jump back to full at a beep: the first shuttle of a level
-/// fills it from twelve o'clock round, the next drains it the same way
+/// fills it from its start round, the next drains it the same way
 /// round, and so on through the level (by the shuttles run in it: an even
 /// count fills, an odd one drains). So every level's first shuttle fills;
 /// after a level with an odd count of shuttles, which ends full, that
@@ -401,15 +417,10 @@ pub(crate) fn personal_best(view: &super::View, s: &Snapshot) -> Option<Score> {
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let s = platform::test_snapshot(&app.view.watch, &app.view.settings);
     let now = ui.input(|i| i.time);
-    app.test.see(s.phase, now);
-    let settled = app.test.settled(now);
+    let settled = app.test.see(&s, now);
     if !settled {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
-    }
-    // Cancel's question is over once the test is.
-    if !s.active() && app.dialog == Some(Dialog::CancelTest) {
-        app.dialog = None;
     }
     ui.add_space(4.0);
     let n = ring_levels(
@@ -418,7 +429,12 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         s.m,
         s.p,
     );
-    let tapped = {
+    let here = (s.result.as_ref())
+        .and_then(|r| r.f.as_deref())
+        .is_some_and(|f| app.view.result(f).is_some());
+    let buttons = buttons(&s, here);
+    let mut held = app.test.held;
+    let (tapped, away) = {
         // The rings' colours: the heart rate through the test, as a
         // percentage of the runner's own (`ui/heart.rs`).
         let (trail, heart) = (&app.heart.trail, &app.view.heart);
@@ -434,19 +450,19 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &s,
             n,
-            s.phase == Phase::Ready && settled,
+            (&buttons, settled, &mut held),
             (&labels, pb),
             &pulse,
         )
     };
+    app.test.held = held;
+    app.test.away = away && s.phase == Phase::Running;
+    if let Some(a) = tapped {
+        act(app, a, &s);
+    }
     ui.add_space(8.0);
     match s.phase {
-        Phase::Ready => {
-            if tapped {
-                platform::dispatch(Input::Test(run::Input::Start));
-            }
-            ready(app, ui, &s);
-        }
+        Phase::Ready => ready(app, ui, &s),
         Phase::Countdown => {
             card(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
@@ -454,35 +470,127 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 status::line(ui);
                 watch_line(ui, &s);
             });
-            ui.add_space(8.0);
-            if super::secondary(ui, "Cancel", None) && settled {
-                platform::dispatch(Input::Test(run::Input::Stop { cancel: true }));
-            }
         }
         Phase::Running => {
             let stats = app.heart.trail.stats();
             readings(ui, &s, &app.view.heart, stats);
             graph(ui, &s, &app.view.heart, &app.heart.trail.series());
             watch_line(ui, &s);
-            // (Stop & save and Cancel are at the foot of the screen:
-            // `running_buttons`.)
+            if s.paused.as_ref().is_some_and(|p| !p.can_resume) {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(NO_WATCH_PAUSE)
+                            .small()
+                            .color(status::amber_text(ui)),
+                    )
+                    .wrap(),
+                );
+            }
         }
-        Phase::Done => done(app, ui, &s, settled),
+        Phase::Done => done(app, ui, &s, here),
     }
 }
 
-/// While a test runs, Cancel and Stop & save at the foot of the screen,
-/// side by side, under the page as it scrolls: the box and the graph are
-/// longer than a phone, and stopping can't wait for a scroll. `bottom` is
-/// the navigation bar's height. Shown before the page (a panel of `ctx`).
-pub(super) fn running_buttons(app: &mut App, ctx: &egui::Context, bottom: f32) {
+/// What a button in the rings' opening does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Act {
+    Start,
+    Cancel,
+    Pause,
+    Delete,
+    Finish,
+    Resume,
+    Rejoin,
+    New,
+    See,
+}
+
+/// The buttons in the rings' opening (`ui/ring_buttons.rs`, left to right,
+/// the inner row first): Start when ready (the rings all start it, too),
+/// Cancel in the countdown. Running, only Pause; paused, Delete (held, not
+/// tapped), Finish, and two ways on, each with the level and shuttle it
+/// goes on from: Resume, where the test was paused, and Rejoin, where it
+/// would be by now (Chris, 29 Dec). Done, New test and See the result
+/// (`here`: it's on the phone).
+pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
+    let enabled = |b: Button, enabled| Button { enabled, ..b };
+    match (s.phase, &s.paused) {
+        (Phase::Ready, _) => vec![(Act::Start, Button::new("Start", Look::Main))],
+        (Phase::Countdown, _) => vec![(Act::Cancel, Button::new("Cancel", Look::Plain))],
+        (Phase::Running, None) => vec![(Act::Pause, Button::new("Pause", Look::Main))],
+        (Phase::Running, Some(p)) => {
+            let rejoin = match p.now {
+                Some((level, shuttle)) => format!("Rejoin\nat {level}.{shuttle}"),
+                None => "Rejoin\nover".into(),
+            };
+            vec![
+                (
+                    Act::Delete,
+                    Button {
+                        hold: true,
+                        ..Button::new("Delete\nhold", Look::Delete)
+                    },
+                ),
+                (Act::Finish, Button::new("Finish", Look::Finish)),
+                (
+                    Act::Resume,
+                    enabled(
+                        Button::new(format!("Resume\nat {}", level_words(s).0), Look::Main),
+                        p.can_resume,
+                    ),
+                ),
+                (
+                    Act::Rejoin,
+                    enabled(Button::new(rejoin, Look::Plain), p.now.is_some()),
+                ),
+            ]
+        }
+        (Phase::Done, _) if s.result.is_none() => {
+            vec![(Act::New, Button::new("New test", Look::Main))]
+        }
+        (Phase::Done, _) => vec![
+            (Act::New, Button::new("New\ntest", Look::Plain)),
+            (
+                Act::See,
+                enabled(Button::new("See the\nresult", Look::Main), here),
+            ),
+        ],
+    }
+}
+
+/// Does what a button says.
+fn act(app: &mut App, act: Act, s: &Snapshot) {
+    let input = match act {
+        Act::Start => run::Input::Start,
+        Act::Cancel | Act::Delete => run::Input::Stop { cancel: true },
+        Act::Finish => run::Input::Stop { cancel: false },
+        Act::Pause => run::Input::Pause,
+        Act::Resume => run::Input::Resume { rejoin: false },
+        Act::Rejoin => run::Input::Resume { rejoin: true },
+        Act::New => run::Input::New,
+        Act::See => {
+            if let Some(f) = s.result.as_ref().and_then(|r| r.f.clone()) {
+                app.open(Page::Result(f));
+            }
+            return;
+        }
+    };
+    platform::dispatch(Input::Test(input));
+}
+
+/// While a test runs and the page is scrolled so far that the rings'
+/// buttons are off the screen, Pause at its foot (paused: Finish and
+/// Resume), as pausing can't wait for a scroll back up. `bottom` is the
+/// navigation bar's height. Shown before the page (a panel of `ctx`).
+pub(super) fn foot_buttons(app: &mut App, ctx: &egui::Context, bottom: f32) {
+    if !app.test.away {
+        return;
+    }
     let s = platform::test_snapshot(&app.view.watch, &app.view.settings);
     if s.phase != Phase::Running {
         return;
     }
-    let now = ctx.input(|i| i.time);
-    app.test.see(s.phase, now);
-    let settled = app.test.settled(now);
+    let settled = app.test.see(&s, ctx.input(|i| i.time));
     let fill = ctx.style().visuals.panel_fill;
     egui::TopBottomPanel::bottom("test_buttons")
         .frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin {
@@ -493,13 +601,23 @@ pub(super) fn running_buttons(app: &mut App, ctx: &egui::Context, bottom: f32) {
         }))
         .show_separator_line(false)
         .show(ctx, |ui| {
+            let Some(p) = &s.paused else {
+                if super::primary(ui, "Pause") && settled {
+                    act(app, Act::Pause, &s);
+                    // To the buttons there are now.
+                    app.to_top = true;
+                }
+                return;
+            };
             ui.columns(2, |cols| {
-                if super::secondary(&mut cols[0], "Cancel", None) && settled {
-                    app.dialog = Some(Dialog::CancelTest);
+                if super::secondary(&mut cols[0], "Finish", None) && settled {
+                    act(app, Act::Finish, &s);
                 }
-                if super::primary(&mut cols[1], "Stop & save") && settled {
-                    platform::dispatch(Input::Test(run::Input::Stop { cancel: false }));
-                }
+                cols[1].add_enabled_ui(p.can_resume, |ui| {
+                    if super::primary(ui, &format!("Resume at {}", level_words(&s).0)) && settled {
+                        act(app, Act::Resume, &s);
+                    }
+                });
             });
         });
 }
@@ -610,7 +728,9 @@ fn readings(
             reading(
                 &mut cols[0],
                 Reading {
-                    name: if s.back_from.is_some() {
+                    name: if s.paused.is_some() {
+                        "Paused at"
+                    } else if s.back_from.is_some() {
                         STEP_BACK
                     } else {
                         "Level"
@@ -913,11 +1033,8 @@ fn reading(ui: &mut egui::Ui, r: Reading<'_>) {
 }
 
 /// Done: the result, and where it is.
-fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
+fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, here: bool) {
     let Some(r) = s.result.clone() else {
-        if super::primary(ui, "New test") && settled {
-            platform::dispatch(Input::Test(run::Input::New));
-        }
         return;
     };
     // Auto stop ended it: the phone's, or the watch's (with its result).
@@ -966,7 +1083,6 @@ fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
             status::fact(ui, "Stopped", &super::result::late_words(late));
         }
     });
-    let here = r.f.as_deref().is_some_and(|f| app.view.result(f).is_some());
     let (words, warn) = done_words(&r, here);
     ui.add(
         egui::Label::new(if warn {
@@ -976,21 +1092,6 @@ fn done(app: &mut App, ui: &mut egui::Ui, s: &Snapshot, settled: bool) {
         })
         .wrap(),
     );
-    ui.add_space(8.0);
-    let see = ui
-        .add_enabled_ui(here, |ui| super::primary(ui, "See the result"))
-        .inner;
-    if see
-        && settled
-        && let Some(f) = r.f
-    {
-        app.open(Page::Result(f));
-        return;
-    }
-    ui.add_space(4.0);
-    if super::secondary(ui, "New test", None) && settled {
-        platform::dispatch(Input::Test(run::Input::New));
-    }
 }
 
 /// What the Done state says about the result (`here`: it's on the phone
@@ -1072,19 +1173,29 @@ fn rings(
     ui: &mut egui::Ui,
     s: &Snapshot,
     n: u32,
-    tappable: bool,
+    (buttons, settled, held): (&[(Act, Button)], bool, &mut Option<f64>),
     (labels, pb): (&[crate::targets::Label], Option<Score>),
     pulse: &Pulse<'_>,
-) -> bool {
+) -> (Option<Act>, bool) {
     let d = ring_size(ui.available_width());
-    let sense = if s.phase == Phase::Ready {
+    let rect = ui
+        .vertical_centered(|ui| ui.allocate_exact_size(Vec2::splat(d), Sense::hover()).0)
+        .inner;
+    let c = rect.center();
+    let g = geometry(d);
+    // Ready, all of it is the Start button; otherwise it's the rings, down
+    // to where the buttons begin.
+    let ready = s.phase == Phase::Ready;
+    let mut said = rect;
+    if !ready {
+        said.max.y = c.y + ring_buttons::top(g.room) - 1.0;
+    }
+    let sense = if ready {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let response = ui
-        .vertical_centered(|ui| ui.allocate_exact_size(Vec2::splat(d), sense).1)
-        .inner;
+    let response = ui.interact(said, ui.id().with("rings"), sense);
     let levels = level_segments(s, n);
     let label = ring_label(s, levels.0);
     let typ = if s.phase == Phase::Ready {
@@ -1093,27 +1204,16 @@ fn rings(
         egui::WidgetType::Label
     };
     response.widget_info(|| egui::WidgetInfo::labeled(typ, ui.is_enabled(), &label));
-    let rect = response.rect;
-    let c = rect.center();
     let visuals = ui.visuals();
     // Opaque, so nothing shows through where two strokes meet.
     let track = visuals.panel_fill.lerp_to_gamma(visuals.text_color(), 0.12);
     let text = visuals.strong_text_color();
     let weak = visuals.weak_text_color();
-    let g = geometry(d);
     let painter = ui.painter_at(rect.expand(2.0));
     let [level_color, shuttle_color, test_color] = plain_colors(s.phase);
     // The track, then the countdown draining, or the shuttle filling the
     // ring or draining it in turn (see `shuttle_arc`).
-    if s.phase == Phase::Ready {
-        let fill = if response.hovered() { 0.2 } else { 0.1 };
-        painter.circle_filled(
-            c,
-            g.r_level,
-            visuals.panel_fill.lerp_to_gamma(super::ACCENT, fill),
-        );
-    }
-    arc(&painter, c, g.r_shuttle, 0.0, 1.0, g.w, track, false);
+    arc(&painter, c, g.r_shuttle, 0.0, 1.0, g.w, track);
     // While it runs, each part of a ring is in the colour of the heart
     // rate when it was run (`pulse`, by seconds into the test), where one
     // was heard: `at` is when the part at a fraction of a turn was. The
@@ -1139,7 +1239,7 @@ fn rings(
                 let fill_at = |turn: f32| fill_of(at(turn), band, plain);
                 super::heart::arc(&painter, c, r, a0, a1, w, plain, fill_at);
             } else {
-                arc(&painter, c, r, a0, a1, w, plain, false);
+                arc(&painter, c, r, a0, a1, w, plain);
             }
         };
     // When the shuttle being run began. Its ring was filled over
@@ -1249,7 +1349,7 @@ fn rings(
         for i in 0..seg.n {
             let (a0, a1) = seg.bounds(i);
             let (e0, e1) = seg.ends(i, closed);
-            arc(&painter, c, r, e0, e1, w, track, false);
+            arc(&painter, c, r, e0, e1, w, track);
             let filled = seg.filled(i, fill, closed);
             if filled > e0 {
                 let (from, long) = span(i);
@@ -1407,7 +1507,21 @@ fn rings(
         let min = at - galley.size() / 2.0;
         painter.galley(min, galley, text);
     }
-    tappable && response.clicked()
+    // The buttons, in the opening.
+    let looks: Vec<Button> = buttons.iter().map(|(_, b)| b.clone()).collect();
+    let pieces = ring_buttons::pieces(looks.len(), d, g.room);
+    let pressed = if ready {
+        for (piece, b) in pieces.iter().zip(&looks) {
+            ring_buttons::paint(ui, c, d, *piece, b, response.hovered(), 0.0);
+        }
+        (settled && response.clicked()).then_some(0)
+    } else {
+        ring_buttons::show(ui, c, (d, g.room), &looks, settled, held)
+    };
+    // Whether less than half of them is on the screen.
+    let middle = c.y + (ring_buttons::top(g.room) + d / 2.0) / 2.0;
+    let away = !ui.clip_rect().y_range().contains(middle);
+    (pressed.and_then(|i| buttons.get(i)).map(|b| b.0), away)
 }
 
 /// A line of what the ring says in its middle: sizes and places as
@@ -1474,30 +1588,27 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
         reserve: Vec::new(),
     };
     match s.phase {
-        Phase::Ready => vec![
-            line("Start".into(), -0.02, 0.17, true, false),
-            line(
-                if s.treadmill() {
-                    format!("level 1 · {}", treadmill_words(s, 1))
-                } else {
-                    format!("level 1 · {} kmh", tables::speed_text_for(s.speed, s.p))
-                },
-                0.13,
-                0.055,
-                false,
-                true,
-            ),
-        ],
+        Phase::Ready => vec![line(
+            if s.treadmill() {
+                format!("level 1 · {}", treadmill_words(s, 1))
+            } else {
+                format!("level 1 · {} kmh", tables::speed_text_for(s.speed, s.p))
+            },
+            0.04,
+            0.06,
+            false,
+            true,
+        )],
         Phase::Countdown => vec![
-            line("Get ready".into(), -0.2, 0.07, false, true),
+            line("Get ready".into(), -0.235, 0.065, false, true),
             Centre {
                 reserve: (1..=countdown_number(s.countdown))
                     .map(|n| n.to_string())
                     .collect(),
                 ..line(
                     countdown_number(s.left).to_string(),
-                    0.02,
-                    0.34,
+                    -0.055,
+                    0.3,
                     true,
                     false,
                 )
@@ -1507,7 +1618,7 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
         // On a treadmill, what to set it to for level 1.
         .chain(
             s.treadmill()
-                .then(|| line(treadmill_words(s, 1), 0.24, 0.055, false, true)),
+                .then(|| line(treadmill_words(s, 1), 0.1, 0.055, false, true)),
         )
         .collect(),
         // Nothing while it runs: the rings are the picture, and the level,
@@ -1586,76 +1697,28 @@ pub(crate) fn geometry(d: f32) -> Geometry {
 }
 
 /// An arc of the ring of radius `r` around `c`, from `a0` to `a1` of a turn
-/// past twelve o'clock, clockwise, `width` thick (centred on the radius),
-/// with round ends when `round`.
+/// along it, `width` thick (centred on the radius).
 #[allow(clippy::too_many_arguments)]
-fn arc(
-    painter: &egui::Painter,
-    c: Pos2,
-    r: f32,
-    a0: f32,
-    a1: f32,
-    width: f32,
-    color: Color32,
-    round: bool,
-) {
+fn arc(painter: &egui::Painter, c: Pos2, r: f32, a0: f32, a1: f32, width: f32, color: Color32) {
     let span = a1 - a0;
     if span <= 0.0005 {
         return;
     }
     let stroke = Stroke::new(width, color);
-    if span >= 0.9995 {
-        let mut points = arc_points(c, r, 0.0, 1.0);
-        points.pop();
-        painter.add(Shape::closed_line(points, stroke));
-        return;
-    }
     let points = arc_points(c, r, a0, a1);
-    if round {
-        painter.circle_filled(points[0], width / 2.0, color);
-        painter.circle_filled(points[points.len() - 1], width / 2.0, color);
-    }
     painter.add(Shape::line(points, stroke));
 }
 
 /// Points along that arc, a couple of points apart: smooth at any size.
 pub(crate) fn arc_points(c: Pos2, r: f32, a0: f32, a1: f32) -> Vec<Pos2> {
     let span = a1 - a0;
-    let n = ((span * TAU * r / 2.0).ceil() as usize).clamp(2, 720);
+    let n = ((span * ROUND * r / 2.0).ceil() as usize).clamp(2, 720);
     (0..=n)
         .map(|i| {
-            let a = TAU * (a0 + span * i as f32 / n as f32) - TAU / 4.0;
+            let a = ring_text::angle(a0 + span * i as f32 / n as f32);
             c + r * Vec2::new(a.cos(), a.sin())
         })
         .collect()
-}
-
-/// Cancel's question while a test runs: nothing is kept.
-pub(super) fn cancel_dialog(app: &mut App, ctx: &egui::Context) {
-    if app.dialog != Some(Dialog::CancelTest) {
-        return;
-    }
-    let mut cancel = false;
-    let mut keep = false;
-    let modal = dialog::modal(ctx, "cancel_test").show(ctx, |ui| {
-        dialog::begin(ui);
-        dialog::title(ui, "Cancel this test?");
-        ui.add_space(4.0);
-        dialog::text(
-            ui,
-            "It stops now, on the watch too, and nothing is saved. Stop & save keeps it.",
-        );
-        dialog::actions(ui, |ui| {
-            cancel = dialog::button(ui, "Cancel the test", Some(RED));
-            keep = dialog::button(ui, "Keep going", None);
-        });
-    });
-    if cancel {
-        platform::dispatch(Input::Test(run::Input::Stop { cancel: true }));
-        app.dialog = None;
-    } else if keep || modal.should_close() {
-        app.dialog = None;
-    }
 }
 
 #[cfg(test)]
@@ -1665,6 +1728,7 @@ mod tests {
 
     fn snap(phase: Phase) -> Snapshot {
         Snapshot {
+            paused: None,
             off_you: false,
             phase,
             watch: WatchLine::InStep,
@@ -2310,18 +2374,21 @@ mod tests {
             assert!(d < 288.0 || zone >= 4.0, "{d}: {zone}");
             // 21 segments of the whole test's ring: each a good deal longer
             // than the gap between them.
-            let each = g.r_test * TAU / 21.0;
+            let each = g.r_test * ROUND / 21.0;
             assert!(each >= 4.0 * SEGMENT_GAP, "{d}: {each}");
         }
     }
 
     #[test]
-    fn the_arcs_are_smooth_and_go_clockwise_from_twelve() {
+    fn the_arcs_are_smooth_and_go_over_the_top_from_the_bottom_left() {
         let c = Pos2::new(100.0, 100.0);
-        let pts = arc_points(c, 50.0, 0.0, 0.25);
-        // Twelve o'clock to three.
-        assert!((pts[0] - Pos2::new(100.0, 50.0)).length() < 1e-3);
-        assert!((*pts.last().unwrap() - Pos2::new(150.0, 100.0)).length() < 1e-3);
+        let pts = arc_points(c, 50.0, 0.0, 1.0);
+        // Half past seven, over twelve, to half past four.
+        let side = 50.0 * std::f32::consts::FRAC_1_SQRT_2;
+        assert!((pts[0] - Pos2::new(100.0 - side, 100.0 + side)).length() < 1e-3);
+        assert!((*pts.last().unwrap() - Pos2::new(100.0 + side, 100.0 + side)).length() < 1e-3);
+        let half = arc_points(c, 50.0, 0.0, 0.5);
+        assert!((*half.last().unwrap() - Pos2::new(100.0, 50.0)).length() < 1e-3);
         // A point every couple of points' length, at most.
         assert!(pts.windows(2).all(|w| (w[1] - w[0]).length() <= 2.01));
     }
@@ -2415,13 +2482,13 @@ mod tests {
     fn a_state_takes_taps_once_it_has_shown_a_moment() {
         let mut s = State::default();
         assert!(!s.settled(0.0));
-        s.see(Phase::Ready, 1.0);
+        s.see(&snap(Phase::Ready), 1.0);
         assert!(!s.settled(1.2));
         assert!(s.settled(1.5));
         // The same phase again doesn't start it over.
-        s.see(Phase::Ready, 2.0);
+        s.see(&snap(Phase::Ready), 2.0);
         assert!(s.settled(2.0));
-        s.see(Phase::Countdown, 2.0);
+        s.see(&snap(Phase::Countdown), 2.0);
         assert!(!s.settled(2.1));
     }
 }
