@@ -700,6 +700,7 @@ test("alternating levels: 1, 2, 1, 3, 1, 4, 2, 5, 3, 6, 4... with 2 back, the st
   assert.eq(run.map(r => r[2]).slice(0, 5), [0, 0, 1, 0, 1]);
   // other steps and lengths, at least a shuttle, never below level 1
   assert.eq(order(h, 20, "a1x100:0").slice(0, 7).map(r => r.slice(0, 2)), [[1, 7], [2, 8], [1, 7], [3, 8], [2, 8], [4, 9], [3, 8]]);
+  assert.eq(order(h, 20, "a2x200:0").slice(0, 7).map(r => r.slice(0, 2)), [[1, 7], [2, 8], [1, 14], [3, 8], [1, 14], [4, 9], [2, 16]], "twice over");
   assert.eq(order(h, 20, "a20x1:0").filter(r => r[2]).every(r => r[0] == 1 && r[1] == 1), true);
   assert.eq(order(h, 15, "a3x33:3").slice(0, 8).map(r => r.slice(0, 2)), [[1, 7], [2, 8], [1, 2], [3, 8], [1, 2], [4, 8], [1, 2], [5, 9]]);
   assert.eq(order(h, 20, "a2x50:" + TABLES.T1), [[1, 5, 0]], "a table of one level has nowhere to go back to");
@@ -709,7 +710,7 @@ test("alternating levels: the strings shared with the phone, taken and refused a
   const fx = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "fixtures/table-strings.json"), "utf8"));
   for (const c of fx.alts) assert.eq(h.eval(`${BT}.prog(${q(c.p)})===${q(c.p)}`), c.ok, JSON.stringify(c.p));
   assert.eq(h.eval(`[${BT}.withAlt(3,"4x20"),${BT}.withAlt([8.5,0.25],"nope"),${BT}.withAlt("a4x20:3"),${BT}.alt("a4x20:3"),${BT}.base("a4x20:3")]`),
-    ["a4x20:3", "a2x50:8.5+0.25", 3, "4x20", 3]);
+    ["a4x20:3", "a2x100:8.5+0.25", 3, "4x20", 3]);
   // an old result's counts leave the running test's table kept
   h.eval(`${BT}.shuttles(18,${q("a2x50:" + TABLES.T21)})`);
   const kept = h.eval(`${BT}.kept()`);

@@ -244,9 +244,10 @@ CASES.push([10, TABLES.SHORT]);
 // speeds on both edges, off the 0.5 grid, and ones with no exact double
 CASES.push([20, "t8.25x1;10x2"], [20, "t3.01x1;24.99x2"], [15, "t9.1x8;9.2x8;9.3x8"], [5, "t25x99"]);
 // alternating levels: on the standard speeds, the police test, custom speeds
-// and tables, back 1 to 20 levels for 1 to 100% of the level
+// and tables, back 1 to 20 levels for 1 to 200% of the level
 CASES.push([20, "a2x50:0"], [15, "a2x50:0"], [20, "a2x50:3"], [15, "a3x33:5"], [18, "a3x40:8.5+0.25"], [20, "a1x100:4"],
-  [20, "a20x1:0"], [20, "a2x50:" + TABLES.T3], [18, "a4x75:" + TABLES.T21], [20, "a2x50:" + TABLES.T1]);
+  [20, "a20x1:0"], [20, "a2x50:" + TABLES.T3], [18, "a4x75:" + TABLES.T21], [20, "a2x50:" + TABLES.T1],
+  [20, "a2x200:0"], [15, "a3x150:3"]);
 const tables = [];
 for (const [m, prog] of CASES) {
   const rows = [];
@@ -291,9 +292,9 @@ const STRINGS = [
 ];
 // Alternating levels' strings, and whether lib.js takes each.
 const ALTS = [
-  "a2x50:0", "a1x1:5", "a20x100:3", "a2x50:8.5+0.25", "a10x5:10+0", "a2x50:" + TABLES.T21, "a2x50:t8.5x7",
+  "a2x50:0", "a1x1:5", "a20x100:3", "a2x101:0", "a20x200:0", "a20x200:8.5+0.25", "a2x50:8.5+0.25", "a10x5:10+0", "a2x50:" + TABLES.T21, "a2x50:t8.5x7",
   // refused
-  "a0x50:0", "a21x50:0", "a2x0:0", "a2x101:0", "a2.5x50:0", "a2x50.5:0", "a02x50:0", "a2x050:0", "a+2x50:0", "a-2x50:0",
+  "a0x50:0", "a21x50:0", "a2x0:0", "a2x201:0", "a2x999:0", "a20x1000:0", "a2.5x50:0", "a2x50.5:0", "a02x50:0", "a2x050:0", "a+2x50:0", "a-2x50:0",
   "a2x50:", "a2x50", "a2x50:6", "a2x50:00", "a2x50: 0", "a2x50:0 ", " a2x50:0", "a2x50:-1", "a2x50:0.5", "a2x50:NaN",
   "a2x50:2+", "a2x50:+2", "a2x50:2+1", "a2x50:8.50+0.25", "a2x50:8.5+0.25+1", "a2x50:t8.50x7", "a2x50:t",
   "a2x50:a2x50:0", "a2:0", "ax50:0", "a2x:0", "a2x50x1:0", "A2x50:0", "a2X50:0", "a", "a:", "a:0", "a1e1x50:0"

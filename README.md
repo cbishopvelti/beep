@@ -144,13 +144,20 @@ included, from watch app 0.0.27. Turn on **Alternating levels** in the phone app
 **Alternating** in the watch's menu; how it alternates is set on the phone:
 
 * **Levels back**: how far each step back goes, 1 to 20 levels (2 at first), never below level 1.
-* **Step back length**: how much of the level it goes back to is run, 1 to 100% of its shuttles
-  (50% at first), to the nearest whole shuttle, a half rounded up, and always at least one: half of
-  7 is 4, half of 9 is 5. The new levels are always run in full.
+* **Step back length**: how much of the level it goes back to is run, 1 to 200% of its shuttles
+  (100% at first), to the nearest whole shuttle, a half rounded up, and always at least one: half of
+  7 is 4, half of 9 is 5. At 200% it's run twice over (over 100% needs watch app 0.0.32). The new
+  levels are always run in full.
 
 A step back starts with the 3 buzzes of any level, and the phone says "Back to level 3." The last
-level has no step back after it. **Only the new levels score**: stopping in the step back after
-level 5 scores 6.0, as level 5 was run to its end. The distance and time count every shuttle run.
+level has no step back after it. Stopping in the step back after level 5 scores 6.0, as level 5 was
+run to its end, and the shuttles you ran of it count towards your personal best: the phone and the
+website write 3 of them as **6.0+3**, further than 6.0 but not as far as 6.1. (The watch shows 6.0.)
+The distance and time count every shuttle run.
+
+On the phone's Test page the inner ring, the whole test's, shows the levels in the order you run
+them, each step back a segment of its own, as long as it is. Your personal best is marked in the step back
+you stopped in, and the bell for passing it goes there.
 
 A test that alternates has its own results: they're compared, and have a personal best, only with
 tests on the same course and speeds that alternate the same way, with a filter chip of their own

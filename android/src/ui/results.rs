@@ -83,7 +83,7 @@ pub(crate) fn note_line(note: &str) -> Option<String> {
 }
 
 /// What a card says under an edited score.
-pub(crate) fn edited_text(recorded: crate::tables::Score) -> String {
+pub(crate) fn edited_text(recorded: crate::tables::Point) -> String {
     format!("Edited · recorded {}", recorded.text())
 }
 
@@ -180,7 +180,7 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
             LogState::Missing | LogState::Partial(_) => Some("Heart rate log still on the watch"),
             LogState::NoLog => Some("No heart rate log"),
         },
-        edited: r.edited.map(|e| edited_text(e.score)),
+        edited: r.edited.map(|_| edited_text(r.recorded_entry().point())),
         note: note_line(&r.note),
     }
 }
@@ -780,12 +780,16 @@ mod tests {
         // On a treadmill: what its incline counted, or the fixed one.
         // Alternating levels, how only when it isn't as they're set at first.
         let alt = |p: Prog, back, pct| type_label((20, p.with_alt(Alt::new(back, pct)), 0));
-        assert_eq!(alt(Prog::STANDARD, 2, 50), "20 m · Alternating");
+        assert_eq!(alt(Prog::STANDARD, 2, 100), "20 m · Alternating");
+        assert_eq!(
+            alt(Prog::STANDARD, 2, 50),
+            "20 m · Alternating (2 back, 50%)"
+        );
         assert_eq!(
             alt(custom, 3, 40),
             "20 m · 8.5 +0.25 · Alternating (3 back, 40%)"
         );
-        assert_eq!(alt(Prog::POLICE, 2, 50), "UK police · Alternating");
+        assert_eq!(alt(Prog::POLICE, 2, 100), "UK police · Alternating");
         assert_eq!(type_label((20, Prog::STANDARD, 7)), "20 m · Treadmill");
         assert_eq!(
             type_label((20, Prog::STANDARD, 5)),

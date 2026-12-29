@@ -1,10 +1,11 @@
 //! Settings' Alternating levels (`egui_kittest`, no pixels, the demo data):
-//! the switch turns them on, 2 levels back for half of one at first, with
+//! the switch turns them on, 2 levels back for all of one at first, with
 //! any speeds; the levels back step and take a number typed, the length a
 //! percentage, and each goes to the watch as one `beeptest-set` once it
 //! stops. Other speeds go on alternating, and off then on brings back how
 //! they did. A file of its own: the process has one store.
 
+use beep_android::store::WatchState;
 use beep_android::sync::Input;
 use beep_android::tables::{Alt, Prog};
 use beep_android::ui::{App, Page};
@@ -63,6 +64,13 @@ fn alternating_levels_are_switched_on_and_set() {
         gps: None,
         beep: None,
     });
+    // A watch app that takes a step back as long as its level at most.
+    let watch = WatchState {
+        version: Some("0.0.27".into()),
+        alt: 100,
+        ..store.watch_state()
+    };
+    store.save_watch_state(&watch).unwrap();
     let mut h = Harness::builder()
         .with_size([411.0, 2400.0])
         .with_step_dt(1.0 / 30.0)
@@ -74,13 +82,22 @@ fn alternating_levels_are_switched_on_and_set() {
     let set = |back, pct| Prog::STANDARD.with_alt(Alt::new(back, pct));
     h.get_by_label("Steps back to an easier level after each new one.");
     assert!(h.query_all_by_label(BACK).next().is_none());
-    // On: 2 back, 50%, and the order that gives.
+    // On: 2 back, 100%, and the order that gives.
     click(&mut h, SWITCH);
-    assert_eq!(p(), set(2, 50));
+    assert_eq!(p(), set(2, 100));
     assert_eq!(
         (shown(&h, BACK), shown(&h, LENGTH)),
-        ("2".into(), "50".into())
+        ("2".into(), "100".into())
     );
+    h.get_by_label("Back at level 1: all of its 7 shuttles.");
+    // Up to twice the level: a watch app from before that says so.
+    type_into(&mut h, LENGTH, "200");
+    assert_eq!(p(), set(2, 200));
+    h.get_by_label("Back at level 1: 14 shuttles, its 7 and 7 more.");
+    h.get_by_label_contains("Step backs longer than a level need Beep Test 0.0.32");
+    type_into(&mut h, LENGTH, "50");
+    assert_eq!(p(), set(2, 50));
+    assert!(h.query_by_label_contains("Step backs longer").is_none());
     h.get_by_label("Levels 1, 2, 1, 3, 1, 4, 2, 5, 3, 6, 4...");
     h.get_by_label("Back at level 1: 4 of its 7 shuttles.");
     // Quick taps: shown at once, sent as one.

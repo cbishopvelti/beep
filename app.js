@@ -359,7 +359,7 @@ function showMenu(stopAt, sel) {
       // and how long is set on the phone, and stays as it is)
       "Alternating": {
         value: !!bt.alt(settings.p),
-        onchange: function (v) { settings.p = bt.withAlt(settings.p, v ? settings.al || "2x50" : undefined); storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
+        onchange: function (v) { settings.p = bt.withAlt(settings.p, v ? settings.al || bt.ALT : undefined); storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); }
       },
       "GPS speed": {
         value: !!settings.gps,

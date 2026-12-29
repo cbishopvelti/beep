@@ -98,6 +98,26 @@ defmodule Beep.ResultsTest do
              Results.list(user.id)
   end
 
+  test "a test stopped in a step back says how far into it" do
+    user = user_fixture()
+    # 40 shuttles to the end of level 4, then a step back of 4 (half of level 2's 8).
+    stopped = fn shuttles, l, s, p ->
+      f = "beeptest.#{System.unique_integer([:positive])}.csv"
+      entry = %{@entry | "f" => f, "p" => p, "l" => l, "s" => s, "d" => shuttles * 20}
+      r = Results.put(user.id, entry)
+      Enum.find(Results.list(user.id), &(&1.id == r.id)).score
+    end
+
+    assert stopped.(40, 5, 0, "a2x50:0") == "5.0"
+    assert stopped.(43, 5, 0, "a2x50:0") == "5.0+3"
+    assert stopped.(44, 5, 0, "a2x50:0") == "5.0+4"
+    assert stopped.(45, 5, 1, "a2x50:0") == "5.1"
+    # After level 2, the first there is.
+    assert stopped.(16, 3, 0, "a2x50:0") == "3.0+1"
+    assert stopped.(7, 2, 0, "a2x50:0") == "2.0"
+    assert stopped.(43, 5, 0, 0) == "5.0"
+  end
+
   test "alternating levels are said after their speeds" do
     for {p, words} <- [
           {"a2x50:0", "8.0, 9.0, 9.5... km/h · alternating (2 back, 50%)"},

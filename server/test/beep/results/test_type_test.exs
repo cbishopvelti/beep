@@ -50,13 +50,14 @@ defmodule Beep.Results.TestTypeTest do
     assert alt == {20, {:alternating, {:preset, 0}, 2, 50}, 0}
     refute alt == type(%{"m" => 20, "p" => 0})
     assert TestType.key(alt) == "20/a2x50:0/0"
-    assert TestType.label(alt) == "20 m · Alternating"
+    assert TestType.label(alt) == "20 m · Alternating (2 back, 50%)"
     assert TestType.shuttles(20, elem(alt, 1)) == TestType.shuttles(20, {:preset, 0})
     # (20 + 0 + 2 + 50/5) % 4, as the phone's.
 
     for {p, label} <- [
           {"a3x40:8.5+0.25", "20 m · 8.5 +0.25 · Alternating (3 back, 40%)"},
-          {"a2x50:3", "UK police · Alternating"},
+          {"a2x100:3", "UK police · Alternating"},
+          {"a2x200:0", "20 m · Alternating (2 back, 200%)"},
           {"a1x100:t8.5x7;9x8", "20 m · Table · Alternating (1 back, 100%)"}
         ] do
       t = type(%{"m" => 20, "p" => p})
@@ -64,7 +65,7 @@ defmodule Beep.Results.TestTypeTest do
       assert TestType.label(t) == label
     end
 
-    assert TestType.label(type(%{"m" => 20, "p" => "a2x50:0", "tm" => 7})) ==
+    assert TestType.label(type(%{"m" => 20, "p" => "a2x100:0", "tm" => 7})) ==
              "20 m · Alternating · Treadmill"
 
     # After the types that don't, by their speeds.
