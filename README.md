@@ -489,7 +489,7 @@ corrected on the phone only; the watch shows them.
   and the targets' bells (the watch needs Beep Test 0.0.20 for its buzz). The Test page shows the
   level's incline under its speed, and on a level's last shuttle the next level's speed and
   incline; the countdown says level 1's. With "Its speed" said at each new level, the incline is
-  said after it ("Incline 3.4 percent"). Auto stop is hidden while it's on (there are no turns),
+  said after it ("Incline 3.4 percent"), level 1's as the test starts. Auto stop is hidden while it's on (there are no turns),
   and results run on one say so. With a watch it needs Beep Test 0.0.16 there.
 * **Test ring levels**: how many levels the Test page's innermost ring shows, 1 to 21,
   typed or with **-** and **+** (10 at first). Or **Test ring to my best**, a switch above it:

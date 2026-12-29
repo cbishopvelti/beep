@@ -23,10 +23,10 @@
 //! shuttle, as the rings' labels are), or the runner's own target, or the
 //! personal best's on the test's type (the same bell), each
 //! once, when the frame that passes it comes. One that comes more than [`LATE_S`] late (the app was
-//! in the background) isn't played. With each level's cue from level 2 on
-//! comes what there is to say of it ([`NewLevel`]: its number, its speed,
-//! and the mean of the heart rates the watch sent over the level just
-//! finished, which the test keeps for that, a sum by level), dropped with
+//! in the background) isn't played. With each level's cue (the first's as
+//! the test starts) comes what there is to say of it ([`NewLevel`]: its number, its speed,
+//! on a treadmill its incline, and the mean of the heart rates the watch
+//! sent over the level just finished, which the test keeps for that, a sum by level), dropped with
 //! its cue when that's late; [`NewLevel::words`] says it in Settings'
 //! "Say at each new level". With each bell come the targets reached there
 //! and whether it passes the personal best ([`Reached`]), said ahead of a new
@@ -219,8 +219,8 @@ impl Cue {
     }
 }
 
-/// A level begun during a test (level 2 and later: not the test's start),
-/// as the phone says it (`crate::platform::say`), after the level's cue it
+/// A level begun during a test (the first as the test starts), as the
+/// phone says it (`crate::platform::say`), after the level's cue it
 /// comes with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewLevel {
@@ -233,7 +233,7 @@ pub struct NewLevel {
     /// The mean of the heart rates heard from the watch over the level run
     /// before it, a sample each (the watch sends one a second), to the
     /// nearest bpm; `None` when none was (the phone alone, the watch lost,
-    /// no reading).
+    /// no reading), or at the test's start.
     pub bpm: Option<u32>,
     /// On a treadmill, its incline as the Test page shows it, without the
     /// percent sign ("4.2"; [`tables::incline`], with the setting's
@@ -920,7 +920,7 @@ impl Test {
     }
 
     /// The cues from the last frame's `t` to `t` now, each once, and with
-    /// each level's from level 2 on what to say of it, and each target of
+    /// each level's what to say of it, and each target of
     /// `settings` completed; those more than [`LATE_S`] late are passed
     /// over.
     fn cues(&mut self, now: f64, store: &Store, settings: &TestSettings, out: &mut Out) {
@@ -977,18 +977,19 @@ impl Test {
                 out.cues.push(Cue::Role);
                 out.reached.push(Reached { roles, pb });
             }
-            if cue == Cue::Level && b.stage > 0 {
+            if cue == Cue::Level {
                 out.say.push(self.new_level(b));
             }
         }
         self.cue_t = t;
     }
 
-    /// What there is to say of the level that begins at `b`, not the first
-    /// run.
+    /// What there is to say of the level that begins at `b`: the first has
+    /// no level before it to have a heart rate over.
     fn new_level(&self, b: &Boundary) -> NewLevel {
         let level = b.level;
-        let bpm = match self.rates.get(b.stage - 1) {
+        let before = b.stage.checked_sub(1).and_then(|i| self.rates.get(i));
+        let bpm = match before {
             Some(&(sum, n)) if n > 0 => Some(((sum + u64::from(n) / 2) / u64::from(n)) as u32),
             _ => None,
         };
@@ -2847,10 +2848,15 @@ mod tests {
             t.now += 0.1;
             said.extend(t.go(Input::Frame).say);
         }
-        assert_eq!(said.len(), 1, "{said:?}");
-        assert_eq!(said[0].incline.as_deref(), Some("3.4"));
+        assert_eq!(said.len(), 2, "{said:?}");
+        // The first as the test starts, to set the treadmill to.
         assert_eq!(
             said[0].words(Say::default()).as_deref(),
+            Some("Level 1. 8 kilometres an hour. Incline 2.7 percent.")
+        );
+        assert_eq!(said[1].incline.as_deref(), Some("3.4"));
+        assert_eq!(
+            said[1].words(Say::default()).as_deref(),
             Some("Level 2. 9 kilometres an hour. Incline 3.4 percent.")
         );
         t.now += 10.0;
@@ -4158,7 +4164,7 @@ mod tests {
         said
     }
 
-    /// The phone alone: nothing at the test's start, then each new level
+    /// The phone alone: level 1 at the test's start, then each new level,
     /// with its level's cue, its speed as the Test page shows it, and no
     /// heart rate (none was heard).
     #[test]
@@ -4166,10 +4172,10 @@ mod tests {
         let mut t = T::new(false);
         let out = t.go(Input::Start);
         assert!(out.say.is_empty());
-        // The start (level 1's two beeps) says nothing.
-        let said = frames_said(&mut t, 1003.5, 1.0 / 60.0);
+        // Nothing in the countdown.
+        let said = frames_said(&mut t, 1002.9, 1.0 / 60.0);
         assert!(said.is_empty(), "{said:?}");
-        // Level 2 at 63 s, level 3 at 127 s on 20 m.
+        // Level 1 at the start, level 2 at 63 s, level 3 at 127 s on 20 m.
         let said = frames_said(&mut t, 1003.0 + 130.0, 1.0 / 60.0);
         let levels: Vec<&NewLevel> = said.iter().map(|(_, l)| l).collect();
         let want = |level, speed: &str| NewLevel {
@@ -4179,8 +4185,8 @@ mod tests {
             bpm: None,
             incline: None,
         };
-        assert_eq!(levels, [&want(2, "9.0"), &want(3, "9.5")]);
-        for ((at, _), want) in said.iter().zip([63.0, 127.0]) {
+        assert_eq!(levels, [&want(1, "8.0"), &want(2, "9.0"), &want(3, "9.5")]);
+        for ((at, _), want) in said.iter().zip([0.0, 63.0, 127.0]) {
             let want = 1003.0 + want;
             assert!(*at >= want && at - want < 0.02, "{at} for {want}");
         }
@@ -4189,12 +4195,12 @@ mod tests {
         (t.settings.m, t.settings.p) = (15, Prog::POLICE);
         t.go(Input::Start);
         let said = frames_said(&mut t, 1003.0 + 820.0, 0.05);
-        assert_eq!(said.len(), 16);
-        for (l, (_, n)) in (2..).zip(&said) {
+        assert_eq!(said.len(), 17);
+        for (l, (_, n)) in (1..).zip(&said) {
             let speed = tables::speed_text_for(tables::speed(l, Prog::POLICE), Prog::POLICE);
             assert_eq!((n.level, &n.speed, n.bpm), (l, &speed, None));
         }
-        assert_eq!(said[0].1.speed, "8.4");
+        assert_eq!(said[1].1.speed, "8.4");
     }
 
     /// Following the watch's test: the heart rate said at each new level is
@@ -4281,7 +4287,8 @@ mod tests {
             t.go(run_event(t.now - 1003.1 - 0.1, 150));
         }
         let got: Vec<(u32, Option<u32>)> = said.iter().map(|(_, l)| (l.level, l.bpm)).collect();
-        assert_eq!(got, [(2, Some(150))]);
+        // (The start has no level before it, whatever was heard.)
+        assert_eq!(got, [(1, None), (2, Some(150))]);
     }
 
     /// The same lateness as the cues: back on screen 0.6 s after level 2
@@ -4455,6 +4462,7 @@ mod tests {
         assert_eq!(
             words,
             [
+                "Level 1.",
                 "Level 2.",
                 "Back to level 1.",
                 "Level 3.",

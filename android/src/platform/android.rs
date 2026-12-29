@@ -757,8 +757,8 @@ pub fn say(text: &str) {
     );
 }
 
-/// Starts the text to speech engine as a test starts, so the first new
-/// level isn't late: `Beeper.voice` (made on Android's main thread, let go
+/// Starts the text to speech engine as a test starts, so level 1 isn't
+/// said late: `Beeper.voice` (made on Android's main thread, let go
 /// with the tones after the test).
 pub fn ready_voice() {
     with_env(
