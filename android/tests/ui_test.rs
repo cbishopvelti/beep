@@ -294,8 +294,8 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     assert_eq!(words(&harness, "Resume at"), "Resume at 2.3");
     let resume = harness.get_by_label_contains("Resume at").rect();
     let rejoin = harness.get_by_label_contains("Rejoin at").rect();
-    assert!(rejoin.center().x < resume.center().x && finish.top() < resume.top());
-    assert_eq!(resume, pause, "in its place");
+    assert!(resume.center().x < rejoin.center().x && finish.top() < resume.top());
+    assert_eq!(rejoin, pause, "in its place");
     assert!(platform::screen_kept_on(), "paused, it's still a test");
     // A tap on Delete does nothing, nor does half a second.
     wait(&mut harness, run_settle());

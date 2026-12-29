@@ -513,8 +513,8 @@ pub(crate) enum Act {
 
 /// The buttons in the corners round the rings (`ui/ring_buttons.rs`): none
 /// when ready (the rings are Start), Cancel in the countdown. Running, only
-/// Pause; paused, one a corner: Resume in Pause's place, on from where the
-/// test was paused, beside it Rejoin, on from where it would be by now, each
+/// Pause; paused, one a corner: Resume at the bottom left, on from where the
+/// test was paused, Rejoin in Pause's place, on from where it would be by now, each
 /// with the level and shuttle that is, and above them Finish, and Delete,
 /// which is held, not tapped (Chris, 29 Dec). Done, New test and See the
 /// result (`here`: it's on the phone).
@@ -545,7 +545,7 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
                     Act::Resume,
                     enabled(
                         Button::new(
-                            BottomRight,
+                            BottomLeft,
                             format!("Resume\nat {}", level_words(s).0),
                             Look::Main,
                         ),
@@ -555,7 +555,7 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
                 (
                     Act::Rejoin,
                     enabled(
-                        Button::new(BottomLeft, rejoin, Look::Plain),
+                        Button::new(BottomRight, rejoin, Look::Plain),
                         p.now.is_some(),
                     ),
                 ),
