@@ -623,6 +623,11 @@ pub struct TestSettings {
     /// completes each target, and as it passes the personal best
     /// (`crate::run::Cue::Role`). In `test.json` as `"bell"`.
     pub bell: bool,
+    /// Rounder test buttons (Technical settings' switch, on by default;
+    /// the phone's alone): the Test page's buttons, in the corners round
+    /// the rings, have all their corners as round as the outer one
+    /// (`crate::ui::ring_buttons`). In `test.json` as `"round"`.
+    pub round: bool,
     /// Say at each new level (Settings' three switches, all on by default;
     /// the phone's alone). In `test.json` as `"say"`.
     pub say: Say,
@@ -708,6 +713,7 @@ impl Default for TestSettings {
             ring: RingLevels::default(),
             roles: false,
             bell: true,
+            round: true,
             say: Say::default(),
             miss: link::DEFAULT_MISS,
             tm: link::DEFAULT_TM,
@@ -1860,6 +1866,7 @@ impl Store {
                 .and_then(Value::as_bool)
                 .unwrap_or_else(old_roles),
             bell: v.get("bell").and_then(Value::as_bool).unwrap_or(d.bell),
+            round: v.get("round").and_then(Value::as_bool).unwrap_or(d.round),
             say: v.get("say").map_or(d.say, Say::from_json),
             miss: v
                 .get("miss")
@@ -1908,6 +1915,7 @@ impl Store {
             o.insert("labels".into(), s.roles.into());
             o.remove("roles");
             o.insert("bell".into(), s.bell.into());
+            o.insert("round".into(), s.round.into());
             o.insert("say".into(), s.say.json());
             o.insert("miss".into(), s.miss.into());
             o.insert("tm".into(), s.tm.into());
@@ -3005,6 +3013,7 @@ mod tests {
             ring: RingLevels::Best,
             roles: false,
             bell: false,
+            round: false,
             targets: vec![crate::targets::Target::new(9, 5, "PB").unwrap()],
             miss: 3,
             say: Say {
@@ -3181,6 +3190,28 @@ mod tests {
         for bad in [r#""bell":0"#, r#""bell":"false""#, r#""bell":null"#] {
             std::fs::write(&path, format!("{{{bad}}}")).unwrap();
             assert!(store.test_settings().bell, "{bad}");
+        }
+    }
+
+    #[test]
+    fn rounder_test_buttons_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let path = dir.path().join("test.json");
+        // On at first, in a settings file from before it, and for what
+        // isn't true or false.
+        assert!(store.test_settings().round);
+        for text in [r#"{"m":15}"#, r#"{"round":0}"#, r#"{"round":null}"#] {
+            std::fs::write(&path, text).unwrap();
+            assert!(store.test_settings().round, "{text}");
+        }
+        for round in [false, true] {
+            let s = TestSettings {
+                round,
+                ..TestSettings::default()
+            };
+            store.save_test_settings(&s, Pending::default()).unwrap();
+            assert_eq!(store.test_settings(), s);
         }
     }
 

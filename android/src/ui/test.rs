@@ -494,7 +494,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &s,
             n,
-            (&buttons, settled, &mut held),
+            (&buttons, app.view.settings.round),
+            (settled, &mut held),
             (&labels, pb),
             &pulse,
         )
@@ -568,7 +569,9 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
         (Phase::Countdown, _) => {
             vec![(Act::Cancel, Button::new(BottomLeft, "Cancel", Look::Plain))]
         }
-        (Phase::Running, None) => vec![(Act::Pause, Button::new(BottomRight, "Pause", Look::Main))],
+        (Phase::Running, None) => {
+            vec![(Act::Pause, Button::new(BottomRight, "Pause", Look::Plain))]
+        }
         (Phase::Running, Some(p)) => {
             let rejoin = match p.now {
                 Some((level, shuttle)) => format!("Rejoin\nat {level}.{shuttle}"),
@@ -1233,15 +1236,16 @@ fn rings(
     ui: &mut egui::Ui,
     s: &Snapshot,
     n: u32,
-    (buttons, settled, held): (&[(Act, Button)], bool, &mut Option<f64>),
+    (buttons, round): (&[(Act, Button)], bool),
+    (settled, held): (bool, &mut Option<f64>),
     (labels, pb): (&[crate::targets::Label], Option<Point>),
     pulse: &Pulse<'_>,
 ) -> (bool, Option<Act>, bool) {
     let width = ui.available_width();
     let d = ring_size(width);
     // The rings, in a space with room in its corners for the buttons.
-    let half = Vec2::new(width / 2.0, d / 2.0 + ring_buttons::OVER);
-    let (space, _) = ui.allocate_exact_size(2.0 * half, Sense::hover());
+    let half = ring_buttons::corners(width, d);
+    let (space, _) = ui.allocate_exact_size(Vec2::new(width, 2.0 * half.y), Sense::hover());
     let sense = if s.phase == Phase::Ready {
         Sense::click()
     } else {
@@ -1252,7 +1256,7 @@ fn rings(
     // buttons, so that TalkBack finds each.)
     let mut said = rect;
     if s.phase != Phase::Ready {
-        let between = half.x - ring_buttons::TILE.x * d - 1.0;
+        let between = half.x - ring_buttons::width((half, d), round) - 1.0;
         said = egui::Rect::from_center_size(rect.center(), Vec2::new(2.0 * between, d));
     }
     let response = ui.interact(said, ui.id().with("rings"), sense);
@@ -1570,7 +1574,7 @@ fn rings(
     }
     // The buttons, in the corners.
     let looks: Vec<Button> = buttons.iter().map(|(_, b)| b.clone()).collect();
-    let pressed = ring_buttons::show(ui, c, (half, d), &looks, settled, held);
+    let pressed = ring_buttons::show(ui, c, (half, d), (&looks, round), settled, held);
     // Whether the lowest are off the screen, or more than half off.
     let lowest = space.bottom() - 0.14 * d;
     let away = !ui.clip_rect().y_range().contains(lowest);

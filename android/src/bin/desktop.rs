@@ -79,6 +79,7 @@
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
 //! - `BEEP_PAUSED`: the running test is paused as soon as it shows (with
 //!   `BEEP_SHOT_AFTER=30`, Rejoin is a shuttle or more on).
+//! - `BEEP_ROUND=off`: Technical settings' Rounder test buttons is off.
 //! - `BEEP_LATE`: the pretend watch's turn detection says this many beeps
 //!   late (in a row, or with `BEEP_AUTO_STOP` as it says; `0`: turning in
 //!   time; unset: it can't tell yet).
@@ -268,6 +269,9 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             mw: true,
         }),
         _ => {}
+    }
+    if std::env::var("BEEP_ROUND").as_deref() == Ok("off") {
+        platform::dispatch(Input::SetRound(false));
     }
     if let Some(cd) = std::env::var("BEEP_COUNTDOWN")
         .ok()

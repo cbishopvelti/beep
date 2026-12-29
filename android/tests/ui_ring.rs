@@ -156,6 +156,13 @@ fn levels_on_the_test_ring_step_down_to_my_best_and_back() {
                 .accesskit_node()
                 .is_disabled()
         );
+        // Rounder test buttons: on at first, off and on again, saved
+        // at once.
+        assert!(store.test_settings().round);
+        click(&mut h, "Rounder test buttons");
+        assert!(!store.test_settings().round, "{case}");
+        click(&mut h, "Rounder test buttons");
+        assert!(store.test_settings().round, "{case}");
         // My best: its switch, with the level; the box goes.
         click(&mut h, &mine(best));
         assert_eq!(store.test_settings().ring, RingLevels::Best);

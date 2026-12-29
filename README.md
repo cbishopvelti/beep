@@ -511,6 +511,8 @@ corrected on the phone only; the watch shows them.
   to be checked against its page: `android/src/police.rs` says which). With other speeds they're
   at the same level and shuttle of that test (5.4 is level 5, shuttle 4, of whatever you run),
   as a guide: it isn't the same effort as the police test's 5.4.
+* **Rounder test buttons** (on at first, in Technical settings): whether the buttons round the Test
+  page's rings have every corner as round as the outer one, or only that one.
 
 Distance, Speeds, GPS speed, Treadmill and Auto stop are the watch's settings too (Beep on the phone, Levels on
 the test ring and Police role levels on the rings are the phone's alone): a change goes to the watch straight away, and the section
