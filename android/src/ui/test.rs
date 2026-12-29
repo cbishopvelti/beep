@@ -589,7 +589,7 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
                         Button::new(
                             BottomLeft,
                             format!("Resume\nat {}", level_words(s).0),
-                            Look::Main,
+                            Look::Plain,
                         ),
                         p.can_resume,
                     ),
