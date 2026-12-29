@@ -5,9 +5,9 @@
 //!
 //! A tap counts only on the tile itself, not in the rest of the rectangle
 //! round it (where the rings are). A button with [`Button::hold`] does
-//! nothing when tapped: it's held down for [`HOLD_S`], its colour filling
-//! it from the bottom up meanwhile, and letting go (or sliding off it)
-//! sooner starts it over.
+//! nothing when tapped: it's held down for [`HOLD_S`], its colour going
+//! across it from the left meanwhile, and letting go (or sliding off it)
+//! sooner starts it over. The words on the left are aligned left.
 
 use super::{ACCENT, GREEN, RED, medium};
 use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, Vec2};
@@ -39,6 +39,11 @@ pub(crate) enum Corner {
 }
 
 impl Corner {
+    /// Whether it's on the left, its words aligned to that side.
+    fn left(self) -> bool {
+        matches!(self, Corner::TopLeft | Corner::BottomLeft)
+    }
+
     /// The way there from the middle.
     fn way(self) -> Vec2 {
         match self {
@@ -308,11 +313,14 @@ pub(crate) fn paint(
     let painter = ui.painter();
     let outline: Vec<Pos2> = tile.outline().into_iter().map(|p| c + p).collect();
     fill_from(painter, c + tile.heart(), &outline, fill);
-    if share > 0.0 {
+    // How far the holding has come across it.
+    let held = (share > 0.0).then(|| {
         let mut part = tile.bounds().translate(c.to_vec2());
-        part.min.y = part.max.y - part.height() * share;
-        let part = painter.with_clip_rect(part.intersect(painter.clip_rect()));
-        fill_from(&part, c + tile.heart(), &outline, color);
+        part.max.x = part.min.x + part.width() * share;
+        painter.with_clip_rect(part.intersect(painter.clip_rect()))
+    });
+    if let Some(held) = &held {
+        fill_from(held, c + tile.heart(), &outline, color);
     }
     // The edge: the outline, and what softens the fill's.
     painter.add(Shape::closed_line(
@@ -321,7 +329,7 @@ pub(crate) fn paint(
     ));
     let ink = if !b.enabled && filled {
         page
-    } else if filled || share > 0.5 {
+    } else if filled {
         Color32::WHITE
     } else {
         // (Accents and reds dark or light enough to read on the page.)
@@ -331,7 +339,18 @@ pub(crate) fn paint(
         )
     };
     if let Some((galley, at)) = words(d, tile, &b.words, ink, &mut |job| painter.layout_job(job)) {
-        painter.galley(c + at - Vec2::new(0.0, galley.size().y / 2.0), galley, ink);
+        let size = galley.size();
+        let side = if tile.corner.left() {
+            size.x / 2.0
+        } else {
+            0.0
+        };
+        let at = c + at - Vec2::new(side, size.y / 2.0);
+        painter.galley(at, galley.clone(), ink);
+        if let Some(held) = &held {
+            // (White where the red has reached them.)
+            held.galley_with_override_text_color(at, galley, Color32::WHITE);
+        }
     }
 }
 
@@ -350,7 +369,11 @@ pub(crate) fn words(
     loop {
         let font = egui::FontId::new(size, medium(1.0).family);
         let mut job = egui::text::LayoutJob::simple(text.into(), font, ink, f32::INFINITY);
-        job.halign = egui::Align::Center;
+        job.halign = if tile.corner.left() {
+            egui::Align::LEFT
+        } else {
+            egui::Align::Center
+        };
         let galley = layout(job);
         if let Some(at) = tile.place(galley.size()) {
             return Some((galley, at));

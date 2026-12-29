@@ -1214,6 +1214,9 @@ fn rings(
         said = egui::Rect::from_center_size(rect.center(), Vec2::new(2.0 * between, d));
     }
     let response = ui.interact(said, ui.id().with("rings"), sense);
+    // (Start is the rings alone, not the corners beside them, where the
+    // buttons are in the other states.)
+    let on = |p: egui::Pos2| p.distance(rect.center()) <= d / 2.0;
     let levels = level_segments(s, n);
     let label = ring_label(s, levels.0);
     let typ = if s.phase == Phase::Ready {
@@ -1234,7 +1237,8 @@ fn rings(
     // The track, then the countdown draining, or the shuttle filling the
     // ring or draining it in turn (see `shuttle_arc`).
     if s.phase == Phase::Ready {
-        let fill = if response.hovered() { 0.2 } else { 0.1 };
+        let over = response.hover_pos().is_some_and(on);
+        let fill = if over { 0.2 } else { 0.1 };
         painter.circle_filled(
             c,
             g.r_level,
@@ -1542,7 +1546,10 @@ fn rings(
     let lowest = space.bottom() - 0.14 * d;
     let away = !ui.clip_rect().y_range().contains(lowest);
     (
-        settled && s.phase == Phase::Ready && response.clicked(),
+        settled
+            && s.phase == Phase::Ready
+            && response.clicked()
+            && response.interact_pointer_pos().is_none_or(on),
         pressed.and_then(|i| buttons.get(i)).map(|b| b.0),
         away,
     )

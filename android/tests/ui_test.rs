@@ -180,6 +180,12 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     wait(&mut harness, 0.5);
     assert_eq!(sent("beeptest-live").len(), 1);
 
+    // The empty corners beside the ring aren't Start.
+    let corner = harness.get_by_label("Start").rect().left_bottom() + egui::vec2(8.0, -8.0);
+    harness.drag_at(corner);
+    harness.drop_at(corner);
+    wait(&mut harness, 0.2);
+    assert_eq!(phase(), Phase::Ready);
     // A double tap on Start: one test, one beeptest-start.
     let ring = harness.get_by_label("Start").rect().center();
     double_tap(&mut harness, ring);
