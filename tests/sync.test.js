@@ -45,7 +45,7 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", alt: "1", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0", cd: "3", sn: "", bat: "0", chg: "1" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", alt: "1", altmax: "200", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0", cd: "3", sn: "", bat: "0", chg: "1" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
 });
@@ -1427,6 +1427,11 @@ test("set: alternating levels, kept as their string (and how they alternate as a
   assert.eq(last(h).p, undefined);
   await h.gb({ t: "beeptest-sync", table: 1 });
   assert.eq(last(h).p, "a2x50:" + TABLES.T3);
+  // a step back of twice its level at most
+  await h.gb({ t: "beeptest-set", p: "a2x200:0" });
+  assert.eq([last(h).p, last(h).altmax], ["a2x200:0", "200"]);
+  await h.gb({ t: "beeptest-set", p: "a2x201:0" });
+  assert.eq(last(h).p, "a2x200:0");
   // the police test is on 15 m; another course on its own is the standard speeds, alternating still
   await h.gb({ t: "beeptest-set", p: "a2x50:3" });
   assert.eq([last(h).p, last(h).m], ["a2x50:3", "15"]);

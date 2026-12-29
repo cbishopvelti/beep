@@ -230,20 +230,24 @@ impl Eq for Prog {}
 pub struct Alt {
     /// Levels back, 1 to 20.
     pub back: u8,
-    /// How much of the level it's back to is run, percent, 1 to 100.
+    /// How much of the level it's back to is run, percent, 1 to 200 (twice
+    /// its shuttles).
     pub pct: u8,
 }
 
 impl Default for Alt {
-    /// Two levels back, for half of one.
+    /// Two levels back, for all of one.
     fn default() -> Alt {
-        Alt { back: 2, pct: 50 }
+        Alt { back: 2, pct: 100 }
     }
 }
 
 impl Alt {
     pub const BACK: (u8, u8) = (1, 20);
-    pub const PCT: (u8, u8) = (1, 100);
+    pub const PCT: (u8, u8) = (1, 200);
+    /// The longest step back a watch app takes that says `alt` but not how
+    /// long (`altmax`): 0.0.27 to 0.0.31.
+    pub const PCT_AT_FIRST: u8 = 100;
 
     /// `None` out of range.
     pub fn new(back: u8, pct: u8) -> Option<Alt> {
@@ -808,8 +812,9 @@ pub struct Can {
     pub presets: u32,
     /// Custom tables (`table` `"1"`, 0.0.10 on).
     pub table: bool,
-    /// Alternating levels (`alt` `"1"`, 0.0.27 on).
-    pub alt: bool,
+    /// Alternating levels: the longest step back, percent (`alt` `"1"`,
+    /// 0.0.27 on, and `altmax`, 0.0.32 on); 0 for none.
+    pub alt: u8,
 }
 
 /// Whether a watch app that can do `can` can run a test on an `m` metre
@@ -819,7 +824,7 @@ pub fn watch_takes(m: u32, p: Prog, can: Can) -> bool {
     match p {
         Prog::Preset(i) if i >= CLASSIC_PRESETS => i < can.presets,
         Prog::Table(_) => can.table,
-        Prog::Alternating(_) => can.alt && watch_takes(m, p.base(), can),
+        Prog::Alternating(a) => a.alt.pct <= can.alt && watch_takes(m, p.base(), can),
         _ => can.live || is_classic(m, p),
     }
 }
@@ -1083,6 +1088,23 @@ pub fn stages(m: u32, p: Prog) -> Vec<Stage> {
     out
 }
 
+/// When each of the [`stages`] starts, seconds after the start of the test,
+/// and how long it takes: the same sums as [`position`].
+pub fn stage_spans(m: u32, p: Prog) -> Vec<(f64, f64)> {
+    let m = course_for(m, p);
+    let mut at = 0.0;
+    stages(m, p)
+        .iter()
+        .map(|s| {
+            let (from, d) = (at, shuttle_time(m, s.level, p));
+            for _ in 0..s.shuttles {
+                at += d;
+            }
+            (from, at - from)
+        })
+        .collect()
+}
+
 /// When `level` starts, seconds after the start of the test on an `m` metre
 /// course in progression `p`: 0 for level 1, the end of the last level for
 /// one past the table. With alternating levels, when it starts as a new
@@ -1251,6 +1273,67 @@ impl Score {
     pub fn text(self) -> String {
         format!("{}.{}", self.level, self.shuttle)
     }
+}
+
+/// How far a test got: its score, and with alternating levels the shuttles
+/// run of the step back before the score's level, stopped in it (or at its
+/// end). "8.0+3" is level 7 run to its end and 3 shuttles of the step back
+/// after it: further than 8.0, not as far as 8.1. What a personal best is,
+/// and where it's marked. A result says it by its distance, which counts
+/// every shuttle ([`Point::of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Point {
+    pub score: Score,
+    pub back: u32,
+}
+
+impl From<Score> for Point {
+    fn from(score: Score) -> Point {
+        Point { score, back: 0 }
+    }
+}
+
+impl Point {
+    /// Where a test of `dist` metres that scored `score` got to.
+    pub fn of(m: u32, p: Prog, score: Score, dist: u32) -> Point {
+        let of = step_back(m, p, score);
+        let past = |of: u32| {
+            (dist / course_for(m, p).max(1))
+                .saturating_sub(total_shuttles(m, score.level, 0, p))
+                .min(of)
+        };
+        Point {
+            score,
+            back: of.map_or(0, past),
+        }
+    }
+
+    /// The shuttles run to it in all.
+    pub fn total(self, m: u32, p: Prog) -> u32 {
+        total_shuttles(m, self.score.level, self.score.shuttle, p) + self.back
+    }
+
+    /// "9.4", or "8.0+3".
+    pub fn text(self) -> String {
+        if self.back > 0 {
+            format!("{}+{}", self.score.text(), self.back)
+        } else {
+            self.score.text()
+        }
+    }
+}
+
+/// The shuttles of the step back that a test scoring `score` can have been
+/// stopped in: the one before its level, with nothing run of the level yet.
+/// `None` where there's none.
+pub fn step_back(m: u32, p: Prog, score: Score) -> Option<u32> {
+    if p.alt().is_none() || score.shuttle > 0 {
+        return None;
+    }
+    stages(m, p)
+        .iter()
+        .find(|s| s.back_from.is_some_and(|from| from + 1 == score.level))
+        .map(|s| s.shuttles)
 }
 
 /// The result scored at position `pos` on an `m` metre course in
@@ -1508,7 +1591,7 @@ mod tests {
             live,
             presets,
             table: false,
-            alt: false,
+            alt: 0,
         }
     }
 
@@ -2274,7 +2357,7 @@ mod tests {
             live: true,
             presets: 5,
             table,
-            alt: false,
+            alt: 0,
         };
         assert!(watch_takes(20, p, can(true)) && watch_takes(18, p, can(true)));
         assert!(!watch_takes(20, p, can(false)));
@@ -2353,6 +2436,39 @@ mod tests {
                 assert!(f64::from(n - 1) * each <= 60.0 || n == 1);
             }
         }
+    }
+
+    /// Alternating levels: a test stopped in a step back got further than
+    /// the level before it, by its distance, and not as far as the next.
+    #[test]
+    fn a_point_says_how_far_into_a_step_back() {
+        let p = pr(0).with_alt(Alt::new(2, 50));
+        // At every shuttle's end, further than at the one before.
+        let mut last = Point::default();
+        for b in &boundaries(20, p)[1..] {
+            let pos = position(20, b.t + 1e-6, p);
+            let point = Point::of(20, p, result(20, &pos, p), pos.total * 20);
+            assert!(point > last, "{last:?} then {point:?}");
+            assert_eq!(point.total(20, p), pos.total, "{point:?}");
+            last = point;
+        }
+        let at = |level, shuttle, shuttles: u32| {
+            Point::of(20, p, Score { level, shuttle }, shuttles * 20).text()
+        };
+        // 40 to the end of level 4, 4 in the step back to level 2.
+        assert_eq!((at(5, 0, 40), at(5, 0, 41)), ("5.0".into(), "5.0+1".into()));
+        assert_eq!(
+            (at(5, 0, 44), at(5, 0, 99)),
+            ("5.0+4".into(), "5.0+4".into())
+        );
+        assert_eq!((at(5, 1, 45), at(2, 0, 7)), ("5.1".into(), "2.0".into()));
+        assert_eq!(at(0, 0, 0), "0.0");
+        // None in any other test, whatever its distance.
+        let score = Score {
+            level: 5,
+            shuttle: 0,
+        };
+        assert_eq!(Point::of(20, pr(0), score, 9999), score.into());
     }
 
     #[test]
@@ -2531,6 +2647,8 @@ mod tests {
         let of = |pct, n| Alt::new(2, pct).unwrap().shuttles(n);
         assert_eq!([of(50, 7), of(50, 9), of(33, 9), of(1, 7)], [4, 5, 3, 1]);
         assert_eq!([of(100, 7), of(25, 10), of(24, 10)], [7, 3, 2]);
+        assert_eq!([of(150, 7), of(200, 7), of(200, 99)], [11, 14, 198]);
+        assert_eq!((Alt::new(2, 0), Alt::new(2, 201)), (None, None));
         // Too short for a step back.
         let two = Prog::Table(Table::parse("t8.5x7;9x8").unwrap()).with_alt(Alt::new(1, 50));
         assert_eq!(stages(20, two).len(), 2);
@@ -2540,16 +2658,20 @@ mod tests {
             "8.0, 9.0, 9.5... kmh · alternating (2 back, 50%)"
         );
         assert_ne!(p, Prog::STANDARD);
-        assert_eq!((p.base(), p.alt()), (Prog::STANDARD, Some(Alt::default())));
+        assert_eq!((p.base(), p.alt()), (Prog::STANDARD, Alt::new(2, 50)));
         assert_eq!(p.with_alt(None), Prog::STANDARD);
         let police = Prog::POLICE.with_alt(Alt::new(2, 50));
         assert!(police.is_police() && course_for(20, police) == 15);
         // Only a watch that says it can takes one.
         let new = Can {
-            alt: true,
+            alt: 100,
             ..can(true, 6)
         };
         assert!(watch_takes(20, p, new) && !watch_takes(20, p, can(true, 6)));
+        // (And a step back no longer than it says.)
+        let long = p.with_alt(Alt::new(2, 105));
+        assert!(!watch_takes(20, long, new));
+        assert!(watch_takes(20, long, Can { alt: 200, ..new }));
         assert!(!watch_takes(20, two, new), "nor a table from no such watch");
     }
 
