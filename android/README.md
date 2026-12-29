@@ -585,19 +585,19 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
   no result of the type yet there is none to pass. Looked up at the first beep after the test
   begins (or its type changes, following the watch's test), so a result saved meanwhile
   counts from the next test.
-- **What's said at each new level.** As each level from level 2 begins (not the test's start),
+- **What's said at each new level.** As each level begins, level 1 as the test starts,
   with its two beeps, the phone says it with Android's text to speech, as Settings' "Say at each
   new level" has it (three switches, all on at first, whether "Beep on the phone" is on or not):
   "Level 6." "11.5 kilometres an hour." (the speed the Test page shows, a whole number without
-  ".0": "12 kilometres an hour.") "Heart rate 152." (the mean of the heart rates the watch sent
-  over the level just finished, a sample each, a second apart, to the nearest bpm: left out when
-  none was heard, as with the phone alone). Only the parts switched on, in that order; nothing
-  when all are off. It's said once the cues it comes with are over (the level's two beeps, and
+  ".0": "12 kilometres an hour."), on a treadmill "Incline 3.4 percent.", "Heart rate 152."
+  (the mean of the heart rates the watch sent over the level just finished, a sample each, a
+  second apart, to the nearest bpm: left out when none was heard, as with the phone alone, and
+  at the start). Only the parts switched on, in that order; nothing when all are off. It's said once the cues it comes with are over (the level's two beeps, and
   the bell when a role's standard was the level's last shuttle: `Beeper` knows how long each
   cue it played lasts), on the media volume, a new line cutting one still being said short. The
   voice is started as a test starts counting down, when any of the three is on, so it's ready
-  by the first new level, and let go with the tones after the test; with no text to speech
-  engine, or no voice, nothing is said (logged once).
+  by the start (a slower one says level 1 once it is, up to 4 s late), and let go with the tones
+  after the test; with no text to speech engine, or no voice, nothing is said (logged once).
 - **What's said as a target is reached.** With the bell (whether it rings or not), when
   Settings' "Say each target and new PB" (on at first) is on, the phone says the
   targets at that point: "PSU level achieved.", "Dog handler and Mounted level achieved.", "My
@@ -814,8 +814,8 @@ What to check first on a phone, in this order (the app's logcat, [above](#buildi
    about the beeps' loudness, with "Beep on the phone" on and off, and none with it or Role
    levels on the rings off; and an achieved standard's label green on the rings, readable on the
    heart rate's colours. **Not yet on a phone** either: the voice at each new level ("Level 2. 9
-   kilometres an hour. Heart rate 152."), heard in English, at the media volume, from the first
-   new level of a test (the engine started as it counted down); after the level's two beeps,
+   kilometres an hour. Heart rate 152."), heard in English, at the media volume, from level 1 at
+   the start of a test (the engine started as it counted down); after the level's two beeps,
    not over them, nor late for the level; nothing said once Stop & save or Cancel is pressed
    just after a level begins, nor after Home there; the countdown's ticks and the start's beeps
    on time while the engine starts; each of Settings' three switches leaving its part out,
