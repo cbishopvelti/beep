@@ -29,11 +29,11 @@
 //!   opened while a test counts down or runs, or over the menu or another
 //!   pop-up ([`offer`]).
 
-use super::ring_text::ROUND;
 use super::{App, Dialog, card, dialog, status};
 use crate::heart::{self, AGE, GAP, Heart, MAX, MIN};
 use crate::platform;
 use egui::{Color32, Pos2, RichText, Sense, Vec2};
+use std::f32::consts::TAU;
 
 /// The age, and the rates, the steppers start from when none is set.
 pub const FIRST_AGE: u32 = 30;
@@ -164,7 +164,7 @@ const LINE_DOT_R: f32 = 0.5;
 const LINE_INK: f32 = 0.45;
 
 /// The zones' lines across the ring of radius `r` around `c`, `width`
-/// thick, whose top is `top` ([`zone_line_shares`]): thin, dotted, all along it, in
+/// thick, whose top is `top` ([`zone_line_shares`]): thin, dotted, all the way round, in
 /// `text`'s colour, faint.
 pub(crate) fn zone_lines(
     painter: &egui::Painter,
@@ -176,9 +176,9 @@ pub(crate) fn zone_lines(
     let ink = text.gamma_multiply(LINE_INK);
     for share in zone_line_shares(top) {
         let radius = r - width / 2.0 + width * share;
-        let n = ((ROUND * radius / LINE_DOT_EVERY).round() as usize).max(8);
-        for i in 0..=n {
-            let a = super::ring_text::angle(i as f32 / n as f32);
+        let n = ((TAU * radius / LINE_DOT_EVERY).round() as usize).max(8);
+        for i in 0..n {
+            let a = TAU * i as f32 / n as f32;
             painter.circle_filled(c + radius * Vec2::new(a.cos(), a.sin()), LINE_DOT_R, ink);
         }
     }
@@ -378,7 +378,7 @@ impl Fill {
 }
 
 /// An arc of the ring of radius `r` around `c`, from `a0` to `a1` of a turn
-/// along it (`ring_text::angle`), `width` thick: each part as `fill_at`
+/// past twelve o'clock, clockwise, `width` thick: each part as `fill_at`
 /// says for its place (the fraction of a turn), or all its width in `plain`
 /// where that's `None`. One mesh, in steps a point or so long, each in one
 /// colour (the colour at its middle: on the whole test's ring a zone's
@@ -413,7 +413,7 @@ pub(crate) fn arc(
         // colour, clear.
         let at = mesh.vertices.len() as u32;
         for (turn, top) in step.ends {
-            let a = super::ring_text::angle(turn);
+            let a = TAU * turn - TAU / 4.0;
             let dir = Vec2::new(a.cos(), a.sin());
             let radii = [top + feather, top, step.bottom, step.bottom - feather];
             for (k, radius) in radii.into_iter().enumerate() {
@@ -453,7 +453,7 @@ pub(crate) fn steps(
     fill_at: impl Fn(f32) -> Option<Fill>,
 ) -> Vec<Step> {
     let span = a1 - a0;
-    let n = ((span * ROUND * r).ceil() as usize).clamp(2, 1440);
+    let n = ((span * TAU * r).ceil() as usize).clamp(2, 1440);
     let bottom = r - width / 2.0;
     let turn = |i: usize| a0 + span * i as f32 / n as f32;
     (0..n)
@@ -1180,7 +1180,7 @@ mod tests {
                 assert_eq!(pair[0].ends[1].0, pair[1].ends[0].0);
             }
             for s in &steps {
-                let long = (s.ends[1].0 - s.ends[0].0) * ROUND * 100.0;
+                let long = (s.ends[1].0 - s.ends[0].0) * TAU * 100.0;
                 assert!(long > 0.0 && long <= 1.01, "{long}");
                 assert_eq!(s.bottom, 85.0);
                 let mid = (s.ends[0].0 + s.ends[1].0) / 2.0;
@@ -1230,7 +1230,7 @@ mod tests {
                         })
                         .max()
                         .unwrap();
-                    assert!(far <= 4, "{pair:?}");
+                    assert!(far <= 3, "{pair:?}");
                 }
                 assert!(colors[..heard].iter().any(|c| ![blue, green].contains(c)));
             }

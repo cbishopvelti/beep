@@ -105,11 +105,10 @@ fn double_tap(harness: &mut Harness<'_, App>, at: egui::Pos2) {
     harness.step();
 }
 
-/// A finger held down on `label` for `s` seconds (by the button's lower
-/// inner corner, which the rectangle round the one under it reaches), as a
+/// A finger held down on `label` for `s` seconds, as a
 /// touch screen says it: egui lets go of what a finger is on after 0.8 s.
 fn hold(harness: &mut Harness<'_, App>, label: &str, s: f64) {
-    let at = harness.get_by_label(label).rect().right_bottom() - egui::vec2(3.0, 3.0);
+    let at = harness.get_by_label(label).rect().center();
     let touch = |phase| egui::Event::Touch {
         device_id: egui::TouchDeviceId(1),
         id: egui::TouchId(1),
@@ -250,11 +249,16 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     harness.get_by_label("♥ 151 bpm");
     harness.get_by_label("9.0 kmh");
     harness.get_by_label("9.5 kmh");
-    // Its one button is Pause, in the rings' opening, over the box.
+    // Its one button is Pause, in the corner at the rings' bottom right,
+    // over the box.
     let screen = harness.ctx.content_rect();
     let pause = harness.get_by_label("Pause").rect();
     assert!(pause.height() >= 48.0 && pause.width() >= 48.0, "{pause:?}");
-    assert!((pause.center().x - screen.center().x).abs() < 1.0);
+    let rings = harness
+        .get_by_label_contains("Level 2 of 10, shuttle")
+        .rect();
+    assert!(pause.right() > rings.right() && pause.bottom() > rings.bottom());
+    assert!(pause.right() <= screen.right());
     assert!(pause.bottom() < level.top(), "{pause:?} over {level:?}");
     for gone in ["Cancel", "Finish", "Delete hold"] {
         assert!(harness.query_by_label(gone).is_none(), "{gone}");
@@ -290,7 +294,8 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     assert_eq!(words(&harness, "Resume at"), "Resume at 2.3");
     let resume = harness.get_by_label_contains("Resume at").rect();
     let rejoin = harness.get_by_label_contains("Rejoin at").rect();
-    assert!(resume.center().x < rejoin.center().x && finish.top() < resume.top());
+    assert!(rejoin.center().x < resume.center().x && finish.top() < resume.top());
+    assert_eq!(resume, pause, "in its place");
     assert!(platform::screen_kept_on(), "paused, it's still a test");
     // A tap on Delete does nothing, nor does half a second.
     wait(&mut harness, run_settle());
