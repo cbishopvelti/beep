@@ -25,4 +25,5 @@
 0.0.25: A setting changed on the phone a few times quickly no longer flips back and forth as the watch answers: the watch says which of the phone's changes it has taken
 0.0.26: Auto stop no longer counts beeps as late when the compass gave no readings around them; the menu stays where it is when the phone sends the same settings again
 0.0.27: Alternating levels (the menu, or the Beep Test phone app): after each new level, back a few levels for a short one, then on to the next (1, 2, 1, 3, 1, 4, 2, 5, 3...); how many levels back and how much of the level is set on the phone (2 back and 50% at first), and only the new levels score
-0.0.28: Tells the Beep Test phone app the watch's battery level and whether it's charging, for its Status page
+0.0.29: The countdown before a test can be 1 to 60 seconds (Countdown in the menu, or the Beep Test phone app), 3 at first
+0.0.30: Tells the Beep Test phone app the watch's battery level and whether it's charging, for its Status page

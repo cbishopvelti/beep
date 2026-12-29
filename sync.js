@@ -72,7 +72,7 @@ function history() {
    police test), p a progression (default 0, the standard speeds; a custom
    table as its string), gps, miss, mt and mw (Auto stop counts late
    beeps in the whole test, and warns only: true or false), tm (treadmill
-   mode: lib.js tmSet);
+   mode: lib.js tmSet), cd (the countdown, s: lib.js cdSet);
    and cm and cp, the last custom course and
    speeds set, which the app's menu offers again. */
 function settings() {
@@ -81,6 +81,7 @@ function settings() {
   s.m = b.courseFor(s.m, s.p);
   s.miss = b.misses(s.miss);
   s.tm = b.tmSet(s.tm);
+  s.cd = b.cdSet(s.cd);
   s.mt = s.mt === true;
   s.mw = s.mw === true;
   return s;
@@ -127,9 +128,10 @@ function tombstones() {
    whole test, and only warns ("1" or "0"; from 0.0.17, the same), and sn: the sn of the last
    beeptest-set taken that had one (digits; "" before the first; from 0.0.25, and its presence
    says the app has it), so the phone can tell which of its changes the settings here already
-   include, and alt "1": it takes alternating levels, "a2x50:0" (from 0.0.27),
-   and bat: the battery now, percent, and chg "1" while it's charging, else
-   "0" (from 0.0.28). A preset p is left out until
+   include, and alt "1": it takes alternating levels, "a2x50:0" (from 0.0.27), and cd: the seconds
+   a test counts down before it starts ("1" to "60"; from 0.0.29, and its presence says the app
+   has the setting, and takes a beeptest-start with a cd over 10), and bat: the battery now, percent, and
+   chg "1" while it's charging, else "0" (from 0.0.30). A preset p is left out until
    a phone has said it knows it (beeptest-sync's presets, or police for p
    3), a table until one has said table 1, and alternating levels until one
    has said alt 1: a phone app from before it
@@ -161,6 +163,7 @@ function state(n) {
     tm: String(s.tm),
     mt: s.mt ? "1" : "0",
     mw: s.mw ? "1" : "0",
+    cd: String(s.cd),
     sn: tag(s.sn) || "",
     bat: String(E.getBattery()),
     chg: Bangle.isCharging() ? "1" : "0"
@@ -323,7 +326,8 @@ function edit(e) {
 
 /* The course (5 to 100 m), GPS speed, auto stop (miss, 0 to 5; mt and mw,
    true or false: late beeps counted in the whole test, warnings only),
-   treadmill mode (tm, as lib.js tmSet) and speed progression (an index
+   treadmill mode (tm, as lib.js tmSet), countdown (cd, 1 to 60 s; not a
+   beeptest-start's, which is that test's alone) and speed progression (an index
    into the engine's PROGS: speeds, the police test, a custom [start, inc]
    or a custom table, "t8.5x7;9x8", or alternating levels on any of them,
    "a2x50:0")
@@ -345,6 +349,7 @@ function save(e) {
   if (typeof e.gps == "boolean") s.gps = e.gps;
   if (e.miss !== undefined && b.misses(e.miss) === e.miss) s.miss = e.miss;
   if (e.tm !== undefined && e.tm !== true && b.tmSet(e.tm) === e.tm) s.tm = e.tm;
+  if (e.t == "beeptest-set" && e.cd !== undefined && b.cdSet(e.cd) === e.cd) s.cd = e.cd;
   if (typeof e.mt == "boolean") s.mt = e.mt;
   if (typeof e.mw == "boolean") s.mw = e.mw;
   if (p !== undefined) {
@@ -459,7 +464,7 @@ function liveMsg(on) {
 }
 
 /* beeptest-start: save the settings it carries (as beeptest-set), then
-   start a test with them cd seconds from now (0 to 10, default 3), unless
+   start a test with them cd seconds from now (0 to 60, before 0.0.29 to 10; default 3), unless
    one is counting down or running already. The engine's "start" sends live
    (the link is live from now) and state; with nothing started, they're
    sent here. The app is opened if it isn't on the screen, so the runner
@@ -473,7 +478,7 @@ function start(e) {
     tick();
     return state();
   }
-  if (!(typeof cd == "number" && cd == Math.floor(cd) && cd >= 0 && cd <= 10)) cd = 3;
+  if (!(typeof cd == "number" && cd == Math.floor(cd) && cd >= 0 && cd <= b.MAX_CD)) cd = 3;
   var s = settings();
   b.start(s.m, { gps: !!s.gps, p: s.p, ms: s.miss, mt: s.mt, mw: s.mw, tm: s.tm, start: (getTime() + cd) * 1000 });
   if (global.__FILE__ != "beeptest.app.js") setTimeout(function () { load("beeptest.app.js"); }, 300);

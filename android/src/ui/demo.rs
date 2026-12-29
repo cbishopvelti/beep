@@ -231,8 +231,8 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         run: running.then(|| format!("beeptest.{}.csv", now_s - 95)),
         // Saying which of the phone's changes it has taken, with 0.0.25.
         sn: crate::watch_app::newer(version, "0.0.24").then(String::new),
-        // Its battery, with 0.0.28.
-        battery: crate::watch_app::newer(version, "0.0.27").then_some(crate::link::Battery {
+        // Its battery, with 0.0.30.
+        battery: crate::watch_app::newer(version, "0.0.29").then_some(crate::link::Battery {
             percent: 82,
             charging: false,
         }),
@@ -242,6 +242,8 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         // How Auto stop counts, with 0.0.17.
         mt: crate::watch_app::newer(version, "0.0.16").then_some(false),
         mw: crate::watch_app::newer(version, "0.0.16").then_some(false),
+        // The countdown, with 0.0.29.
+        cd: crate::watch_app::newer(version, "0.0.28").then_some(crate::link::COUNTDOWN),
     })?;
     health::seen(dir, Link::Watch, now_s - 240);
     health::seen(dir, Link::Synced, now_s - 26 * 3600);

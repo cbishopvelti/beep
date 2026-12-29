@@ -221,7 +221,7 @@ pub(crate) fn update_offer(ui: &mut egui::Ui, watch: &WatchState, again: bool) {
 }
 
 /// The first watch app version that says its battery.
-const SAYS_BATTERY: &str = "0.0.28";
+const SAYS_BATTERY: &str = "0.0.30";
 /// At this and under, percent, the battery is low (amber), and very low
 /// (red): a test with the heart rate on takes a few percent.
 const LOW: u8 = 20;

@@ -14,7 +14,7 @@
 //! phone's monotonic clock in seconds ([`Clock::mono`]), which
 //! `crate::platform` gives as the seconds since the process started. A test
 //! is a timeline: its start (`t` = 0) on that clock, counted down to from a
-//! few seconds before ([`COUNTDOWN_S`]). Where the test is (level, shuttle,
+//! few seconds before ([`TestSettings::cd`]). Where the test is (level, shuttle,
 //! time left in it, speed, distance) is worked out from the tables
 //! (`crate::tables`) at each frame, and so are the cues: each shuttle's
 //! start, each level's (two beeps), the end, each whole second of the
@@ -23,10 +23,10 @@
 //! shuttle, as the rings' labels are), or the runner's own target, or the
 //! personal best's on the test's type (the same bell), each
 //! once, when the frame that passes it comes. One that comes more than [`LATE_S`] late (the app was
-//! in the background) isn't played. With each level's cue from level 2 on
-//! comes what there is to say of it ([`NewLevel`]: its number, its speed,
-//! and the mean of the heart rates the watch sent over the level just
-//! finished, which the test keeps for that, a sum by level), dropped with
+//! in the background) isn't played. With each level's cue (the first's as
+//! the test starts) comes what there is to say of it ([`NewLevel`]: its number, its speed,
+//! on a treadmill its incline, and the mean of the heart rates the watch
+//! sent over the level just finished, which the test keeps for that, a sum by level), dropped with
 //! its cue when that's late; [`NewLevel::words`] says it in Settings'
 //! "Say at each new level". With each bell come the targets reached there
 //! and whether it passes the personal best ([`Reached`]), said ahead of a new
@@ -47,7 +47,7 @@
 //! and picks up again when the watch is heard.
 //!
 //! - **Starting from the phone**: Start begins the countdown at once (the
-//!   start [`COUNTDOWN_S`] from now) and sends `beeptest-start` to a watch
+//!   start [`TestSettings::cd`] s from now) and sends `beeptest-start` to a watch
 //!   whose last `state` had `live`. With a watch that takes
 //!   `beeptest-shift` (`state`'s `shift`) the test keeps the phone's time,
 //!   and the watch is asked to move its start to it ([`Align`]); if that
@@ -121,7 +121,8 @@ pub const UI_GONE_S: f64 = 3.0;
 /// the phone asked it for and then ran alone is that one, s (its
 /// `beeptest-start` came late: [`JOIN_WAIT_S`] or more).
 const ASKED_WINDOW_S: (f64, f64) = (-2.0, JOIN_WAIT_S + 5.0);
-/// The countdown of a test started on the phone, s.
+/// The countdown before a test until one is chosen, s
+/// ([`TestSettings::cd`]).
 pub const COUNTDOWN_S: f64 = link::COUNTDOWN as f64;
 /// How fast the page's clock catches up with a better idea of when the
 /// test starts (the watch's answer to Start, a `live` that came quicker
@@ -200,8 +201,8 @@ impl Cue {
     }
 }
 
-/// A level begun during a test (level 2 and later: not the test's start),
-/// as the phone says it (`crate::platform::say`), after the level's cue it
+/// A level begun during a test (the first as the test starts), as the
+/// phone says it (`crate::platform::say`), after the level's cue it
 /// comes with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewLevel {
@@ -214,7 +215,7 @@ pub struct NewLevel {
     /// The mean of the heart rates heard from the watch over the level run
     /// before it, a sample each (the watch sends one a second), to the
     /// nearest bpm; `None` when none was (the phone alone, the watch lost,
-    /// no reading).
+    /// no reading), or at the test's start.
     pub bpm: Option<u32>,
     /// On a treadmill, its incline as the Test page shows it, without the
     /// percent sign ("4.2"; [`tables::incline`], with the setting's
@@ -791,7 +792,7 @@ impl Test {
     }
 
     /// The cues from the last frame's `t` to `t` now, each once, and with
-    /// each level's from level 2 on what to say of it, and each target of
+    /// each level's what to say of it, and each target of
     /// `settings` completed; those more than [`LATE_S`] late are passed
     /// over.
     fn cues(&mut self, now: f64, store: &Store, settings: &TestSettings, out: &mut Out) {
@@ -848,18 +849,19 @@ impl Test {
                 out.cues.push(Cue::Role);
                 out.reached.push(Reached { roles, pb });
             }
-            if cue == Cue::Level && b.stage > 0 {
+            if cue == Cue::Level {
                 out.say.push(self.new_level(b));
             }
         }
         self.cue_t = t;
     }
 
-    /// What there is to say of the level that begins at `b`, not the first
-    /// run.
+    /// What there is to say of the level that begins at `b`: the first has
+    /// no level before it to have a heart rate over.
     fn new_level(&self, b: &Boundary) -> NewLevel {
         let level = b.level;
-        let bpm = match self.rates.get(b.stage - 1) {
+        let before = b.stage.checked_sub(1).and_then(|i| self.rates.get(i));
+        let bpm = match before {
             Some(&(sum, n)) if n > 0 => Some(((sum + u64::from(n) / 2) / u64::from(n)) as u32),
             _ => None,
         };
@@ -1183,18 +1185,25 @@ impl Run {
         }
         let (p, gps) = (settings.p, settings.gps);
         let m = tables::course_for(settings.m, p);
+        let mut cd = settings.cd;
         // (A watch whose app hasn't got these, the police test on 0.0.7
         // say, isn't asked: its test wouldn't be this one.)
         let with = if can_live(watch) && watch.takes(m, p) {
             // (The watch turns the live link on with it, as with `-stop`:
             // the repeats keep their time, if they're going.)
-            out.lines.push(link::start_line(m, p, gps, link::COUNTDOWN));
+            // (A watch app without the setting takes no longer a countdown:
+            // the phone's is that then too, so they start together.)
+            if watch.cd.is_none() {
+                cd = cd.min(link::OLD_MAX_COUNTDOWN);
+            }
+            out.lines.push(link::start_line(m, p, gps, cd));
             self.live_sent.get_or_insert(now.mono);
             With::Joining { since: now.mono }
         } else {
             With::Alone
         };
-        let mut test = Test::new(m, p, gps, now.mono + COUNTDOWN_S, with, now);
+        let mut test = Test::new(m, p, gps, now.mono + f64::from(cd), with, now);
+        test.countdown = f64::from(cd);
         test.from_phone = true;
         // On a treadmill there are no turns to see.
         test.tm = if settings.treadmill() { settings.tm } else { 0 };
@@ -1514,7 +1523,7 @@ impl Run {
                 now,
             );
             test.anchored = true;
-            test.countdown = COUNTDOWN_S.max(-r.t);
+            test.countdown = f64::from(watch.cd.unwrap_or(link::COUNTDOWN)).max(-r.t);
             self.state = State::Test(Box::new(test));
         }
         let State::Test(test) = &mut self.state else {
@@ -1573,7 +1582,7 @@ impl Run {
             anchored: false,
             from_phone: false,
             t: 0.0,
-            countdown: COUNTDOWN_S,
+            countdown: f64::from(settings.cd),
             level: 1,
             shuttle: 0,
             shuttles: tables::shuttles(settings.m, settings.p)[0],
@@ -1914,6 +1923,47 @@ mod tests {
             late: None,
             tm: 0,
         }))
+    }
+
+    /// Settings' Countdown: the phone's ticks, the watch's start and the
+    /// ring all go by it; a watch app without it takes 10 s at most, and a
+    /// test started on the watch has the watch's.
+    #[test]
+    fn the_countdown_is_the_settings() {
+        // (the watch's `cd`, the setting, what it comes to; no watch)
+        for (watch, live, set, want) in [
+            (Some(3), true, 1, 1),
+            (Some(3), true, 25, 25),
+            (None, true, 25, 10),
+            (None, true, 7, 7),
+            (None, false, 60, 60),
+        ] {
+            let mut t = T::new(live);
+            t.watch.cd = watch;
+            t.settings.cd = set;
+            assert_eq!(t.snap().countdown, f64::from(set), "ready");
+            let out = t.go(Input::Start);
+            if live {
+                let line = link::start_line(20, Prog::STANDARD, false, want);
+                assert_eq!(out.lines[0], line);
+            }
+            let s = t.snap();
+            assert_eq!(
+                (s.t, s.countdown, s.dur),
+                (-f64::from(want), f64::from(want), f64::from(want))
+            );
+            let mut cues = out.cues;
+            let end = t.now + f64::from(want) + 0.05;
+            cues.extend(t.frames(end, 0.05).into_iter().map(|(_, c)| c));
+            assert_eq!(cues.len(), want as usize + 1, "{cues:?}");
+            assert_eq!(cues.pop(), Some(Cue::Level));
+            assert!(cues.iter().all(|c| *c == Cue::Tick), "{cues:?}");
+        }
+        let mut t = T::new(true);
+        t.watch.cd = Some(20);
+        t.go(run_event(-12.0, 0));
+        let s = t.snap();
+        assert_eq!((s.t, s.countdown), (-12.0, 20.0));
     }
 
     #[test]
@@ -2640,10 +2690,15 @@ mod tests {
             t.now += 0.1;
             said.extend(t.go(Input::Frame).say);
         }
-        assert_eq!(said.len(), 1, "{said:?}");
-        assert_eq!(said[0].incline.as_deref(), Some("3.4"));
+        assert_eq!(said.len(), 2, "{said:?}");
+        // The first as the test starts, to set the treadmill to.
         assert_eq!(
             said[0].words(Say::default()).as_deref(),
+            Some("Level 1. 8 kilometres an hour. Incline 2.7 percent.")
+        );
+        assert_eq!(said[1].incline.as_deref(), Some("3.4"));
+        assert_eq!(
+            said[1].words(Say::default()).as_deref(),
             Some("Level 2. 9 kilometres an hour. Incline 3.4 percent.")
         );
         t.now += 10.0;
@@ -3950,7 +4005,7 @@ mod tests {
         said
     }
 
-    /// The phone alone: nothing at the test's start, then each new level
+    /// The phone alone: level 1 at the test's start, then each new level,
     /// with its level's cue, its speed as the Test page shows it, and no
     /// heart rate (none was heard).
     #[test]
@@ -3958,10 +4013,10 @@ mod tests {
         let mut t = T::new(false);
         let out = t.go(Input::Start);
         assert!(out.say.is_empty());
-        // The start (level 1's two beeps) says nothing.
-        let said = frames_said(&mut t, 1003.5, 1.0 / 60.0);
+        // Nothing in the countdown.
+        let said = frames_said(&mut t, 1002.9, 1.0 / 60.0);
         assert!(said.is_empty(), "{said:?}");
-        // Level 2 at 63 s, level 3 at 127 s on 20 m.
+        // Level 1 at the start, level 2 at 63 s, level 3 at 127 s on 20 m.
         let said = frames_said(&mut t, 1003.0 + 130.0, 1.0 / 60.0);
         let levels: Vec<&NewLevel> = said.iter().map(|(_, l)| l).collect();
         let want = |level, speed: &str| NewLevel {
@@ -3971,8 +4026,8 @@ mod tests {
             bpm: None,
             incline: None,
         };
-        assert_eq!(levels, [&want(2, "9.0"), &want(3, "9.5")]);
-        for ((at, _), want) in said.iter().zip([63.0, 127.0]) {
+        assert_eq!(levels, [&want(1, "8.0"), &want(2, "9.0"), &want(3, "9.5")]);
+        for ((at, _), want) in said.iter().zip([0.0, 63.0, 127.0]) {
             let want = 1003.0 + want;
             assert!(*at >= want && at - want < 0.02, "{at} for {want}");
         }
@@ -3981,12 +4036,12 @@ mod tests {
         (t.settings.m, t.settings.p) = (15, Prog::POLICE);
         t.go(Input::Start);
         let said = frames_said(&mut t, 1003.0 + 820.0, 0.05);
-        assert_eq!(said.len(), 16);
-        for (l, (_, n)) in (2..).zip(&said) {
+        assert_eq!(said.len(), 17);
+        for (l, (_, n)) in (1..).zip(&said) {
             let speed = tables::speed_text_for(tables::speed(l, Prog::POLICE), Prog::POLICE);
             assert_eq!((n.level, &n.speed, n.bpm), (l, &speed, None));
         }
-        assert_eq!(said[0].1.speed, "8.4");
+        assert_eq!(said[1].1.speed, "8.4");
     }
 
     /// Following the watch's test: the heart rate said at each new level is
@@ -4073,7 +4128,8 @@ mod tests {
             t.go(run_event(t.now - 1003.1 - 0.1, 150));
         }
         let got: Vec<(u32, Option<u32>)> = said.iter().map(|(_, l)| (l.level, l.bpm)).collect();
-        assert_eq!(got, [(2, Some(150))]);
+        // (The start has no level before it, whatever was heard.)
+        assert_eq!(got, [(1, None), (2, Some(150))]);
     }
 
     /// The same lateness as the cues: back on screen 0.6 s after level 2
@@ -4247,6 +4303,7 @@ mod tests {
         assert_eq!(
             words,
             [
+                "Level 1.",
                 "Level 2.",
                 "Back to level 1.",
                 "Level 3.",

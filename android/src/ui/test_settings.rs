@@ -28,6 +28,8 @@
 //! - **Treadmill** ([`treadmill`]: Fixed incline, or each level's own with
 //!   braking, its effort, air resistance and body weight; Shuttle beeps)
 //!   and **Auto stop** with its two switches.
+//! - **Countdown** ([`countdown`]): the seconds from Start to the test, a
+//!   box to type into or step.
 //!
 //! What changes how a test sounds, shows or is recorded but not the test
 //! itself (Chris: "Sounds, ring levels ... don't effect the test
@@ -101,9 +103,10 @@ pub(crate) struct State {
     draft_m: Option<u32>,
     draft_p: Option<Prog>,
     /// The Treadmill setting with the Incline or Body weight stepped or
-    /// typed, and Auto stop stepped, not yet dispatched.
+    /// typed, and Auto stop and Countdown stepped, not yet dispatched.
     draft_tm: Option<u32>,
     draft_miss: Option<u8>,
+    draft_cd: Option<u32>,
     /// When the last stepper tap was (egui's time).
     at: f64,
     other_m: Option<u32>,
@@ -128,6 +131,9 @@ impl State {
         if let Some(miss) = self.draft_miss.take() {
             platform::dispatch(Input::SetMiss(miss));
         }
+        if let Some(cd) = self.draft_cd.take() {
+            platform::dispatch(Input::SetCountdown(cd));
+        }
     }
 
     fn held(&self) -> bool {
@@ -135,6 +141,7 @@ impl State {
             || self.draft_p.is_some()
             || self.draft_tm.is_some()
             || self.draft_miss.is_some()
+            || self.draft_cd.is_some()
     }
 }
 
@@ -172,6 +179,7 @@ pub(crate) fn pending_words(p: Pending) -> Option<String> {
         (p.miss, "Auto stop"),
         (p.tm, "Treadmill setting"),
         (p.late, "Auto stop's counting"),
+        (p.cd, "countdown"),
     ]
     .into_iter()
     .filter_map(|(on, name)| on.then_some(name))
@@ -298,6 +306,43 @@ fn auto_stop(ui: &mut egui::Ui, set: &TestSettings, watch: &WatchState) -> Optio
     ui.add(egui::Label::new(RichText::new(words).small().weak()).wrap());
     chosen
 }
+
+/// Countdown: the seconds from Start to the test, `cd`, stepped or typed.
+/// The choice made, if one was.
+fn countdown(ui: &mut egui::Ui, cd: u32, watch: &WatchState) -> Option<u32> {
+    use super::heart::{Change, Number};
+    let range = (1, link::MAX_COUNTDOWN);
+    let next = match super::heart::stepper(
+        ui,
+        "Countdown",
+        Number::whole(COUNTDOWN, Some(cd), "s", range),
+        ("Shorter countdown", cd > range.0),
+        ("Longer countdown", cd < range.1),
+    ) {
+        Some(Change::By(d)) => cd.saturating_add_signed(d),
+        Some(Change::To(n)) => n,
+        None => cd,
+    }
+    .clamp(range.0, range.1);
+    let old = if watch.version.is_none() || watch.cd.is_some() {
+        String::new()
+    } else if cd > link::OLD_MAX_COUNTDOWN {
+        format!(
+            " The watch needs Beep Test 0.0.29 for it: until it's updated, a test with the watch \
+             counts down {} s at most.",
+            link::OLD_MAX_COUNTDOWN
+        )
+    } else {
+        " The watch needs Beep Test 0.0.29 to use it for tests started there: update it there."
+            .to_string()
+    };
+    let words = format!("From Start to the first shuttle, with a tick each second.{old}");
+    ui.add(egui::Label::new(RichText::new(words).small().weak()).wrap());
+    (next != cd).then_some(next)
+}
+
+/// Countdown's box.
+pub(crate) const COUNTDOWN: &str = "Countdown, seconds";
 
 /// How many levels a line of [`order_words`] names.
 const ORDER_SHOWN: usize = 11;
@@ -796,6 +841,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         ..stored.clone()
     };
     let mut set_miss = None;
+    let cd = st.draft_cd.unwrap_or(stored.cd);
+    let mut set_cd = None;
     let (mut mt, mut mw) = (stored.mt, stored.mw);
     let mut late_changed = false;
     let watch = app.view.watch.clone();
@@ -962,6 +1009,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                     toggle::show(ui, &mut mt, "Count late beeps in the whole test").changed();
             }
         }
+        ui.add_space(2.0);
+        set_cd = countdown(ui, cd, &watch);
         // How it stands with the watch.
         let set = TestSettings {
             m,
@@ -1056,6 +1105,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     if let Some(miss) = set_miss {
         // Gathered as the other steppers' taps, and shown meanwhile.
         app.test_settings.draft_miss = Some(miss);
+        app.test_settings.at = now;
+    }
+    if let Some(cd) = set_cd {
+        app.test_settings.draft_cd = Some(cd);
         app.test_settings.at = now;
     }
     if show_levels {
@@ -1287,6 +1340,7 @@ mod tests {
         assert_eq!(pending_words(m).unwrap(), "The distance");
         let all = Pending {
             late: false,
+            cd: false,
             m: true,
             p: true,
             gps: true,

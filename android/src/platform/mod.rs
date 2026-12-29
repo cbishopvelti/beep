@@ -391,7 +391,7 @@ pub fn from_watch(extras: &BTreeMap<String, String>) {
             // (`send_line`): what a setting that won't stay put went by.
             if let WatchEvent::State(s) = &event {
                 log::info!(
-                    "watch state: m {} p {:?} gps {} miss {:?} tm {:?} mt {:?} mw {:?} n {:?} sn {:?}",
+                    "watch state: m {} p {:?} gps {} miss {:?} tm {:?} mt {:?} mw {:?} cd {:?} n {:?} sn {:?}",
                     s.m,
                     s.p,
                     s.gps,
@@ -399,6 +399,7 @@ pub fn from_watch(extras: &BTreeMap<String, String>) {
                     s.tm,
                     s.mt,
                     s.mw,
+                    s.cd,
                     s.n,
                     s.sn
                 );
@@ -637,7 +638,7 @@ pub fn take_said() -> Vec<String> {
 #[cfg(all(not(target_os = "android"), debug_assertions))]
 static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Gets the voice ready ahead of the first level, so it isn't late
+/// Gets the voice ready ahead of the start, so level 1 isn't said late
 /// (Android: `Beeper.voice`, the text to speech engine, which can take a
 /// second or two to start). [`dispatch`] calls it as a test starts
 /// counting down, when any part of Say at each new level is on; it's let
