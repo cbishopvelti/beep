@@ -29,10 +29,12 @@ defmodule BeepWeb.GraphTest do
     ]
   end
 
+  defp ids(chart), do: Enum.map(chart.dots, & &1.ids)
+
   test "every result, oldest first, from the first to the last, up whole levels" do
     chart = Graph.build(results(), [], nil)
     assert chart.count == 4
-    assert Enum.map(chart.dots, & &1.id) == ~w(a b c d)
+    assert ids(chart) == [["a"], ["b"], ["c"], ["d"]]
     # The first at the left, the last at the right.
     assert hd(chart.dots).x == chart.plot.left
     assert List.last(chart.dots).x == chart.plot.right
@@ -40,21 +42,61 @@ defmodule BeepWeb.GraphTest do
     assert Enum.map(chart.y_ticks, & &1.label) == ~w(5 6 7 8 9 10)
     assert hd(chart.y_ticks).y == chart.plot.bottom
     assert chart.x_ticks != []
-    assert List.last(chart.dots).color == "#2b4fb8"
+    assert List.last(chart.dots).color == "#1b7f2a"
   end
 
   test "the filter and the dates" do
     chart = Graph.build(results(), ["15/3/0"], nil)
-    assert Enum.map(chart.dots, & &1.id) == ["d"]
+    assert ids(chart) == [["d"]]
 
     window = Graph.window("month", nil, nil, @now)
     assert window == {@now - 31 * @day, @now}
     chart = Graph.build(results(), [], window)
-    assert Enum.map(chart.dots, & &1.id) == ~w(c d)
+    assert ids(chart) == [["c"], ["d"]]
 
     assert Graph.window("all", nil, nil, @now) == nil
     chart = Graph.build(results(), ["15/0/0"], window)
     assert chart.count == 0
+  end
+
+  test "results over one another are one dot, a slice each, with a line between the same type's" do
+    police = %{"m" => 15, "p" => 3}
+    far = result("a", 200, 7)
+
+    # Apart: each its own dot, not split.
+    chart = Graph.build([far, result("b", 10, 9), result("c", 2, 6)], [], nil)
+    assert Enum.all?(chart.dots, &(&1.slices == [] and &1.lines == [] and &1.r == 6))
+
+    # The same type: one colour, and a line from edge to edge.
+    chart = Graph.build([far, result("b", 2, 9), result("c", 2, 9)], [], nil)
+    assert chart.count == 3
+    assert [_, %{ids: ["b", "c"], r: 7.5} = dot] = chart.dots
+    assert Enum.map(dot.slices, & &1.color) == ["#2f6fed", "#2f6fed"]
+    assert dot.lines == [%{x: dot.x, y: dot.y + 7.5}, %{x: dot.x, y: dot.y - 7.5}]
+    assert dot.title =~ ~r/^9.0 · .* · 20 m\n9.0 · .* · 20 m$/
+
+    # Two types: each its colour, and no line.
+    chart = Graph.build([far, result("b", 2, 9, police), result("c", 2, 9)], [], nil)
+    assert [_, %{ids: ["c", "b"], lines: []} = dot] = chart.dots
+    assert Enum.map(dot.slices, & &1.color) == ["#2f6fed", "#1b7f2a"]
+
+    # Two of one and one of another: a line between the two alone.
+    chart =
+      Graph.build(
+        [far] ++
+          for(
+            {id, e} <- [{"b", %{}}, {"c", police}, {"d", %{}}],
+            do: result(id, 2, 9, Map.merge(%{"m" => 20, "p" => 0}, e))
+          ),
+        [],
+        nil
+      )
+
+    assert [_, %{ids: ["b", "d", "c"], lines: [_], r: 9.0}] = chart.dots
+
+    # The filter takes a type's slices out, and leaves the colours alone.
+    chart = Graph.build([far, result("b", 2, 9, police), result("c", 2, 9)], ["15/3/0"], nil)
+    assert [%{ids: ["b"], slices: [], color: "#1b7f2a"}] = chart.dots
   end
 
   test "From and To are whole days, either way round, either left open" do
@@ -69,7 +111,7 @@ defmodule BeepWeb.GraphTest do
     chart = Graph.build(results(), [], Graph.window("custom", nil, nil, @now))
     assert chart.count == 4
     chart = Graph.build(results(), [], {0, @now - 30 * @day})
-    assert Enum.map(chart.dots, & &1.id) == ~w(a b)
+    assert ids(chart) == [["a"], ["b"]]
     assert hd(chart.dots).x == chart.plot.left
   end
 end

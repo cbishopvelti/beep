@@ -156,8 +156,11 @@ defmodule Beep.Results do
   @doc """
   The test types of `results` (as `summary/1` gives them), in the order the phone lists them:
   `%{key, label (the filter's chip), name (the treadmill's setting in full, or nil), color}`.
+  `colors` are `colors/1` of all the user's results, when these are only some of them.
   """
-  def types(results) do
+  def types(results, colors \\ nil) do
+    colors = colors || colors(results)
+
     results
     |> Enum.map(& &1.kind)
     |> Enum.uniq()
@@ -167,9 +170,20 @@ defmodule Beep.Results do
         key: TestType.key(kind),
         label: TestType.label(kind),
         name: TestType.treadmill_label(tm),
-        color: TestType.color(kind)
+        color: colors[kind]
       }
     end)
+  end
+
+  @doc """
+  The colour of each test type in `results` (as `summary/1` gives them: all of the user's, so the
+  colours are the same on every page), `%{kind => "#rrggbb"}` (`TestType.colors/1`).
+  """
+  def colors(results) do
+    results
+    |> Enum.sort_by(&{DateTime.to_unix(&1.at, :millisecond), TestType.sort_key(&1.kind)})
+    |> Enum.map(& &1.kind)
+    |> TestType.colors()
   end
 
   defp whole(n) when is_integer(n) and n >= 0, do: n

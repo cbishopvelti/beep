@@ -44,6 +44,25 @@ const NO_LOG: usize = 1;
 /// Which one's log is still arriving (half of it here).
 const ARRIVING: usize = 11;
 
+/// Adds tests that land on the demo's dots on the progress chart: another
+/// 20 m one on the newest 20 m's, a police test on the newest of all (15
+/// m), and two on the first of the faster ones, one of each type.
+pub fn share_dots(store: &Store, now_s: i64) -> io::Result<()> {
+    for (test, minutes, m, p, target) in [
+        (10, 40, 20, STD, 73),
+        (11, 30, 15, Prog::POLICE, 58),
+        (7, 40, 20, FAST, 58),
+        (7, 80, 20, STD, 59),
+    ] {
+        let day = now_s - TESTS[test].0 * 86_400;
+        let start = day - day.rem_euclid(86_400) + 18 * 3600 + minutes * 60;
+        let (log, mut entry) = test_log(start, m, p, target, false, 40 + minutes as u64);
+        entry.f = crate::run::phone_log_name(start * 1000);
+        store.add_phone_result(&entry, &log)?;
+    }
+    Ok(())
+}
+
 /// A small deterministic noise, so the demo looks the same each time.
 struct Noise(u64);
 
