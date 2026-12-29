@@ -31,7 +31,8 @@ show under **Connect** (disconnect it in Gadgetbridge, or turn off the
 2. Open **Beep Test**. To change the course, press the button and pick **Course**
    (20m or 15m), and **Speeds** for the speed progression (both are remembered; the
    start screen shows them). Tap the screen to start (or choose **Start test**
-   in the menu). You get a 3 second countdown, a short buzz each second (press the button
+   in the menu). You get a 3 second countdown, a short buzz each second (**Countdown** in the
+   menu, or in the phone app's Settings, makes it 1 to 60 seconds; press the button
    or swipe right to cancel). The [phone app](#phone-app-android) can start a test too: the
    watch opens Beep Test and counts down with it, and either can stop it.
 3. Run to the other line before each cue:
@@ -402,7 +403,7 @@ there's only **Pause**, which stops the beeps (and the watch's buzzes) and shows
 * **Delete**, in red: throws the test away. Hold it for a second; a tap does nothing.
 
 If you've scrolled the rings off the screen, **Pause** is at the foot of it. A test left paused for an
-hour ends by itself, and is kept. A watch app from before 0.0.30 can't pause, so its test goes on
+hour ends by itself, and is kept. A watch app from before 0.0.31 can't pause, so its test goes on
 buzzing: the phone says so, and only Rejoin and Finish go on from there. When a test is over the page
 shows your result, with **See the result** and **New test**; leave the page, and it's a new test when
 you come back.
@@ -425,7 +426,8 @@ running there. Its result is saved on the phone only, with no heart rate, and
 marked "Run on the phone" on Results.
 
 **Beeps.** With **Beep on the phone** on (Settings), the phone beeps as the watch buzzes: a
-tick each second of the countdown, a beep at the end of each shuttle, two at a new level, and a
+tick each second of the countdown (3 s at first; **Countdown** in Settings sets it, 1 to 60 s, for
+the watch too, from watch app 0.0.29: an older one counts down 10 s at most with the phone), a beep at the end of each shuttle, two at a new level, and a
 long one at the end. It beeps only while the app is on the screen, so the screen stays on while
 a test counts down or runs. Switch the app away or lock the phone and it goes quiet (the watch,
 if it's in step, carries on); come back and it's where the test has got to, beeping from the

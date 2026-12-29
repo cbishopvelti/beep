@@ -3,7 +3,8 @@
 //! (`watch_ble::status().sentence(..)`: through Gadgetbridge, or the direct
 //! link's state), when it was last heard from and last synced
 //! (`health::last_seen` with `Link::Watch` and `Link::Synced`,
-//! `health::ago`), the watch app's version (`WatchState::version`), Sync
+//! `health::ago`), its battery ([`battery`]: `WatchState::battery`, as of
+//! its last `state`), the watch app's version (`WatchState::version`), Sync
 //! now (`Input::SyncNow`) with what the sync is doing. (The watch's
 //! settings are Settings', not here.)
 //!
@@ -23,6 +24,7 @@
 use super::status::{self, Dot};
 use super::{App, chip};
 use crate::health::{self, Link};
+use crate::link::Battery;
 use crate::platform;
 use crate::store::WatchState;
 use crate::sync::{Input, Progress};
@@ -218,6 +220,41 @@ pub(crate) fn update_offer(ui: &mut egui::Ui, watch: &WatchState, again: bool) {
     }
 }
 
+/// The first watch app version that says its battery.
+const SAYS_BATTERY: &str = "0.0.30";
+/// At this and under, percent, the battery is low (amber), and very low
+/// (red): a test with the heart rate on takes a few percent.
+const LOW: u8 = 20;
+const VERY_LOW: u8 = 10;
+/// A battery said longer ago than this, seconds, says when, and is grey: the
+/// watch may have been charged, or run down, since.
+const BATTERY_OLD_S: i64 = 3600;
+
+/// The Battery row's dot and words: what the watch said at `heard`, "82%"
+/// or "82%, charging", with how long ago once that's over an hour.
+pub(crate) fn battery(said: Option<Battery>, heard: Option<i64>, now: i64) -> (Dot, String) {
+    let Some(b) = said else {
+        return (Dot::Off, "Not known yet".into());
+    };
+    let percent = b.percent;
+    if let Some(t) = heard
+        && now - t > BATTERY_OLD_S
+    {
+        return (Dot::Off, format!("{percent}%, {}", health::ago(t, now)));
+    }
+    if b.charging {
+        return (Dot::Green, format!("{percent}%, charging"));
+    }
+    let dot = if percent <= VERY_LOW {
+        Dot::Red
+    } else if percent <= LOW {
+        Dot::Amber
+    } else {
+        Dot::Green
+    };
+    (dot, format!("{percent}%"))
+}
+
 /// The watch box's dot and words, from its rows': the first red, else the
 /// first amber; with none, green and when it last synced, or was last
 /// heard from, or how it's connected; grey when there's nothing yet.
@@ -275,7 +312,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             &platform::watch_app_update(),
         )
     });
+    let battery_row = battery(watch.battery, watch.heard, now);
     let mut rows = vec![conn.clone(), heard_row.clone(), synced_row.clone()];
+    // (In the box's head, a low one says what it is.)
+    rows.push((battery_row.0, format!("Battery {}", battery_row.1)));
     rows.extend(app_row.clone());
     let (dot, words) = summary(&rows, heard, synced, now);
 
@@ -337,6 +377,25 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             let words = progress.words();
             if !words.is_empty() {
                 status::fact(ui, "Now", &words);
+            }
+        });
+        status::line(ui);
+        let (dot, summary) = battery_row;
+        status::row(ui, "Battery", Some(dot), &summary, false, |ui| {
+            match (watch.battery, watch.heard) {
+                (Some(b), Some(t)) => {
+                    status::fact(ui, "Charging", if b.charging { "Yes" } else { "No" });
+                    status::fact(ui, "As of", &status::when(t, now));
+                }
+                _ => {
+                    ui.label(
+                        RichText::new(format!(
+                            "The watch says it each time it syncs, from Beep Test {SAYS_BATTERY} on."
+                        ))
+                        .small()
+                        .weak(),
+                    );
+                }
             }
         });
         if app_row.is_some() {
@@ -476,6 +535,27 @@ mod tests {
             summary(&bad, None, Some(now), now),
             row(Dot::Red, "No answer")
         );
+    }
+
+    #[test]
+    fn the_battery_row_says_how_full_and_warns_when_its_low() {
+        let now = 100_000;
+        let at = |percent, charging, ago: i64| {
+            battery(Some(Battery { percent, charging }), Some(now - ago), now)
+        };
+        assert_eq!(battery(None, None, now), (Dot::Off, "Not known yet".into()));
+        assert_eq!(at(82, false, 60), (Dot::Green, "82%".into()));
+        assert_eq!(at(21, false, 60).0, Dot::Green);
+        assert_eq!(at(20, false, 60), (Dot::Amber, "20%".into()));
+        assert_eq!(at(11, false, 60).0, Dot::Amber);
+        assert_eq!(at(10, false, 60), (Dot::Red, "10%".into()));
+        // On its charger, it's on its way up.
+        assert_eq!(at(5, true, 60), (Dot::Green, "5%, charging".into()));
+        // An old one says so, and doesn't warn.
+        assert_eq!(at(9, false, 3600).0, Dot::Red);
+        let (dot, words) = at(9, false, 3 * 3600);
+        assert_eq!(dot, Dot::Off);
+        assert_eq!(words, format!("9%, {}", health::ago(now - 3 * 3600, now)));
     }
 
     #[test]

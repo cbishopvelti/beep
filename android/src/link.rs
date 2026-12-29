@@ -61,11 +61,13 @@ pub const MAX_DEL: usize = 30;
 /// `live`'s `sh`); `state`'s and `live`'s `miss` and `live`'s `late` are
 /// turn detection's (Auto stop; `mt` and `mw` how it counts), and their
 /// `tm` treadmill mode. `state`'s `pause` says that it takes
-/// [`pause_line`], and `live`'s `ps` whether its test is paused.
-pub const EXTRAS: [&str; 39] = [
+/// [`pause_line`], and `live`'s `ps` whether its test is paused; `state`'s
+/// `cd` is the countdown, `bat` and `chg` the watch's battery.
+pub const EXTRAS: [&str; 42] = [
     "event", "v", "m", "gps", "p", "run", "hist", "del", "n", "f", "at", "crc", "d", "len", "ok",
     "version", "resend", "why", "live", "st", "end", "t", "bpm", "gs", "police", "presets",
     "table", "edit", "shift", "sh", "miss", "late", "tm", "mt", "mw", "sn", "alt", "pause", "ps",
+    "cd", "bat", "chg",
 ];
 /// The treadmill setting (`tm`, 0 to [`MAX_TM`]): these added up. On.
 pub const TM_ON: u32 = 1;
@@ -200,11 +202,14 @@ pub const MAX_MISS: u8 = 5;
 /// Auto stop's setting until one is chosen: the test's own rule, two
 /// beeps missed in a row.
 pub const DEFAULT_MISS: u8 = 2;
-/// The countdown a test started from the phone has, seconds
-/// (`beeptest-start`'s `cd`; the watch app's own `COUNTDOWN`).
+/// The countdown before a test until one is chosen, seconds
+/// (`beeptest-start`'s and `beeptest-set`'s `cd`).
 pub const COUNTDOWN: u32 = 3;
-/// The longest countdown `beeptest-start` can ask for, seconds.
-pub const MAX_COUNTDOWN: u32 = 10;
+/// The longest countdown there can be, seconds (the shortest is 1).
+pub const MAX_COUNTDOWN: u32 = 60;
+/// The longest a watch app without the setting (before 0.0.29: its `state`
+/// has no `cd`) takes in a `beeptest-start`; a longer one is 3 s there.
+pub const OLD_MAX_COUNTDOWN: u32 = 10;
 /// The most seconds a `live` event's `t` can be from a test's start either
 /// way (the longest test, 21 levels of the slowest custom speeds on 100 m,
 /// is under 45 minutes).
@@ -462,8 +467,18 @@ pub fn tm_line(tm: u32) -> String {
     ))
 }
 
+/// `\x10GB({"t":"beeptest-set","cd":10})\n`: the countdown before a test
+/// started on the watch, 1 to [`MAX_COUNTDOWN`] s. Only to a watch whose
+/// `state` has `cd` (0.0.29 on).
+pub fn cd_line(cd: u32) -> String {
+    gb(&format!(
+        "{{\"t\":\"beeptest-set\",\"cd\":{}}}",
+        cd.clamp(1, MAX_COUNTDOWN)
+    ))
+}
+
 /// A `beeptest-set` line ([`set_line`], [`miss_line`], [`late_line`],
-/// [`tm_line`]) with the phone's name for the change, `sn` (digits, each
+/// [`tm_line`], [`cd_line`]) with the phone's name for the change, `sn` (digits, each
 /// one new): `\x10GB({"t":"beeptest-set","tm":7,"sn":"1781400000000"})\n`.
 /// The watch keeps the last one it took and says it in every `state`
 /// ([`State::sn`]), so the phone knows whether the settings a `state`
@@ -564,7 +579,7 @@ pub fn stop_line(cancel: bool) -> String {
 /// test's cues, its log and its turn detection, the test paused as of `at`
 /// seconds in (2 decimals). `n` counts the test's pauses from 1; `live`
 /// answers with it ([`LiveRun::ps`]). Only to a watch whose `state` says
-/// `pause` (0.0.30).
+/// `pause` (0.0.31).
 pub fn pause_line(n: u32, at: f64) -> String {
     gb(&format!(
         "{{\"t\":\"beeptest-pause\",\"n\":{n},\"at\":{at:.2}}}"
@@ -619,7 +634,7 @@ pub struct State {
     /// The watch app moves a test's start when asked (`shift` `"1"`, from
     /// 0.0.14): the phone may send it [`shift_line`].
     pub shift: bool,
-    /// It pauses a test when asked (`pause` `"1"`, from 0.0.30):
+    /// It pauses a test when asked (`pause` `"1"`, from 0.0.31):
     /// [`pause_line`].
     pub pause: bool,
     /// Its Auto stop setting (`miss`, from 0.0.15: beeps missed in a row
@@ -635,6 +650,10 @@ pub struct State {
     /// watch app without them.
     pub mt: Option<bool>,
     pub mw: Option<bool>,
+    /// Its countdown before a test (`cd`, from 0.0.29: 1 to
+    /// [`MAX_COUNTDOWN`] s): `None` from a watch app without the setting
+    /// (or a `cd` that isn't one).
+    pub cd: Option<u32>,
     /// The running test's log file name; `None` for `""`.
     pub run: Option<String>,
     /// The length and CRC32 of the history as the watch sends it
@@ -653,6 +672,19 @@ pub struct State {
     /// first; `None` from a watch app without it (or an `sn` that isn't
     /// up to [`MAX_NONCE_DIGITS`] digits).
     pub sn: Option<String>,
+    /// The watch's battery when it said this (`bat` and `chg`, from
+    /// 0.0.30); `None` from a watch app without them (or a `bat` that isn't
+    /// 0 to 100).
+    pub battery: Option<Battery>,
+}
+
+/// The watch's battery, as a `state` says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Battery {
+    /// How full, 0 to 100.
+    pub percent: u8,
+    /// On its charger (`chg` `"1"`).
+    pub charging: bool,
 }
 
 /// A `log` event: a piece of a file asked for with [`get_line`].
@@ -977,12 +1009,26 @@ pub fn parse_event(extras: &BTreeMap<String, String>) -> Result<WatchEvent, Refu
                 tm: extras.get("tm").and_then(|v| tm_text(v)),
                 mt: flag(extras, "mt"),
                 mw: flag(extras, "mw"),
+                cd: extras
+                    .get("cd")
+                    .and_then(|v| small(v, MAX_COUNTDOWN as u8))
+                    .map(u32::from)
+                    .filter(|&n| n > 0),
                 sn: extras
                     .get("sn")
                     .filter(|n| {
                         n.len() <= MAX_NONCE_DIGITS && n.bytes().all(|b| b.is_ascii_digit())
                     })
                     .cloned(),
+                battery: extras
+                    .get("bat")
+                    .filter(|v| v.len() <= 3)
+                    .and_then(|v| unsigned(v))
+                    .filter(|&n| n <= 100)
+                    .map(|n| Battery {
+                        percent: n as u8,
+                        charging: extras.get("chg").is_some_and(|c| c == "1"),
+                    }),
             }))
         }
         "live" => match get("st")? {
@@ -1459,7 +1505,7 @@ mod tests {
         );
         assert_eq!(
             start_line(18, Prog::custom(8.5, 0.25).unwrap(), true, 99),
-            "\u{10}GB({\"t\":\"beeptest-start\",\"m\":18,\"p\":[8.5,0.25],\"gps\":true,\"cd\":10})\n"
+            "\u{10}GB({\"t\":\"beeptest-start\",\"m\":18,\"p\":[8.5,0.25],\"gps\":true,\"cd\":60})\n"
         );
         // A custom table: its text, as a JSON string.
         let table = Prog::parse_text("t8.5x7;9x8;9.5x8").unwrap();
@@ -1592,12 +1638,39 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_battery() {
+        let with = |bat: Option<&str>, chg: Option<&str>| {
+            let mut s = state();
+            for (key, v) in [("bat", bat), ("chg", chg)] {
+                if let Some(v) = v {
+                    s.insert(key.into(), v.into());
+                }
+            }
+            match parse_event(&s) {
+                Ok(WatchEvent::State(s)) => s.battery.map(|b| (b.percent, b.charging)),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(with(Some("82"), Some("0")), Some((82, false)));
+        assert_eq!(with(Some("100"), Some("1")), Some((100, true)));
+        assert_eq!(with(Some("0"), None), Some((0, false)));
+        // A watch app from before it, or a level that isn't one: none, and
+        // the rest of the state still counts.
+        assert_eq!(with(None, None), None);
+        for junk in ["", "101", "-1", "8.5", "NaN"] {
+            assert_eq!(with(Some(junk), Some("1")), None, "{junk:?}");
+        }
+        assert!(EXTRAS.contains(&"bat") && EXTRAS.contains(&"chg"));
+    }
+
+    #[test]
     fn reads_events() {
         assert_eq!(
             parse_event(&state()),
             Ok(WatchEvent::State(State {
                 mt: None,
                 mw: None,
+                cd: None,
                 version: "0.0.6".into(),
                 m: 20,
                 gps: false,
@@ -1610,6 +1683,7 @@ mod tests {
                 del: vec!["beeptest.1781085600.csv".into(), "beeptest.2.csv".into()],
                 n: None,
                 sn: None,
+                battery: None,
                 live: false,
                 presets: 3,
                 table: false,
@@ -2265,7 +2339,7 @@ mod tests {
         }
     }
 
-    /// 0.0.30 says `pause` "1": it pauses a test when asked, and says so in
+    /// 0.0.31 says `pause` "1": it pauses a test when asked, and says so in
     /// `live`'s `ps`.
     #[test]
     fn pause_in_state_its_lines_and_its_answer() {
@@ -2334,6 +2408,34 @@ mod tests {
             late_line(true, false),
             "\u{10}GB({\"t\":\"beeptest-set\",\"mt\":true,\"mw\":false})\n"
         );
+    }
+
+    /// 0.0.29's countdown: `state`'s `cd`, and the line that sets it.
+    #[test]
+    fn the_countdown_in_state_and_its_line() {
+        let mut s = state();
+        let cd = |e: &BTreeMap<String, String>| match parse_event(e) {
+            Ok(WatchEvent::State(st)) => st.cd,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(cd(&s), None, "a watch app without it");
+        for (v, want) in [
+            ("1", Some(1)),
+            ("60", Some(60)),
+            ("0", None),
+            ("61", None),
+            ("", None),
+            ("3.5", None),
+        ] {
+            s.insert("cd".into(), v.into());
+            assert_eq!(cd(&s), want, "{v:?}");
+        }
+        assert_eq!(
+            cd_line(10),
+            "\u{10}GB({\"t\":\"beeptest-set\",\"cd\":10})\n"
+        );
+        assert_eq!((cd_line(0), cd_line(99)), (cd_line(1), cd_line(60)));
+        assert!(start_line(20, Prog::STANDARD, false, 45).contains("\"cd\":45"));
     }
 
     /// 0.0.15's turn detection: `state`'s `miss` (Auto stop, 0 to 5),

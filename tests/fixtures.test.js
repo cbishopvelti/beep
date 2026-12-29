@@ -350,6 +350,7 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
       if (m.gps !== undefined) assert.eq(state.gps, String(m.gps), "GPS: " + line);
       if (m.p !== undefined) assert.eq(state.p, text(m.p), "the speeds: " + line);
       if (m.miss !== undefined) assert.eq(state.miss, String(m.miss), "Auto stop: " + line);
+      if (m.t == "beeptest-set" && m.cd !== undefined) assert.eq(state.cd, String(m.cd), "Countdown: " + line);
       if (m.tm !== undefined) assert.eq(state.tm, String(m.tm), "Treadmill: " + line);
       // the phone's name for the change, said back from then on
       if (m.sn !== undefined) named = m.sn;

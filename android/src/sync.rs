@@ -228,6 +228,9 @@ pub enum Input {
     /// The user changed how Auto stop counts: late beeps in the whole test
     /// (`mt`), warnings only (`mw`). Saved and sent as Auto stop is.
     SetLate { mt: bool, mw: bool },
+    /// The user set the countdown before a test (1 to
+    /// [`link::MAX_COUNTDOWN`] s). Saved and sent as Auto stop is.
+    SetCountdown(u32),
     /// For the phone's test (`crate::run`): Start, Stop, the Test page
     /// showing, a frame.
     Test(run::Input),
@@ -412,6 +415,7 @@ struct Flying {
     miss: Option<i64>,
     tm: Option<i64>,
     late: Option<i64>,
+    cd: Option<i64>,
 }
 
 /// The settings' bits in [`Engine::sns`].
@@ -421,6 +425,7 @@ const GPS: u8 = 4;
 const MISS: u8 = 8;
 const TM: u8 = 16;
 const LATE: u8 = 32;
+const CD: u8 = 64;
 
 /// How a `state` bears on a pending setting, by the `sn` it says
 /// ([`link::State::sn`]).
@@ -461,6 +466,7 @@ struct Sent {
     miss: Vec<u8>,
     tm: Vec<u32>,
     late: Vec<(bool, bool)>,
+    cd: Vec<u32>,
 }
 
 /// Notes `v` as sent, once.
@@ -497,6 +503,9 @@ impl Sent {
         }
         if !pending.late {
             self.late.clear();
+        }
+        if !pending.cd {
+            self.cd.clear();
         }
     }
 }
@@ -617,6 +626,7 @@ impl Engine {
             Input::SetMiss(miss) => self.set_miss(store, miss, &mut out),
             Input::SetTreadmill(tm) => self.set_tm(store, tm, &mut out),
             Input::SetLate { mt, mw } => self.set_late(store, mt, mw, &mut out),
+            Input::SetCountdown(cd) => self.set_cd(store, cd, &mut out),
             Input::Opened | Input::SyncNow => self.ask(store, now_ms, &mut out),
             Input::LinkConnected => {
                 self.ask(store, now_ms, &mut out);
@@ -977,6 +987,30 @@ impl Engine {
         }
     }
 
+    /// The countdown ([`Input::SetCountdown`]): saved and pending, and
+    /// sent to a watch that has it.
+    fn set_cd(&mut self, store: &Store, cd: u32, out: &mut Output) {
+        let (mut set, mut pending) = store.test_settings_pending();
+        let cd = cd.clamp(1, link::MAX_COUNTDOWN);
+        if set.cd == cd && !pending.cd {
+            return;
+        }
+        set.cd = cd;
+        pending.cd = true;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+        let watch = store.watch_state();
+        self.flying.cd = None;
+        if watch.cd.is_some() {
+            self.flying.cd = self.push_set(watch.sn.is_some(), CD, link::cd_line(cd), out);
+            note(&mut self.sent.cd, cd);
+            self.set_tries = 1;
+        }
+    }
+
     /// Treadmill mode ([`Input::SetTreadmill`]): saved and pending, and
     /// sent to a watch that has it.
     fn set_tm(&mut self, store: &Store, tm: u32, out: &mut Output) {
@@ -1223,7 +1257,22 @@ impl Engine {
             }
             None => None,
         };
-        if (m, gps, p, miss, tm, late) != (None, None, None, None, None, None) && !given_up {
+        let cd = match s.cd {
+            Some(wc) => field(
+                &mut pending.cd,
+                &mut set.cd,
+                wc,
+                before.cd,
+                &self.sent.cd,
+                answer(flying.cd, CD),
+                given_up,
+                true,
+            ),
+            None => None,
+        };
+        if (m, gps, p, miss, tm, late, cd) != (None, None, None, None, None, None, None)
+            && !given_up
+        {
             // (The value went before, with an earlier `sn`: that one
             // stays its first.)
             if (m, gps, p) != (None, None, None) {
@@ -1256,6 +1305,11 @@ impl Engine {
                 note(&mut self.sent.late, (mt, mw));
                 self.flying.late = self.flying.late.or(sn);
             }
+            if let Some(cd) = cd {
+                let sn = self.push_set(named, CD, link::cd_line(cd), out);
+                note(&mut self.sent.cd, cd);
+                self.flying.cd = self.flying.cd.or(sn);
+            }
             // (A watch that says `sn` answers each: no tries to count.)
             if !named {
                 self.set_tries += 1;
@@ -1269,11 +1323,13 @@ impl Engine {
             miss: self.flying.miss.filter(|_| pending.miss),
             tm: self.flying.tm.filter(|_| pending.tm),
             late: self.flying.late.filter(|_| pending.late),
+            cd: self.flying.cd.filter(|_| pending.cd),
         };
         if !(Pending {
             miss: pending.miss && s.miss.is_some(),
             tm: pending.tm && s.tm.is_some(),
             late: pending.late && s.mt.is_some() && s.mw.is_some(),
+            cd: pending.cd && s.cd.is_some(),
             ..pending
         })
         .any()
@@ -1399,7 +1455,9 @@ impl Engine {
             tm: s.tm,
             mt: s.mt,
             mw: s.mw,
+            cd: s.cd,
             sn: s.sn.clone(),
+            battery: s.battery,
         };
         if let Err(e) = store.save_watch_state(&saved) {
             warn("save", "watch.json", &e);
@@ -1778,6 +1836,7 @@ mod tests {
         Input::Watch(WatchEvent::State(State {
             mt: None,
             mw: None,
+            cd: None,
             version: "0.0.6".into(),
             m: 20,
             gps: false,
@@ -1787,6 +1846,7 @@ mod tests {
             del: del.iter().map(|s| s.to_string()).collect(),
             n: n.map(str::to_string),
             sn: None,
+            battery: None,
             live: false,
             presets: 3,
             table: false,
@@ -2784,6 +2844,44 @@ mod tests {
         assert!(!t.store.test_settings_pending().1.any());
         // The watch's state keeps it.
         assert_eq!(t.store.watch_state().miss, Some(1));
+    }
+
+    /// A `state` with countdown `cd` (`None`: a watch app without it).
+    fn says_cd(cd: Option<u32>) -> Input {
+        let Input::Watch(WatchEvent::State(s)) = says(20, false, Some(Prog::STANDARD), true) else {
+            unreachable!()
+        };
+        Input::Watch(WatchEvent::State(State { cd, ..s }))
+    }
+
+    #[test]
+    fn the_countdown_goes_to_the_watch_and_comes_from_it_and_waits_for_an_older_one() {
+        let mut t = T::new();
+        let sets = |lines: &[String]| lines.iter().any(|l| l.contains("beeptest-set"));
+        assert_eq!(t.store.test_settings().cd, link::COUNTDOWN);
+        // The watch's becomes the phone's while none is pending.
+        t.go(says_cd(Some(5)));
+        assert_eq!(t.store.test_settings().cd, 5);
+        // Changed on the phone: sent, pending until the watch says it.
+        assert_eq!(t.go(Input::SetCountdown(20)), [link::cd_line(20)]);
+        assert!(t.store.test_settings_pending().1.cd);
+        assert!(t.go(says_cd(Some(5))).contains(&link::cd_line(20)));
+        assert!(!sets(&t.go(says_cd(Some(20)))));
+        assert!(!t.store.test_settings_pending().1.any());
+        assert_eq!(t.store.watch_state().cd, Some(20));
+        // Changed on the watch since.
+        t.go(says_cd(Some(8)));
+        assert_eq!(t.store.test_settings().cd, 8);
+        // Kept in range.
+        assert_eq!(t.go(Input::SetCountdown(0)), [link::cd_line(1)]);
+        assert_eq!(t.go(Input::SetCountdown(500)), [link::cd_line(60)]);
+        // A watch app without it: nothing sent, kept for its update.
+        t.go(says_cd(Some(60)));
+        t.go(says_cd(None));
+        assert!(t.go(Input::SetCountdown(30)).is_empty());
+        assert!(!sets(&t.go(says_cd(None))));
+        assert_eq!(t.store.test_settings().cd, 30);
+        assert!(t.go(says_cd(Some(3))).contains(&link::cd_line(30)));
     }
 
     /// A `state` with Auto stop counting `mt`, `mw` (`None`: a watch app

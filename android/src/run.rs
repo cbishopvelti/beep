@@ -14,7 +14,7 @@
 //! phone's monotonic clock in seconds ([`Clock::mono`]), which
 //! `crate::platform` gives as the seconds since the process started. A test
 //! is a timeline: its start (`t` = 0) on that clock, counted down to from a
-//! few seconds before ([`COUNTDOWN_S`]). Where the test is (level, shuttle,
+//! few seconds before ([`TestSettings::cd`]). Where the test is (level, shuttle,
 //! time left in it, speed, distance) is worked out from the tables
 //! (`crate::tables`) at each frame, and so are the cues: each shuttle's
 //! start, each level's (two beeps), the end, each whole second of the
@@ -47,7 +47,7 @@
 //! and picks up again when the watch is heard.
 //!
 //! - **Starting from the phone**: Start begins the countdown at once (the
-//!   start [`COUNTDOWN_S`] from now) and sends `beeptest-start` to a watch
+//!   start [`TestSettings::cd`] s from now) and sends `beeptest-start` to a watch
 //!   whose last `state` had `live`. With a watch that takes
 //!   `beeptest-shift` (`state`'s `shift`) the test keeps the phone's time,
 //!   and the watch is asked to move its start to it ([`Align`]); if that
@@ -140,7 +140,8 @@ const TELL_S: f64 = 2.0;
 /// A test paused this long is forgotten: it ends, as of the pause, s (the
 /// watch's own, lib.js `PAUSE_MAX`, is as long).
 pub const PAUSE_MAX_S: f64 = 3600.0;
-/// The countdown of a test started on the phone, s.
+/// The countdown before a test until one is chosen, s
+/// ([`TestSettings::cd`]).
 pub const COUNTDOWN_S: f64 = link::COUNTDOWN as f64;
 /// How fast the page's clock catches up with a better idea of when the
 /// test starts (the watch's answer to Start, a `live` that came quicker
@@ -1329,18 +1330,25 @@ impl Run {
         }
         let (p, gps) = (settings.p, settings.gps);
         let m = tables::course_for(settings.m, p);
+        let mut cd = settings.cd;
         // (A watch whose app hasn't got these, the police test on 0.0.7
         // say, isn't asked: its test wouldn't be this one.)
         let with = if can_live(watch) && watch.takes(m, p) {
             // (The watch turns the live link on with it, as with `-stop`:
             // the repeats keep their time, if they're going.)
-            out.lines.push(link::start_line(m, p, gps, link::COUNTDOWN));
+            // (A watch app without the setting takes no longer a countdown:
+            // the phone's is that then too, so they start together.)
+            if watch.cd.is_none() {
+                cd = cd.min(link::OLD_MAX_COUNTDOWN);
+            }
+            out.lines.push(link::start_line(m, p, gps, cd));
             self.live_sent.get_or_insert(now.mono);
             With::Joining { since: now.mono }
         } else {
             With::Alone
         };
-        let mut test = Test::new(m, p, gps, now.mono + COUNTDOWN_S, with, now);
+        let mut test = Test::new(m, p, gps, now.mono + f64::from(cd), with, now);
+        test.countdown = f64::from(cd);
         test.from_phone = true;
         // On a treadmill there are no turns to see.
         test.tm = if settings.treadmill() { settings.tm } else { 0 };
@@ -1706,7 +1714,7 @@ impl Run {
                 now,
             );
             test.anchored = true;
-            test.countdown = COUNTDOWN_S.max(-r.t);
+            test.countdown = f64::from(watch.cd.unwrap_or(link::COUNTDOWN)).max(-r.t);
             if let Some(ps) = r.ps {
                 test.pauses = ps.n;
                 test.paused = ps.at.map(|t| Pause { t });
@@ -1772,7 +1780,7 @@ impl Run {
             anchored: false,
             from_phone: false,
             t: 0.0,
-            countdown: COUNTDOWN_S,
+            countdown: f64::from(settings.cd),
             level: 1,
             shuttle: 0,
             shuttles: tables::shuttles(settings.m, settings.p)[0],
@@ -2121,6 +2129,47 @@ mod tests {
             late: None,
             tm: 0,
         }))
+    }
+
+    /// Settings' Countdown: the phone's ticks, the watch's start and the
+    /// ring all go by it; a watch app without it takes 10 s at most, and a
+    /// test started on the watch has the watch's.
+    #[test]
+    fn the_countdown_is_the_settings() {
+        // (the watch's `cd`, the setting, what it comes to; no watch)
+        for (watch, live, set, want) in [
+            (Some(3), true, 1, 1),
+            (Some(3), true, 25, 25),
+            (None, true, 25, 10),
+            (None, true, 7, 7),
+            (None, false, 60, 60),
+        ] {
+            let mut t = T::new(live);
+            t.watch.cd = watch;
+            t.settings.cd = set;
+            assert_eq!(t.snap().countdown, f64::from(set), "ready");
+            let out = t.go(Input::Start);
+            if live {
+                let line = link::start_line(20, Prog::STANDARD, false, want);
+                assert_eq!(out.lines[0], line);
+            }
+            let s = t.snap();
+            assert_eq!(
+                (s.t, s.countdown, s.dur),
+                (-f64::from(want), f64::from(want), f64::from(want))
+            );
+            let mut cues = out.cues;
+            let end = t.now + f64::from(want) + 0.05;
+            cues.extend(t.frames(end, 0.05).into_iter().map(|(_, c)| c));
+            assert_eq!(cues.len(), want as usize + 1, "{cues:?}");
+            assert_eq!(cues.pop(), Some(Cue::Level));
+            assert!(cues.iter().all(|c| *c == Cue::Tick), "{cues:?}");
+        }
+        let mut t = T::new(true);
+        t.watch.cd = Some(20);
+        t.go(run_event(-12.0, 0));
+        let s = t.snap();
+        assert_eq!((s.t, s.countdown), (-12.0, 20.0));
     }
 
     #[test]
@@ -4722,7 +4771,7 @@ mod tests {
         );
     }
 
-    /// A watch app that can't pause (before 0.0.30) isn't told: its test
+    /// A watch app that can't pause (before 0.0.31) isn't told: its test
     /// runs on, so the phone can only rejoin it.
     #[test]
     fn with_a_watch_that_cant_pause_only_rejoin_goes_on() {

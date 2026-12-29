@@ -136,6 +136,8 @@ fn phone_lines() -> String {
         // Auto stop warning only, in the whole test, then as at first.
         link::late_line(true, true),
         link::late_line(false, false),
+        // The countdown (a start's own `cd` goes before it).
+        link::cd_line(10),
         // A's score edited (it recorded 7.3: 5.2), and the edit taken off.
         link::edit_line(A, Some(five_two())),
         link::edit_line(A, None),
@@ -454,7 +456,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run, w.miss, w.tm),
         (
-            Some("0.0.30"),
+            Some("0.0.31"),
             Some(15),
             Some(true),
             None,
@@ -463,6 +465,14 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
         )
     );
     assert_eq!((w.mt, w.mw), (Some(false), Some(false)));
+    // The emulator's battery: empty, and on its charger.
+    assert_eq!(
+        w.battery,
+        Some(link::Battery {
+            percent: 0,
+            charging: true
+        })
+    );
     // The speeds: the exchange sets p 1, which a watch without the Speeds
     // setting ignores (its states have no p), and one with it says.
     let ps: Vec<Option<Prog>> = events

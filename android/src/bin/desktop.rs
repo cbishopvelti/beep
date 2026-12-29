@@ -70,6 +70,7 @@
 //!   number above 1 is the whole `tm` setting (its options too).
 //! - `BEEP_AUTO_STOP`: how Settings' Auto stop counts, as Settings would:
 //!   `test` (late beeps in the whole test) or `warn` (warnings only).
+//! - `BEEP_COUNTDOWN`: Settings' Countdown, s.
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
 //! - `BEEP_NOTICE=off`: Android hides the test's notification (Technical
 //!   settings says Hidden, with Allow).
@@ -159,7 +160,7 @@ fn main() -> eframe::Result {
                     s.m,
                     s.p,
                     s.gps,
-                    -(run::COUNTDOWN_S - 0.1),
+                    -(f64::from(s.cd) - 0.1),
                 ))
             } else if running && page == "test-police" {
                 Some(FakeWatch::new(&store, 15, Prog::POLICE, false, past_5_4()))
@@ -265,6 +266,12 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             mw: true,
         }),
         _ => {}
+    }
+    if let Some(cd) = std::env::var("BEEP_COUNTDOWN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        platform::dispatch(Input::SetCountdown(cd));
     }
     if let Ok(h) = std::env::var("BEEP_HEART") {
         use beep_android::heart::{self, Heart};
