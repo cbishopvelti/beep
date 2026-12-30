@@ -74,6 +74,9 @@
 //! - `BEEP_AUTO_STOP`: how Settings' Auto stop counts, as Settings would:
 //!   `test` (late beeps in the whole test) or `warn` (warnings only).
 //! - `BEEP_COUNTDOWN`: Settings' Countdown, s.
+//! - `BEEP_DAYS`: with `--demo`, more tests on 20 m at the standard speeds,
+//!   as "days ago:shuttles" (`0:66,3:70`: today's best and the last day's
+//!   on the Test page's rings).
 //! - `BEEP_THEME`: `light` or `dark` (saved, as Settings would).
 //! - `BEEP_NOTICE=off`: Android hides the test's notification (Technical
 //!   settings says Hidden, with Allow).
@@ -119,6 +122,16 @@ fn main() -> eframe::Result {
         if let Err(e) = beep_android::ui::demo::fill(&dir, beep_android::health::now_s(), running) {
             eprintln!("can't fill {}: {e}", dir.display());
             std::process::exit(1);
+        }
+        if let Ok(days) = std::env::var("BEEP_DAYS") {
+            let added = beep_android::store::Store::open(&dir).and_then(|store| {
+                let now = beep_android::health::now_s();
+                beep_android::ui::demo::add_days(&store, now, &days)
+            });
+            if let Err(e) = added {
+                eprintln!("can't add {days}: {e}");
+                std::process::exit(1);
+            }
         }
     }
     let size = std::env::var("BEEP_SIZE")

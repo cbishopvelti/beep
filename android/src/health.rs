@@ -92,6 +92,14 @@ pub fn local(unix_s: i64) -> Option<Local> {
     })
 }
 
+/// A day on the calendar: year, month (1 to 12), day, in order of time.
+pub type Day = (i32, u32, u32);
+
+/// The day `unix_s` is on, in the phone's time zone.
+pub fn local_day(unix_s: i64) -> Option<Day> {
+    local(unix_s).map(|t| (t.year, t.month, t.day))
+}
+
 /// The months as the pages write them.
 pub const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",

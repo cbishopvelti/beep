@@ -291,6 +291,9 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
         told[0].starts_with("\x10GB({\"t\":\"beeptest-pause\",\"n\":1,\"at\":83."),
         "{told:?}"
     );
+    // (The watch paused 0.3 s before it says so, and however long this
+    // machine takes from here: it's by the clock on the wall.)
+    let heard = std::time::Instant::now();
     live_paused(&f, 83.4, 151, "1:83.10");
     assert!(harness.query_by_label("Pause").is_none());
     harness.get_by_label("Paused at");
@@ -310,13 +313,24 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     hold(&mut harness, "Delete hold", 0.5);
     wait(&mut harness, 0.8);
     assert_eq!(phase(), Phase::Running);
+    // The menu's button, which Delete goes round, is the menu's however long
+    // it's held.
+    hold(&mut harness, "Menu", 1.5);
+    wait(&mut harness, 0.8);
+    assert_eq!(phase(), Phase::Running);
+    assert!(sent("beeptest-stop").is_empty());
     assert!(sent("beeptest-stop").is_empty());
     // Resume: from where it was, the watch's start moved by the pause.
     harness.get_by_label_contains("Resume at").click();
     wait(&mut harness, 0.1);
     let told = sent("beeptest-resume");
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("\"n\":1,\"d\":0."), "{told:?}");
+    let d: f64 = told[0]
+        .split_once("\"n\":1,\"d\":")
+        .and_then(|(_, d)| d.split([',', '}']).next()?.parse().ok())
+        .unwrap_or_else(|| panic!("{told:?}"));
+    let most = 0.3 + heard.elapsed().as_secs_f64();
+    assert!(d >= 0.3 && d <= most + 0.01, "{told:?}, of {most}");
     harness.get_by_label_contains("Level 2 of 10, shuttle 3/8, ");
     harness.get_by_label("Pause");
     live_paused(&f, 83.4, 151, "1:");

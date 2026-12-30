@@ -121,3 +121,60 @@ fn a_vertical_drag_leaves_it_a_tap_on_the_scrim_shuts_it_and_rows_still_open() {
     assert_eq!(harness.state().page(), &Page::Settings);
     assert!(is_shut(&harness));
 }
+
+#[test]
+fn on_the_test_page_its_button_is_in_the_rings_corner_and_scrolls_with_them() {
+    let mut harness = Harness::builder()
+        .with_size([411.0, 400.0])
+        .with_step_dt(1.0 / 60.0)
+        .build_state(|ctx, app: &mut App| app.show(ctx), App::new(store()));
+    harness.state_mut().open(Page::Results);
+    harness.run_steps(3);
+    let place = harness.get_by_label("Menu").rect();
+    harness.state_mut().open(Page::Test);
+    harness.run_steps(3);
+    // In the corner, its three lines (22 by 16.5) as far from the top as from
+    // the left, a little higher than on the other pages; a tap opens the menu, and starts no
+    // test, though the ring's square is under it.
+    let menu = harness.get_by_label("Menu").rect();
+    let lines = egui::Rect::from_center_size(menu.center(), Vec2::new(22.0, 16.5));
+    assert!((lines.left() - lines.top()).abs() < 0.5, "{lines:?}");
+    assert_eq!(menu.left(), place.left());
+    assert!(menu.top() < place.top());
+    let place = menu;
+    let at = menu.right_bottom() - Vec2::splat(3.0);
+    harness.drag_at(at);
+    harness.drop_at(at);
+    harness.run_steps(60);
+    assert_eq!(harness.state().back_step(), Some(Back::Menu));
+    // The same button over the menu shuts it.
+    let both: Vec<egui::Rect> = harness
+        .query_all_by_label("Menu")
+        .map(|n| n.rect())
+        .collect();
+    assert_eq!(both, [place, place]);
+    harness.drag_at(place.center());
+    harness.drop_at(place.center());
+    harness.run_steps(60);
+    assert!(is_shut(&harness));
+    assert_eq!(harness.state().page(), &Page::Test);
+
+    // Scrolled a little, it opens the menu with its button on the screen.
+    harness.hover_at(Pos2::new(205.0, 300.0));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: Vec2::new(0.0, -15.0),
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(60);
+    let menu = harness.get_by_label("Menu").rect();
+    assert!(menu.top() < place.top() - 10.0, "{menu:?} from {place:?}");
+    harness.drag_at(menu.center());
+    harness.drop_at(menu.center());
+    harness.run_steps(60);
+    assert_eq!(harness.state().back_step(), Some(Back::Menu));
+    let tops: Vec<f32> = (harness.query_all_by_label("Menu"))
+        .map(|n| n.rect().top())
+        .collect();
+    assert!(tops.contains(&place.top()), "{tops:?}");
+}

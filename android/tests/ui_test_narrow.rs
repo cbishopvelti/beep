@@ -69,13 +69,24 @@ fn nothing_overlaps(harness: &Harness<'_, App>, width: f32, case: &str) {
             Some((words, n.rect()))
         })
         .collect();
-    assert!(leaves.len() > 5, "{case}: {leaves:?}");
+    assert!(leaves.len() > 4, "{case}: {leaves:?}");
     for (i, (w, r)) in leaves.iter().enumerate() {
         assert!(
             r.left() >= -0.5 && r.right() <= width + 0.5,
             "{case}: {w:?} {r:?} is off the screen"
         );
         for (v, s) in &leaves[i + 1..] {
+            // Start's square has the menu's button in its corner, but the
+            // ring in it, all that takes a tap, is clear of it.
+            if w == "Start" && v == "Menu" {
+                let away = (s.right_bottom() - r.center()).length();
+                assert!(away >= r.width() / 2.0, "{case}: {r:?} is over {v:?} {s:?}");
+                continue;
+            }
+            // Delete goes round it (`ring_buttons.rs`'s tests).
+            if w == "Delete hold" && v == "Menu" {
+                continue;
+            }
             assert!(
                 !r.shrink(0.5).intersects(s.shrink(0.5)),
                 "{case}: {w:?} {r:?} is over {v:?} {s:?}"
@@ -114,7 +125,10 @@ fn the_test_page_fits_small_phones_with_large_text() {
         let case = |state: &str| format!("{width} wide, text at {scale}, {state}");
 
         assert_eq!(phase(), Phase::Ready);
-        harness.get_by_label("Start");
+        // No title over the rings: they start by the top of the screen.
+        assert!(harness.query_by_label("Test").is_none());
+        let start = harness.get_by_label("Start").rect();
+        assert!(start.top() <= 34.0, "{}: {start:?}", case("ready"));
         nothing_overlaps(&harness, width, &case("ready"));
 
         platform::dispatch(Input::Test(run::Input::Start));

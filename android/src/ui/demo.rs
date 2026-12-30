@@ -63,6 +63,22 @@ pub fn share_dots(store: &Store, now_s: i64) -> io::Result<()> {
     Ok(())
 }
 
+/// Adds tests on days of their own, on 20 m at the standard speeds:
+/// `days` is a list of "days ago:shuttles completed", "0:66,3:70".
+pub fn add_days(store: &Store, now_s: i64, days: &str) -> io::Result<()> {
+    let tests = days.split(',').filter_map(|d| {
+        let (ago, shuttles) = d.split_once(':')?;
+        Some((ago.parse::<i64>().ok()?, shuttles.parse::<u32>().ok()?))
+    });
+    for (i, (ago, shuttles)) in tests.enumerate() {
+        let start = now_s - ago * 86_400 - i as i64;
+        let (log, mut entry) = test_log(start, 20, STD, shuttles, false, 90 + i as u64);
+        entry.f = crate::run::phone_log_name(start * 1000);
+        store.add_phone_result(&entry, &log)?;
+    }
+    Ok(())
+}
+
 /// A small deterministic noise, so the demo looks the same each time.
 struct Noise(u64);
 
