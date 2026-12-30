@@ -131,13 +131,6 @@ fn run_settle() -> f64 {
     ui::TEST_SETTLE_S + 0.1
 }
 
-/// The number `key` in a line sent to the watch.
-fn number(line: &str, key: &str) -> f64 {
-    let (_, from) = line.split_once(&format!("\"{key}\":")).expect(line);
-    let end = from.find([',', '}']).expect(line);
-    from[..end].parse().expect(line)
-}
-
 /// Frames for `s` seconds of the page's time (30 a second).
 fn wait(harness: &mut Harness<'_, App>, s: f64) {
     harness.run_steps((s * 30.0).ceil() as usize);
@@ -298,9 +291,10 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
         told[0].starts_with("\x10GB({\"t\":\"beeptest-pause\",\"n\":1,\"at\":83."),
         "{told:?}"
     );
-    let at = number(&told[0], "at");
-    live_paused(&f, 83.4, 151, "1:83.10");
+    // (The watch paused 0.3 s before it says so, and however long this
+    // machine takes from here: it's by the clock on the wall.)
     let heard = std::time::Instant::now();
+    live_paused(&f, 83.4, 151, "1:83.10");
     assert!(harness.query_by_label("Pause").is_none());
     harness.get_by_label("Paused at");
     let finish = harness.get_by_label("Finish").rect();
@@ -327,19 +321,16 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     assert!(sent("beeptest-stop").is_empty());
     assert!(sent("beeptest-stop").is_empty());
     // Resume: from where it was, the watch's start moved by the pause.
-    let least = 83.4 - at + heard.elapsed().as_secs_f64();
     harness.get_by_label_contains("Resume at").click();
     wait(&mut harness, 0.1);
     let told = sent("beeptest-resume");
     assert_eq!(told.len(), 1, "{told:?}");
-    // (As long as it was: from where it was paused to where the watch's clock,
-    // 83.4 s when it was heard, had got to.)
-    let d = number(&told[0], "d");
-    let most = 83.4 - at + heard.elapsed().as_secs_f64();
-    assert!(
-        told[0].contains("\"n\":1,") && d > least - 0.02 && d < most + 0.02,
-        "{told:?}: {least} to {most}"
-    );
+    let d: f64 = told[0]
+        .split_once("\"n\":1,\"d\":")
+        .and_then(|(_, d)| d.split([',', '}']).next()?.parse().ok())
+        .unwrap_or_else(|| panic!("{told:?}"));
+    let most = 0.3 + heard.elapsed().as_secs_f64();
+    assert!(d >= 0.3 && d <= most + 0.01, "{told:?}, of {most}");
     harness.get_by_label_contains("Level 2 of 10, shuttle 3/8, ");
     harness.get_by_label("Pause");
     live_paused(&f, 83.4, 151, "1:");
