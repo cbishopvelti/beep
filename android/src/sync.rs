@@ -1395,15 +1395,7 @@ impl Engine {
             edits,
             at: now_ms,
         });
-        self.asked_ms = Some(now_ms);
-        if self.transfer.is_none()
-            || !matches!(
-                self.progress,
-                Progress::History { .. } | Progress::Logs { .. }
-            )
-        {
-            self.progress = Progress::Asking { since_ms: now_ms };
-        }
+        self.asking(now_ms);
     }
 
     /// `beeptest-sync`, with the pending tombstones. A fetch under way
@@ -1411,6 +1403,12 @@ impl Engine {
     fn ask(&mut self, store: &Store, now_ms: i64, out: &mut Output) {
         out.lines
             .push(link::sync_line(&store.pending_deletes(), None));
+        self.asking(now_ms);
+    }
+
+    /// A `beeptest-sync` has gone: the page says it's asking, unless a
+    /// fetch is under way.
+    fn asking(&mut self, now_ms: i64) {
         self.asked_ms = Some(now_ms);
         if self.transfer.is_none()
             || !matches!(

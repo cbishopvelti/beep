@@ -719,13 +719,7 @@ pub(crate) fn stepper(
     (more, can_more): (&str, bool),
 ) -> Option<Change> {
     const TALL: f32 = 40.0;
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let width = |t: &str| {
-        ui.painter()
-            .layout_no_wrap(t.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
-            .size()
-            .x
-    };
+    let width = |t: &str| super::body_width(ui, t);
     // The box fits the longest number ("000") and the unit's room the
     // longest unit, so the boxes line up and the buttons don't move.
     let box_w = width(if number.tenths { "00.0" } else { "000" }).max(width(number.hint)) + 12.0;
@@ -786,13 +780,7 @@ pub(crate) fn stepper(
 /// number typed, as [`number_box`].
 pub(crate) fn number_row(ui: &mut egui::Ui, label: &str, number: Number) -> Option<u32> {
     const TALL: f32 = 40.0;
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let width = |t: &str| {
-        ui.painter()
-            .layout_no_wrap(t.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
-            .size()
-            .x
-    };
+    let width = |t: &str| super::body_width(ui, t);
     let box_w = width(if number.tenths { "00.0" } else { "000" }).max(width(number.hint)) + 12.0;
     let mut change = None;
     ui.horizontal(|ui| {
@@ -839,19 +827,7 @@ fn number_box(ui: &mut egui::Ui, number: Number, width: f32, label: egui::Id) ->
         crate::ime::number(id);
     }
     let response = out.response.labelled_by(label);
-    // An outline, so it reads as a box to type into on either theme: the
-    // accent while it has focus.
-    let stroke = if response.has_focus() {
-        egui::Stroke::new(1.5_f32, super::ACCENT)
-    } else {
-        egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color().gamma_multiply(0.6))
-    };
-    ui.painter().rect_stroke(
-        response.rect,
-        ui.visuals().widgets.inactive.corner_radius,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
+    super::outline(ui, &response);
     if number.focus {
         response.request_focus();
         response.scroll_to_me(None);

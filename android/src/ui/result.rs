@@ -211,19 +211,7 @@ fn note_box(app: &mut App, ui: &mut egui::Ui, r: &TestResult) {
             .margin(egui::Margin::symmetric(6, 6))
             .show(ui);
         let response = out.response;
-        // An outline, so it reads as a box to type into on either theme:
-        // the accent while it has focus (as Settings' heart rate boxes).
-        let stroke = if response.has_focus() {
-            egui::Stroke::new(1.5_f32, super::ACCENT)
-        } else {
-            egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color().gamma_multiply(0.6))
-        };
-        ui.painter().rect_stroke(
-            response.rect,
-            ui.visuals().widgets.inactive.corner_radius,
-            stroke,
-            egui::StrokeKind::Inside,
-        );
+        super::outline(ui, &response);
         response.widget_info(|| egui::WidgetInfo {
             label: Some("Notes".to_owned()),
             ..egui::WidgetInfo::text_edit(ui.is_enabled(), &text, &text, NOTE_HINT)

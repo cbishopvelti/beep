@@ -547,21 +547,7 @@ pub fn layout(ring: Ring, marks: &[Mark], font: &Measure<'_>) -> Vec<Placed> {
         };
         let middle = (m.at + to) / 2.0;
         let flipped = !text.is_empty() && middle > 0.25 && middle < 0.75;
-        let glyphs = text
-            .chars()
-            .zip(edges.windows(2))
-            .filter(|(ch, _)| !ch.is_whitespace())
-            .map(|(ch, e)| {
-                let along = (e[0] + e[1]) / 2.0 / per_turn;
-                let turn = if flipped { to - along } else { from + along };
-                Glyph {
-                    ch,
-                    turn,
-                    angle: TAU * turn + if flipped { PI } else { 0.0 },
-                    size: Vec2::new(e[1] - e[0], font.height),
-                }
-            })
-            .collect();
+        let glyphs = glyphs(&text, &edges, (from, to), flipped, per_turn, font.height);
         out.push(Placed {
             at: m.at,
             text,
@@ -869,26 +855,41 @@ pub fn numbers(ring: Ring, font: &Measure<'_>, taken: &[(f32, f32)]) -> Vec<Numb
                 return None;
             }
             let flipped = mid > 0.25 && mid < 0.75;
-            let glyphs = text
-                .chars()
-                .zip(edges.windows(2))
-                .map(|(ch, e)| {
-                    let along = (e[0] + e[1]) / 2.0 / per_turn;
-                    let turn = if flipped { to - along } else { from + along };
-                    Glyph {
-                        ch,
-                        turn,
-                        angle: TAU * turn + if flipped { PI } else { 0.0 },
-                        size: Vec2::new(e[1] - e[0], font.height),
-                    }
-                })
-                .collect();
+            let glyphs = glyphs(&text, &edges, (from, to), flipped, per_turn, font.height);
             Some(Number {
                 n,
                 from,
                 to,
                 glyphs,
             })
+        })
+        .collect()
+}
+
+/// `text` (its characters' left edges and width in `edges`) set round the
+/// ring from turn `from` to `to`, `per_turn` points to a turn; `flipped`
+/// runs it the other way, to read upright at the bottom. Spaces are left
+/// out.
+fn glyphs(
+    text: &str,
+    edges: &[f32],
+    (from, to): (f32, f32),
+    flipped: bool,
+    per_turn: f32,
+    height: f32,
+) -> Vec<Glyph> {
+    text.chars()
+        .zip(edges.windows(2))
+        .filter(|(ch, _)| !ch.is_whitespace())
+        .map(|(ch, e)| {
+            let along = (e[0] + e[1]) / 2.0 / per_turn;
+            let turn = if flipped { to - along } else { from + along };
+            Glyph {
+                ch,
+                turn,
+                angle: TAU * turn + if flipped { PI } else { 0.0 },
+                size: Vec2::new(e[1] - e[0], height),
+            }
         })
         .collect()
 }

@@ -1977,7 +1977,7 @@ fn remove_if_there(path: &Path) -> io::Result<()> {
 }
 
 /// The JSON object in `path`; empty if it's missing or isn't one.
-fn read_object(path: &Path) -> Map<String, Value> {
+pub(crate) fn read_object(path: &Path) -> Map<String, Value> {
     std::fs::read(path)
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
