@@ -1237,13 +1237,7 @@ fn stepper(
     (more, can_more): (&str, bool),
 ) -> i32 {
     const TALL: f32 = 40.0;
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let width = |t: &str| {
-        ui.painter()
-            .layout_no_wrap(t.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
-            .size()
-            .x
-    };
+    let width = |t: &str| super::body_width(ui, t);
     // The value's room: its longest ("100 m", "14.0 km/h"), so the
     // buttons don't move as it changes.
     let value_w = width("00.00 kmh").max(width(value)) + 8.0;

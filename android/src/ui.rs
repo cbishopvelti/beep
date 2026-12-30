@@ -1292,6 +1292,15 @@ pub fn set_text_sizes(ctx: &egui::Context, scale: f32) {
     });
 }
 
+/// How wide `text` is on one line of body text.
+pub(crate) fn body_width(ui: &egui::Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    ui.painter()
+        .layout_no_wrap(text.to_owned(), font, egui::Color32::PLACEHOLDER)
+        .size()
+        .x
+}
+
 /// An outline round a text box's `response`, so it reads as a box to type
 /// into on either theme: the accent while it has focus.
 pub(crate) fn outline(ui: &egui::Ui, response: &egui::Response) {
