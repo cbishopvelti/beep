@@ -39,9 +39,9 @@ const WORDS: f32 = 0.043;
 const WORDS_MIN: f32 = 7.0;
 /// The room the words keep from the button's edge, points.
 const PAD: f32 = 4.0;
-/// How far the middle of the words is from the ring, of the way to the
-/// corner.
-const WORDS_AT: f32 = 0.25;
+/// How far the middle of the words is from the tile's edge along the ring, as
+/// a fraction of the rings' size: the same on every button (Chris, 30 Dec).
+const WORDS_AT: f32 = 0.055;
 /// How far from the middle of the menu's button (the three lines, 22 across)
 /// a tile goes round it, and how round its two corners there are, points.
 const MENU_R: f32 = 20.0;
@@ -152,7 +152,10 @@ impl Tile {
         let size = if round {
             Vec2::new(arm(half.x, half.y), arm(half.y, half.x))
         } else {
-            Vec2::splat(d * TILE.1)
+            // (As much longer as its corner is farther from the rings than
+            // the bottom ones, so it goes as far along the ring.)
+            let farther = half.min_elem() - (d / 2.0 + OVER);
+            Vec2::splat(d * TILE.1 + farther.max(0.0))
         };
         // The circle that touches the arm's end, the space's edge and the
         // ring: found by halving, the rounder the nearer to the ring.
@@ -352,12 +355,7 @@ impl Tile {
         let end = self.half - self.size;
         let from = end.y.atan2(across(self.r, end.y));
         let to = across(self.r, end.x).atan2(end.x);
-        let corner = self.half.length() - self.curve * (2.0_f32.sqrt() - 1.0);
-        let r = match self.menu {
-            // Half way to the menu's button.
-            Some(m) => (self.r + m.length() - MENU_R) / 2.0,
-            None => self.r + WORDS_AT * (corner - self.r).min(self.size.length() / 2.0),
-        };
+        let r = self.r + WORDS_AT * 2.0 * (self.r - GAP);
         (
             r,
             (self.corner.way() * Vec2::angled((from + to) / 2.0)).angle(),
@@ -879,6 +877,10 @@ mod tests {
                 // The other corners are as they were.
                 let other = Tile::new(Corner::TopRight, (corner, d), round);
                 assert_eq!(other.round_menu(Some(menu)), other);
+                // Its words are as far from the ring as all the others'.
+                let bottom = Tile::new(Corner::BottomLeft, (half, d), round);
+                assert_eq!(tile.middle().0, other.middle().0);
+                assert_eq!(tile.middle().0, bottom.middle().0);
                 let points: Vec<Pos2> = outline.iter().map(|p| p.to_pos2()).collect();
                 if tile.menu.is_some() {
                     assert!(

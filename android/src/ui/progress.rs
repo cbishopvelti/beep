@@ -149,11 +149,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 app.results.picked = f;
             }
             if types.len() < 2 {
-                let items: Vec<_> = series
-                    .iter()
-                    .map(|s| (s.color, chart::kind_label(s.kind())))
-                    .collect();
-                chart::legend(ui, &items);
+                chart::series_legend(ui, &series);
             }
         }
     });

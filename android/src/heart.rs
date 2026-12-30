@@ -179,14 +179,7 @@ fn path(store: &Store) -> PathBuf {
 }
 
 fn read(store: &Store) -> Map<String, Value> {
-    std::fs::read(path(store))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| match v {
-            Value::Object(o) => Some(o),
-            _ => None,
-        })
-        .unwrap_or_default()
+    store::read_object(&path(store))
 }
 
 fn number(o: &Map<String, Value>, key: &str, (lo, hi): (u32, u32)) -> Option<u32> {

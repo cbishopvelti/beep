@@ -64,7 +64,9 @@
 //! inside it as a spoke, as a role's standard is, among theirs when they're on
 //! (`ring_text::pb_mark`). It turns green once the test reaches it (done,
 //! by the score). A best past the levels the ring shows appears when the
-//! ring grows to its level.
+//! ring grows to its level. So are the best of today, "Today 8.8", and the
+//! best of the last day before today with a test of this type, "Last 9.1"
+//! ([`bests`]; Chris, 30 Dec); a test just done counts in today's.
 //!
 //! With Settings' "Police role levels on the rings" on (with any test; it
 //! goes on by itself when the UK police test is chosen), the police roles'
@@ -532,6 +534,23 @@ pub(crate) fn personal_best(view: &super::View, s: &Snapshot) -> Option<Point> {
     Some(view.result(f)?.entry.point())
 }
 
+/// The runner's own bests on the test `s` shows ([`personal_best`]'s
+/// type), on the day `today` ([`crate::health::local_day`]): of all time,
+/// of that day, and of the last day before it with a test of this type.
+pub(crate) fn bests(
+    view: &super::View,
+    s: &Snapshot,
+    today: Option<crate::health::Day>,
+) -> ring_text::Bests {
+    let kind = (s.m, s.p, crate::link::tm_kind(s.tm));
+    let days = today.zip(view.days.get(&kind));
+    ring_text::Bests {
+        pb: personal_best(view, s),
+        today: days.and_then(|(today, days)| days.get(&today).copied()),
+        last: days.and_then(|(today, days)| Some(*days.range(..today).next_back()?.1)),
+    }
+}
+
 /// Draws the page.
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let s = platform::test_snapshot(&app.view.watch, &app.view.settings);
@@ -564,7 +583,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             heard: trail.heard() && heart.max.is_some(),
             top: super::heart::band_top(trail.peak_percent(heart)),
         };
-        let pb = personal_best(&app.view, &s);
+        let today = crate::health::local_day(crate::health::now_s());
+        let bests = bests(&app.view, &s, today);
         rings(
             ui,
             &s,
@@ -572,7 +592,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             app.menu_button,
             (&buttons, app.view.settings.round),
             (settled, &mut held),
-            (&labels, pb),
+            (&labels, bests),
             &pulse,
         )
     };
@@ -1301,8 +1321,8 @@ pub(crate) struct Pulse<'a> {
 /// `n` levels or more ([`level_segments`]), with the targets `labels` on
 /// them (the police roles' standards with Settings' "Police role levels on
 /// the rings", and the runner's own: `crate::targets`), with any test, the
-/// runner's personal best `pb` on the whole test's ring
-/// ([`personal_best`]), and the runner's heart (`pulse`) in their
+/// runner's own `bests` on the whole test's ring
+/// ([`bests`]), and the runner's heart (`pulse`) in their
 /// colours and the whole test's height while it runs: true when the ring
 /// was tapped while `tappable` (ready: the ring is Start). The `menu`'s
 /// button is in their top left corner, which the button there goes round
@@ -1315,7 +1335,7 @@ fn rings(
     menu: Option<egui::Rect>,
     (buttons, round): (&[(Act, Button)], bool),
     (settled, held): (bool, &mut Option<f64>),
-    (labels, pb): (&[crate::targets::Label], Option<Point>),
+    (labels, bests): (&[crate::targets::Label], ring_text::Bests),
     pulse: &Pulse<'_>,
 ) -> (bool, Option<Act>, bool) {
     let width = ui.available_width();
@@ -1487,7 +1507,6 @@ fn rings(
         })
         .collect();
     let size = ring_text::font_size(g.w);
-    let spoke_size = ring_text::spoke_font_size(g.room);
     let ring_font = FontId::proportional(size.unwrap_or(ring_text::FONT_MIN));
     let ring_height = painter.fonts_mut(|f| f.row_height(&ring_font));
     let ring_edges = |t: &str| painter.fonts_mut(|f| ring_text::edges(f, t, ring_font.clone()));
@@ -1496,25 +1515,35 @@ fn rings(
         height: ring_height,
         edges: &ring_edges,
     };
-    let labels = {
-        let font = FontId::proportional(spoke_size.unwrap_or(ring_text::FONT_MIN));
-        let height = painter.fonts_mut(|f| f.row_height(&font));
+    let avoid = avoid(d, &lines, &mut |t, font| {
+        painter.layout_no_wrap(t, font, text)
+    });
+    // The labels, as large as they can be without more of them being cut
+    // than at the smallest.
+    let labels = ring_text::largest(g.w, g.room, |size, spoke_size| {
+        let font = FontId::proportional(size.unwrap_or(ring_text::FONT_MIN));
+        let spoke_font = FontId::proportional(spoke_size.unwrap_or(ring_text::FONT_MIN));
+        let (height, spoke_height) =
+            painter.fonts_mut(|f| (f.row_height(&font), f.row_height(&spoke_font)));
         let edges = |t: &str| painter.fonts_mut(|f| ring_text::edges(f, t, font.clone()));
-        let spoke = ring_text::Measure {
-            size: spoke_size,
+        let spoke_edges =
+            |t: &str| painter.fonts_mut(|f| ring_text::edges(f, t, spoke_font.clone()));
+        let font = ring_text::Measure {
+            size,
             height,
             edges: &edges,
         };
-        let avoid = avoid(d, &lines, &mut |t, font| {
-            painter.layout_no_wrap(t, font, text)
-        });
         let middle = ring_text::Middle {
             room: g.room,
-            font: &spoke,
+            font: &ring_text::Measure {
+                size: spoke_size,
+                height: spoke_height,
+                edges: &spoke_edges,
+            },
             avoid: &avoid,
         };
-        ring_text::place(labels, s, pb, outer, inner, &measure, &middle)
-    };
+        ring_text::place(labels, s, bests, outer, inner, &font, &middle)
+    });
     // Each segment's number, where no label or label's tick is: the
     // shuttles' on the outer ring, the levels' on the innermost.
     let shuttle_numbers = ring_text::numbers(
@@ -1622,7 +1651,8 @@ fn rings(
     if let Some(f) = &faded {
         mark(outer.r, f.level_mark(outer.seg));
     }
-    ring_text::paint(&painter, c, (outer.r, outer.w), &labels.outer, size, &|t| {
+    // What's under the lettering on the level's ring.
+    let under_level = |t| {
         under(
             outer,
             false,
@@ -1633,25 +1663,22 @@ fn rings(
             1.0,
             t,
         )
-    });
+    };
+    ring_text::paint(
+        &painter,
+        c,
+        (outer.r, outer.w),
+        &labels.outer,
+        labels.size,
+        &under_level,
+    );
     ring_text::paint_glyphs(
         &painter,
         c,
         outer.r,
         shuttle_numbers.iter().flat_map(|n| &n.glyphs),
         size,
-        &|t| {
-            under(
-                outer,
-                false,
-                level_color,
-                level_fill,
-                &level_span,
-                &closed,
-                1.0,
-                t,
-            )
-        },
+        &under_level,
         ring_text::PLAIN_INK,
         NUMBER_INK,
     );
@@ -1690,7 +1717,7 @@ fn rings(
         c,
         (inner.r, inner.w),
         &labels.inner,
-        spoke_size,
+        labels.spoke_size,
         &|t| under(inner, true, test_color, test_fill, &test_span, &[], 1.0, t),
         (text, weak),
         (
@@ -1792,14 +1819,17 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
     };
     match s.phase {
         Phase::Ready => vec![
-            line("Start".into(), -0.02, 0.17, true, false),
+            // (Narrow, for the labels beside it: the runner's bests are
+            // often at nine o'clock.)
+            line("Start".into(), -0.05, 0.13, true, false),
+            line("level 1".into(), 0.075, 0.055, false, true),
             line(
                 if s.treadmill() {
-                    format!("level 1 · {}", treadmill_words(s, 1))
+                    treadmill_words(s, 1)
                 } else {
-                    format!("level 1 · {} kmh", tables::speed_text_for(s.speed, s.p))
+                    format!("{} kmh", tables::speed_text_for(s.speed, s.p))
                 },
-                0.13,
+                0.145,
                 0.055,
                 false,
                 true,
@@ -2356,7 +2386,7 @@ mod tests {
         // support" came and went as it counted.)
         for d in [240.0, 288.0, 340.0] {
             let g = geometry(d);
-            let size = ring_text::spoke_font_size(g.room);
+            let size = ring_text::spoke_font_size(g.room).map(|s| s * ring_text::SPOKE_LEAST);
             let font = FontId::proportional(size.unwrap_or(ring_text::FONT_MIN));
             let height = ctx.fonts_mut(|f| f.row_height(&font));
             let edges = |t: &str| ctx.fonts_mut(|f| ring_text::edges(f, t, font.clone()));
@@ -2497,6 +2527,55 @@ mod tests {
             late: None,
             tm: 0,
         }
+    }
+
+    #[test]
+    fn todays_best_and_the_last_days_are_of_the_test_type_being_run() {
+        use crate::store::{LogState, TestResult};
+        let now = 1_795_000_000;
+        let result = |days: i64, m, l| TestResult {
+            entry: Entry {
+                t: (now - days * 86_400) * 1000,
+                d: l * 160,
+                ..entry(m, Prog::STANDARD, l)
+            },
+            log: LogState::Complete,
+            edited: None,
+            note: String::new(),
+        };
+        let best = |results: &[TestResult], m| {
+            let view = super::super::View {
+                days: super::super::day_bests(results),
+                ..Default::default()
+            };
+            let s = Snapshot {
+                m,
+                p: Prog::STANDARD,
+                ..snap(Phase::Ready)
+            };
+            let b = bests(&view, &s, crate::health::local_day(now));
+            (
+                b.today.map(|p| p.score.level),
+                b.last.map(|p| p.score.level),
+            )
+        };
+        // The best of each day, whichever order they were run in; the last
+        // day's, not a better one's before it; none of another type's.
+        let all = [
+            result(0, 20, 5),
+            result(0, 20, 7),
+            result(0, 20, 6),
+            result(2, 20, 8),
+            result(2, 20, 4),
+            result(3, 20, 11),
+            result(1, 15, 9),
+        ];
+        assert_eq!(best(&all, 20), (Some(7), Some(8)));
+        assert_eq!(best(&all, 15), (None, Some(9)));
+        assert_eq!(best(&all, 18), (None, None));
+        // The first day: nothing before it. One dated tomorrow is neither.
+        assert_eq!(best(&all[..3], 20), (Some(7), None));
+        assert_eq!(best(&[result(-1, 20, 7)], 20), (None, None));
     }
 
     #[test]
