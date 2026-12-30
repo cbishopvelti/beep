@@ -4,16 +4,18 @@
 //! (`platform::take_sent`): the page tells the watch it's showing and when
 //! it goes; Start is the ring, and a double tap starts one test; the
 //! countdown's Cancel; a test on the watch is followed, with its heart rate
-//! and the level's speed, kept on screen and drawn every frame; Stop & save
-//! (a double tap doesn't open what's next), and Cancel, which asks first; a
+//! and the level's speed, kept on screen and drawn every frame; its one
+//! button is Pause, and then Resume (from where it was paused), Rejoin
+//! (where it'd be by now), Finish (a double tap doesn't open what's next)
+//! and Delete, which is held; a
 //! watch app too old for the live link says so with the update button, and
 //! the phone runs the test alone and keeps its result, which opens from
-//! "See the result" and is marked as run on the phone; Back mid-test shows
+//! "See the result" and is marked as run on the phone; leaving a finished
+//! test's page brings a new one; Back mid-test shows
 //! it running on Results, with the way back to it. A file of its own:
 //! the process has one store and one engine (`platform::open`).
 
 use beep_android::run::{self, Phase};
-use beep_android::sync::Input;
 use beep_android::ui::{App, Page};
 use beep_android::{health, platform, ui, watch_app};
 use egui_kittest::Harness;
@@ -30,6 +32,11 @@ fn extras(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// The watch's `live` for its test `f`, `t` s in, with a heart rate.
 fn live_run(f: &str, t: f64, bpm: u32) {
+    live_paused(f, t, bpm, "");
+}
+
+/// The same, `ps` what it says of its pauses.
+fn live_paused(f: &str, t: f64, bpm: u32, ps: &str) {
     platform::from_watch(&extras(&[
         ("event", "live"),
         ("st", "run"),
@@ -40,6 +47,7 @@ fn live_run(f: &str, t: f64, bpm: u32) {
         ("t", &format!("{t:.2}")),
         ("bpm", &bpm.to_string()),
         ("gs", ""),
+        ("ps", ps),
     ]));
 }
 
@@ -69,6 +77,7 @@ fn watch_says(v: &str, live: bool) {
     ]);
     if live {
         e.insert("live".into(), "1".into());
+        e.insert("pause".into(), "1".into());
     }
     platform::from_watch(&e);
 }
@@ -93,6 +102,27 @@ fn double_tap(harness: &mut Harness<'_, App>, at: egui::Pos2) {
         harness.drag_at(at);
         harness.drop_at(at);
     }
+    harness.step();
+}
+
+/// A finger held down on `label` for `s` seconds, as a
+/// touch screen says it: egui lets go of what a finger is on after 0.8 s.
+fn hold(harness: &mut Harness<'_, App>, label: &str, s: f64) {
+    let at = harness.get_by_label(label).rect().center();
+    let touch = |phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: at,
+        force: None,
+    };
+    harness.event(touch(egui::TouchPhase::Start));
+    harness.hover_at(at);
+    harness.drag_at(at);
+    wait(harness, s);
+    harness.event(touch(egui::TouchPhase::End));
+    harness.drop_at(at);
+    harness.event(egui::Event::PointerGone);
     harness.step();
 }
 
@@ -150,6 +180,12 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     wait(&mut harness, 0.5);
     assert_eq!(sent("beeptest-live").len(), 1);
 
+    // The empty corners beside the ring aren't Start.
+    let corner = harness.get_by_label("Start").rect().left_bottom() + egui::vec2(8.0, -8.0);
+    harness.drag_at(corner);
+    harness.drop_at(corner);
+    wait(&mut harness, 0.2);
+    assert_eq!(phase(), Phase::Ready);
     // A double tap on Start: one test, one beeptest-start.
     let ring = harness.get_by_label("Start").rect().center();
     double_tap(&mut harness, ring);
@@ -219,34 +255,90 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     harness.get_by_label("♥ 151 bpm");
     harness.get_by_label("9.0 kmh");
     harness.get_by_label("9.5 kmh");
-    // Cancel and Stop & save stay at the foot of the screen, side by side,
-    // however long the page is over them.
+    // Its one button is Pause, in the corner at the rings' bottom right,
+    // over the box.
     let screen = harness.ctx.content_rect();
-    let cancel = harness.get_by_label("Cancel").rect();
-    let stop = harness.get_by_label("Stop & save").rect();
-    assert!(screen.contains_rect(cancel) && screen.contains_rect(stop));
-    assert!(cancel.right() < stop.left() && cancel.top() == stop.top());
-    assert!(
-        screen.bottom() - stop.bottom() < 40.0,
-        "{stop:?} in {screen:?}"
-    );
+    let pause = harness.get_by_label("Pause").rect();
+    assert!(pause.height() >= 48.0 && pause.width() >= 48.0, "{pause:?}");
+    let rings = harness
+        .get_by_label_contains("Level 2 of 10, shuttle")
+        .rect();
+    assert!(pause.right() > rings.right() && pause.bottom() > rings.bottom());
+    assert!(pause.right() <= screen.right());
+    assert!(pause.bottom() < level.top(), "{pause:?} over {level:?}");
+    for gone in ["Cancel", "Finish", "Delete hold"] {
+        assert!(harness.query_by_label(gone).is_none(), "{gone}");
+    }
     assert!(platform::screen_kept_on());
     harness.step();
     assert!(harness.ctx.has_requested_repaint(), "every frame");
-    // Cancel asks first: Keep going keeps it.
+    // Pause: the watch is told, and Pause becomes Finish, Delete and two
+    // ways on, each saying where from.
     wait(&mut harness, run_settle());
-    harness.get_by_label("Cancel").click();
+    let words = |s: &Harness<'_, App>, what: &str| {
+        s.get_by_label_contains(what)
+            .accesskit_node()
+            .label()
+            .unwrap()
+            .to_string()
+    };
+    harness.get_by_label("Pause").click();
+    wait(&mut harness, 0.1);
+    assert_eq!(phase(), Phase::Running);
+    let told = sent("beeptest-pause");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].starts_with("\x10GB({\"t\":\"beeptest-pause\",\"n\":1,\"at\":83."),
+        "{told:?}"
+    );
+    live_paused(&f, 83.4, 151, "1:83.10");
+    assert!(harness.query_by_label("Pause").is_none());
+    harness.get_by_label("Paused at");
+    let finish = harness.get_by_label("Finish").rect();
+    let delete = harness.get_by_label("Delete hold").rect();
+    assert!(delete.center().x < finish.center().x);
+    assert_eq!(words(&harness, "Resume at"), "Resume at 2.3");
+    let resume = harness.get_by_label_contains("Resume at").rect();
+    let rejoin = harness.get_by_label_contains("Rejoin at").rect();
+    assert!(resume.center().x < rejoin.center().x && finish.top() < resume.top());
+    assert_eq!(rejoin, pause, "in its place");
+    assert!(platform::screen_kept_on(), "paused, it's still a test");
+    // A tap on Delete does nothing, nor does half a second.
+    wait(&mut harness, run_settle());
+    harness.get_by_label("Delete hold").click();
     wait(&mut harness, 0.2);
-    harness.get_by_label("Cancel this test?");
-    harness.get_by_label("Keep going").click();
-    wait(&mut harness, 0.2);
-    assert!(harness.query_by_label("Cancel this test?").is_none());
+    hold(&mut harness, "Delete hold", 0.5);
+    wait(&mut harness, 0.8);
     assert_eq!(phase(), Phase::Running);
     assert!(sent("beeptest-stop").is_empty());
-    // A double tap on Stop & save: stopped and saved, and the second tap
-    // doesn't go on to the next thing (the result, or a new test).
-    let stop = harness.get_by_label("Stop & save").rect().center();
-    double_tap(&mut harness, stop);
+    // Resume: from where it was, the watch's start moved by the pause.
+    harness.get_by_label_contains("Resume at").click();
+    wait(&mut harness, 0.1);
+    let told = sent("beeptest-resume");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("\"n\":1,\"d\":0."), "{told:?}");
+    harness.get_by_label_contains("Level 2 of 10, shuttle 3/8, ");
+    harness.get_by_label("Pause");
+    live_paused(&f, 83.4, 151, "1:");
+    // Paused and rejoined: nothing moved.
+    wait(&mut harness, run_settle());
+    harness.get_by_label("Pause").click();
+    wait(&mut harness, run_settle());
+    harness.get_by_label_contains("Rejoin at").click();
+    wait(&mut harness, 0.1);
+    assert_eq!(
+        sent("beeptest-resume"),
+        ["\x10GB({\"t\":\"beeptest-resume\",\"n\":2,\"d\":0.00})\n"]
+    );
+    live_paused(&f, 84.0, 151, "2:");
+    // Paused again; a double tap on Finish: stopped and saved, and the
+    // second tap doesn't go on to the next thing (the result, or a new
+    // test).
+    wait(&mut harness, run_settle());
+    harness.get_by_label("Pause").click();
+    wait(&mut harness, run_settle());
+    let finish = harness.get_by_label("Finish").rect().center();
+    double_tap(&mut harness, finish);
     wait(&mut harness, 0.1);
     assert_eq!(phase(), Phase::Done);
     assert_eq!(harness.state().page(), &Page::Test);
@@ -268,13 +360,13 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     wait(&mut harness, 0.2);
     assert_eq!(phase(), Phase::Ready);
 
-    // Another of the watch's, cancelled from here after asking.
+    // Another of the watch's, deleted from here by holding Delete.
     let f = format!("beeptest.{}.csv", health::now_s() + 2);
     live_run(&f, 20.0, 120);
     wait(&mut harness, run_settle());
-    harness.get_by_label("Cancel").click();
-    wait(&mut harness, 0.2);
-    harness.get_by_label("Cancel the test").click();
+    harness.get_by_label("Pause").click();
+    wait(&mut harness, run_settle());
+    hold(&mut harness, "Delete hold", 1.1);
     wait(&mut harness, 0.2);
     assert_eq!(phase(), Phase::Ready);
     assert_eq!(
@@ -307,7 +399,9 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     wait(&mut harness, run_settle());
     harness.get_by_label("♥ -- bpm");
     harness.get_by_label_contains("Level 1 of 10, shuttle 1/7, ");
-    harness.get_by_label("Stop & save").click();
+    harness.get_by_label("Pause").click();
+    wait(&mut harness, run_settle());
+    harness.get_by_label("Finish").click();
     wait(&mut harness, 0.2);
     assert_eq!(phase(), Phase::Done);
     harness.get_by_label("Run on the phone alone, and saved here, with no heart rate.");
@@ -325,12 +419,10 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     wait(&mut harness, 0.2);
     assert_eq!(harness.state().page(), &Page::Results);
     harness.get_by_label_contains("Run on the phone, no heart rate");
-    // Back to the page: the result still shows until New test.
+    // Back to the page: a new test, not the one that's over (Chris, 29 Dec).
     harness.state_mut().open(Page::Test);
     wait(&mut harness, 0.2);
-    assert_eq!(phase(), Phase::Done);
-    platform::dispatch(Input::Test(run::Input::New));
-    wait(&mut harness, 0.2);
+    assert_eq!(phase(), Phase::Ready);
     harness.get_by_label("Start");
 
     // To Results in the middle of a test on the phone: it says it's running
@@ -354,12 +446,14 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     assert_eq!(harness.state().page(), &Page::Test);
     assert!(matches!(phase(), Phase::Countdown | Phase::Running));
     wait(&mut harness, run_settle());
-    harness.get_by_label("Cancel").click();
-    wait(&mut harness, 0.2);
-    if harness.query_by_label("Cancel the test").is_some() {
-        harness.get_by_label("Cancel the test").click();
-        wait(&mut harness, 0.2);
+    if phase() == Phase::Countdown {
+        harness.get_by_label("Cancel").click();
+    } else {
+        harness.get_by_label("Pause").click();
+        wait(&mut harness, run_settle());
+        hold(&mut harness, "Delete hold", 1.1);
     }
+    wait(&mut harness, 0.2);
     assert_eq!(phase(), Phase::Ready);
     harness.state_mut().open(Page::Results);
     wait(&mut harness, 0.2);

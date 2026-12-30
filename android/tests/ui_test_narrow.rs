@@ -137,6 +137,14 @@ fn the_test_page_fits_small_phones_with_large_text() {
         harness.get_by_label_contains(" s to the beep");
         nothing_overlaps(&harness, width, &case("running"));
 
+        platform::dispatch(Input::Test(run::Input::Pause));
+        harness.run_steps(3);
+        harness.get_by_label("Delete hold");
+        harness.get_by_label("Finish");
+        harness.get_by_label_contains("Resume at ");
+        harness.get_by_label_contains("Rejoin at ");
+        nothing_overlaps(&harness, width, &case("paused"));
+
         platform::dispatch(Input::Test(run::Input::Stop { cancel: false }));
         harness.run_steps(3);
         assert_eq!(phase(), Phase::Done);

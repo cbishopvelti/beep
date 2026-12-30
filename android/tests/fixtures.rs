@@ -153,7 +153,13 @@ fn phone_lines() -> String {
         link::stop_line(true),
         // The police test, saved after its start; 8.5, 9.0, 9.5... on
         // 18 m, cancelled in its countdown.
+        // (Paused twice as it starts: gone on with where it was paused, its
+        // start moved, and then where it is by then.)
         link::start_line(15, Prog::POLICE, false, link::COUNTDOWN),
+        link::pause_line(1, 0.5),
+        link::resume_line(1, 0.1),
+        link::pause_line(2, 0.6),
+        link::resume_line(2, 0.0),
         link::stop_line(false),
         link::start_line(18, Prog::Preset(4), false, link::COUNTDOWN),
         link::stop_line(true),
@@ -450,7 +456,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run, w.miss, w.tm),
         (
-            Some("0.0.32"),
+            Some("0.0.33"),
             Some(15),
             Some(true),
             None,
@@ -585,6 +591,7 @@ fn watch_lines_txt_live_events_are_read_as_the_watch_meant_them() {
             miss: Some(2),
             late: None,
             tm: 0,
+            ps: None,
         })
     };
     let run =
@@ -1022,6 +1029,7 @@ fn watch_lines_txt_has_a_police_test_run_to_its_end() {
             miss: Some(2),
             late: None,
             tm: 0,
+            ps: None,
         })]
     );
     // Through the phone's sync engine as they come: it asks for the new

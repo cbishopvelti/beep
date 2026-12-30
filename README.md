@@ -11,7 +11,8 @@ shuttle, a green bar for the shuttle (it fills over one shuttle and empties over
 empty at each buzz) and a blue one for the level, your heart rate and the target speed in
 km/h side by side, and the distance so far.
 Press the button for a menu: before a test it has the course, speeds, GPS speed and past
-results; during a test **Back to test**, **Stop & save** and **Cancel test**.
+results; during a test **Back to test**, **Stop & save** and **Cancel test**, and while it's
+paused from the phone app **Resume** and **Rejoin**.
 
 ## Install
 
@@ -397,13 +398,27 @@ it, cut short where the next one starts. The box under them has the level, the
 shuttle and the seconds to the next beep, then your heart rate, the level's
 speed (and your GPS speed, if the watch records it), the test's average, lowest and highest heart
 rate so far (each in its zone's colour), the distance and the time. Under the box is a graph of
-your heart rate through the test so far, with the levels marked, its line in the zones' colours. **Stop & save**
-ends the test and keeps it; **Cancel** throws it away (once it has started, it asks first). While a test runs the two stay at the foot of the screen, with the page scrolling over them. When it's over the page
-shows your result, with **See the result** and **New test**.
+your heart rate through the test so far, with the levels marked, its line in the zones' colours.
+
+The buttons are in the corners round the rings. In the countdown there's **Cancel**; while the test runs
+there's only **Pause**, which stops the beeps (and the watch's buzzes) and shows, one in each corner:
+
+* **Resume at 5.4**: goes on from where you paused, the next beep as far off as it was then.
+* **Rejoin at 6.2**: goes on from where the test would be by now if you had never paused it (the
+  number counts on while you wait).
+* **Finish**: ends the test and keeps it, with the score you had when you paused.
+* **Delete**, in red: throws the test away. Hold it for a second; a tap does nothing.
+
+If you've scrolled the rings off the screen, **Pause** is at the foot of it. A test left paused for an
+hour ends by itself, and is kept. A watch app from before 0.0.33 can't pause, so its test goes on
+buzzing: the phone says so, and only Rejoin and Finish go on from there. When a test is over the page
+shows your result, with **See the result** and **New test**; leave the page, and it's a new test when
+you come back.
 
 **In step with the watch** means the phone and the watch run the same test: Start on the phone
 opens Beep Test on the watch and starts its countdown with the phone's, a test started on the
-watch shows on the phone, and Stop & save or Cancel on either ends it on both. The watch keeps
+watch shows on the phone, and pausing it, or ending it on either, does so on both (a paused one can
+be resumed from the watch's menu too). The watch keeps
 the result and its heart rate log as usual, and they come over with the next sync. If the test
 ends on the watch while the phone isn't listening (the app in the background, or the watch out
 of range), the phone shows it as ended on the watch, and its score once the result has come
@@ -496,6 +511,8 @@ corrected on the phone only; the watch shows them.
   to be checked against its page: `android/src/police.rs` says which). With other speeds they're
   at the same level and shuttle of that test (5.4 is level 5, shuttle 4, of whatever you run),
   as a guide: it isn't the same effort as the police test's 5.4.
+* **Rounder test buttons** (on at first, in Technical settings): whether the buttons round the Test
+  page's rings have every corner as round as the outer one, or only that one.
 
 Distance, Speeds, GPS speed, Treadmill and Auto stop are the watch's settings too (Beep on the phone, Levels on
 the test ring and Police role levels on the rings are the phone's alone): a change goes to the watch straight away, and the section

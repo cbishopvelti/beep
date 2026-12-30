@@ -688,7 +688,7 @@ pub(crate) fn too_old(watch: &WatchState, set: &TestSettings) -> bool {
 /// sounds, shows and is recorded but not the test itself, each in a card
 /// under its heading: **Sounds** (Beep on the phone, Say at each new
 /// level), **Rings** (Test ring levels, Police role levels on the rings
-/// with the bell and the voice at each target), and **Recording** (Record
+/// with the bell and the voice at each target, Rounder test buttons), and **Recording** (Record
 /// GPS speed on the watch, and whether that isn't on the watch yet).
 /// The Sounds row about the notification a test shows while it runs.
 pub(crate) const NOTICE: &str = "Notification while a test runs";
@@ -752,6 +752,20 @@ pub(super) fn technical(app: &mut App, ui: &mut egui::Ui) {
         ring = ring_row(ui, stored.ring, best);
         let view = &mut app.view.settings;
         super::roles::row(ui, p, &mut view.roles, &mut view.bell, &mut view.say);
+        // (Chris, 29 Dec: both shapes look good, so a setting.)
+        if toggle::show(ui, &mut view.round, ROUND).changed() {
+            platform::dispatch(Input::SetRound(view.round));
+        }
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "The buttons round the rings have every corner as round as the outer one.",
+                )
+                .small()
+                .weak(),
+            )
+            .wrap(),
+        );
     });
     if beep_changed {
         platform::dispatch(Input::SetTest {
@@ -806,6 +820,9 @@ pub(super) fn technical(app: &mut App, ui: &mut egui::Ui) {
         });
     }
 }
+
+/// The Test page's buttons' shape, on Technical settings.
+pub(crate) const ROUND: &str = "Rounder test buttons";
 
 /// GPS speed's switch, on Technical settings.
 pub(crate) const GPS: &str = "Record GPS speed on the watch";

@@ -308,6 +308,8 @@ var cueAt;       // when (s since the start) the next cue is due
 // If nothing ran the test for longer than this (the watch was off, or it
 // crashed), it ended when the log did, not when it was found again.
 var GAP = 20; // seconds
+// A test paused this long is forgotten, and saved as of the pause.
+var PAUSE_MAX = 3600; // seconds
 // The seconds in the last test's name: a new one never has the same name
 // (a test cancelled and started again within a second), as the phone tells
 // tests apart by it.
@@ -387,8 +389,9 @@ function onSetTime(t) {
   if (!st || !d) return;
   st.start += d;
   write("clock," + d.toFixed(3) + "\n");
-  try { S.writeJSON(STATE, st); } catch (e) { }
+  save();
 }
+function save() { try { S.writeJSON(STATE, st); } catch (e) { } }
 
 // ---------- turn detection ----------
 // With misses set (st.ms, 1 to 5; 0 is off), the compass tells when the
@@ -428,7 +431,7 @@ function cdSet(v) { return typeof v == "number" && v >= 1 && v <= MAX_CD && v ==
 
 function onMag(r) {
   var t = getTime(), b = mag, s, i;
-  if (!st || !st.tn) return;
+  if (!st || !st.tn || paused()) return;
   // (after a buzz, only what came after it: a turn during a level's cue
   // is seen once the cue is over)
   if (t < quiet) { mag = undefined; return; }
@@ -567,6 +570,12 @@ function go() {
 // the phone isn't on a whole millisecond): it's not the countdown's again.
 function schedule(started) {
   var t = now();
+  // paused: nothing is due but giving up on it
+  if (paused()) {
+    cueAt = Infinity;
+    tBeep = setTimeout(function () { tBeep = undefined; stop(false); }, Math.max(0, st.pz + PAUSE_MAX - t) * 1000);
+    return;
+  }
   // the next whole second; a start being set up is on one, less the time
   // the setting up took
   if (t < 0 && !started) return countdown(Math.ceil(t - (arming ? 0.3 : 0.001)));
@@ -607,7 +616,7 @@ function run() {
   }
   log = S.open(st.file, "a");
   if (!setTime0) { setTime0 = global.setTime; global.setTime = onSetTime; }
-  if (now() >= 0) tLog = setInterval(logTick, 1000);
+  if (now() >= 0 && !paused()) tLog = setInterval(logTick, 1000);
   schedule();
   updateWidget();
 }
@@ -689,6 +698,65 @@ exports.shift = function (d) {
   return true;
 };
 
+// ---------- pausing ----------
+// While a test is paused (from the phone: sync.js, beeptest-pause) there are
+// no cues, no samples in its log and no turn detection, and it is where it
+// was: st.pz, s since the start. Its clock runs on underneath, so it can go
+// on either from there (the start moved by as long as the pause was) or
+// where it would be by now. st.pn: the last pause's number, as the phone
+// counts them (what "live" says it has heard).
+function paused() { return st.pz !== undefined; }
+// Where the test is, s since the start
+function reached() { return paused() ? st.pz : now(); }
+
+// n: the pause's number; at: when it was, s since the start (default now):
+// true if it's paused by this
+exports.pause = function (n, at) {
+  var t = st ? now() : -1;
+  if (!(t >= 0) || paused() || n <= st.pn) return false;
+  if (n) st.pn = n;
+  st.pz = at >= 0 && at < t + 1 ? at : t;
+  if (tBeep) clearTimeout(tBeep);
+  if (tLog) clearInterval(tLog);
+  tBeep = tLog = undefined;
+  schedule();
+  save();
+  emit("pause");
+  return true;
+};
+
+// The pause is over, the start moved d seconds later (0: the test is where
+// it would be without it; none: it goes on from where it was paused).
+// n: that pause's number, for one the watch never heard of (its d counts
+// all the same)
+exports.unpause = function (n, d) {
+  if (!st || !(paused() ? !(n < st.pn) : n > (st.pn || 0))) return false;
+  if (d === undefined) d = now() - st.pz;
+  if (!(d >= 0 && d <= PAUSE_MAX + 60)) return false;
+  if (n) st.pn = n;
+  delete st.pz;
+  if (d) {
+    st.start += d;
+    // to the export, a change of the clock
+    write("clock," + d.toFixed(3) + "\n");
+  }
+  var t = now(), T = st.tn;
+  if (T) {
+    // the runner may have turned any way: the next beep can't be told
+    T.u = position(st.m, t, st.p).total + 1;
+    T.sd = 0;
+    mag = undefined;
+  }
+  if (tBeep) clearTimeout(tBeep);
+  if (tLog) clearInterval(tLog);
+  tBeep = undefined;
+  tLog = setInterval(logTick, 1000);
+  save();
+  emit("unpause");
+  schedule();
+  return true;
+};
+
 // Resume a test after an app change (called from the boot file)
 exports.resume = function () {
   if (st) return true;
@@ -707,6 +775,12 @@ exports.resume = function () {
     st.alive = 0;
     try { S.writeJSON(STATE, st); } catch (e) { }
     return true;
+  }
+  if (paused()) {
+    if (t - st.pz < PAUSE_MAX) { run(); return true; }
+    log = S.open(st.file, "a");
+    stop(false);
+    return false;
   }
   // An app change saves the time it happened (on "kill"). Without a recent
   // one, the watch was off or crashed: see when the log stopped.
@@ -756,7 +830,7 @@ function cancel() {
 // (Espruino doesn't hoist functions in modules, so exports go after the definition.)
 function stop(completed, at, upTo) {
   if (!st) return;
-  var t = at !== undefined ? at : now();
+  var t = at !== undefined ? at : reached();
   if (!completed && !(t >= 0)) return cancel();
   halt();
   var p = position(st.m, t, st.p);
@@ -818,8 +892,9 @@ exports.active = function () { return !!st; };
 // Live status for the app and widget (t < 0 during the countdown)
 exports.status = function () {
   if (!st) return;
-  var t = now(), p = position(st.m, t, st.p);
+  var t = reached(), p = position(st.m, t, st.p);
   return {
+    paused: paused(),
     m: st.m, t: t, level: p.level, shuttle: p.shuttle, shuttles: p.of, next: p.next, up: p.up, alt: alt(st.p), p: st.p || 0,
     total: p.total, dist: p.total * st.m, speed: speed(p.level, st.p),
     left: p.nextAt - t, dur: p.nextAt - p.shuttleStart, bpm: hr.bpm,
@@ -832,7 +907,7 @@ exports.status = function () {
 exports.info = function () {
   if (!st) return;
   var t = now();
-  return { f: st.file, m: st.m, p: st.p, gps: st.gps, t: t, bpm: hr.bpm, gs: gps.speed, next: cueAt - t, turn: turnInfo(), tm: st.tm || 0 };
+  return { f: st.file, m: st.m, p: st.p, gps: st.gps, t: t, bpm: hr.bpm, gs: gps.speed, next: cueAt - t, turn: turnInfo(), tm: st.tm || 0, pn: st.pn, pz: st.pz };
 };
 
 exports.TESTS = TESTS;

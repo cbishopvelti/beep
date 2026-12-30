@@ -100,7 +100,8 @@
 //! **The test settings** ([`crate::store::TestSettings`]: course, speeds,
 //! GPS speed, Beep on the phone) are the phone's, set on its Settings page
 //! ([`Input::SetTest`]; Test ring levels with [`Input::SetRing`] and
-//! Police role levels on the rings with [`Input::SetRoles`], its bell with
+//! Police role levels on the rings with [`Input::SetRoles`], Rounder test
+//! buttons with [`Input::SetRound`], its bell with
 //! [`Input::SetBell`] and Say at each new level with [`Input::SetSay`], the
 //! phone's alone, as Beep on the phone is), and the watch's: a change goes
 //! to the watch at once
@@ -205,6 +206,10 @@ pub enum Input {
     /// saved with the test settings, the phone's alone (nothing goes to
     /// the watch).
     SetBell(bool),
+    /// The user turned Technical settings' "Rounder test buttons" on or
+    /// off: saved with the test settings, the phone's alone (nothing goes
+    /// to the watch).
+    SetRound(bool),
     /// The user added, changed or deleted one of their own targets in the
     /// Levels pop-up: all of them, as they are now (`crate::targets`),
     /// saved with the test settings, the phone's alone (nothing goes to
@@ -622,6 +627,7 @@ impl Engine {
             Input::SetRing(ring) => self.set_ring(store, ring, &mut out),
             Input::SetRoles(on) => self.set_roles(store, on, &mut out),
             Input::SetBell(on) => self.set_bell(store, on, &mut out),
+            Input::SetRound(on) => self.set_round(store, on, &mut out),
             Input::SetTargets(t) => self.set_targets(store, t, &mut out),
             Input::SetSay(say) => self.set_say(store, say, &mut out),
             Input::SetMiss(miss) => self.set_miss(store, miss, &mut out),
@@ -898,6 +904,21 @@ impl Engine {
             return;
         }
         set.bell = bell;
+        if let Err(e) = store.save_test_settings(&set, pending) {
+            warn("save", "test.json", &e);
+        }
+        self.cache = None;
+        out.changed = true;
+    }
+
+    /// Rounder test buttons ([`Input::SetRound`]): saved, with
+    /// what's pending for the watch as it was.
+    fn set_round(&mut self, store: &Store, round: bool, out: &mut Output) {
+        let (mut set, pending) = store.test_settings_pending();
+        if set.round == round {
+            return;
+        }
+        set.round = round;
         if let Err(e) = store.save_test_settings(&set, pending) {
             warn("save", "test.json", &e);
         }
@@ -1449,6 +1470,7 @@ impl Engine {
             alt: s.alt,
             edit: s.edit,
             shift: s.shift,
+            pause: s.pause,
             miss: s.miss,
             run: s.run.clone(),
             heard: Some(now_ms.div_euclid(1000)),
@@ -1853,6 +1875,7 @@ mod tests {
             alt: 0,
             edit: false,
             shift: false,
+            pause: true,
             miss: None,
             tm: None,
         }))
@@ -2717,6 +2740,7 @@ mod tests {
                     bpm: 140,
                     gs: None,
                     sh: None,
+                    ps: None,
                     miss: None,
                     late: None,
                     tm: 0,
@@ -3348,6 +3372,10 @@ mod tests {
         t.go(set(Some(20), None, None, None));
         t.go(says(20, true, Some(Prog::Preset(1)), false));
         assert!(!t.store.test_settings_pending().1.any());
+        // Rounder test buttons too: nothing sent, nothing pending.
+        assert!(t.go(Input::SetRound(false)).is_empty());
+        assert!(!t.store.test_settings().round);
+        assert!(!t.store.test_settings_pending().1.any());
         // And its bell: the same.
         assert!(t.store.test_settings().bell);
         assert!(t.go(Input::SetBell(false)).is_empty());
@@ -3831,6 +3859,7 @@ mod tests {
                 bpm: 95,
                 gs: None,
                 sh: None,
+                ps: None,
                 miss: None,
                 late: None,
                 tm: 0,
