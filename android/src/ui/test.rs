@@ -1230,8 +1230,8 @@ pub(crate) struct Pulse<'a> {
 /// ([`personal_best`]), and the runner's heart (`pulse`) in their
 /// colours and the whole test's height while it runs: true when the ring
 /// was tapped while `tappable` (ready: the ring is Start). The `menu`'s
-/// button is in their top left corner: while there's a button there too
-/// (Delete, paused) they move down, clear of it.
+/// button is in their top left corner, which the button there goes round
+/// (Delete, paused).
 #[allow(clippy::too_many_arguments)]
 fn rings(
     ui: &mut egui::Ui,
@@ -1247,15 +1247,6 @@ fn rings(
     let d = ring_size(width);
     // The rings, in a space with room in its corners for the buttons.
     let half = ring_buttons::corners(width, d);
-    let top = ui.cursor().min;
-    let down = menu
-        .filter(|m| {
-            buttons.iter().any(|(_, b)| b.corner == Corner::TopLeft)
-                && top.x + width / 2.0 - half.x < m.max.x + 4.0
-        })
-        .map_or(0.0, |m| (m.max.y + 4.0 - top.y).max(0.0));
-    let down = (ui.ctx()).animate_value_with_time(ui.id().with("rings_down"), down, 0.2);
-    ui.add_space(down);
     let (space, _) = ui.allocate_exact_size(Vec2::new(width, 2.0 * half.y), Sense::hover());
     let sense = if s.phase == Phase::Ready {
         Sense::click()
@@ -1585,7 +1576,15 @@ fn rings(
     }
     // The buttons, in the corners.
     let looks: Vec<Button> = buttons.iter().map(|(_, b)| b.clone()).collect();
-    let pressed = ring_buttons::show(ui, c, (half, d), (&looks, round), settled, held);
+    let pressed = ring_buttons::show(
+        ui,
+        c,
+        (half, d),
+        (&looks, round),
+        menu.map(|m| m.center()),
+        settled,
+        held,
+    );
     // Whether the lowest are off the screen, or more than half off.
     let lowest = space.bottom() - 0.14 * d;
     let away = !ui.clip_rect().y_range().contains(lowest);

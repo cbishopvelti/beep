@@ -301,11 +301,7 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     let resume = harness.get_by_label_contains("Resume at").rect();
     let rejoin = harness.get_by_label_contains("Rejoin at").rect();
     assert!(resume.center().x < rejoin.center().x && finish.top() < resume.top());
-    // Pause's place, but for the rings moving down to leave the menu's
-    // button clear of Delete.
-    let down = egui::Vec2::new(0.0, rejoin.top() - pause.top());
-    let off = rejoin.translate(-down).max - pause.max;
-    assert!(down.y >= 0.0 && off.length() < 0.1, "{rejoin:?}, {pause:?}");
+    assert_eq!(rejoin, pause, "in its place");
     assert!(platform::screen_kept_on(), "paused, it's still a test");
     // A tap on Delete does nothing, nor does half a second.
     wait(&mut harness, run_settle());
@@ -314,6 +310,12 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     hold(&mut harness, "Delete hold", 0.5);
     wait(&mut harness, 0.8);
     assert_eq!(phase(), Phase::Running);
+    // The menu's button, which Delete goes round, is the menu's however long
+    // it's held.
+    hold(&mut harness, "Menu", 1.5);
+    wait(&mut harness, 0.8);
+    assert_eq!(phase(), Phase::Running);
+    assert!(sent("beeptest-stop").is_empty());
     assert!(sent("beeptest-stop").is_empty());
     // Resume: from where it was, the watch's start moved by the pause.
     harness.get_by_label_contains("Resume at").click();

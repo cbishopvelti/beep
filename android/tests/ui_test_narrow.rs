@@ -83,6 +83,10 @@ fn nothing_overlaps(harness: &Harness<'_, App>, width: f32, case: &str) {
                 assert!(away >= r.width() / 2.0, "{case}: {r:?} is over {v:?} {s:?}");
                 continue;
             }
+            // Delete goes round it (`ring_buttons.rs`'s tests).
+            if w == "Delete hold" && v == "Menu" {
+                continue;
+            }
             assert!(
                 !r.shrink(0.5).intersects(s.shrink(0.5)),
                 "{case}: {w:?} {r:?} is over {v:?} {s:?}"
@@ -147,9 +151,8 @@ fn the_test_page_fits_small_phones_with_large_text() {
         harness.get_by_label_contains(" s to the beep");
         nothing_overlaps(&harness, width, &case("running"));
 
-        // Paused, the rings slide down from the menu's button.
         platform::dispatch(Input::Test(run::Input::Pause));
-        harness.run_steps(15);
+        harness.run_steps(3);
         harness.get_by_label("Delete hold");
         harness.get_by_label("Finish");
         harness.get_by_label_contains("Resume at ");

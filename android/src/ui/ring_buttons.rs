@@ -8,7 +8,8 @@
 //! nothing when tapped: it's held down for [`HOLD_S`], its colour going
 //! across it from the left meanwhile, and letting go (or sliding off it)
 //! sooner starts it over. The words follow the ring, on one line in the
-//! middle of the tile (Chris, 29 Dec), all the buttons' as large.
+//! middle of the tile (Chris, 29 Dec), all the buttons' as large. The one in
+//! the corner that the menu's button is in goes round it (Chris, 30 Dec).
 
 use super::{ACCENT, GREEN, RED, medium};
 use egui::epaint::TextShape;
@@ -40,6 +41,10 @@ const PAD: f32 = 4.0;
 /// How far the middle of the words is from the ring, of the way to the
 /// corner.
 const WORDS_AT: f32 = 0.25;
+/// How far from the middle of the menu's button (the three lines, 22 across)
+/// a tile goes round it, and how round its two corners there are, points.
+const MENU_R: f32 = 20.0;
+const MENU_ROUND: f32 = 10.0;
 /// The height of a capital, of the words' size: they're centred by that.
 const CAPITAL: f32 = 0.69;
 
@@ -121,6 +126,9 @@ pub(crate) struct Tile {
     /// All its corners are as round as the outer one
     /// ([`crate::store::TestSettings::round`]).
     round: bool,
+    /// How far across and down from the centre the middle of the menu's
+    /// button is, where that's in its corner: it goes round it.
+    menu: Option<Vec2>,
 }
 
 impl Tile {
@@ -146,7 +154,55 @@ impl Tile {
             r,
             curve,
             round,
+            menu: None,
         }
+    }
+
+    /// It, round the menu's button, whose middle is at `menu` from the
+    /// centre, where that's in its corner.
+    pub fn round_menu(self, menu: Option<Vec2>) -> Tile {
+        let menu = menu
+            .map(|m| m * self.corner.way())
+            .filter(|m| m.x - MENU_R < self.half.x && m.y - MENU_R < self.half.y)
+            // (On a page a little wider than the rings its corner can be
+            // short of the button's middle.)
+            .filter(|m| m.x > 0.0 && m.y > 0.0)
+            .map(|m| m.min(self.half - Vec2::splat(MENU_ROUND / 2.0)));
+        Tile { menu, ..self }
+    }
+
+    /// Whether `p`, from the centre, is where the menu's button is: past the
+    /// edge of the tile round it.
+    fn at_menu(self, p: Vec2) -> bool {
+        let Some(m) = self.menu else {
+            return false;
+        };
+        // From its middle, on to the corner.
+        let q = p * self.corner.way() - m;
+        q.x > -MENU_R && q.y > -MENU_R && (q.x > 0.0 || q.y > 0.0 || q.length() < MENU_R)
+    }
+
+    /// Its edge round the menu's button at `m`, in place of its corner, as if
+    /// in the bottom right: from the side along the page's foot to the other.
+    fn round_the_menu(self, m: Vec2) -> Vec<Vec2> {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let mut points = Vec::new();
+        let mut arc = |c: Vec2, r: f32, from: f32, to: f32| {
+            points.extend((0..=12).map(|k| {
+                let a = from + (to - from) * k as f32 / 12.0;
+                c + r * Vec2::angled(a)
+            }));
+        };
+        let (a, b) = (
+            MENU_ROUND.min(self.half.y - m.y),
+            MENU_ROUND.min(self.half.x - m.x),
+        );
+        let first = Vec2::new(m.x - MENU_R, self.half.y) - Vec2::splat(a);
+        let last = Vec2::new(self.half.x, m.y - MENU_R) - Vec2::splat(b);
+        arc(first, a, FRAC_PI_2, 0.0);
+        arc(m, MENU_R, PI, PI + FRAC_PI_2);
+        arc(last, b, FRAC_PI_2, 0.0);
+        points
     }
 
     /// The rectangle round it.
@@ -160,7 +216,9 @@ impl Tile {
 
     /// Whether `p`, from the centre, is on it (`pad` in from its edges).
     pub fn has(self, p: Vec2, pad: f32) -> bool {
-        self.bounds().shrink(pad).contains(p.to_pos2()) && p.length() >= self.r + pad
+        self.bounds().shrink(pad).contains(p.to_pos2())
+            && p.length() >= self.r + pad
+            && !self.at_menu(p)
     }
 
     /// Its outline, from the centre.
@@ -202,8 +260,11 @@ impl Tile {
         corners.extend([
             (Vec2::new(to.0, to.1), TIGHT),
             (Vec2::new(inn.x, out.y), TIGHT),
-            (out, self.curve),
         ]);
+        match self.menu {
+            Some(m) => corners.extend(self.round_the_menu(m).into_iter().map(|p| (p, 0.0))),
+            None => corners.push((out, self.curve)),
+        }
         let n = corners.len();
         let mut points = Vec::new();
         for (i, &(p, round)) in corners.iter().enumerate() {
@@ -255,7 +316,10 @@ impl Tile {
             -PI - FRAC_PI_2,
             12,
         );
-        arc(out, self.curve, -PI - FRAC_PI_2, -2.0 * PI, 12);
+        match self.menu {
+            Some(m) => points.extend(self.round_the_menu(m)),
+            None => arc(out, self.curve, -PI - FRAC_PI_2, -2.0 * PI, 12),
+        }
         // (Where two meet they have the same point.)
         points.dedup_by(|a, b| (*a - *b).length() < 0.05);
         let way = self.corner.way();
@@ -274,7 +338,11 @@ impl Tile {
         let from = end.y.atan2(across(self.r, end.y));
         let to = across(self.r, end.x).atan2(end.x);
         let corner = self.half.length() - self.curve * (2.0_f32.sqrt() - 1.0);
-        let r = self.r + WORDS_AT * (corner - self.r).min(self.size.length() / 2.0);
+        let r = match self.menu {
+            // Half way to the menu's button.
+            Some(m) => (self.r + m.length() - MENU_R) / 2.0,
+            None => self.r + WORDS_AT * (corner - self.r).min(self.size.length() / 2.0),
+        };
         (
             r,
             (self.corner.way() * Vec2::angled((from + to) / 2.0)).angle(),
@@ -299,25 +367,29 @@ pub(crate) fn width(space: (Vec2, f32), round: bool) -> f32 {
 /// `c`, the centre of rings `d` across: the one tapped, or held long
 /// enough, while `ready` (they have shown for a moment). `held` is when the
 /// press on the held one began. `round`: "Rounder test buttons" is on.
+/// `menu`: the middle of the menu's button.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     c: Pos2,
     (half, d): (Vec2, f32),
     (buttons, round): (&[Button], bool),
+    menu: Option<Pos2>,
     ready: bool,
     held: &mut Option<f64>,
 ) -> Option<usize> {
     let mut pressed = None;
     let mut holding = false;
+    let tile_of =
+        |b: &Button| Tile::new(b.corner, (half, d), round).round_menu(menu.map(|m| m - c));
     let tiles: Vec<(Tile, &str)> = buttons
         .iter()
-        .map(|b| (Tile::new(b.corner, (half, d), round), b.words.as_str()))
+        .map(|b| (tile_of(b), b.words.as_str()))
         .collect();
     let size = words_size(d, &tiles, &mut |text, font| {
         ui.painter().layout_no_wrap(text, font, Color32::WHITE)
     });
     for (i, b) in buttons.iter().enumerate() {
-        let tile = Tile::new(b.corner, (half, d), round);
+        let tile = tile_of(b);
         // (A held button takes the drag too: a finger is never quite still,
         // and the page would scroll with it.)
         let sense = match (b.enabled, b.hold) {
@@ -401,7 +473,14 @@ pub(crate) fn paint(
     };
     let painter = ui.painter();
     let outline: Vec<Pos2> = tile.outline().into_iter().map(|p| c + p).collect();
-    fill_from(painter, c + tile.heart(), &outline, fill);
+    let fill_in = |painter: &egui::Painter, fill: Color32| {
+        if tile.menu.is_some() {
+            fill_along(painter, c, &outline, fill);
+        } else {
+            fill_from(painter, c + tile.heart(), &outline, fill);
+        }
+    };
+    fill_in(painter, fill);
     // How far the holding has come across it.
     let held = (share > 0.0).then(|| {
         let mut part = tile.bounds().translate(c.to_vec2());
@@ -409,7 +488,7 @@ pub(crate) fn paint(
         painter.with_clip_rect(part.intersect(painter.clip_rect()))
     });
     if let Some(held) = &held {
-        fill_from(held, c + tile.heart(), &outline, color);
+        fill_in(held, color);
     }
     // The edge: the outline, and what softens the fill's.
     painter.add(Shape::closed_line(
@@ -549,6 +628,56 @@ fn fill_from(painter: &egui::Painter, from: Pos2, outline: &[Pos2], fill: Color3
     painter.add(Shape::mesh(mesh));
 }
 
+/// Fills `outline`, which bends round the rings' centre `c` (none of it is in
+/// sight of all the rest): in slices, each from its edge by the rings to the
+/// one away from them.
+fn fill_along(painter: &egui::Painter, c: Pos2, outline: &[Pos2], fill: Color32) {
+    let mut mesh = egui::Mesh::default();
+    for (near, far) in slices(c, outline) {
+        let n = mesh.vertices.len() as u32;
+        mesh.colored_vertex(near, fill);
+        mesh.colored_vertex(far, fill);
+        if n >= 2 {
+            mesh.add_triangle(n - 2, n - 1, n);
+            mesh.add_triangle(n - 1, n, n + 1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// The nearest and farthest of `outline` from `c`, at angles across it.
+fn slices(c: Pos2, outline: &[Pos2]) -> Vec<(Pos2, Pos2)> {
+    const N: usize = 96;
+    // Angles from the middle of its box, which it's all within a quarter
+    // turn or so of.
+    let ahead = (Rect::from_points(outline).center() - c).normalized();
+    let at: Vec<Vec2> = (outline.iter())
+        .map(|&p| Vec2::new((p - c).dot(ahead), (p - c).dot(ahead.rot90())))
+        .collect();
+    let (from, to) = at.iter().fold((f32::MAX, f32::MIN), |(a, b), p| {
+        (a.min(p.angle()), b.max(p.angle()))
+    });
+    (0..=N)
+        .filter_map(|k| {
+            // (Not quite at its ends, where it may only be touched.)
+            let t = (k as f32 / N as f32).clamp(1e-3, 1.0 - 1e-3);
+            let way = Vec2::angled(from + (to - from) * t);
+            let (mut near, mut far) = (f32::MAX, f32::MIN);
+            for (i, &a) in at.iter().enumerate() {
+                let b = at[(i + 1) % at.len()];
+                let (sa, sb) = (way.rot90().dot(a), way.rot90().dot(b));
+                if (sa > 0.0) != (sb > 0.0) {
+                    let r = way.dot(a + (b - a) * (sa / (sa - sb)));
+                    near = near.min(r);
+                    far = far.max(r);
+                }
+            }
+            let way = ahead * way.x + ahead.rot90() * way.y;
+            (near <= far).then(|| (c + way * near, c + way * far))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,5 +766,77 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Paused, Delete goes round the menu's button: clear of it and of the
+    /// rings, all of it filled, and its words fit it.
+    #[test]
+    fn delete_goes_round_the_menus_button() {
+        let area = |points: &[Pos2]| {
+            let n = points.len();
+            let twice: f32 = (0..n)
+                .map(|i| (points[i], points[(i + 1) % n]))
+                .map(|(a, b)| a.x * b.y - b.x * a.y)
+                .sum();
+            twice.abs() / 2.0
+        };
+        for (scale, round) in [(1.0, true), (1.0, false), (1.3, true), (1.3, false)] {
+            let ctx = egui::Context::default();
+            crate::ui::apply_theme(&ctx);
+            crate::ui::set_text_sizes(&ctx, scale);
+            let _ = ctx.run(egui::RawInput::default(), |_| {});
+            for width in [288.0, 328.0, 379.0, 400.0, 430.0, 460.0, 480.0, 700.0] {
+                let case = format!("{width}, {scale}, {round}");
+                let (half, d) = space(width);
+                // Where it is on the page, from the rings' centre.
+                let menu = Vec2::new(26.0 - 16.0 - width / 2.0, 32.0 - 4.0 - half.y);
+                let plain = Tile::new(Corner::TopLeft, (half, d), round);
+                let tile = plain.round_menu(Some(menu));
+                assert_eq!(tile.menu.is_some(), width < 468.0, "{case}");
+                let outline = tile.outline();
+                for p in &outline {
+                    assert!(p.length() >= d / 2.0 + GAP - 0.5, "{case}: {p:?}");
+                    assert!(tile.bounds().expand(0.01).contains(p.to_pos2()), "{p:?}");
+                    // (The three lines are 22 by 17.)
+                    let off = (*p - menu).abs() - Vec2::new(11.0, 8.5);
+                    assert!(off.max_elem() >= 4.0, "{case}: {p:?} by {menu:?}");
+                }
+                assert!(!tile.has(menu, 0.0), "{case}");
+                let (r, a) = tile.middle();
+                assert!(tile.has(r * Vec2::angled(a), 4.0), "{case}");
+                let size = words_size(d, &[(tile, "Delete hold")], &mut |text, font| {
+                    ctx.fonts_mut(|f| f.layout_no_wrap(text, font, Color32::WHITE))
+                })
+                .unwrap_or_else(|| panic!("{case} doesn't fit"));
+                assert!(size >= if d < 300.0 { 8.0 } else { 11.0 }, "{case}: {size}");
+                // The other corners are as they were.
+                let other = Tile::new(Corner::TopRight, (half, d), round);
+                assert_eq!(other.round_menu(Some(menu)), other);
+                let points: Vec<Pos2> = outline.iter().map(|p| p.to_pos2()).collect();
+                if tile.menu.is_some() {
+                    assert!(
+                        area(&points)
+                            < area(
+                                &plain
+                                    .outline()
+                                    .iter()
+                                    .map(|p| p.to_pos2())
+                                    .collect::<Vec<_>>()
+                            )
+                    );
+                    let slices = slices(Pos2::ZERO, &points);
+                    let filled: f32 = slices
+                        .windows(2)
+                        .map(|w| area(&[w[0].0, w[0].1, w[1].1, w[1].0]))
+                        .sum();
+                    let all = area(&points);
+                    assert!(
+                        (filled / all - 1.0).abs() < 0.02,
+                        "{case}: {filled} of {all}"
+                    );
+                }
+            }
+        }
+        crate::ui::set_text_sizes(&egui::Context::default(), 1.0);
     }
 }
