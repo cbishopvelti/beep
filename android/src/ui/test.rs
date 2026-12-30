@@ -1247,18 +1247,21 @@ fn rings(
     let d = ring_size(width);
     // The rings, in a space with room in its corners for the buttons.
     let half = ring_buttons::corners(width, d);
-    let (space, _) = ui.allocate_exact_size(Vec2::new(width, 2.0 * half.y), Sense::hover());
+    let at = menu.map(|m| m.center() - ui.cursor().min - Vec2::new(width / 2.0, 0.0));
+    let (up, top) = ring_buttons::above(half, at);
+    let (space, _) = ui.allocate_exact_size(Vec2::new(width, up + half.y), Sense::hover());
+    let middle = Pos2::new(space.center().x, space.top() + up);
     let sense = if s.phase == Phase::Ready {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let rect = egui::Rect::from_center_size(space.center(), Vec2::splat(d));
+    let rect = egui::Rect::from_center_size(middle, Vec2::splat(d));
     // (What they say, but for Start, is said of the part between the
     // buttons, so that TalkBack finds each.)
     let mut said = rect;
     if s.phase != Phase::Ready {
-        let between = half.x - ring_buttons::width((half, d), round) - 1.0;
+        let between = half.x - ring_buttons::width((half, top, d), round) - 1.0;
         said = egui::Rect::from_center_size(rect.center(), Vec2::new(2.0 * between, d));
     }
     let response = ui.interact(said, ui.id().with("rings"), sense);
@@ -1579,7 +1582,7 @@ fn rings(
     let pressed = ring_buttons::show(
         ui,
         c,
-        (half, d),
+        (half, top, d),
         (&looks, round),
         menu.map(|m| m.center()),
         settled,

@@ -883,15 +883,15 @@ impl App {
                 let floor = self.floor;
                 let scrolled = scroll.show(ui, |ui| {
                     if untitled {
-                        // Where it is on the other pages, until it's scrolled.
+                        // Nearly where it is on the other pages, until it's scrolled.
                         let at = egui::pos2(
                             ctx.content_rect().min.x + 4.0,
-                            ui.cursor().min.y + MENU_TOP,
+                            ui.cursor().min.y + MENU_TOP_UNTITLED,
                         );
                         let menu = egui::Rect::from_min_size(at, Vec2::splat(MENU_BUTTON));
                         self.menu_button = Some(menu);
                         if self.error.is_some() {
-                            ui.add_space(MENU_TOP + MENU_BUTTON + 4.0);
+                            ui.add_space(MENU_TOP_UNTITLED + MENU_BUTTON + 4.0);
                         }
                     } else {
                         ui.add_space(8.0);
@@ -1031,8 +1031,13 @@ impl App {
         if t <= 0.0 {
             return;
         }
+        let under = if self.page == Page::Test {
+            MENU_TOP_UNTITLED
+        } else {
+            MENU_TOP
+        };
         let place = egui::Rect::from_min_size(
-            egui::pos2(screen.min.x + 4.0, screen.min.y + top + MENU_TOP),
+            egui::pos2(screen.min.x + 4.0, screen.min.y + top + under),
             Vec2::splat(MENU_BUTTON),
         );
         // (Not higher, where the Test page may have scrolled it to.)
@@ -1388,8 +1393,11 @@ pub(crate) fn spinner(ui: &mut egui::Ui) {
 
 /// The menu button's size, square.
 const MENU_BUTTON: f32 = 44.0;
-/// How far under the status bar it is, in the middle of the title's line.
+/// How far under the status bar it is, in the middle of the title's line, and
+/// on the Test page, which has none: its lines' top as far from the screen's
+/// edge there as their left ends are (Chris, 30 Dec).
 const MENU_TOP: f32 = 10.0;
+const MENU_TOP_UNTITLED: f32 = 1.0;
 
 /// Three lines; opens the menu. It starts on a whole pixel, so the same
 /// button drawn over the open menu lines up with it to the pixel.

@@ -133,10 +133,15 @@ fn on_the_test_page_its_button_is_in_the_rings_corner_and_scrolls_with_them() {
     let place = harness.get_by_label("Menu").rect();
     harness.state_mut().open(Page::Test);
     harness.run_steps(3);
-    // Where it is on the other pages; a tap opens the menu, and starts no
+    // In the corner, its three lines (22 by 16.5) as far from the top as from
+    // the left, a little higher than on the other pages; a tap opens the menu, and starts no
     // test, though the ring's square is under it.
     let menu = harness.get_by_label("Menu").rect();
-    assert_eq!(menu, place);
+    let lines = egui::Rect::from_center_size(menu.center(), Vec2::new(22.0, 16.5));
+    assert!((lines.left() - lines.top()).abs() < 0.5, "{lines:?}");
+    assert_eq!(menu.left(), place.left());
+    assert!(menu.top() < place.top());
+    let place = menu;
     let at = menu.right_bottom() - Vec2::splat(3.0);
     harness.drag_at(at);
     harness.drop_at(at);
@@ -158,7 +163,7 @@ fn on_the_test_page_its_button_is_in_the_rings_corner_and_scrolls_with_them() {
     harness.hover_at(Pos2::new(205.0, 300.0));
     harness.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
-        delta: Vec2::new(0.0, -30.0),
+        delta: Vec2::new(0.0, -15.0),
         modifiers: egui::Modifiers::NONE,
     });
     harness.run_steps(60);

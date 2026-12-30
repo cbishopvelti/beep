@@ -11,6 +11,7 @@
 //! middle of the tile (Chris, 29 Dec), all the buttons' as large. The one in
 //! the corner that the menu's button is in goes round it (Chris, 30 Dec).
 
+use super::test::RING_MAX;
 use super::{ACCENT, GREEN, RED, medium};
 use egui::epaint::TextShape;
 use egui::{Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
@@ -357,21 +358,45 @@ pub(crate) fn corners(width: f32, d: f32) -> Vec2 {
     Vec2::new((width / 2.0).min(0.6 * d), d / 2.0 + OVER)
 }
 
-/// How wide the tiles are, in a space `half` across and down from the
-/// centre of rings `d` across.
-pub(crate) fn width(space: (Vec2, f32), round: bool) -> f32 {
-    Tile::new(Corner::TopLeft, space, round).size.x
+/// How far the rings' centre is under the top of their space, whose corners
+/// are `half` across and down from it, and how far over it the top corners
+/// are. `menu`: the middle of the menu's button, from the middle of the
+/// space's top. On a phone the rings are as far across from it as down, and
+/// the top corners as far too, so that the button there goes round it the
+/// same on both sides (Chris, 30 Dec).
+pub(crate) fn above(half: Vec2, menu: Option<Vec2>) -> (f32, f32) {
+    let same = menu
+        // (On a tablet it's beside the buttons, and with an error over the
+        // rings it's over that.)
+        .filter(|m| half.x < 0.6 * RING_MAX && m.y > 0.0)
+        .map(|m| m.y - m.x)
+        .filter(|&up| up >= half.x);
+    match same {
+        Some(up) => (up, half.x),
+        None => (half.y, half.y),
+    }
+}
+
+/// How wide the tiles are at the most, in a space `half` across and down
+/// from the centre of rings `d` across, its top corners `top` over it.
+pub(crate) fn width((half, top, d): (Vec2, f32, f32), round: bool) -> f32 {
+    let of = |y| {
+        Tile::new(Corner::TopLeft, (Vec2::new(half.x, y), d), round)
+            .size
+            .x
+    };
+    of(half.y).max(of(top))
 }
 
 /// Shows `buttons` in the corners of the space `half` across and down from
-/// `c`, the centre of rings `d` across: the one tapped, or held long
+/// `c`, the centre of rings `d` across, and `top` up: the one tapped, or held long
 /// enough, while `ready` (they have shown for a moment). `held` is when the
 /// press on the held one began. `round`: "Rounder test buttons" is on.
 /// `menu`: the middle of the menu's button.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     c: Pos2,
-    (half, d): (Vec2, f32),
+    (half, top, d): (Vec2, f32, f32),
     (buttons, round): (&[Button], bool),
     menu: Option<Pos2>,
     ready: bool,
@@ -379,8 +404,10 @@ pub(crate) fn show(
 ) -> Option<usize> {
     let mut pressed = None;
     let mut holding = false;
-    let tile_of =
-        |b: &Button| Tile::new(b.corner, (half, d), round).round_menu(menu.map(|m| m - c));
+    let tile_of = |b: &Button| {
+        let y = if b.corner.way().y < 0.0 { top } else { half.y };
+        Tile::new(b.corner, (Vec2::new(half.x, y), d), round).round_menu(menu.map(|m| m - c))
+    };
     let tiles: Vec<(Tile, &str)> = buttons
         .iter()
         .map(|b| (tile_of(b), b.words.as_str()))
@@ -785,14 +812,29 @@ mod tests {
             crate::ui::apply_theme(&ctx);
             crate::ui::set_text_sizes(&ctx, scale);
             let _ = ctx.run(egui::RawInput::default(), |_| {});
-            for width in [288.0, 328.0, 379.0, 400.0, 430.0, 460.0, 480.0, 700.0] {
+            for width in [288.0, 328.0, 379.0, 408.0, 430.0, 460.0, 480.0, 700.0] {
                 let case = format!("{width}, {scale}, {round}");
                 let (half, d) = space(width);
-                // Where it is on the page, from the rings' centre.
-                let menu = Vec2::new(26.0 - 16.0 - width / 2.0, 32.0 - 4.0 - half.y);
-                let plain = Tile::new(Corner::TopLeft, (half, d), round);
+                // Where it is on the page: its lines as far from the top as
+                // from the left; then from the rings' centre.
+                let at = Vec2::new(26.0 - 16.0 - width / 2.0, 23.0 - 4.0);
+                let (up, top) = above(half, Some(at));
+                assert!(up - d / 2.0 <= 44.0, "{case}: the rings {up} down");
+                let menu = at - Vec2::new(0.0, up);
+                let corner = Vec2::new(half.x, top);
+                let plain = Tile::new(Corner::TopLeft, (corner, d), round);
                 let tile = plain.round_menu(Some(menu));
                 assert_eq!(tile.menu.is_some(), width < 468.0, "{case}");
+                // The same on both sides, on a phone.
+                if width <= 408.0 {
+                    let outline = tile.outline();
+                    for p in &outline {
+                        let q = Vec2::new(p.y, p.x);
+                        let near = outline.iter().map(|o| (*o - q).length());
+                        let near = near.fold(f32::MAX, f32::min);
+                        assert!(near < 3.0, "{case}: {p:?} has none across from it");
+                    }
+                }
                 let outline = tile.outline();
                 for p in &outline {
                     assert!(p.length() >= d / 2.0 + GAP - 0.5, "{case}: {p:?}");
@@ -810,7 +852,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{case} doesn't fit"));
                 assert!(size >= if d < 300.0 { 8.0 } else { 11.0 }, "{case}: {size}");
                 // The other corners are as they were.
-                let other = Tile::new(Corner::TopRight, (half, d), round);
+                let other = Tile::new(Corner::TopRight, (corner, d), round);
                 assert_eq!(other.round_menu(Some(menu)), other);
                 let points: Vec<Pos2> = outline.iter().map(|p| p.to_pos2()).collect();
                 if tile.menu.is_some() {
