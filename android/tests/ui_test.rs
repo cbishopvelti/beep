@@ -282,9 +282,6 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
             .unwrap()
             .to_string()
     };
-    // (The pause is by the clock on the wall, not the harness's: however
-    // long this machine takes from here.)
-    let paused = std::time::Instant::now();
     harness.get_by_label("Pause").click();
     wait(&mut harness, 0.1);
     assert_eq!(phase(), Phase::Running);
@@ -294,6 +291,9 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
         told[0].starts_with("\x10GB({\"t\":\"beeptest-pause\",\"n\":1,\"at\":83."),
         "{told:?}"
     );
+    // (The watch paused 0.3 s before it says so, and however long this
+    // machine takes from here: it's by the clock on the wall.)
+    let heard = std::time::Instant::now();
     live_paused(&f, 83.4, 151, "1:83.10");
     assert!(harness.query_by_label("Pause").is_none());
     harness.get_by_label("Paused at");
@@ -329,8 +329,8 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
         .split_once("\"n\":1,\"d\":")
         .and_then(|(_, d)| d.split([',', '}']).next()?.parse().ok())
         .unwrap_or_else(|| panic!("{told:?}"));
-    let most = paused.elapsed().as_secs_f64();
-    assert!(d > 0.0 && d <= most + 0.01, "{told:?}, of {most}");
+    let most = 0.3 + heard.elapsed().as_secs_f64();
+    assert!(d >= 0.3 && d <= most + 0.01, "{told:?}, of {most}");
     harness.get_by_label_contains("Level 2 of 10, shuttle 3/8, ");
     harness.get_by_label("Pause");
     live_paused(&f, 83.4, 151, "1:");

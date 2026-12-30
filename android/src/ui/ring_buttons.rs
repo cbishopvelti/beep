@@ -11,6 +11,7 @@
 //! middle of the tile (Chris, 29 Dec), all the buttons' as large. The one in
 //! the corner that the menu's button is in goes round it (Chris, 30 Dec).
 
+use super::test::RING_MAX;
 use super::{ACCENT, GREEN, RED, medium};
 use egui::epaint::TextShape;
 use egui::{Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
@@ -24,7 +25,7 @@ const GAP: f32 = 6.0;
 const OVER: f32 = 8.0;
 /// A tile's width and height as a fraction of the rings' size: at the most
 /// with "Rounder test buttons" on, and always with it off.
-const TILE: (f32, f32) = (0.32, 0.27);
+const TILE: (f32, f32) = (0.36, 0.27);
 /// How round its corners are, points: all of them alike with "Rounder test
 /// buttons" on, and only the outer one with it off, the rest [`TIGHT`].
 /// By rings [`FULL`] across: less by smaller ones, so there's room for the
@@ -126,6 +127,11 @@ pub(crate) struct Tile {
     /// All its corners are as round as the outer one
     /// ([`crate::store::TestSettings::round`]).
     round: bool,
+    /// How round the ends of its two arms along the ring are then, the one
+    /// going across and the one going down: as its corner is, or rounder
+    /// where an arm stops short of where it's that thin ([`TILE`]), so that
+    /// each is a full round (Chris, 30 Dec).
+    ends: Vec2,
     /// How far across and down from the centre the middle of the menu's
     /// button is, where that's in its corner: it goes round it.
     menu: Option<Vec2>,
@@ -143,17 +149,34 @@ impl Tile {
             let end = across(r + curve, side - curve) - curve;
             (along - end).min(d * TILE.0)
         };
+        let size = if round {
+            Vec2::new(arm(half.x, half.y), arm(half.y, half.x))
+        } else {
+            Vec2::splat(d * TILE.1)
+        };
+        // The circle that touches the arm's end, the space's edge and the
+        // ring: found by halving, the rounder the nearer to the ring.
+        let end = |along: f32, side: f32, size: f32| {
+            let (mut a, mut b) = (curve, (size / 2.0).max(curve));
+            for _ in 0..20 {
+                let e = (a + b) / 2.0;
+                let at = Vec2::new(along - size + e, side - e);
+                if at.length() > r + e {
+                    a = e;
+                } else {
+                    b = e;
+                }
+            }
+            a
+        };
         Tile {
             corner,
             half,
-            size: if round {
-                Vec2::new(arm(half.x, half.y), arm(half.y, half.x))
-            } else {
-                Vec2::splat(d * TILE.1)
-            },
+            size,
             r,
             curve,
             round,
+            ends: Vec2::new(end(half.x, half.y, size.x), end(half.y, half.x, size.y)),
             menu: None,
         }
     }
@@ -293,11 +316,11 @@ impl Tile {
         use std::f32::consts::{FRAC_PI_2, PI};
         // As if in the bottom right, then turned to its own.
         let out = self.half - Vec2::splat(self.curve);
-        let end = self.half - self.size + Vec2::splat(self.curve);
-        // The middles of what rounds each arm's end, by the ring (one with
-        // the one by the edge, but where the arm is cut short).
-        let up = Vec2::new(across(self.r + self.curve, end.y).min(out.x), end.y);
-        let down = Vec2::new(end.x, across(self.r + self.curve, end.x).min(out.y));
+        let inn = self.half - self.size;
+        // The middles of what rounds each arm's end, from the space's edge
+        // to the ring.
+        let up = Vec2::new(self.half.x, inn.y) + self.ends.y * Vec2::new(-1.0, 1.0);
+        let down = Vec2::new(inn.x, self.half.y) + self.ends.x * Vec2::new(1.0, -1.0);
         let mut points = Vec::new();
         let mut arc = |c: Vec2, r: f32, from: f32, to: f32, steps: usize| {
             points.extend((0..=steps).map(|k| {
@@ -305,17 +328,9 @@ impl Tile {
                 c + r * Vec2::new(a.cos(), a.sin())
             }));
         };
-        arc(Vec2::new(out.x, end.y), self.curve, 0.0, -FRAC_PI_2, 12);
-        arc(up, self.curve, -FRAC_PI_2, up.angle() - PI, 12);
+        arc(up, self.ends.y, 0.0, up.angle() - PI, 24);
         arc(Vec2::ZERO, self.r, up.angle(), down.angle(), 48);
-        arc(down, self.curve, down.angle() - PI, -PI, 12);
-        arc(
-            Vec2::new(end.x, out.y),
-            self.curve,
-            -PI,
-            -PI - FRAC_PI_2,
-            12,
-        );
+        arc(down, self.ends.x, down.angle() - PI, -PI - FRAC_PI_2, 24);
         match self.menu {
             Some(m) => points.extend(self.round_the_menu(m)),
             None => arc(out, self.curve, -PI - FRAC_PI_2, -2.0 * PI, 12),
@@ -357,21 +372,45 @@ pub(crate) fn corners(width: f32, d: f32) -> Vec2 {
     Vec2::new((width / 2.0).min(0.6 * d), d / 2.0 + OVER)
 }
 
-/// How wide the tiles are, in a space `half` across and down from the
-/// centre of rings `d` across.
-pub(crate) fn width(space: (Vec2, f32), round: bool) -> f32 {
-    Tile::new(Corner::TopLeft, space, round).size.x
+/// How far the rings' centre is under the top of their space, whose corners
+/// are `half` across and down from it, and how far over it the top corners
+/// are. `menu`: the middle of the menu's button, from the middle of the
+/// space's top. On a phone the rings are as far across from it as down, and
+/// the top corners as far too, so that the button there goes round it the
+/// same on both sides (Chris, 30 Dec).
+pub(crate) fn above(half: Vec2, menu: Option<Vec2>) -> (f32, f32) {
+    let same = menu
+        // (On a tablet it's beside the buttons, and with an error over the
+        // rings it's over that.)
+        .filter(|m| half.x < 0.6 * RING_MAX && m.y > 0.0)
+        .map(|m| m.y - m.x)
+        .filter(|&up| up >= half.x);
+    match same {
+        Some(up) => (up, half.x),
+        None => (half.y, half.y),
+    }
+}
+
+/// How wide the tiles are at the most, in a space `half` across and down
+/// from the centre of rings `d` across, its top corners `top` over it.
+pub(crate) fn width((half, top, d): (Vec2, f32, f32), round: bool) -> f32 {
+    let of = |y| {
+        Tile::new(Corner::TopLeft, (Vec2::new(half.x, y), d), round)
+            .size
+            .x
+    };
+    of(half.y).max(of(top))
 }
 
 /// Shows `buttons` in the corners of the space `half` across and down from
-/// `c`, the centre of rings `d` across: the one tapped, or held long
+/// `c`, the centre of rings `d` across, and `top` up: the one tapped, or held long
 /// enough, while `ready` (they have shown for a moment). `held` is when the
 /// press on the held one began. `round`: "Rounder test buttons" is on.
 /// `menu`: the middle of the menu's button.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     c: Pos2,
-    (half, d): (Vec2, f32),
+    (half, top, d): (Vec2, f32, f32),
     (buttons, round): (&[Button], bool),
     menu: Option<Pos2>,
     ready: bool,
@@ -379,8 +418,10 @@ pub(crate) fn show(
 ) -> Option<usize> {
     let mut pressed = None;
     let mut holding = false;
-    let tile_of =
-        |b: &Button| Tile::new(b.corner, (half, d), round).round_menu(menu.map(|m| m - c));
+    let tile_of = |b: &Button| {
+        let y = if b.corner.way().y < 0.0 { top } else { half.y };
+        Tile::new(b.corner, (Vec2::new(half.x, y), d), round).round_menu(menu.map(|m| m - c))
+    };
     let tiles: Vec<(Tile, &str)> = buttons
         .iter()
         .map(|b| (tile_of(b), b.words.as_str()))
@@ -785,14 +826,40 @@ mod tests {
             crate::ui::apply_theme(&ctx);
             crate::ui::set_text_sizes(&ctx, scale);
             let _ = ctx.run(egui::RawInput::default(), |_| {});
-            for width in [288.0, 328.0, 379.0, 400.0, 430.0, 460.0, 480.0, 700.0] {
+            for width in [288.0, 328.0, 379.0, 408.0, 430.0, 460.0, 480.0, 700.0] {
                 let case = format!("{width}, {scale}, {round}");
                 let (half, d) = space(width);
-                // Where it is on the page, from the rings' centre.
-                let menu = Vec2::new(26.0 - 16.0 - width / 2.0, 32.0 - 4.0 - half.y);
-                let plain = Tile::new(Corner::TopLeft, (half, d), round);
+                // Where it is on the page: its lines as far from the top as
+                // from the left; then from the rings' centre.
+                let at = Vec2::new(26.0 - 16.0 - width / 2.0, 23.0 - 4.0);
+                let (up, top) = above(half, Some(at));
+                assert!(up - d / 2.0 <= 44.0, "{case}: the rings {up} down");
+                let menu = at - Vec2::new(0.0, up);
+                let corner = Vec2::new(half.x, top);
+                let plain = Tile::new(Corner::TopLeft, (corner, d), round);
                 let tile = plain.round_menu(Some(menu));
                 assert_eq!(tile.menu.is_some(), width < 468.0, "{case}");
+                // Each arm's end is one round, from the edge to the ring.
+                if round {
+                    for (end, at) in [
+                        (tile.ends.x, Vec2::new(half.x - tile.size.x, top)),
+                        (tile.ends.y, Vec2::new(top - tile.size.y, half.x)),
+                    ] {
+                        let c = at + end * Vec2::new(1.0, -1.0);
+                        let off = c.length() - tile.r - end;
+                        assert!(off.abs() < 0.1, "{case}: {off} off the ring");
+                    }
+                }
+                // The same on both sides, on a phone.
+                if width <= 408.0 {
+                    let outline = tile.outline();
+                    for p in &outline {
+                        let q = Vec2::new(p.y, p.x);
+                        let near = outline.iter().map(|o| (*o - q).length());
+                        let near = near.fold(f32::MAX, f32::min);
+                        assert!(near < 3.0, "{case}: {p:?} has none across from it");
+                    }
+                }
                 let outline = tile.outline();
                 for p in &outline {
                     assert!(p.length() >= d / 2.0 + GAP - 0.5, "{case}: {p:?}");
@@ -810,7 +877,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{case} doesn't fit"));
                 assert!(size >= if d < 300.0 { 8.0 } else { 11.0 }, "{case}: {size}");
                 // The other corners are as they were.
-                let other = Tile::new(Corner::TopRight, (half, d), round);
+                let other = Tile::new(Corner::TopRight, (corner, d), round);
                 assert_eq!(other.round_menu(Some(menu)), other);
                 let points: Vec<Pos2> = outline.iter().map(|p| p.to_pos2()).collect();
                 if tile.menu.is_some() {

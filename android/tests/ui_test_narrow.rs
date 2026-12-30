@@ -128,7 +128,7 @@ fn the_test_page_fits_small_phones_with_large_text() {
         // No title over the rings: they start by the top of the screen.
         assert!(harness.query_by_label("Test").is_none());
         let start = harness.get_by_label("Start").rect();
-        assert!(start.top() <= 16.0, "{}: {start:?}", case("ready"));
+        assert!(start.top() <= 34.0, "{}: {start:?}", case("ready"));
         nothing_overlaps(&harness, width, &case("ready"));
 
         platform::dispatch(Input::Test(run::Input::Start));
