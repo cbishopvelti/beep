@@ -69,13 +69,20 @@ fn nothing_overlaps(harness: &Harness<'_, App>, width: f32, case: &str) {
             Some((words, n.rect()))
         })
         .collect();
-    assert!(leaves.len() > 5, "{case}: {leaves:?}");
+    assert!(leaves.len() > 4, "{case}: {leaves:?}");
     for (i, (w, r)) in leaves.iter().enumerate() {
         assert!(
             r.left() >= -0.5 && r.right() <= width + 0.5,
             "{case}: {w:?} {r:?} is off the screen"
         );
         for (v, s) in &leaves[i + 1..] {
+            // Start's square has the menu's button in its corner, but the
+            // ring in it, all that takes a tap, is clear of it.
+            if w == "Start" && v == "Menu" {
+                let away = (s.right_bottom() - r.center()).length();
+                assert!(away >= r.width() / 2.0, "{case}: {r:?} is over {v:?} {s:?}");
+                continue;
+            }
             assert!(
                 !r.shrink(0.5).intersects(s.shrink(0.5)),
                 "{case}: {w:?} {r:?} is over {v:?} {s:?}"
@@ -114,7 +121,10 @@ fn the_test_page_fits_small_phones_with_large_text() {
         let case = |state: &str| format!("{width} wide, text at {scale}, {state}");
 
         assert_eq!(phase(), Phase::Ready);
-        harness.get_by_label("Start");
+        // No title over the rings: they start by the top of the screen.
+        assert!(harness.query_by_label("Test").is_none());
+        let start = harness.get_by_label("Start").rect();
+        assert!(start.top() <= 16.0, "{}: {start:?}", case("ready"));
         nothing_overlaps(&harness, width, &case("ready"));
 
         platform::dispatch(Input::Test(run::Input::Start));
@@ -137,8 +147,9 @@ fn the_test_page_fits_small_phones_with_large_text() {
         harness.get_by_label_contains(" s to the beep");
         nothing_overlaps(&harness, width, &case("running"));
 
+        // Paused, the rings slide down from the menu's button.
         platform::dispatch(Input::Test(run::Input::Pause));
-        harness.run_steps(3);
+        harness.run_steps(15);
         harness.get_by_label("Delete hold");
         harness.get_by_label("Finish");
         harness.get_by_label_contains("Resume at ");

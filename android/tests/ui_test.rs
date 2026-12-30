@@ -301,7 +301,11 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     let resume = harness.get_by_label_contains("Resume at").rect();
     let rejoin = harness.get_by_label_contains("Rejoin at").rect();
     assert!(resume.center().x < rejoin.center().x && finish.top() < resume.top());
-    assert_eq!(rejoin, pause, "in its place");
+    // Pause's place, but for the rings moving down to leave the menu's
+    // button clear of Delete.
+    let down = egui::Vec2::new(0.0, rejoin.top() - pause.top());
+    let off = rejoin.translate(-down).max - pause.max;
+    assert!(down.y >= 0.0 && off.length() < 0.1, "{rejoin:?}, {pause:?}");
     assert!(platform::screen_kept_on(), "paused, it's still a test");
     // A tap on Delete does nothing, nor does half a second.
     wait(&mut harness, run_settle());

@@ -494,6 +494,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             ui,
             &s,
             n,
+            app.menu_button,
             (&buttons, app.view.settings.round),
             (settled, &mut held),
             (&labels, pb),
@@ -1228,11 +1229,15 @@ pub(crate) struct Pulse<'a> {
 /// runner's personal best `pb` on the whole test's ring
 /// ([`personal_best`]), and the runner's heart (`pulse`) in their
 /// colours and the whole test's height while it runs: true when the ring
-/// was tapped while `tappable` (ready: the ring is Start).
+/// was tapped while `tappable` (ready: the ring is Start). The `menu`'s
+/// button is in their top left corner: while there's a button there too
+/// (Delete, paused) they move down, clear of it.
+#[allow(clippy::too_many_arguments)]
 fn rings(
     ui: &mut egui::Ui,
     s: &Snapshot,
     n: u32,
+    menu: Option<egui::Rect>,
     (buttons, round): (&[(Act, Button)], bool),
     (settled, held): (bool, &mut Option<f64>),
     (labels, pb): (&[crate::targets::Label], Option<Point>),
@@ -1242,6 +1247,15 @@ fn rings(
     let d = ring_size(width);
     // The rings, in a space with room in its corners for the buttons.
     let half = ring_buttons::corners(width, d);
+    let top = ui.cursor().min;
+    let down = menu
+        .filter(|m| {
+            buttons.iter().any(|(_, b)| b.corner == Corner::TopLeft)
+                && top.x + width / 2.0 - half.x < m.max.x + 4.0
+        })
+        .map_or(0.0, |m| (m.max.y + 4.0 - top.y).max(0.0));
+    let down = (ui.ctx()).animate_value_with_time(ui.id().with("rings_down"), down, 0.2);
+    ui.add_space(down);
     let (space, _) = ui.allocate_exact_size(Vec2::new(width, 2.0 * half.y), Sense::hover());
     let sense = if s.phase == Phase::Ready {
         Sense::click()

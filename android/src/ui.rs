@@ -799,35 +799,40 @@ impl App {
                 }));
         let bar = ctx.style().visuals.panel_fill;
         let mut go_back = false;
-        egui::TopBottomPanel::top("header")
-            .frame(Frame::new().fill(bar).inner_margin(Margin {
-                left: 4,
-                right: MARGIN as i8,
-                top: (top + 8.0).min(f32::from(i8::MAX)) as i8,
-                bottom: 4,
-            }))
-            .show_separator_line(false)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if matches!(self.page, Page::Result(_) | Page::Progress) {
-                        go_back = back_arrow(ui).on_hover_text("Back").clicked();
-                    } else {
-                        let r = hamburger(ui).on_hover_text("Menu");
-                        if r.clicked() {
-                            self.menu_open = !self.menu_open;
+        // The Test page has no title: its rings go up beside the menu's button
+        // (Chris, 30 Dec), which is on the page itself.
+        let untitled = self.page == Page::Test;
+        if !untitled {
+            egui::TopBottomPanel::top("header")
+                .frame(Frame::new().fill(bar).inner_margin(Margin {
+                    left: 4,
+                    right: MARGIN as i8,
+                    top: (top + 8.0).min(f32::from(i8::MAX)) as i8,
+                    bottom: 4,
+                }))
+                .show_separator_line(false)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        if matches!(self.page, Page::Result(_) | Page::Progress) {
+                            go_back = back_arrow(ui).on_hover_text("Back").clicked();
+                        } else {
+                            let r = hamburger(ui).on_hover_text("Menu");
+                            if r.clicked() {
+                                self.menu_open = !self.menu_open;
+                            }
+                            self.menu_button = Some(r.rect);
                         }
-                        self.menu_button = Some(r.rect);
-                    }
-                    ui.add_space(4.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(self.page.title()).font(medium(24.0)).strong(),
-                        )
-                        .truncate()
-                        .selectable(false),
-                    );
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(self.page.title()).font(medium(24.0)).strong(),
+                            )
+                            .truncate()
+                            .selectable(false),
+                        );
+                    });
                 });
-            });
+        }
         if go_back {
             self.open(self.up());
             self.reload();
@@ -846,11 +851,14 @@ impl App {
             test::foot_buttons(self, ctx, bottom);
         }
         egui::CentralPanel::default()
-            .frame(
-                Frame::new()
-                    .fill(bar)
-                    .inner_margin(Margin::symmetric(MARGIN as i8, 0)),
-            )
+            .frame(Frame::new().fill(bar).inner_margin(Margin {
+                top: if untitled {
+                    top.min(f32::from(i8::MAX)) as i8
+                } else {
+                    0
+                },
+                ..Margin::symmetric(MARGIN as i8, 0)
+            }))
             .show(ctx, |ui| {
                 // Pull down to sync where Sync watch is, while it's on.
                 let may_sync = matches!(self.page, Page::Results | Page::Status)
@@ -874,7 +882,20 @@ impl App {
                 }
                 let floor = self.floor;
                 let scrolled = scroll.show(ui, |ui| {
-                    ui.add_space(8.0);
+                    if untitled {
+                        // Where it is on the other pages, until it's scrolled.
+                        let at = egui::pos2(
+                            ctx.content_rect().min.x + 4.0,
+                            ui.cursor().min.y + MENU_TOP,
+                        );
+                        let menu = egui::Rect::from_min_size(at, Vec2::splat(MENU_BUTTON));
+                        self.menu_button = Some(menu);
+                        if self.error.is_some() {
+                            ui.add_space(MENU_TOP + MENU_BUTTON + 4.0);
+                        }
+                    } else {
+                        ui.add_space(8.0);
+                    }
                     if let Some(pull) = pull {
                         pull::indicator(ui, pull);
                         ui.add_space(4.0);
@@ -892,6 +913,10 @@ impl App {
                         Page::Status => status_page::show(self, ui),
                         Page::Settings => settings::show(self, ui),
                         Page::Technical => technical::show(self, ui),
+                    }
+                    // Over the rings' square, whose corner it's in.
+                    if let Some(at) = self.menu_button.filter(|_| untitled) {
+                        self.page_menu_button(ui, at);
                     }
                     // Clear of the navigation bar at the end.
                     ui.add_space(24.0 + below);
@@ -926,6 +951,18 @@ impl App {
         heart::track(self);
         self.tell_test_page();
         self.keyboard_field(ctx);
+    }
+
+    /// The menu's button on a page with no title, `at` its place in the page's
+    /// margin.
+    fn page_menu_button(&mut self, ui: &mut egui::Ui, at: egui::Rect) {
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(at));
+        // (The page is clipped to within its margins.)
+        let clip = ui.clip_rect();
+        ui.set_clip_rect(clip.with_min_x(at.min.x));
+        if hamburger(&mut ui).on_hover_text("Menu").clicked() {
+            self.menu_open = !self.menu_open;
+        }
     }
 
     /// Tells the phone's keyboard which field it types into (see
@@ -994,12 +1031,15 @@ impl App {
         if t <= 0.0 {
             return;
         }
-        let button = self.menu_button.unwrap_or_else(|| {
-            egui::Rect::from_min_size(
-                egui::pos2(screen.min.x + 4.0, screen.min.y + top + 8.0),
-                Vec2::splat(MENU_BUTTON),
-            )
-        });
+        let place = egui::Rect::from_min_size(
+            egui::pos2(screen.min.x + 4.0, screen.min.y + top + MENU_TOP),
+            Vec2::splat(MENU_BUTTON),
+        );
+        // (Not higher, where the Test page may have scrolled it to.)
+        let button = self
+            .menu_button
+            .filter(|b| self.page != Page::Test || b.min.y > place.min.y)
+            .unwrap_or(place);
         let scrim = egui::Id::new("scrim");
         ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, scrim))
             .rect_filled(screen, 0.0, Color32::from_black_alpha((140.0 * t) as u8));
@@ -1348,6 +1388,8 @@ pub(crate) fn spinner(ui: &mut egui::Ui) {
 
 /// The menu button's size, square.
 const MENU_BUTTON: f32 = 44.0;
+/// How far under the status bar it is, in the middle of the title's line.
+const MENU_TOP: f32 = 10.0;
 
 /// Three lines; opens the menu. It starts on a whole pixel, so the same
 /// button drawn over the open menu lines up with it to the pixel.
