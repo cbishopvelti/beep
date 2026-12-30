@@ -8,7 +8,10 @@
 //!   asks the tool itself, and it's 0 where that can't say.
 //! - `BEEP_BUILT`, when it was built, Unix seconds (from `SOURCE_DATE_EPOCH`
 //!   when that's set, for a build that must come out the same each time).
-//!
+//! - `BEEP_CODE`, a fingerprint of the code it's built from
+//!   (`tools/code-id`), for the Status page to say whether the server's
+//!   build is of the same code. From Gradle too, which puts the same one in
+//!   the APK for the server to read; empty where git can't say.
 //! - `BEEP_WATCH_APP_BUILT`, when the watch app this app carries
 //!   (`src/watch-app.json`) was made, Unix seconds: the time of the last
 //!   commit that changed it, or the file's own time when it has changes
@@ -41,6 +44,16 @@ fn main() {
         })
         .unwrap_or(0);
     println!("cargo:rustc-env=BEEP_BUILD={build}");
+
+    println!("cargo:rerun-if-env-changed=BEEP_CODE");
+    let code = std::env::var("BEEP_CODE").ok().or_else(|| {
+        let out = Command::new("sh").arg("tools/code-id").output().ok()?;
+        String::from_utf8(out.stdout).ok()
+    });
+    println!(
+        "cargo:rustc-env=BEEP_CODE={}",
+        code.unwrap_or_default().trim()
+    );
 
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
     let built = std::env::var("SOURCE_DATE_EPOCH")

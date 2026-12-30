@@ -92,15 +92,23 @@ pub struct ServerApp {
     pub built: i64,
     /// The watch app it carries, "0.0.21".
     pub watch: Option<String>,
+    /// The fingerprint of the code it was built from ([`crate::CODE`]'s);
+    /// None from a server, or for a build, from before there was one.
+    pub code: Option<String>,
 }
 
 /// A [`ServerApp`] from what the server said (`{"version", "built",
-/// "watch"}`); None without a version.
+/// "watch", "code"}`); None without a version.
 pub fn server_app(v: &Value) -> Option<ServerApp> {
     Some(ServerApp {
         version: v.get("version")?.as_str()?.to_string(),
         built: v.get("built").and_then(Value::as_i64).unwrap_or(0),
         watch: v.get("watch").and_then(Value::as_str).map(str::to_string),
+        code: v
+            .get("code")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .map(str::to_string),
     })
 }
 
@@ -501,7 +509,8 @@ pub fn download_apk(a: &Account, dir: &Path) -> Result<PathBuf, String> {
 // {"servers":[{"id":1,"name":"Home","server":"http://192.168.1.20:2022",
 //   "device_id":"..","device_key":"..","user_id":"..","email":"chris@example.com",
 //   "synced_at":1765880000000,
-//   "app":{"version":"0.1.185","built":1797413400,"watch":"0.0.21"}}],
+//   "app":{"version":"0.1.185","built":1797413400,"watch":"0.0.21",
+//          "code":"9c1f0a2b3c4d.5e6f708192a3"}}],
 //  "use":1,"dirty":true}
 // ```
 //

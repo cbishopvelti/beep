@@ -60,10 +60,12 @@ write_source() {
   } > "$source"
 }
 
-# What a build was made with, beyond its files: the ABIs, and the build number in its version
+# What a build was made with, beyond its files' times: the ABIs, the build number in its version
 # (android/tools/build-number), which a commit or a switch can change with no file of the app's
-# changing.
+# changing, and the fingerprint of its code (android/tools/code-id), which phones compare with
+# their own.
 stamp="$targets build:$("$android/tools/build-number" 2>/dev/null || echo 0)"
+stamp="$stamp code:$("$android/tools/code-id" 2>/dev/null || true)"
 
 # What the APK is built from: the app, the table it shares with the server, and bdb's Rust.
 inputs="$android/src $android/app/src $android/app/build.gradle.kts $android/app/debug.keystore

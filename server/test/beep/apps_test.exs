@@ -81,7 +81,8 @@ defmodule Beep.AppsTest do
     assert Apps.for_phones() == %{
              version: "0.1.185",
              built: DateTime.to_unix(~U[2026-12-16 09:30:00Z]),
-             watch: "0.0.21"
+             watch: "0.0.21",
+             code: nil
            }
 
     assert BeepWeb.PhoneApps.source(build) ==
@@ -100,6 +101,28 @@ defmodule Beep.AppsTest do
     File.write!(Path.join(build_dir(), "beep-apk-source"), "branch=\ncommit=1a2b3c4d5e\n")
     assert %{branch: nil, commit: "1a2b3c4d5e", subject: nil} = build = Apps.android_build()
     assert BeepWeb.PhoneApps.source(build) == "a detached HEAD @ 1a2b3c4"
+  end
+
+  test "the fingerprint of a build's code comes from the APK itself", %{build: build} do
+    code = "9c1f0a2b3c4d.5e6f708192a3"
+    path = Path.join(build, "outputs/apk/debug/app-debug.apk")
+
+    zip = fn files ->
+      {:ok, {_, apk}} = :zip.create(~c"app.apk", files, [:memory])
+      File.write!(path, apk)
+    end
+
+    zip.([{~c"AndroidManifest.xml", "x"}, {~c"assets/beep-code", code}])
+    assert %{code_id: ^code} = Apps.android_build()
+    assert %{code: ^code} = Apps.for_phones()
+
+    # Built where git couldn't say, from before builds had one, and not finished being written.
+    zip.([{~c"assets/beep-code", ""}])
+    assert %{code: nil} = Apps.for_phones()
+    zip.([{~c"AndroidManifest.xml", "x"}])
+    assert %{code: nil} = Apps.for_phones()
+    apk(build)
+    assert %{code: nil} = Apps.for_phones()
   end
 
   test "an APK with nothing beside it is still a build, dated by its file", %{build: build} do

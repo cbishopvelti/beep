@@ -6,8 +6,10 @@
 //!   Sync watch.
 //! - **Phone app**: this app's version and when it was built (and the
 //!   Beep Test it carries for the watch); the build the server in use
-//!   offers (its Phones page's, which it says with each sync token), its
-//!   version and date, amber when it's newer, with **Update to 0.1.N**,
+//!   offers (its Phones page's, which it says with each sync token):
+//!   that it's the same as this app when it's of the same code
+//!   ([`Against`]), else its version and date, amber when it's newer or
+//!   the same version of different code; when newer, **Update to 0.1.N**,
 //!   which downloads it from the server and hands it to Android's
 //!   installer ([`server::update_app`]).
 //! - **Servers**, a box under it (`ui/server.rs`, a page of its own
@@ -89,35 +91,112 @@ fn numbers(v: &str) -> Vec<u64> {
         .collect()
 }
 
-/// The "On the server" row's dot and words: the build the server in use
-/// offers, against this app's (`ours`). Amber when it's newer (there's an
-/// update), green when it's this one, grey when it's older or not known.
-pub(crate) fn server_build_summary(app: Option<&ServerApp>, ours: &str) -> (Dot, String) {
-    let Some(a) = app else {
-        return (Dot::Off, "Not known yet".into());
-    };
-    let words = version_words(&a.version, a.built);
-    let dot = match numbers(&a.version).cmp(&numbers(ours)) {
-        std::cmp::Ordering::Greater => Dot::Amber,
-        std::cmp::Ordering::Equal => Dot::Green,
-        std::cmp::Ordering::Less => Dot::Off,
-    };
-    (dot, words)
+/// How the server's build compares with this app.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Against {
+    /// The same code, by its fingerprint, whatever its version and time.
+    Same,
+    /// The same app code, compiled with another bdb.
+    OtherBdb,
+    /// A higher version: an update.
+    Newer,
+    /// The same version from different code: two branches with as many
+    /// changes each.
+    Differs,
+    /// The same version, and one side doesn't say its code.
+    SameVersion,
+    /// A lower version.
+    Older,
+}
+
+impl Against {
+    /// Compares the server's build with this app's version and code
+    /// ([`crate::VERSION`], [`crate::CODE`]).
+    fn of(theirs: &ServerApp, version: &str, code: &str) -> Against {
+        let known = theirs.code.as_deref().filter(|_| !code.is_empty());
+        if let Some(c) = known {
+            // `<app>.<bdb>`.
+            let app = |c: &str| c.split('.').next().unwrap_or("").to_string();
+            if c == code {
+                return Against::Same;
+            }
+            if app(c) == app(code) {
+                return Against::OtherBdb;
+            }
+        }
+        match numbers(&theirs.version).cmp(&numbers(version)) {
+            std::cmp::Ordering::Greater => Against::Newer,
+            std::cmp::Ordering::Less => Against::Older,
+            std::cmp::Ordering::Equal if known.is_some() => Against::Differs,
+            std::cmp::Ordering::Equal => Against::SameVersion,
+        }
+    }
+
+    /// The "On the server" row's dot: green for the same code, amber for
+    /// something to know about, grey for nothing to do.
+    fn dot(self) -> Dot {
+        match self {
+            Against::Same => Dot::Green,
+            Against::Newer | Against::Differs => Dot::Amber,
+            Against::OtherBdb | Against::SameVersion | Against::Older => Dot::Off,
+        }
+    }
+
+    /// What it means, for the row's detail.
+    fn meaning(self) -> &'static str {
+        match self {
+            Against::Same => {
+                "The same code as this app, so there's nothing to update. A different build \
+                 time only means it was built separately."
+            }
+            Against::OtherBdb => {
+                "The same app code as this one, built with a different copy of bdb, its database."
+            }
+            Against::Newer => "Newer than this one: install it from the server's Phones page.",
+            Against::Differs => {
+                "The same version as this app, but different code. The version counts changes, \
+                 so two branches can have the same one."
+            }
+            Against::SameVersion => {
+                "The same version as this app. Whether the code is the same isn't known: the \
+                 server, or its build, is from before they said."
+            }
+            Against::Older => "Older than this one.",
+        }
+    }
+}
+
+/// The "On the server" row's words: that it's the same as this app, or the
+/// same version of different code; else its version and when it was built.
+fn server_build_words(app: &ServerApp, against: Against) -> String {
+    match against {
+        Against::Same => "Same as this app".into(),
+        Against::Differs => "Different code".into(),
+        _ => version_words(&app.version, app.built),
+    }
 }
 
 /// The Phone app box's dot and words: an update on its way or failed, or
-/// one on the server (`build`, the "On the server" row's dot); else green
-/// with this app's version and when it was built (`ours`).
-pub(crate) fn phone_summary(build: Option<Dot>, update: &AppUpdate, ours: &str) -> (Dot, String) {
+/// how the server's build compares (`against`) when that's worth saying;
+/// else green with this app's version and when it was built (`built`,
+/// Unix s).
+pub(crate) fn phone_summary(
+    against: Option<Against>,
+    update: &AppUpdate,
+    version: &str,
+    built: i64,
+) -> (Dot, String) {
     match update {
         AppUpdate::Failed(_) => return (Dot::Red, "Update failed".into()),
         AppUpdate::Downloading { .. } => return (Dot::Amber, "Downloading...".into()),
         _ => {}
     }
-    if build == Some(Dot::Amber) {
-        return (Dot::Amber, "Update available".into());
+    match against {
+        Some(Against::Newer) => (Dot::Amber, "Update available".into()),
+        Some(Against::Differs) => (Dot::Amber, "Server's code differs".into()),
+        Some(Against::Same) => (Dot::Green, format!("Same as the server · {version}")),
+        _ => (Dot::Green, version_words(version, built)),
     }
-    (Dot::Green, ours.to_string())
 }
 
 /// The Phone app box: this app's version and build date, the build the
@@ -126,9 +205,10 @@ fn phone(app: &mut App, ui: &mut egui::Ui) {
     let list = server::servers(&app.store);
     let ours = version_words(crate::VERSION, crate::built());
     let in_use = list.iter().find(|s| s.in_use && s.email.is_some());
-    let build_row = in_use.map(|s| server_build_summary(s.app.as_ref(), crate::VERSION));
+    let theirs = in_use.and_then(|s| s.app.as_ref());
+    let against = theirs.map(|a| Against::of(a, crate::VERSION, crate::CODE));
     let update = server::app_update();
-    let (dot, head) = phone_summary(build_row.as_ref().map(|r| r.0), &update, &ours);
+    let (dot, head) = phone_summary(against, &update, crate::VERSION, crate::built());
     status::boxed(ui, "Phone app", dot, &head, |ui| {
         status::row(ui, "This app", None, &ours, false, |ui| {
             status::fact(ui, "Version", crate::VERSION);
@@ -141,14 +221,19 @@ fn phone(app: &mut App, ui: &mut egui::Ui) {
                 );
             }
         });
-        let (Some(s), Some((dot, words))) = (in_use, &build_row) else {
+        if in_use.is_none() {
             return;
-        };
+        }
         status::line(ui);
-        status::row(ui, "On the server", Some(*dot), words, false, |ui| {
-            server_build_detail(ui, s.app.as_ref(), *dot);
+        let build = theirs.zip(against);
+        let (dot, words) = match build {
+            Some((a, against)) => (against.dot(), server_build_words(a, against)),
+            None => (Dot::Off, "Not known yet".into()),
+        };
+        status::row(ui, "On the server", Some(dot), &words, false, |ui| {
+            server_build_detail(ui, build);
         });
-        let newer = s.app.as_ref().filter(|_| *dot == Dot::Amber);
+        let newer = theirs.filter(|_| against == Some(Against::Newer));
         update_button(app, ui, newer, &update);
     });
 }
@@ -198,8 +283,8 @@ fn update_button(app: &App, ui: &mut egui::Ui, newer: Option<&ServerApp>, update
 
 /// The "On the server" row, open: the build the server offers, when it
 /// was built and the watch app it carries, and what to do about it.
-fn server_build_detail(ui: &mut egui::Ui, app: Option<&ServerApp>, dot: Dot) {
-    let Some(a) = app else {
+fn server_build_detail(ui: &mut egui::Ui, build: Option<(&ServerApp, Against)>) {
+    let Some((a, against)) = build else {
         ui.label(
             RichText::new(
                 "The server says which build of this app it has each time the phone syncs \
@@ -219,13 +304,8 @@ fn server_build_detail(ui: &mut egui::Ui, app: Option<&ServerApp>, dot: Dot) {
             &format!("Beep Test {}", watch_app::shown(w)),
         );
     }
-    let words = match dot {
-        Dot::Amber => "Newer than this one: install it from the server's Phones page.",
-        Dot::Green => "The same as this one.",
-        _ => "Older than this one.",
-    };
-    let text = RichText::new(words).small();
-    ui.label(if dot == Dot::Amber {
+    let text = RichText::new(against.meaning()).small();
+    ui.label(if against.dot() == Dot::Amber {
         text.color(status::amber_text(ui))
     } else {
         text.weak()
@@ -249,66 +329,96 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_servers_build_is_newer_the_same_or_older() {
-        let now = 1_797_422_400; // 16 Dec 2026, 12:00 UTC
-        let at = |v: &str, built: i64| ServerApp {
-            version: v.into(),
-            built,
+    /// The server's build: a version and its code.
+    fn at(version: &str, code: Option<&str>) -> ServerApp {
+        ServerApp {
+            version: version.into(),
+            built: 1_797_422_400 - 600, // 16 Dec 2026, 11:50 UTC
             watch: Some("0.0.24".into()),
-        };
-        assert_eq!(
-            server_build_summary(None, "0.1.218"),
-            (Dot::Off, "Not known yet".into())
-        );
-        let newer = at("0.1.220", now - 600);
-        let (dot, words) = server_build_summary(Some(&newer), "0.1.218");
-        assert_eq!(dot, Dot::Amber);
+            code: code.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn the_servers_build_is_newer_or_older_by_its_version() {
+        let of = |v: &str| Against::of(&at(v, None), "0.1.218", "aa.bb");
+        assert_eq!(of("0.1.220"), Against::Newer);
+        assert_eq!(of("0.2.1"), Against::Newer);
+        // 0.1.99 is older than 0.1.218, not newer as text would have it.
+        assert_eq!(of("0.1.99"), Against::Older);
+        // Different code doesn't change which is newer.
+        let of = |v: &str| Against::of(&at(v, Some("cc.bb")), "0.1.218", "aa.bb");
+        assert_eq!(of("0.1.220"), Against::Newer);
+        assert_eq!(of("0.1.99"), Against::Older);
+
+        let words = server_build_words(&at("0.1.220", None), Against::Newer);
         // The day as well as the time, today's too.
         assert!(words.starts_with("0.1.220 · 16 Dec "), "{words}");
         assert_eq!(words.len(), "0.1.220 · 16 Dec 11:50".len(), "{words}");
-        // 0.1.99 is older than 0.1.218, not newer as text would have it.
-        assert_eq!(
-            server_build_summary(Some(&at("0.1.99", now)), "0.1.218").0,
-            Dot::Off
-        );
-        assert_eq!(
-            server_build_summary(Some(&at("0.1.218", now)), "0.1.218").0,
-            Dot::Green
-        );
-        assert_eq!(
-            server_build_summary(Some(&at("0.2.1", now)), "0.1.218").0,
-            Dot::Amber
-        );
         // Not known when built: the version alone.
+        let undated = ServerApp {
+            built: 0,
+            ..at("0.1.220", None)
+        };
+        assert_eq!(server_build_words(&undated, Against::Newer), "0.1.220");
+    }
+
+    #[test]
+    fn the_same_version_is_the_same_app_only_with_the_same_code() {
+        let of = |code: Option<&str>| Against::of(&at("0.1.218", code), "0.1.218", "aa.bb");
+        assert_eq!(of(Some("aa.bb")), Against::Same);
+        assert_eq!(of(Some("cc.bb")), Against::Differs);
+        assert_eq!(of(Some("aa.dd")), Against::OtherBdb);
+        // A server from before builds said their code, or this app built
+        // where git couldn't say: neither is called the same.
+        assert_eq!(of(None), Against::SameVersion);
         assert_eq!(
-            server_build_summary(Some(&at("0.1.218", 0)), "0.1.218").1,
-            "0.1.218"
+            Against::of(&at("0.1.218", Some("aa.bb")), "0.1.218", ""),
+            Against::SameVersion
+        );
+        // The same code under a higher version is no update.
+        assert_eq!(
+            Against::of(&at("0.1.220", Some("aa.bb")), "0.1.218", "aa.bb"),
+            Against::Same
         );
     }
 
     #[test]
     fn the_phone_app_box_says_an_update_or_this_apps_version() {
         let idle = AppUpdate::Idle;
+        let built = 1_797_422_400;
+        let ours = version_words("0.1.218", built);
+        for against in [
+            None,
+            // An older build on the server is nothing to do.
+            Some(Against::Older),
+            Some(Against::OtherBdb),
+            Some(Against::SameVersion),
+        ] {
+            assert_eq!(
+                phone_summary(against, &idle, "0.1.218", built),
+                (Dot::Green, ours.clone())
+            );
+        }
         assert_eq!(
-            phone_summary(None, &idle, "0.1.218 · 17 Dec 17:25"),
-            (Dot::Green, "0.1.218 · 17 Dec 17:25".into())
+            phone_summary(Some(Against::Same), &idle, "0.1.218", built),
+            (Dot::Green, "Same as the server · 0.1.218".into())
         );
         assert_eq!(
-            phone_summary(Some(Dot::Off), &idle, "v").0,
-            Dot::Green,
-            "an older build on the server is nothing to do"
+            phone_summary(Some(Against::Differs), &idle, "0.1.218", built),
+            (Dot::Amber, "Server's code differs".into())
         );
+        let newer = Some(Against::Newer);
         assert_eq!(
-            phone_summary(Some(Dot::Amber), &idle, "v"),
+            phone_summary(newer, &idle, "v", 0),
             (Dot::Amber, "Update available".into())
         );
         let down = AppUpdate::Downloading {
             version: "0.1.230".into(),
         };
-        assert_eq!(phone_summary(Some(Dot::Amber), &down, "v").0, Dot::Amber);
+        assert_eq!(phone_summary(newer, &down, "v", 0).0, Dot::Amber);
         assert_eq!(
-            phone_summary(Some(Dot::Amber), &AppUpdate::Failed("x".into()), "v"),
+            phone_summary(newer, &AppUpdate::Failed("x".into()), "v", 0),
             (Dot::Red, "Update failed".into())
         );
     }

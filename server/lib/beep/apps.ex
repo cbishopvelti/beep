@@ -44,14 +44,16 @@ defmodule Beep.Apps do
 
       %{path: ".../app-debug.apk", code: 503130, name: "0.1.185", built: ~U[...], size: 41234567,
         branch: "feat/x", commit: "1a2b3c4d...", subject: "Results sync", dirty: false,
-        watch: "0.0.21"}
+        watch: "0.0.21", code_id: "9c1f0a2b3c4d.5e6f708192a3"}
 
   `code` is its `versionCode`, the minute it was built (`built_at/1`), which is what Android
   compares: a phone takes a higher one over a lower one, and refuses to go back without
   uninstalling, which would delete its results (`Beep.Apps.Adb.install/2` never does). `name` is
   the version people see. `built` is from `code`, else the file's time. `branch` is nil for a
   detached HEAD, and all of `branch`, `commit`, `subject` and `watch` when the APK wasn't built by
-  `bin/ensure-android-apk` (Gradle by hand), which leaves nothing saying.
+  `bin/ensure-android-apk` (Gradle by hand), which leaves nothing saying. `code_id` is the
+  fingerprint of the code it was built from (`android/tools/code-id`), out of the APK itself, so
+  it's right however it was built; nil for an APK from before there was one.
   """
   def android_build do
     with dir when is_binary(dir) <- checkout(),
@@ -72,7 +74,8 @@ defmodule Beep.Apps do
         commit: source["commit"],
         subject: source["subject"],
         dirty: source["dirty"] == "1",
-        watch: source["watch"]
+        watch: source["watch"],
+        code_id: code_id(path)
       }
     else
       _ -> nil
@@ -82,14 +85,16 @@ defmodule Beep.Apps do
   @doc """
   The checkout's build as phones hear of it, with each sync token
   (`BeepWeb.DeviceApiController.token/2`): its version, when it was built (Unix seconds) and the
-  watch app it carries, so a phone can say whether the server has a newer one. Nil without one.
+  watch app it carries, so a phone can say whether the server has a newer one, and the fingerprint
+  of its code (`code`, `android_build/0`'s `code_id`), so it can say whether it's the same as its
+  own, which the same version doesn't. Nil without a build.
 
-      %{version: "0.1.185", built: 1797413400, watch: "0.0.21"}
+      %{version: "0.1.185", built: 1797413400, watch: "0.0.21", code: "9c1f0a2b3c4d.5e6f708192a3"}
   """
   def for_phones do
     case android_build() do
-      %{name: name, built: built, watch: watch} ->
-        %{version: name, built: DateTime.to_unix(built), watch: watch}
+      %{name: name, built: built, watch: watch, code_id: code} ->
+        %{version: name, built: DateTime.to_unix(built), watch: watch, code: code}
 
       nil ->
         nil
@@ -154,6 +159,17 @@ defmodule Beep.Apps do
       element
     else
       _ -> %{}
+    end
+  end
+
+  # The APK's assets/beep-code (android/app/build.gradle.kts). An APK is a zip, and this reads only
+  # its list of files and that one.
+  defp code_id(path) do
+    file = ~c"assets/beep-code"
+
+    case :zip.unzip(String.to_charlist(path), [:memory, file_list: [file]]) do
+      {:ok, [{_, id}]} -> blank_nil(id)
+      _ -> nil
     end
   end
 

@@ -20,6 +20,25 @@ val buildNumber: Int = try {
     0
 }
 
+// A fingerprint of the code this builds (tools/code-id), which says whether two builds are the same
+// where the version can't. It goes into the Rust side (BEEP_CODE, below) and into the APK as
+// assets/beep-code, where the server reads it (Beep.Apps). Empty where git can't say.
+val codeId: String = try {
+    providers.exec {
+        commandLine("sh", rootProject.file("tools/code-id").path)
+    }.standardOutput.asText.get().trim()
+} catch (e: Exception) {
+    ""
+}
+val codeAssets = layout.buildDirectory.dir("generated/beep-code")
+val writeCodeId by tasks.registering {
+    val id = codeId
+    val dir = codeAssets
+    inputs.property("id", id)
+    outputs.dir(dir)
+    doLast { dir.get().file("beep-code").asFile.writeText(id) }
+}
+
 // Android won't install an APK over one with a higher versionCode, and builds of different
 // branches go back and forth in build number, so the code is when it was built instead (minutes
 // since 2026): any newer build installs over an older one, whichever branch it's from.
@@ -54,6 +73,8 @@ android {
             keyPassword = "android"
         }
     }
+
+    sourceSets.getByName("main").assets.srcDir(codeAssets)
 
     buildTypes {
         debug {
@@ -99,10 +120,11 @@ val cargoBuild by tasks.registering(Exec::class) {
     }
     // The Rust side shows the same version (build.rs).
     environment("BEEP_BUILD", buildNumber.toString())
+    environment("BEEP_CODE", codeId)
     val args = mutableListOf("cargo", "ndk", "-P", "26", "-o", "app/src/main/jniLibs")
     rustTargets.forEach { args += listOf("-t", it) }
     args += listOf("build", "--release", "--lib")
     commandLine(args)
 }
 
-tasks.named("preBuild") { dependsOn(cargoBuild) }
+tasks.named("preBuild") { dependsOn(cargoBuild, writeCodeId) }

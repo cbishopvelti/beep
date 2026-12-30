@@ -1,0 +1,36 @@
+#!/bin/sh
+# What the phone app is built from, as a short fingerprint: `<app>.<bdb>`, 12 hex digits each.
+# Two builds with the same one are of the same code, whenever and wherever each was built, and
+# whatever branch or commit it was. The version can't say that: its last part counts commits
+# (tools/build-number), so two branches can reach the same number with different changes.
+#
+#   app   the app's sources, its Gradle files, and the table it shares with the server: the files
+#         as they are now, committed or not. Not the README, the screenshots, the tests or the tools.
+#   bdb   the Rust in the bdb checkout next to this repo, which is compiled into the app.
+#
+# Gradle puts it in the APK twice (app/build.gradle.kts): in the Rust side (BEEP_CODE), where the
+# Status page reads its own, and as assets/beep-code, where the server reads its build's
+# (Beep.Apps).
+#
+# It prints nothing where it can't tell: outside a git checkout, or with no bdb checkout. A shallow
+# clone is fine.
+set -e
+android=$(cd "$(dirname "$0")/.." && pwd)
+
+# files DIR PATHSPEC...: the fingerprint of DIR's files, untracked ones that aren't ignored too.
+files() {
+  cd "$1"
+  shift
+  list=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard -- "$@" |
+    LC_ALL=C sort -u | while IFS= read -r f; do if [ -f "$f" ]; then printf '%s\n' "$f"; fi; done)
+  [ -n "$list" ] || return 1
+  hashes=$(printf '%s\n' "$list" | git hash-object --stdin-paths) || return 1
+  printf '%s\n%s\n' "$list" "$hashes" | git hash-object --stdin | cut -c1-12
+}
+
+app=$(files "$android/.." android server/priv/client_schema \
+  ':(exclude)android/README.md' ':(exclude)android/screenshots' \
+  ':(exclude)android/tests' ':(exclude)android/tools' 2>/dev/null) || exit 0
+bdb=$(files "$android/../../bdb" rust 2>/dev/null) || exit 0
+[ -n "$app" ] && [ -n "$bdb" ] && echo "$app.$bdb"
+exit 0
