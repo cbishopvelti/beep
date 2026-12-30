@@ -410,9 +410,9 @@ there's only **Pause**, which stops the beeps (and the watch's buzzes) and shows
 * **Delete**, in red: throws the test away. Hold it for a second; a tap does nothing.
 
 While it's paused the rings stay as they were, and go on in a faded colour to where the test would be
-by now, where Rejoin takes you. On the outer two a line shows where that is, as it's soon going round
-again under what you've run; once it's in another level, the outer ring's shows how much of that level
-is gone.
+by now, where Rejoin takes you. The outer two soon go round again, over what you've run, which is a
+shade stronger as far as that has got; once it's in another level, the outer ring shows how much of that
+level is gone.
 
 If you've scrolled the rings off the screen, **Pause** is at the foot of it. A test left paused for an
 hour ends by itself, and is kept. A watch app from before 0.0.33 can't pause, so its test goes on

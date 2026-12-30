@@ -132,8 +132,9 @@ const NUMBER_INK: f32 = 0.7;
 /// How strong the paused rings' going on is ([`faded`]): of its colour, over
 /// the ring's track.
 const FADED: f32 = 0.4;
-/// How thick the line is where they've got to, points.
-const FADED_MARK: f32 = 3.0;
+/// How much of the text's colour is over what was run where the faded ring
+/// has gone round again.
+const TWICE: f32 = 0.15;
 /// How long a state has to have shown before its buttons take a tap, s
 /// (the page's own time).
 pub const SETTLE_S: f64 = 0.4;
@@ -432,25 +433,6 @@ pub(crate) struct Faded {
     /// The whole test's: how many of its segments ([`test_ring`]), and how
     /// far into the next.
     pub test: (u32, f32),
-}
-
-impl Faded {
-    /// The end of the shuttle's ring that moves, in turns: draining, where
-    /// it starts.
-    pub fn shuttle_mark(&self) -> f32 {
-        let (from, to) = self.shuttle;
-        if from > 0.0 { from } else { to }
-    }
-
-    /// Where the level's ring (`seg`) has got to, in turns.
-    pub fn level_mark(&self, seg: Segments) -> f32 {
-        let (run, into) = self.level;
-        if run >= seg.n {
-            return 1.0;
-        }
-        let (a0, a1) = seg.bounds(run);
-        a0 + (a1 - a0) * into
-    }
 }
 
 /// How far a ring of segments is filled ([`Segments::filled`]), and goes on
@@ -1460,14 +1442,22 @@ fn rings(
         shuttle_color,
         &|turn| filled_from + f64::from(turn) * s.dur,
     );
-    // A line where the faded ring has got to, on the two rings that it goes
-    // round again: it's under what was run for much of the way.
-    let mark = |r: f32, turn: f32| {
-        let half = FADED_MARK / 2.0 / (r * TAU);
-        arc(&painter, c, r, turn - half, turn + half, g.w, text, false);
+    // Where it has gone round again over what was run, that's a shade
+    // stronger: both are there.
+    let twice = |r: f32, a0: f32, a1: f32| {
+        arc(
+            &painter,
+            c,
+            r,
+            a0,
+            a1,
+            g.w,
+            text.gamma_multiply(TWICE),
+            false,
+        );
     };
     if let Some(f) = &faded {
-        mark(g.r_shuttle, f.shuttle_mark());
+        twice(g.r_shuttle, f.shuttle.0.max(from), f.shuttle.1.min(to));
     }
     // Around it the level's shuttles, a segment each; inside it the test's
     // levels. On them, with the setting on, the roles' standards
@@ -1583,6 +1573,11 @@ fn rings(
                     from + f64::from((turn - a0) / (a1 - a0)) * long
                 });
             }
+            // (The whole test's never goes round again.)
+            if let Some((run, into)) = faded.filter(|_| !band) {
+                let to = seg.filled(i, (run, into, true), closed);
+                twice(r, e0, to.min(filled));
+            }
         }
     };
     // The colour painted at `turn` of a ring: what a label written there
@@ -1606,18 +1601,29 @@ fn rings(
             let filled = seg.filled(i, fill, closed);
             filled > seg.ends(i, closed).0 && turn <= filled
         };
+        let again = faded.is_some_and(|(run, into)| to((run, into, true)));
+        let shade = |color: Color32| {
+            if again && !band {
+                color.lerp_to_gamma(text, TWICE)
+            } else {
+                color
+            }
+        };
         let fill = if to(fill) {
             if !traced(band) {
-                return plain;
+                return shade(plain);
             }
             let (a0, a1) = seg.bounds(i);
             let (from, long) = span(i);
             let at = from + f64::from((turn - a0) / (a1 - a0)) * long;
             let Some(fill) = fill_of(at, band, plain) else {
-                return plain;
+                return shade(plain);
             };
-            fill
-        } else if faded.is_some_and(|(run, into)| to((run, into, true))) {
+            Fill {
+                color: shade(fill.color),
+                ..fill
+            }
+        } else if again {
             faded_fill(band, plain)
         } else {
             return track;
@@ -1648,9 +1654,6 @@ fn rings(
     );
     let closed = ring_text::closed_gaps(outer.seg, &labels.outer);
     paint(outer, false, level_color, level_fill, &level_span, &closed);
-    if let Some(f) = &faded {
-        mark(outer.r, f.level_mark(outer.seg));
-    }
     // What's under the lettering on the level's ring.
     let under_level = |t| {
         under(
@@ -2199,19 +2202,16 @@ mod tests {
         assert_eq!((now.level, now.shuttle, &now.paused), (2, 3, &None));
         close(f.shuttle.0, 0.25);
         close(f.shuttle.1, 1.0);
-        close(f.shuttle_mark(), 0.25);
         assert_eq!((f.level.0, f.test.0), (3, 1));
         close(f.level.1, 0.25);
         close(f.test.1, 3.25 / 8.0);
-        let seg = Segments::new(8, 100.0, 0.0);
-        close(f.level_mark(seg), 3.25 / 8.0);
         // On level 5, half way: half the paused level's ring, whatever its
         // shuttles; the shuttle after an even count fills.
         let (from, long) = start[4];
         let (f, now) = at(from + long / 2.0);
         assert_eq!(now.level, 5);
-        close(f.level_mark(seg), 0.5);
-        assert_eq!(f.test.0, 4);
+        assert_eq!((f.level.0, f.test.0), (4, 4));
+        close(f.level.1, 0.0);
         close(f.test.1, 0.5);
         // The whole test's ring grows with it.
         let p = paused(s.clone(), start[11].0 + 1.0);
@@ -2220,7 +2220,6 @@ mod tests {
         let (f, _) = at(1e5);
         assert_eq!(f.shuttle, (0.0, 1.0));
         assert_eq!((f.level, f.test), ((8, 0.0), (20, 1.0)));
-        close(f.level_mark(seg), 1.0);
     }
 
     /// With alternating levels, a step back it would be in by now has its
