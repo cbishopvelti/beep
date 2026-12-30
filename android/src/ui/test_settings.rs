@@ -800,16 +800,7 @@ pub(super) fn technical(app: &mut App, ui: &mut egui::Ui) {
         ..Pending::default()
     };
     if let Some(what) = pending_words(mine) {
-        ui.add(
-            egui::Label::new(
-                RichText::new(format!(
-                    "{what}: not on the watch yet. They go to it when it's connected."
-                ))
-                .small()
-                .color(status::amber_text(ui)),
-            )
-            .wrap(),
-        );
+        not_on_watch(ui, &what);
     }
     if gps_changed {
         platform::dispatch(Input::SetTest {
@@ -1070,16 +1061,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             );
             super::watch::update_offer(ui, &watch, false);
         } else if let Some(what) = pending_words(pending) {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!(
-                        "{what}: not on the watch yet. They go to it when it's connected."
-                    ))
-                    .small()
-                    .color(status::amber_text(ui)),
-                )
-                .wrap(),
-            );
+            not_on_watch(ui, &what);
         }
         ui.add(
             egui::Label::new(
@@ -1224,6 +1206,21 @@ fn fixed_distance(ui: &mut egui::Ui) {
             )
             .small()
             .weak(),
+        )
+        .wrap(),
+    );
+}
+
+/// Says, in amber, that the settings `what` names are still to go to the
+/// watch.
+fn not_on_watch(ui: &mut egui::Ui, what: &str) {
+    ui.add(
+        egui::Label::new(
+            RichText::new(format!(
+                "{what}: not on the watch yet. They go to it when it's connected."
+            ))
+            .small()
+            .color(status::amber_text(ui)),
         )
         .wrap(),
     );

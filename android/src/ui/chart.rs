@@ -749,6 +749,15 @@ pub fn legend(ui: &mut egui::Ui, items: &[(Color32, String)]) {
     ui.scope(|ui| legend_lines(ui, items));
 }
 
+/// The key for a progress chart: each series' colour and test type.
+pub fn series_legend(ui: &mut egui::Ui, series: &[Series]) {
+    let items: Vec<_> = series
+        .iter()
+        .map(|s| (s.color, kind_label(s.kind())))
+        .collect();
+    legend(ui, &items);
+}
+
 fn legend_lines(ui: &mut egui::Ui, items: &[(Color32, String)]) {
     const SWATCH: f32 = 10.0;
     const GAP: f32 = 6.0;

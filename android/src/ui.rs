@@ -1292,6 +1292,22 @@ pub fn set_text_sizes(ctx: &egui::Context, scale: f32) {
     });
 }
 
+/// An outline round a text box's `response`, so it reads as a box to type
+/// into on either theme: the accent while it has focus.
+pub(crate) fn outline(ui: &egui::Ui, response: &egui::Response) {
+    let stroke = if response.has_focus() {
+        egui::Stroke::new(1.5_f32, ACCENT)
+    } else {
+        egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color().gamma_multiply(0.6))
+    };
+    ui.painter().rect_stroke(
+        response.rect,
+        ui.visuals().widgets.inactive.corner_radius,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+}
+
 /// A card, as blink's: a faint fill, a hairline edge, round corners.
 pub(crate) fn card<R>(
     ui: &mut egui::Ui,

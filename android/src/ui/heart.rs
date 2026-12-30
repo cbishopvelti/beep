@@ -839,19 +839,7 @@ fn number_box(ui: &mut egui::Ui, number: Number, width: f32, label: egui::Id) ->
         crate::ime::number(id);
     }
     let response = out.response.labelled_by(label);
-    // An outline, so it reads as a box to type into on either theme: the
-    // accent while it has focus.
-    let stroke = if response.has_focus() {
-        egui::Stroke::new(1.5_f32, super::ACCENT)
-    } else {
-        egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color().gamma_multiply(0.6))
-    };
-    ui.painter().rect_stroke(
-        response.rect,
-        ui.visuals().widgets.inactive.corner_radius,
-        stroke,
-        egui::StrokeKind::Inside,
-    );
+    super::outline(ui, &response);
     if number.focus {
         response.request_focus();
         response.scroll_to_me(None);
