@@ -55,6 +55,12 @@ pub const VERSION: &str = concat!(
     env!("BEEP_BUILD")
 );
 
+/// A fingerprint of the code the app was built from, `<app>.<bdb>`
+/// (`build.rs`, `tools/code-id`): two builds with the same one are of the
+/// same code, which the same [`VERSION`] doesn't say. Empty when the build
+/// couldn't tell.
+pub const CODE: &str = env!("BEEP_CODE");
+
 /// When the app was built, Unix seconds (`build.rs`).
 pub fn built() -> i64 {
     env!("BEEP_BUILT").parse().unwrap_or(0)

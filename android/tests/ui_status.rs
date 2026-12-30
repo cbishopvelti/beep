@@ -4,7 +4,8 @@
 //! all shut at first: the watch (without its settings, with the
 //! Gadgetbridge / Direct switch on its Connection row and when its app was
 //! built), the Phone app (its version and build date, the build the server
-//! offers, newer than this one, and Update), and the Servers (the one in
+//! offers, the same as this one, the same version of different code, or
+//! newer, and Update), and the Servers (the one in
 //! use with its dot, none, one not signed in, one signed in). A file of its
 //! own: the store is the process's.
 
@@ -126,8 +127,8 @@ fn status_page_boxes() {
         "no row of its own: the dot is on the server"
     );
 
-    // Signed in, with a newer build on the server than this one: its
-    // version and date, amber, and Update.
+    // Signed in, with the server's build of the same code, built another
+    // time: the box's head and the row say it's the same, with no Update.
     let path = dir_path.join("server.json");
     let mut state: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -137,10 +138,35 @@ fn status_page_boxes() {
     entry["user_id"] = "5f0c3a52-8d3e-4a8e-9a3b-2f5d1c7e9b10".into();
     entry["email"] = "me@example.com".into();
     entry["synced_at"] = (platform::now_ms() - 120_000).into();
-    entry["app"] = serde_json::json!({"version": "0.1.99999", "built": health::now_s() - 60, "watch": "0.0.30"});
-    std::fs::write(&path, state.to_string()).unwrap();
+    let mut offers = |version: &str, code: &str| {
+        state["servers"][0]["app"] = serde_json::json!({
+            "version": version, "built": health::now_s() - 60, "watch": "0.0.30", "code": code,
+        });
+        std::fs::write(&path, state.to_string()).unwrap();
+    };
+    assert!(!beep_android::CODE.is_empty(), "tools/code-id says");
+    offers(beep_android::VERSION, beep_android::CODE);
     h.run_steps(3);
     h.get_by_label("Signed in as me@example.com");
+    h.get_by_label(&format!("Same as the server · {}", beep_android::VERSION));
+    h.get_by_label("Same as this app");
+    tap(&mut h, "On the server");
+    h.get_by_label_contains("The same code as this app");
+    tap(&mut h, "On the server");
+    assert!(h.query_by_label_contains("Update to").is_none());
+
+    // The same version of different code: amber, not called the same.
+    offers(beep_android::VERSION, "000000000000.000000000000");
+    h.run_steps(3);
+    h.get_by_label("Server's code differs");
+    h.get_by_label("Different code");
+    assert!(h.query_by_label_contains("Same as").is_none());
+    assert!(h.query_by_label_contains("Update to").is_none());
+
+    // A newer build than this one: its version and date, amber, and
+    // Update.
+    offers("0.1.99999", "000000000000.000000000000");
+    h.run_steps(3);
     h.get_by_label("Update available");
     h.get_by_label_contains("0.1.99999 · ");
     tap(&mut h, "On the server");

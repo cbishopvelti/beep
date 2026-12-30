@@ -11,8 +11,8 @@ defmodule BeepWeb.DeviceApiController do
   Phones page shows (`Beep.Devices.app_name/1`).
 
   A token comes with the phone app build this server offers (`"app"`: its `"version"`, `"built"`
-  in Unix seconds and the `"watch"` app it carries, or null; `Beep.Apps.for_phones/0`), which the
-  phone's Status page compares with its own.
+  in Unix seconds, the `"watch"` app it carries and the fingerprint of its `"code"`, or null;
+  `Beep.Apps.for_phones/0`), which the phone's Status page compares with its own.
   """
 
   use BeepWeb, :controller
