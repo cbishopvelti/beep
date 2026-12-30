@@ -25,7 +25,7 @@ const GAP: f32 = 6.0;
 const OVER: f32 = 8.0;
 /// A tile's width and height as a fraction of the rings' size: at the most
 /// with "Rounder test buttons" on, and always with it off.
-const TILE: (f32, f32) = (0.32, 0.27);
+const TILE: (f32, f32) = (0.36, 0.27);
 /// How round its corners are, points: all of them alike with "Rounder test
 /// buttons" on, and only the outer one with it off, the rest [`TIGHT`].
 /// By rings [`FULL`] across: less by smaller ones, so there's room for the
@@ -127,6 +127,11 @@ pub(crate) struct Tile {
     /// All its corners are as round as the outer one
     /// ([`crate::store::TestSettings::round`]).
     round: bool,
+    /// How round the ends of its two arms along the ring are then, the one
+    /// going across and the one going down: as its corner is, or rounder
+    /// where an arm stops short of where it's that thin ([`TILE`]), so that
+    /// each is a full round (Chris, 30 Dec).
+    ends: Vec2,
     /// How far across and down from the centre the middle of the menu's
     /// button is, where that's in its corner: it goes round it.
     menu: Option<Vec2>,
@@ -144,17 +149,34 @@ impl Tile {
             let end = across(r + curve, side - curve) - curve;
             (along - end).min(d * TILE.0)
         };
+        let size = if round {
+            Vec2::new(arm(half.x, half.y), arm(half.y, half.x))
+        } else {
+            Vec2::splat(d * TILE.1)
+        };
+        // The circle that touches the arm's end, the space's edge and the
+        // ring: found by halving, the rounder the nearer to the ring.
+        let end = |along: f32, side: f32, size: f32| {
+            let (mut a, mut b) = (curve, (size / 2.0).max(curve));
+            for _ in 0..20 {
+                let e = (a + b) / 2.0;
+                let at = Vec2::new(along - size + e, side - e);
+                if at.length() > r + e {
+                    a = e;
+                } else {
+                    b = e;
+                }
+            }
+            a
+        };
         Tile {
             corner,
             half,
-            size: if round {
-                Vec2::new(arm(half.x, half.y), arm(half.y, half.x))
-            } else {
-                Vec2::splat(d * TILE.1)
-            },
+            size,
             r,
             curve,
             round,
+            ends: Vec2::new(end(half.x, half.y, size.x), end(half.y, half.x, size.y)),
             menu: None,
         }
     }
@@ -294,11 +316,11 @@ impl Tile {
         use std::f32::consts::{FRAC_PI_2, PI};
         // As if in the bottom right, then turned to its own.
         let out = self.half - Vec2::splat(self.curve);
-        let end = self.half - self.size + Vec2::splat(self.curve);
-        // The middles of what rounds each arm's end, by the ring (one with
-        // the one by the edge, but where the arm is cut short).
-        let up = Vec2::new(across(self.r + self.curve, end.y).min(out.x), end.y);
-        let down = Vec2::new(end.x, across(self.r + self.curve, end.x).min(out.y));
+        let inn = self.half - self.size;
+        // The middles of what rounds each arm's end, from the space's edge
+        // to the ring.
+        let up = Vec2::new(self.half.x, inn.y) + self.ends.y * Vec2::new(-1.0, 1.0);
+        let down = Vec2::new(inn.x, self.half.y) + self.ends.x * Vec2::new(1.0, -1.0);
         let mut points = Vec::new();
         let mut arc = |c: Vec2, r: f32, from: f32, to: f32, steps: usize| {
             points.extend((0..=steps).map(|k| {
@@ -306,17 +328,9 @@ impl Tile {
                 c + r * Vec2::new(a.cos(), a.sin())
             }));
         };
-        arc(Vec2::new(out.x, end.y), self.curve, 0.0, -FRAC_PI_2, 12);
-        arc(up, self.curve, -FRAC_PI_2, up.angle() - PI, 12);
+        arc(up, self.ends.y, 0.0, up.angle() - PI, 24);
         arc(Vec2::ZERO, self.r, up.angle(), down.angle(), 48);
-        arc(down, self.curve, down.angle() - PI, -PI, 12);
-        arc(
-            Vec2::new(end.x, out.y),
-            self.curve,
-            -PI,
-            -PI - FRAC_PI_2,
-            12,
-        );
+        arc(down, self.ends.x, down.angle() - PI, -PI - FRAC_PI_2, 24);
         match self.menu {
             Some(m) => points.extend(self.round_the_menu(m)),
             None => arc(out, self.curve, -PI - FRAC_PI_2, -2.0 * PI, 12),
@@ -825,6 +839,17 @@ mod tests {
                 let plain = Tile::new(Corner::TopLeft, (corner, d), round);
                 let tile = plain.round_menu(Some(menu));
                 assert_eq!(tile.menu.is_some(), width < 468.0, "{case}");
+                // Each arm's end is one round, from the edge to the ring.
+                if round {
+                    for (end, at) in [
+                        (tile.ends.x, Vec2::new(half.x - tile.size.x, top)),
+                        (tile.ends.y, Vec2::new(top - tile.size.y, half.x)),
+                    ] {
+                        let c = at + end * Vec2::new(1.0, -1.0);
+                        let off = c.length() - tile.r - end;
+                        assert!(off.abs() < 0.1, "{case}: {off} off the ring");
+                    }
+                }
                 // The same on both sides, on a phone.
                 if width <= 408.0 {
                     let outline = tile.outline();
