@@ -1525,24 +1525,26 @@ fn rings(
     let level_fill = (run, into, s.phase == Phase::Running);
     let closed = ring_text::closed_gaps(outer.seg, &labels.outer);
     paint(outer, false, level_color, level_fill, &level_span, &closed);
+    // What's under the lettering on the level's ring.
+    let under_level = |t| {
+        under(
+            outer,
+            false,
+            level_color,
+            level_fill,
+            &level_span,
+            &closed,
+            1.0,
+            t,
+        )
+    };
     ring_text::paint(
         &painter,
         c,
         (outer.r, outer.w),
         &labels.outer,
         labels.size,
-        &|t| {
-            under(
-                outer,
-                false,
-                level_color,
-                level_fill,
-                &level_span,
-                &closed,
-                1.0,
-                t,
-            )
-        },
+        &under_level,
     );
     ring_text::paint_glyphs(
         &painter,
@@ -1550,18 +1552,7 @@ fn rings(
         outer.r,
         shuttle_numbers.iter().flat_map(|n| &n.glyphs),
         size,
-        &|t| {
-            under(
-                outer,
-                false,
-                level_color,
-                level_fill,
-                &level_span,
-                &closed,
-                1.0,
-                t,
-            )
-        },
+        &under_level,
         ring_text::PLAIN_INK,
         NUMBER_INK,
     );

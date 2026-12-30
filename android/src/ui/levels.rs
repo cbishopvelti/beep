@@ -1123,6 +1123,19 @@ fn save_targets(app: &mut App, list: Vec<Target>, at: Option<u32>) {
     }
 }
 
+/// The width inside an editor's pop-up, and its frame.
+fn editor_frame(ctx: &egui::Context) -> (f32, egui::Frame) {
+    let screen = ctx.content_rect();
+    let inner = (screen.width() - 40.0).min(EDITOR_WIDEST) - 2.0 * f32::from(PAD) - 8.0;
+    let frame = dialog::frame(ctx).inner_margin(egui::Margin {
+        left: PAD + 4,
+        right: PAD + 4,
+        top: 20,
+        bottom: 12,
+    });
+    (inner, frame)
+}
+
 /// The target editor, on top of the levels: its level and shuttle, each
 /// with a big − and +, its name typed, where that is in the test, and
 /// Done, Cancel and (for one of the runner's own) Delete.
@@ -1134,14 +1147,7 @@ fn target_editor(
     mut t: TargetEdit,
     own: &[Target],
 ) {
-    let screen = ctx.content_rect();
-    let inner = (screen.width() - 40.0).min(EDITOR_WIDEST) - 2.0 * f32::from(PAD) - 8.0;
-    let frame = dialog::frame(ctx).inner_margin(egui::Margin {
-        left: PAD + 4,
-        right: PAD + 4,
-        top: 20,
-        bottom: 12,
-    });
+    let (inner, frame) = editor_frame(ctx);
     let (mut done, mut cancel, mut delete) = (false, false, false);
     let before = t.clone();
     let modal = dialog::modal(ctx, "target_edit")
@@ -1168,17 +1174,7 @@ fn target_editor(
                 .font(TextStyle::Body)
                 .show(ui);
             let response = out.response;
-            let stroke = if response.has_focus() {
-                egui::Stroke::new(1.5_f32, super::ACCENT)
-            } else {
-                egui::Stroke::new(1.0_f32, ui.visuals().weak_text_color().gamma_multiply(0.6))
-            };
-            ui.painter().rect_stroke(
-                response.rect,
-                ui.visuals().widgets.inactive.corner_radius,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
+            super::outline(ui, &response);
             response.widget_info(|| egui::WidgetInfo {
                 label: Some(NAME.to_owned()),
                 ..egui::WidgetInfo::text_edit(ui.is_enabled(), &name, &name, NAME_HINT)
@@ -1268,14 +1264,7 @@ fn save(app: &mut App, new: Prog) {
 /// The level editor, on top of the table: the level's speed and shuttles,
 /// each with a big − and +, the time they give, and Cancel and Done.
 fn editor(app: &mut App, ctx: &egui::Context, m: u32, p: Prog, mut e: Editing) {
-    let screen = ctx.content_rect();
-    let inner = (screen.width() - 40.0).min(EDITOR_WIDEST) - 2.0 * f32::from(PAD) - 8.0;
-    let frame = dialog::frame(ctx).inner_margin(egui::Margin {
-        left: PAD + 4,
-        right: PAD + 4,
-        top: 20,
-        bottom: 12,
-    });
+    let (inner, frame) = editor_frame(ctx);
     let (mut done, mut cancel) = (false, false);
     let before = e;
     let modal = dialog::modal(ctx, "level_edit")

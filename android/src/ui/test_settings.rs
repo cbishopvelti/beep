@@ -800,16 +800,7 @@ pub(super) fn technical(app: &mut App, ui: &mut egui::Ui) {
         ..Pending::default()
     };
     if let Some(what) = pending_words(mine) {
-        ui.add(
-            egui::Label::new(
-                RichText::new(format!(
-                    "{what}: not on the watch yet. They go to it when it's connected."
-                ))
-                .small()
-                .color(status::amber_text(ui)),
-            )
-            .wrap(),
-        );
+        not_on_watch(ui, &what);
     }
     if gps_changed {
         platform::dispatch(Input::SetTest {
@@ -1070,16 +1061,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             );
             super::watch::update_offer(ui, &watch, false);
         } else if let Some(what) = pending_words(pending) {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!(
-                        "{what}: not on the watch yet. They go to it when it's connected."
-                    ))
-                    .small()
-                    .color(status::amber_text(ui)),
-                )
-                .wrap(),
-            );
+            not_on_watch(ui, &what);
         }
         ui.add(
             egui::Label::new(
@@ -1229,6 +1211,21 @@ fn fixed_distance(ui: &mut egui::Ui) {
     );
 }
 
+/// Says, in amber, that the settings `what` names are still to go to the
+/// watch.
+fn not_on_watch(ui: &mut egui::Ui, what: &str) {
+    ui.add(
+        egui::Label::new(
+            RichText::new(format!(
+                "{what}: not on the watch yet. They go to it when it's connected."
+            ))
+            .small()
+            .color(status::amber_text(ui)),
+        )
+        .wrap(),
+    );
+}
+
 /// A stepper's row: `label` on the left, then "−", the value and "+" (each
 /// button named for TalkBack and the tests, and on only while it can go
 /// that way). Under the label when they don't fit beside it. -1, 0 or 1.
@@ -1240,13 +1237,7 @@ fn stepper(
     (more, can_more): (&str, bool),
 ) -> i32 {
     const TALL: f32 = 40.0;
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let width = |t: &str| {
-        ui.painter()
-            .layout_no_wrap(t.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
-            .size()
-            .x
-    };
+    let width = |t: &str| super::body_width(ui, t);
     // The value's room: its longest ("100 m", "14.0 km/h"), so the
     // buttons don't move as it changes.
     let value_w = width("00.00 kmh").max(width(value)) + 8.0;

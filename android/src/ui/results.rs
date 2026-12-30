@@ -238,11 +238,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             // With the filter above, its chips are the key.
             if types.len() < 2 {
-                let items: Vec<_> = series
-                    .iter()
-                    .map(|s| (s.color, chart::kind_label(s.kind())))
-                    .collect();
-                chart::legend(ui, &items);
+                chart::series_legend(ui, &series);
             }
         });
         if expand {
@@ -499,30 +495,21 @@ pub(super) fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i6
         egui::WidgetInfo::labeled(
             egui::WidgetType::Button,
             true,
-            match &text.speeds {
-                None => format!(
-                    "Result {}{} on {}, {}",
-                    text.score,
-                    if text.edited.is_some() {
-                        " (edited)"
-                    } else {
-                        ""
-                    },
-                    text.course,
-                    text.when
-                ),
-                Some(speeds) => format!(
-                    "Result {}{} on {} at {speeds}, {}",
-                    text.score,
-                    if text.edited.is_some() {
-                        " (edited)"
-                    } else {
-                        ""
-                    },
-                    text.course,
-                    text.when
-                ),
-            },
+            format!(
+                "Result {}{} on {}{}, {}",
+                text.score,
+                if text.edited.is_some() {
+                    " (edited)"
+                } else {
+                    ""
+                },
+                text.course,
+                text.speeds
+                    .as_ref()
+                    .map(|speeds| format!(" at {speeds}"))
+                    .unwrap_or_default(),
+                text.when
+            ),
         )
     });
     if tap.hovered() {

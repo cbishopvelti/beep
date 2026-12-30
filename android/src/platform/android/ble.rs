@@ -469,14 +469,7 @@ fn seek(
     name: &str,
     l: &mut Link,
 ) -> JResult<()> {
-    let scanner = env
-        .call_method(
-            adapter,
-            "getBluetoothLeScanner",
-            "()Landroid/bluetooth/le/BluetoothLeScanner;",
-            &[],
-        )?
-        .l()?;
+    let scanner = le_scanner(env, adapter)?;
     if scanner.is_null() || l.seek.is_some() {
         return Ok(());
     }
@@ -544,6 +537,28 @@ fn seek(
     Ok(())
 }
 
+/// The adapter's `BluetoothLeScanner`; null while Bluetooth is off.
+fn le_scanner<'l>(env: &mut JNIEnv<'l>, adapter: &JObject) -> JResult<JObject<'l>> {
+    env.call_method(
+        adapter,
+        "getBluetoothLeScanner",
+        "()Landroid/bluetooth/le/BluetoothLeScanner;",
+        &[],
+    )?
+    .l()
+}
+
+/// Stops the scan reporting to `callback`.
+fn stop_le_scan(env: &mut JNIEnv, scanner: &JObject, callback: &GlobalRef) -> JResult<()> {
+    env.call_method(
+        scanner,
+        "stopScan",
+        "(Landroid/bluetooth/le/ScanCallback;)V",
+        &[JValue::Object(callback.as_obj())],
+    )?;
+    Ok(())
+}
+
 /// Stops [`seek`]'s scan, if it's on.
 fn stop_seek(l: &mut Link) {
     let Some(callback) = l.seek.take() else {
@@ -555,22 +570,10 @@ fn stop_seek(l: &mut Link) {
             if adapter.is_null() {
                 return Ok(());
             }
-            let scanner = env
-                .call_method(
-                    &adapter,
-                    "getBluetoothLeScanner",
-                    "()Landroid/bluetooth/le/BluetoothLeScanner;",
-                    &[],
-                )?
-                .l()?;
+            let scanner = le_scanner(env, &adapter)?;
             // Null while Bluetooth is off, when the scan has stopped anyway.
             if !scanner.is_null() {
-                env.call_method(
-                    &scanner,
-                    "stopScan",
-                    "(Landroid/bluetooth/le/ScanCallback;)V",
-                    &[JValue::Object(callback.as_obj())],
-                )?;
+                stop_le_scan(env, &scanner, &callback)?;
             }
             Ok(())
         },
@@ -1018,25 +1021,13 @@ pub fn scan(on: bool) {
             if adapter.is_null() {
                 return Ok(());
             }
-            let scanner = env
-                .call_method(
-                    &adapter,
-                    "getBluetoothLeScanner",
-                    "()Landroid/bluetooth/le/BluetoothLeScanner;",
-                    &[],
-                )?
-                .l()?;
+            let scanner = le_scanner(env, &adapter)?;
             // Null while Bluetooth is off.
             if scanner.is_null() {
                 return Ok(());
             }
             if let Some(callback) = l.scan.take() {
-                env.call_method(
-                    &scanner,
-                    "stopScan",
-                    "(Landroid/bluetooth/le/ScanCallback;)V",
-                    &[JValue::Object(callback.as_obj())],
-                )?;
+                stop_le_scan(env, &scanner, &callback)?;
             }
             if on {
                 watch_ble::forget_found();

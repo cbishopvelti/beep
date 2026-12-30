@@ -69,7 +69,7 @@
 //! it, the line and text purple ([`PURPLE_TEXT`]), green once reached.
 //! "PB 9.4", "Today 8.8" and "Last 9.1" are written whole, or their words
 //! alone where that doesn't fit, never cut ("PB 9" would be another
-//! score). Two at the same place are one mark, "PB, today 9.4".
+//! score). Two with the same score have the same tick and a label each.
 //!
 //! **The numbers** ([`numbers`]), with any test: each segment of the outer
 //! ring has its shuttle's number in its middle, and each of the innermost
@@ -117,6 +117,10 @@ pub const SPOKE_KEEP: f32 = 0.15;
 /// How far a spoke may be turned from its mark to clear its neighbours (a
 /// fraction of a turn) before all of them are cut shorter instead.
 pub const SPOKE_SHIFT: f32 = 0.03;
+/// The same with no more spokes than the runner's own bests: their lines
+/// say whose each is however far they're turned.
+const FEW: usize = 3;
+const FEW_SHIFT: f32 = 0.05;
 /// The room two spokes next to each other keep, in line heights: a line
 /// and a little air.
 const SPOKE_AIR: f32 = 1.08;
@@ -449,33 +453,23 @@ pub struct Bests {
 /// The runner's own `bests` on the whole test's ring (`seg`), for a test
 /// whose levels have `shuttles` each: each where the fill is when the test
 /// reaches it, as a standard's mark is ([`inner_marks_of`]), written
-/// "PB 9.4", or "PB 8.0+3" in a step back; those with the same score in
-/// one, "PB, today 9.4". None of one whose level the ring doesn't show (it
+/// "PB 9.4", or "PB 8.0+3" in a step back. None of one whose level the ring doesn't show (it
 /// grows to it as the test does), or that's no score at all.
 pub fn own_marks(shuttles: &[u32], seg: Segments, bests: Bests) -> Vec<Mark> {
-    let mut out: Vec<Mark> = Vec::new();
-    let named = [(PB, bests.pb), ("Today", bests.today), ("Last", bests.last)];
-    for (name, best) in named {
-        let Some((best, at)) = best.and_then(|b| Some((b, seg.point_at(b, shuttles)?))) else {
-            continue;
-        };
-        if let Some(m) = out.iter_mut().find(|m| m.standard == best) {
-            m.text = format!("{}, {}", m.text, name.to_lowercase());
-        } else {
-            out.push(Mark {
-                at,
+    [(PB, bests.pb), ("Today", bests.today), ("Last", bests.last)]
+        .into_iter()
+        .filter_map(|(name, best)| {
+            let best = best?;
+            Some(Mark {
+                at: seg.point_at(best, shuttles)?,
                 on_gap: false,
-                text: name.to_string(),
+                text: format!("{name} {}", best.text()),
                 standard: best,
                 done: false,
                 own: true,
-            });
-        }
-    }
-    for m in &mut out {
-        m.text = format!("{} {}", m.text, m.standard.text());
-    }
-    out
+            })
+        })
+        .collect()
 }
 
 /// What the personal best's spoke starts with.
@@ -577,21 +571,7 @@ pub fn layout(ring: Ring, marks: &[Mark], font: &Measure<'_>) -> Vec<Placed> {
         };
         let middle = (m.at + to) / 2.0;
         let flipped = !text.is_empty() && middle > 0.25 && middle < 0.75;
-        let glyphs = text
-            .chars()
-            .zip(edges.windows(2))
-            .filter(|(ch, _)| !ch.is_whitespace())
-            .map(|(ch, e)| {
-                let along = (e[0] + e[1]) / 2.0 / per_turn;
-                let turn = if flipped { to - along } else { from + along };
-                Glyph {
-                    ch,
-                    turn,
-                    angle: TAU * turn + if flipped { PI } else { 0.0 },
-                    size: Vec2::new(e[1] - e[0], font.height),
-                }
-            })
-            .collect();
+        let glyphs = glyphs(&text, &edges, (from, to), flipped, per_turn, font.height);
         out.push(Placed {
             at: m.at,
             text,
@@ -795,7 +775,12 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
             .zip(&at)
             .map(|(t, a)| (t - a).abs())
             .fold(0.0, f32::max);
-        if shift <= SPOKE_SHIFT || len <= SPOKE_SHORTEST * size {
+        let most = if marks.len() <= FEW {
+            FEW_SHIFT
+        } else {
+            SPOKE_SHIFT
+        };
+        if shift <= most || len <= SPOKE_SHORTEST * size {
             break (texts, turn);
         }
         len -= size / 2.0;
@@ -899,20 +884,7 @@ pub fn numbers(ring: Ring, font: &Measure<'_>, taken: &[(f32, f32)]) -> Vec<Numb
                 return None;
             }
             let flipped = mid > 0.25 && mid < 0.75;
-            let glyphs = text
-                .chars()
-                .zip(edges.windows(2))
-                .map(|(ch, e)| {
-                    let along = (e[0] + e[1]) / 2.0 / per_turn;
-                    let turn = if flipped { to - along } else { from + along };
-                    Glyph {
-                        ch,
-                        turn,
-                        angle: TAU * turn + if flipped { PI } else { 0.0 },
-                        size: Vec2::new(e[1] - e[0], font.height),
-                    }
-                })
-                .collect();
+            let glyphs = glyphs(&text, &edges, (from, to), flipped, per_turn, font.height);
             Some(Number {
                 n,
                 from,
@@ -923,15 +895,41 @@ pub fn numbers(ring: Ring, font: &Measure<'_>, taken: &[(f32, f32)]) -> Vec<Numb
         .collect()
 }
 
-/// One of the runner's own bests' `text` ("PB 9.4", "PB, today 9.4") as it
-/// fits in `room` points along a spoke: whole, or without the score (its
-/// tick says where), or its first word alone, or nothing; never cut to
-/// "PB 9", which would be another score.
+/// `text` (its characters' left edges and width in `edges`) set round the
+/// ring from turn `from` to `to`, `per_turn` points to a turn; `flipped`
+/// runs it the other way, to read upright at the bottom. Spaces are left
+/// out.
+fn glyphs(
+    text: &str,
+    edges: &[f32],
+    (from, to): (f32, f32),
+    flipped: bool,
+    per_turn: f32,
+    height: f32,
+) -> Vec<Glyph> {
+    text.chars()
+        .zip(edges.windows(2))
+        .filter(|(ch, _)| !ch.is_whitespace())
+        .map(|(ch, e)| {
+            let along = (e[0] + e[1]) / 2.0 / per_turn;
+            let turn = if flipped { to - along } else { from + along };
+            Glyph {
+                ch,
+                turn,
+                angle: TAU * turn + if flipped { PI } else { 0.0 },
+                size: Vec2::new(e[1] - e[0], height),
+            }
+        })
+        .collect()
+}
+
+/// One of the runner's own bests' `text` ("PB 9.4") as it fits in `room`
+/// points along a spoke: whole, or its word alone (its tick says where), or
+/// nothing; never cut to "PB 9", which would be another score.
 fn fit_own(text: &str, room: f32, edges: &dyn Fn(&str) -> Vec<f32>) -> String {
     let width = |t: &str| edges(t).last().copied().unwrap_or(0.0);
-    let words = text.rsplit_once(' ').map_or(text, |(words, _)| words);
-    let first = words.split(", ").next().unwrap_or(words);
-    [text, words, first]
+    let word = text.split(' ').next().unwrap_or(text);
+    [text, word]
         .into_iter()
         .find(|t| width(t) <= room)
         .map_or_else(String::new, str::to_string)
@@ -1754,16 +1752,11 @@ mod tests {
             texts(at(9, 4), at(8, 8), at(9, 1)),
             ["PB 9.4", "Today 8.8", "Last 9.1"]
         );
-        // The same score twice is one mark, with both their names.
+        // The same score twice: a label each.
         assert_eq!(
             texts(at(9, 4), at(9, 4), at(9, 1)),
-            ["PB, today 9.4", "Last 9.1"]
+            ["PB 9.4", "Today 9.4", "Last 9.1"]
         );
-        assert_eq!(
-            texts(at(9, 4), at(8, 8), at(8, 8)),
-            ["PB 9.4", "Today, last 8.8"]
-        );
-        assert_eq!(texts(at(9, 4), at(9, 4), at(9, 4)), ["PB, today, last 9.4"]);
         // None yet today, and one past the levels the ring shows.
         assert_eq!(texts(at(9, 4), None, at(9, 1)), ["PB 9.4", "Last 9.1"]);
         assert_eq!(texts(at(11, 4), at(8, 8), None), ["Today 8.8"]);
@@ -1785,6 +1778,8 @@ mod tests {
                 (at(9, 4), at(9, 2), at(9, 3)),
                 (at(10, 11), at(10, 10), at(10, 9)),
                 (at(6, 2), at(5, 9), at(6, 1)),
+                (at(9, 1), at(9, 1), at(8, 9)),
+                (at(9, 1), at(9, 1), at(9, 1)),
             ] {
                 let marks = own_marks(&shuttles, seg, Bests { pb, today, last });
                 let s = spokes(g.room, &marks, font, &[]);
@@ -1934,12 +1929,6 @@ mod tests {
             );
             assert!(all.iter().any(|t| t == "PB"), "{all:?}");
             assert_eq!(spokes(100.0, &[pb], font, &[])[0].text, "PB 9.4");
-            // Two in one: whole, then without the score, then the first.
-            let edges = |t: &str| vec![t.len() as f32];
-            let fits: Vec<String> = [13, 12, 8, 1]
-                .map(|room| fit_own("PB, today 9.4", room as f32, &edges))
-                .into();
-            assert_eq!(fits, ["PB, today 9.4", "PB, today", "PB", ""]);
         });
     }
 

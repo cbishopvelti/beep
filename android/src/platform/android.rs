@@ -435,11 +435,8 @@ pub fn share_file(path: &Path, mime: &str) -> Result<(), String> {
     })
 }
 
-fn share(env: &mut JNIEnv, ctx: &JObject, path: &Path, mime: &str) -> JResult<()> {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+/// The `content://` uri the app's `FileProvider` gives the file at `path`.
+fn file_uri<'l>(env: &mut JNIEnv<'l>, ctx: &JObject, path: &Path) -> JResult<JObject<'l>> {
     let path = env.new_string(path.to_string_lossy())?;
     let file = env.new_object(
         "java/io/File",
@@ -448,18 +445,25 @@ fn share(env: &mut JNIEnv, ctx: &JObject, path: &Path, mime: &str) -> JResult<()
     )?;
     let provider = app_class(env, ctx, "androidx.core.content.FileProvider")?;
     let authority = env.new_string(FILES_AUTHORITY)?;
-    let uri = env
-        .call_static_method(
-            &provider,
-            "getUriForFile",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Landroid/net/Uri;",
-            &[
-                JValue::Object(ctx),
-                JValue::Object(&authority),
-                JValue::Object(&file),
-            ],
-        )?
-        .l()?;
+    env.call_static_method(
+        &provider,
+        "getUriForFile",
+        "(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Landroid/net/Uri;",
+        &[
+            JValue::Object(ctx),
+            JValue::Object(&authority),
+            JValue::Object(&file),
+        ],
+    )?
+    .l()
+}
+
+fn share(env: &mut JNIEnv, ctx: &JObject, path: &Path, mime: &str) -> JResult<()> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let uri = file_uri(env, ctx, path)?;
 
     let action = env.new_string("android.intent.action.SEND")?;
     let intent = env.new_object(
@@ -565,26 +569,7 @@ pub fn install_apk(path: &Path) -> Result<(), String> {
 }
 
 fn install(env: &mut JNIEnv, ctx: &JObject, path: &Path) -> JResult<()> {
-    let path = env.new_string(path.to_string_lossy())?;
-    let file = env.new_object(
-        "java/io/File",
-        "(Ljava/lang/String;)V",
-        &[JValue::Object(&path)],
-    )?;
-    let provider = app_class(env, ctx, "androidx.core.content.FileProvider")?;
-    let authority = env.new_string(FILES_AUTHORITY)?;
-    let uri = env
-        .call_static_method(
-            &provider,
-            "getUriForFile",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Landroid/net/Uri;",
-            &[
-                JValue::Object(ctx),
-                JValue::Object(&authority),
-                JValue::Object(&file),
-            ],
-        )?
-        .l()?;
+    let uri = file_uri(env, ctx, path)?;
     let action = env.new_string("android.intent.action.VIEW")?;
     let intent = env.new_object(
         "android/content/Intent",
@@ -629,14 +614,7 @@ pub fn system_dark() -> Option<bool> {
     with_env(
         |env, ctx| {
             let res = resources(env, ctx)?;
-            let config = env
-                .call_method(
-                    &res,
-                    "getConfiguration",
-                    "()Landroid/content/res/Configuration;",
-                    &[],
-                )?
-                .l()?;
+            let config = configuration(env, &res)?;
             let mode = env.get_field(&config, "uiMode", "I")?.i()?;
             out = Some(mode & UI_MODE_NIGHT_MASK == UI_MODE_NIGHT_YES);
             Ok(())
@@ -898,6 +876,41 @@ fn resources<'l>(env: &mut JNIEnv<'l>, ctx: &JObject) -> JResult<JObject<'l>> {
     .l()
 }
 
+/// The resources' `Configuration`: dark mode and the font size are in it.
+fn configuration<'l>(env: &mut JNIEnv<'l>, res: &JObject) -> JResult<JObject<'l>> {
+    env.call_method(
+        res,
+        "getConfiguration",
+        "()Landroid/content/res/Configuration;",
+        &[],
+    )?
+    .l()
+}
+
+/// The id of the `kind` resource called `name` in `package`, or 0.
+fn resource_id(
+    env: &mut JNIEnv,
+    res: &JObject,
+    name: &str,
+    kind: &str,
+    package: &str,
+) -> JResult<i32> {
+    let name = env.new_string(name)?;
+    let kind = env.new_string(kind)?;
+    let package = env.new_string(package)?;
+    env.call_method(
+        res,
+        "getIdentifier",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
+        &[
+            JValue::Object(&name),
+            JValue::Object(&kind),
+            JValue::Object(&package),
+        ],
+    )?
+    .i()
+}
+
 /// A system bar's height in pixels (`status_bar_height`,
 /// `navigation_bar_height`), so the UI can keep clear of it.
 fn system_dimen_px(name: &str) -> f32 {
@@ -905,21 +918,7 @@ fn system_dimen_px(name: &str) -> f32 {
     with_env(
         |env, ctx| {
             let res = resources(env, ctx)?;
-            let name = env.new_string(name)?;
-            let kind = env.new_string("dimen")?;
-            let pkg = env.new_string("android")?;
-            let id = env
-                .call_method(
-                    &res,
-                    "getIdentifier",
-                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
-                    &[
-                        JValue::Object(&name),
-                        JValue::Object(&kind),
-                        JValue::Object(&pkg),
-                    ],
-                )?
-                .i()?;
+            let id = resource_id(env, &res, name, "dimen", "android")?;
             if id != 0 {
                 px = env
                     .call_method(&res, "getDimensionPixelSize", "(I)I", &[JValue::Int(id)])?
@@ -974,14 +973,7 @@ pub fn font_scale() -> Option<f32> {
     with_env(
         |env, ctx| {
             let res = resources(env, ctx)?;
-            let config = env
-                .call_method(
-                    &res,
-                    "getConfiguration",
-                    "()Landroid/content/res/Configuration;",
-                    &[],
-                )?
-                .l()?;
+            let config = configuration(env, &res)?;
             out = Some(env.get_field(&config, "fontScale", "F")?.f()?);
             Ok(())
         },
@@ -1040,21 +1032,7 @@ fn notification<'l>(
     // The app's mark (res/drawable/ic_notification.xml), else Bluetooth's.
     let icon = {
         let res = resources(env, ctx)?;
-        let name = env.new_string("ic_notification")?;
-        let kind = env.new_string("drawable")?;
-        let pkg = env.new_string(PKG)?;
-        let id = env
-            .call_method(
-                &res,
-                "getIdentifier",
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I",
-                &[
-                    JValue::Object(&name),
-                    JValue::Object(&kind),
-                    JValue::Object(&pkg),
-                ],
-            )?
-            .i()?;
+        let id = resource_id(env, &res, "ic_notification", "drawable", PKG)?;
         if id != 0 {
             id
         } else {
