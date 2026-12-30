@@ -4,7 +4,7 @@
    log, logend and busy back. Run: node tests/run.js tests/sync.test.js -v */
 const zlib = require("zlib");
 const { test, assert } = require("./harness");
-const { BT, startAgo, timeAt, spyBuzz, spyMenu, spyDraw, readFile, ours, untilEnd, makeLog, TABLES } = require("./helpers");
+const { BT, startAgo, timeAt, spyBuzz, spyMenu, menuItems, spyDraw, readFile, ours, untilEnd, makeLog, TABLES } = require("./helpers");
 
 const meta = require("../metadata.json");
 const crc = s => String(zlib.crc32(Buffer.from(s, "latin1")));
@@ -45,7 +45,7 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", alt: "1", altmax: "200", edit: "1", shift: "1", miss: "2", tm: "6", mt: "0", mw: "0", cd: "3", sn: "", bat: "0", chg: "1" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", alt: "1", altmax: "200", edit: "1", shift: "1", pause: "1", miss: "2", tm: "6", mt: "0", mw: "0", cd: "3", sn: "", bat: "0", chg: "1" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
 });
@@ -892,7 +892,7 @@ test("set and start: p 4 from the phone on 20, 15 and 18 m, its speeds and the r
   assert.eq(settingsFile(h), { m: 18, gps: false, p: 4, cm: 18 });
   const st = h.eval('require("Storage").readJSON("beeptest.state.json")');
   assert.eq([st.m, st.p], [18, 4]);
-  assert.eq(lives(h).pop(), { event: "live", st: "run", f: st.file, m: "18", p: "4", gps: "false", t: "-2.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", mt: "", mw: "" });
+  assert.eq(lives(h).pop(), { event: "live", st: "run", f: st.file, m: "18", p: "4", gps: "false", t: "-2.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", ps: "", mt: "", mw: "" });
   assert.eq(readFile(h, st.file).split("\n")[0].split(",").slice(3), ["18", "4"], "the start line");
   await h.wait(2500);
   const s = h.eval(`${BT}.status()`);
@@ -912,7 +912,7 @@ test("start: the police test from the phone with m 18 runs on 15 m by its table,
   const st = h.eval('require("Storage").readJSON("beeptest.state.json")');
   assert.eq([st.m, st.p], [15, 3]);
   const first = lives(h)[lives(h).length - 1];
-  assert.eq(first, { event: "live", st: "run", f: st.file, m: "15", p: "3", gps: "false", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", mt: "", mw: "" });
+  assert.eq(first, { event: "live", st: "run", f: st.file, m: "15", p: "3", gps: "false", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", ps: "", mt: "", mw: "" });
   const state = ours(h).filter(e => e.event == "state").pop();
   assert.eq([state.run, state.m, state.p, state.police], [st.file, "15", "3", "1"]);
   // the whole test, the phone's Test page saying so every 5 s
@@ -979,7 +979,7 @@ test("live: a test counting down and running, every second, with its course, spe
   h.tx(`${BT}.start(18,{gps:true,p:[8.5,0.25],start:Date.now()+3000})`);
   const f = h.eval(`${BT}.status().f`);
   await h.wait(50);
-  assert.eq(lastLive(h), { event: "live", st: "run", f, m: "18", p: "8.5+0.25", gps: "true", t: "-3.00", bpm: "0", gs: "", miss: "", late: "", tm: "", mt: "", mw: "" }, "on arming");
+  assert.eq(lastLive(h), { event: "live", st: "run", f, m: "18", p: "8.5+0.25", gps: "true", t: "-3.00", bpm: "0", gs: "", miss: "", late: "", tm: "", ps: "", mt: "", mw: "" }, "on arming");
   h.tx('Bangle.emit("HRM",{bpm:149.6,confidence:90});Bangle.emit("GPS",{fix:1,speed:8.47,lat:51.5,lon:-0.1})');
   await h.wait(4000);
   const run = lives(h).filter(e => e.st == "run");
@@ -1069,7 +1069,7 @@ test("shift: moves a countdown's start, answers live with sh; the buzzes, the li
   await h.gb({ t: "beeptest-shift", d: -0.3, n: 1 });
   const first = lastLive(h);
   assert.near(+first.t, -2.3, 0.011, "live's t, by the moved start");
-  assert.eq(first, { event: "live", st: "run", f, m: "20", p: "0", gps: "false", t: first.t, bpm: "0", gs: "", sh: "1:-0.30", miss: "2", late: "", tm: "", mt: "", mw: "" });
+  assert.eq(first, { event: "live", st: "run", f, m: "20", p: "0", gps: "false", t: first.t, bpm: "0", gs: "", sh: "1:-0.30", miss: "2", late: "", tm: "", ps: "", mt: "", mw: "" });
   assert.near(h.eval(`${BT}.status().t`), -2.25, 0.02, "the test's own time");
   // later again (0.1 s back), and one that isn't a move
   await h.gb({ t: "beeptest-shift", d: 0.1, n: 2 });
@@ -1141,6 +1141,113 @@ test("shift: nothing is moved once the test has started, past its start, out of 
   assert.near(h.eval(`${BT}.status().t`), before + 0.05, 0.02);
 });
 
+// ---------- beeptest-pause and beeptest-resume ----------
+
+const psOf = h => lastLive(h).ps;
+
+test("pause: no buzzes or samples, the test where it was, its clock running on; resume goes on from there, the log's clock moved", async h => {
+  await h.connect();
+  await h.load("beeptest.app.js");
+  assert.eq((await h.gb({ t: "beeptest-sync" }), ours(h).filter(e => e.event == "state").pop().pause), "1", "state says it can");
+  await h.gb({ t: "beeptest-live", on: true });
+  startAgo(h, 20, timeAt(h, 20, 3, 2) + 1);
+  const f = h.eval(`${BT}.status().f`);
+  await h.gb({ t: "beeptest-live", on: true });
+  assert.eq(psOf(h), "", "never paused");
+  await h.wait(1000); // (the start's buzzes)
+  spyBuzz(h);
+  const at = h.eval(`${BT}.status().t`);
+  await h.gb({ t: "beeptest-pause", n: 1, at: +at.toFixed(2) });
+  assert.eq(psOf(h), "1:" + at.toFixed(2));
+  const samples = () => readFile(h, f).split("\n").filter(l => /^\d/.test(l)).map(l => +l.split(",")[0]);
+  const n = samples().length;
+  // two shuttles' time: nothing, but live says its clock goes on
+  await h.wait(14000);
+  await h.gb({ t: "beeptest-live", on: true });
+  await h.wait(1000);
+  assert.eq(h.eval("BUZZ").length, 0, "no buzzes");
+  assert.eq(samples().length, n, "no samples");
+  assert.near(+lastLive(h).t, at + 15, 1.1);
+  let s = h.eval(`${BT}.status()`);
+  assert.eq([s.level, s.shuttle, s.paused], [3, 2, true]);
+  assert.near(s.t, at, 0.01);
+  // again (the phone didn't hear): nothing changes
+  await h.gb({ t: "beeptest-pause", n: 1, at: 1 });
+  assert.eq(psOf(h), "1:" + at.toFixed(2));
+  const d = +(h.eval(`${BT}.info().t`) - at).toFixed(2);
+  await h.gb({ t: "beeptest-resume", n: 1, d });
+  assert.eq(psOf(h), "1:");
+  assert.near(h.eval(`${BT}.status().t`), at, 0.1, "from where it was paused");
+  // told twice: moved once
+  await h.gb({ t: "beeptest-resume", n: 1, d });
+  assert.near(h.eval(`${BT}.status().t`), at, 0.2);
+  assert.eq(readFile(h, f).split("\n").filter(l => /^clock/.test(l)), ["clock," + d.toFixed(3)]);
+  // the next buzz is that shuttle's, when it would have been
+  const left = h.eval(`${BT}.status().left`);
+  await h.wait(left * 1000 + 200);
+  assert.eq(h.eval("BUZZ").length, 1);
+  s = h.eval(`${BT}.status()`);
+  assert.eq([s.level, s.shuttle, s.paused], [3, 3, false]);
+  const after = samples().slice(n);
+  assert(after.length >= 3 && after.every(t => t >= at && t < at + 9), "samples again: " + after);
+  // the next pause
+  await h.gb({ t: "beeptest-pause", n: 2 });
+  assert(/^2:\d/.test(psOf(h)), psOf(h));
+});
+
+test("resume with d 0: where it would be by now; stop while paused saves as of the pause; one lost is made up for", async h => {
+  await h.connect();
+  await h.load("beeptest.app.js");
+  await h.gb({ t: "beeptest-live", on: true });
+  startAgo(h, 20, timeAt(h, 20, 3, 2) + 1);
+  const at = h.eval(`${BT}.status().t`);
+  await h.gb({ t: "beeptest-pause", n: 1, at });
+  await h.wait(8000);
+  await h.gb({ t: "beeptest-resume", n: 1, d: 0 });
+  assert.near(h.eval(`${BT}.status().t`), at + 8, 0.2);
+  assert.eq(h.eval(`${BT}.status().shuttle`), 3);
+  // pause 2 never came: its resume moves the start all the same
+  await h.gb({ t: "beeptest-resume", n: 2, d: 5 });
+  assert.eq(psOf(h), "2:");
+  assert.near(h.eval(`${BT}.status().t`), at + 3, 0.3);
+  // not a pause: ignored
+  for (const e of [{ n: 0 }, { n: "3" }, {}, { n: 2 }]) await h.gb(Object.assign({ t: "beeptest-pause" }, e));
+  for (const e of [{ n: 3 }, { n: 3, d: -1 }, { n: 3, d: "1" }, { n: 3, d: 1e6 }]) await h.gb(Object.assign({ t: "beeptest-resume" }, e));
+  assert.eq(h.eval(`${BT}.status().paused`), false);
+  const t = h.eval(`${BT}.status().t`);
+  await h.gb({ t: "beeptest-pause", n: 3, at: t });
+  await h.wait(20000);
+  await h.gb({ t: "beeptest-stop" });
+  assert.eq([history(h)[0].l, history(h)[0].s, history(h)[0].dur], [3, 2, Math.round(t)]);
+});
+
+test("pause: kept across a load(); the watch's menu goes on by itself, and live says so; forgotten for an hour, it's saved", async h => {
+  await h.connect();
+  await h.load("beeptest.app.js");
+  startAgo(h, 20, timeAt(h, 20, 3, 2) + 1);
+  const at = h.eval(`${BT}.status().t`);
+  await h.gb({ t: "beeptest-pause", n: 1, at });
+  await h.load("beeptest.app.js");
+  let s = h.eval(`${BT}.status()`);
+  assert.eq([s.level, s.shuttle, s.paused], [3, 2, true]);
+  await h.wait(30000);
+  await h.gb({ t: "beeptest-live", on: true });
+  spyMenu(h);
+  h.tx("showMenu()");
+  assert(menuItems(h).join().endsWith("Resume,Rejoin"), menuItems(h).join());
+  h.tx("MENU.Resume()");
+  assert.eq(psOf(h), "1:");
+  assert.near(h.eval(`${BT}.status().t`), at, 0.2);
+  await h.gb({ t: "beeptest-pause", n: 2 });
+  // (an hour ago, less 5 s)
+  h.tx(`(function(s){var j=s.readJSON("beeptest.state.json");j.start-=3595;s.writeJSON("beeptest.state.json",j);E.removeAllListeners("kill")})(require("Storage"))`);
+  await h.load("beeptest.app.js");
+  assert.eq(h.eval(`${BT}.status().paused`), true, "still paused");
+  await h.wait(6000);
+  assert(!h.eval(`${BT}.active()`));
+  assert.eq([history(h)[0].l, history(h)[0].s], [3, 2]);
+});
+
 test("live: a load() ends it, and the phone's next beeptest-live starts it again", async h => {
   await h.connect();
   startAgo(h, 20, 30);
@@ -1186,7 +1293,7 @@ test("start: saves the settings, arms a test cd s ahead, answers live and state,
   assert.eq([st.m, st.p, st.gps], [18, [8.5, 0.25], true]);
   const got = ours(h);
   assert.eq(got.map(e => e.event).sort(), ["live", "state"]);
-  assert.eq(got.find(e => e.event == "live"), { event: "live", st: "run", f: st.file, m: "18", p: "8.5+0.25", gps: "true", t: "-5.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", mt: "", mw: "" });
+  assert.eq(got.find(e => e.event == "live"), { event: "live", st: "run", f: st.file, m: "18", p: "8.5+0.25", gps: "true", t: "-5.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", ps: "", mt: "", mw: "" });
   assert.eq(got.find(e => e.event == "state").run, st.file);
   for (let i = 0; i < 40 && h.eval("global.__FILE__") != "beeptest.app.js"; i++) await h.wait(50);
   assert.eq(h.eval("global.__FILE__"), "beeptest.app.js", "the app opened");
@@ -1486,7 +1593,7 @@ test("state: a table's p only once a phone has said table 1, kept across a load(
   await h.gb({ t: "beeptest-live", on: true });
   await h.gb({ t: "beeptest-start", m: 20, p: TABLES.T3, gps: false, cd: 0 });
   const st = h.eval('require("Storage").readJSON("beeptest.state.json")');
-  assert.eq(lives(h).pop(), { event: "live", st: "run", f: st.file, m: "20", p: TABLES.T3, gps: "false", t: "0.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", mt: "", mw: "" });
+  assert.eq(lives(h).pop(), { event: "live", st: "run", f: st.file, m: "20", p: TABLES.T3, gps: "false", t: "0.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", ps: "", mt: "", mw: "" });
   s = ours(h).filter(e => e.event == "state").pop();
   assert.eq([s.run, "p" in s], [st.file, false]);
   await h.wait(9000);
@@ -1515,7 +1622,7 @@ test("start: a table from the phone runs on it to its end after the last level, 
   assert.eq(settingsFile(h), { m: 10, cm: 10, gps: false, p: TABLES.SHORT, cp: TABLES.SHORT });
   const st = h.eval('require("Storage").readJSON("beeptest.state.json")');
   assert.eq([st.m, st.p], [10, TABLES.SHORT]);
-  assert.eq(lives(h).pop(), { event: "live", st: "run", f: st.file, m: "10", p: TABLES.SHORT, gps: "false", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", mt: "", mw: "" });
+  assert.eq(lives(h).pop(), { event: "live", st: "run", f: st.file, m: "10", p: TABLES.SHORT, gps: "false", t: "-3.00", bpm: "0", gs: "", miss: "2", late: "", tm: "", ps: "", mt: "", mw: "" });
   assert.eq(readFile(h, st.file).split("\n")[0].split(",").slice(3), ["10", TABLES.SHORT], "the start line");
   for (let i = 0; i < 4; i++) { await h.wait(4000); await h.gb({ t: "beeptest-live", on: true }); }
   assert(!h.eval(`${BT}.active()`), "ended after level 3, 12.5 s in");

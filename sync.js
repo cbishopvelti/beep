@@ -120,7 +120,8 @@ function tombstones() {
    it has (p 0 to presets - 1; "5" from 0.0.9, "6" from 0.0.24), and table "1": it takes a
    custom table, "t8.5x7;9x8" (from 0.0.10), and edit "1": it keeps a
    score edited on the phone (beeptest-edit, from 0.0.11), and shift "1":
-   it takes beeptest-shift (from 0.0.14), and miss: the auto stop
+   it takes beeptest-shift (from 0.0.14), and pause "1": it takes
+   beeptest-pause and beeptest-resume (from 0.0.33), and miss: the auto stop
    setting (turn detection: beeps missed in a row that stop a test, "0"
    off, "1" to "5"; from 0.0.15), and tm: treadmill mode (lib.js tmSet:
    1 on, 2 the incline counts braking, 4 it adds air resistance, a fixed incline and the body weight, added
@@ -161,6 +162,7 @@ function state(n) {
     altmax: String(b.ALTMAX),
     edit: "1",
     shift: "1",
+    pause: "1",
     miss: String(s.miss),
     tm: String(s.tm),
     mt: s.mt ? "1" : "0",
@@ -400,7 +402,10 @@ function fresh() {
    Running, with turn detection on: miss, the test's auto stop setting
    ("2"), late, the late beeps that count ("0"; "" while it can't tell
    the runner's turns yet): in a row, or with mt "1" in the whole test, and
-   mw "1": warnings only. Without it, all "". tm: on a treadmill (no
+   mw "1": warnings only. Without it, all "". ps: once it has been paused,
+   "<n>:<at>", the last beeptest-pause's n and where it's paused, s since
+   the start ("1:95.20"; "1:" when it has gone on), else ""; t runs on
+   while it's paused. tm: on a treadmill (no
    turn detection then), its setting ("1", "7": tmSet's), else "". */
 function liveEvent(end, f, sh) {
   // (t to the nearest hundredth, and never "-0.00": toFixed alone cuts)
@@ -413,6 +418,7 @@ function liveEvent(end, f, sh) {
     gs: i.gps && !isNaN(i.gs) ? i.gs.toFixed(1) : "", sh: sh,
     miss: i.turn ? String(i.turn.of) : "", late: i.turn && i.turn.ok ? String(i.turn.x) : "",
     tm: i.tm ? String(i.tm) : "",
+    ps: i.pn || i.pz !== undefined ? (i.pn || 0) + ":" + (i.pz !== undefined ? i.pz.toFixed(2) : "") : "",
     mt: i.turn && i.turn.mt ? "1" : "", mw: i.turn && i.turn.mw ? "1" : ""
   });
 }
@@ -442,7 +448,7 @@ function onTest(e) {
     if (live.t) clearTimeout(live.t);
     live.t = undefined;
     tick();
-  } else if (e.type == "miss") liveEvent(); // a beep reached late: shown on the phone now
+  } else if (e.type == "miss" || e.type == "pause" || e.type == "unpause") liveEvent(); // a beep reached late: shown on the phone now
   else if (e.type == "done") liveEvent("saved", e.data.f);
   else if (e.type == "cancel") liveEvent("cancelled", e.data && e.data.f);
 }
@@ -516,6 +522,20 @@ function stopTest(e) {
   else b.stop(false);
 }
 
+/* beeptest-pause: pause number n of the test, as of at seconds since its
+   start; beeptest-resume: that pause is over, the test's start moved d
+   seconds later (0: not at all). "live" says what came of it (ps), now if
+   nothing did: one heard before, or no test running. */
+function pauseN(n) { return typeof n == "number" && n > 0 && n < 1e6 && n == Math.floor(n); }
+function pauseTest(e) {
+  liveOn();
+  if (!pauseN(e.n) || !require("beeptest").pause(e.n, e.at)) liveEvent();
+}
+function resumeTest(e) {
+  liveOn();
+  if (!pauseN(e.n) || typeof e.d != "number" || !require("beeptest").unpause(e.n, e.d)) liveEvent();
+}
+
 /* A result deleted on the watch (its log file name): remembered in
    beeptest.sync.json, which state() reports, so the phone deletes it too.
    The caller deletes the files and sends state. */
@@ -537,6 +557,8 @@ function msg(e) {
   else if (e.t == "beeptest-start") start(e);
   else if (e.t == "beeptest-stop") stopTest(e);
   else if (e.t == "beeptest-shift") shift(e);
+  else if (e.t == "beeptest-pause") pauseTest(e);
+  else if (e.t == "beeptest-resume") resumeTest(e);
   else if (e.t == "beeptest-edit") edit(e);
 }
 

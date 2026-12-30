@@ -78,6 +78,9 @@
 //! - `BEEP_NOTICE=off`: Android hides the test's notification (Technical
 //!   settings says Hidden, with Allow).
 //! - `BEEP_SIZE`: the window, `WxH` points (411x891 by default, a phone's).
+//! - `BEEP_PAUSED`: the running test is paused as soon as it shows (with
+//!   `BEEP_SHOT_AFTER=30`, Rejoin is a shuttle or more on).
+//! - `BEEP_ROUND=off`: Technical settings' Rounder test buttons is off.
 //! - `BEEP_LATE`: the pretend watch's turn detection says this many beeps
 //!   late (in a row, or with `BEEP_AUTO_STOP` as it says; `0`: turning in
 //!   time; unset: it can't tell yet).
@@ -96,7 +99,7 @@
 //!   xvfb-run -a cargo run -- --demo
 //! ```
 
-use beep_android::link::{Ended, Live, LiveRun, WatchEvent};
+use beep_android::link::{Ended, Live, LiveRun, PauseState, WatchEvent};
 use beep_android::platform;
 use beep_android::run;
 use beep_android::store::{LogState, Store, Theme};
@@ -267,6 +270,9 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             mw: true,
         }),
         _ => {}
+    }
+    if std::env::var("BEEP_ROUND").as_deref() == Ok("off") {
+        platform::dispatch(Input::SetRound(false));
     }
     if let Some(cd) = std::env::var("BEEP_COUNTDOWN")
         .ok()
@@ -485,6 +491,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                     bpm: e.max,
                     gs: None,
                     sh: None,
+                    ps: None,
                     miss: None,
                     late: None,
                     tm: e.tm,
@@ -647,6 +654,7 @@ impl FakeWatch {
                 bpm: 0,
                 gs: None,
                 sh: None,
+                ps: None,
                 // Its turn detection: Auto stop as the phone's Settings
                 // have it, and `BEEP_LATE` beeps missed in a row (none:
                 // it can't tell the runner's turns yet).
@@ -694,6 +702,18 @@ impl FakeWatch {
             run.gs = Some(tables::speed(level, run.p) * 0.95);
         }
         platform::dispatch(Input::Watch(WatchEvent::Live(Live::Run(run))));
+        // Paused on the phone, as the watch then says it is.
+        if std::env::var_os("BEEP_PAUSED").is_some()
+            && let Some(run) = self.run.as_mut().filter(|r| r.ps.is_none())
+        {
+            platform::dispatch(Input::Test(run::Input::Pause));
+            let store = platform::store().expect("open");
+            let s = platform::test_snapshot(&store.watch_state(), &store.test_settings());
+            run.ps = Some(PauseState {
+                n: 1,
+                at: Some(s.t),
+            });
+        }
     }
 }
 
