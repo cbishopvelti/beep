@@ -40,7 +40,8 @@
 //!   test's lowest and highest heart rate, the distance and the time.
 //!   The page's buttons, in every state but Ready, are in the corners round
 //!   the rings (`ui/ring_buttons.rs`, [`buttons`]; Chris, 29 Dec). Its one
-//!   button is Pause. Paused, the page stays as it was then, with
+//!   button is Pause. Paused, the page stays as it was then, but its rings
+//!   go on, faded, to where the test would be by now ([`Faded`]), with
 //!   Resume (from there), Rejoin (where the test would be by now), Finish
 //!   and Delete, which is held, instead.
 //! - **Done**: nothing in the middle (the roles' spokes have it all), and
@@ -128,6 +129,12 @@ pub(crate) const STEP_BACK: &str = "Step back";
 const SEGMENT_GAP: f32 = 2.0;
 /// How strong the segments' numbers are written, of the labels' ink.
 const NUMBER_INK: f32 = 0.7;
+/// How strong the paused rings' going on is ([`faded`]): of its colour, over
+/// the ring's track.
+const FADED: f32 = 0.4;
+/// How much of the text's colour is over what was run where the faded ring
+/// has gone round again.
+const TWICE: f32 = 0.15;
 /// How long a state has to have shown before its buttons take a tap, s
 /// (the page's own time).
 pub const SETTLE_S: f64 = 0.4;
@@ -383,13 +390,19 @@ pub(crate) fn my_best<'a>(
 /// more than the test has (21, the police test's 13). The level being run
 /// fills by its shuttles: those run and the part of the one being run. In a
 /// step back of alternating levels, the levels reached stay full.
-/// Ready and counting down: none run; done: what was reached.
+/// Ready and counting down: none run; done: what was reached. Paused, it
+/// grows to the level the test would be in by now, as it would have.
 pub(crate) fn level_segments(s: &Snapshot, n: u32) -> (u32, u32, f32) {
-    let reached = match s.phase {
+    let reached = |s: &Snapshot| match s.phase {
         Phase::Running | Phase::Done => s.back_from.unwrap_or(s.level),
         Phase::Ready | Phase::Countdown => 0,
     };
-    let shown = n.max(reached).clamp(1, tables::levels(s.p).max(1));
+    let by_now = s.by_now().as_ref().map_or(0, reached);
+    let reached = reached(s);
+    let shown = n
+        .max(reached)
+        .max(by_now)
+        .clamp(1, tables::levels(s.p).max(1));
     let of_level = |shuttles: f32| (shuttles / s.shuttles.max(1) as f32).clamp(0.0, 1.0);
     match s.phase {
         Phase::Running if s.back_from.is_some() => (shown, reached.min(shown), 0.0),
@@ -406,6 +419,45 @@ pub(crate) fn level_segments(s: &Snapshot, n: u32) -> (u32, u32, f32) {
     }
 }
 
+/// Paused: where the test would be by now ([`Snapshot::by_now`]), which the
+/// rings go on to, faded (Chris, 30 Dec), under what was run. The level's
+/// ring keeps the paused level's segments, so once it would be in another
+/// level it shows how much of that is run.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Faded {
+    /// The shuttle's ring, as [`shuttle_arc`]; whole once the test is over.
+    pub shuttle: (f32, f32),
+    /// The level's ring, as [`segments`]: how many of the paused level's
+    /// segments, and how far into the next.
+    pub level: (u32, f32),
+    /// The whole test's: how many of its segments ([`test_ring`]), and how
+    /// far into the next.
+    pub test: (u32, f32),
+}
+
+/// How far a ring of segments is filled ([`Segments::filled`]), and goes on
+/// faded.
+type Filled = ((u32, f32, bool), Option<(u32, f32)>);
+
+/// The paused test `s`'s, its whole test's ring showing `n` levels or more.
+pub(crate) fn faded(s: &Snapshot, n: u32) -> Option<Faded> {
+    let now = s.by_now()?;
+    let of = segments(s).0;
+    let (shuttles, run, into) = segments(&now);
+    let share = (run as f32 + into) / shuttles as f32 * of as f32;
+    let whole = (share + 1e-3).floor().min(of as f32);
+    let (_, (levels, into, _)) = test_ring(&now, n, 1.0);
+    Some(Faded {
+        shuttle: if s.paused.as_ref().is_some_and(|p| p.now.is_none()) {
+            (0.0, 1.0)
+        } else {
+            shuttle_arc(&now)
+        },
+        level: (whole as u32, (share - whole).max(0.0)),
+        test: (levels, into),
+    })
+}
+
 /// The whole test's ring (radius `r`), `n` levels of it or more
 /// ([`level_segments`]), and its fill: how many of its segments are run,
 /// how far into the next it is, and whether that's shown. A segment a level;
@@ -413,13 +465,18 @@ pub(crate) fn level_segments(s: &Snapshot, n: u32) -> (u32, u32, f32) {
 /// filled as it's run (the step back being run is there, whether or not the
 /// ring goes on to the level after it).
 fn test_ring(s: &Snapshot, n: u32, r: f32) -> (Segments, (u32, f32, bool)) {
+    let by_now = s.by_now();
     let (shown, run, into) = level_segments(s, n);
     let part = matches!(s.phase, Phase::Running | Phase::Done);
     let Some(alt) = s.p.alt() else {
         return (Segments::new(shown, r, SEGMENT_GAP), (run, into, part));
     };
     let back = s.back_from.filter(|_| s.phase == Phase::Running);
-    let seg = Segments::alternating(shown, back == Some(shown), alt, r, SEGMENT_GAP);
+    let past = [Some(s), by_now.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|s| s.phase == Phase::Running && s.back_from == Some(shown));
+    let seg = Segments::alternating(shown, past, alt, r, SEGMENT_GAP);
     let fill = match back {
         Some(from) => {
             let done = s.shuttle as f32 + shuttle_part(s);
@@ -1353,6 +1410,30 @@ fn rings(
     } else {
         began - s.dur
     };
+    // Paused, the rings go on, faded, under what was run: in the colour
+    // (and as high) as the heart rate was then, as none is kept in a pause.
+    let faded = faded(s, n);
+    let faded_fill = |band: bool, plain: Color32| {
+        let fill = fill_of(s.t, band, plain)
+            .filter(|f| f.share > 1e-3)
+            .unwrap_or(Fill {
+                color: plain,
+                share: 1.0,
+            });
+        Fill {
+            color: track.lerp_to_gamma(fill.color, FADED),
+            ..fill
+        }
+    };
+    let fade = |ring: (f32, f32, bool), a0: f32, a1: f32, plain: Color32| {
+        let (r, w, band) = ring;
+        let fill = faded_fill(band, plain);
+        super::heart::arc(&painter, c, r, a0, a1, w, fill.color, |_| Some(fill));
+    };
+    if let Some(f) = &faded {
+        let (from, to) = f.shuttle;
+        fade((g.r_shuttle, g.w, false), from, to, shuttle_color);
+    }
     let (from, to) = shuttle_arc(s);
     progress(
         (g.r_shuttle, g.w, false),
@@ -1361,6 +1442,23 @@ fn rings(
         shuttle_color,
         &|turn| filled_from + f64::from(turn) * s.dur,
     );
+    // Where it has gone round again over what was run, that's a shade
+    // stronger: both are there.
+    let twice = |r: f32, a0: f32, a1: f32| {
+        arc(
+            &painter,
+            c,
+            r,
+            a0,
+            a1,
+            g.w,
+            text.gamma_multiply(TWICE),
+            false,
+        );
+    };
+    if let Some(f) = &faded {
+        twice(g.r_shuttle, f.shuttle.0.max(from), f.shuttle.1.min(to));
+    }
     // Around it the level's shuttles, a segment each; inside it the test's
     // levels. On them, with the setting on, the roles' standards
     // (`ring_text`), the gaps under their text closed (`closed`: the
@@ -1371,6 +1469,7 @@ fn rings(
         seg: Segments::new(segments(s).0, g.r_level, SEGMENT_GAP),
     };
     let (test_seg, test_fill) = test_ring(s, n, g.r_test);
+    let test_fill = (test_fill, faded.map(|f| f.test));
     let inner = ring_text::Ring {
         r: g.r_test,
         w: g.w_test,
@@ -1455,7 +1554,7 @@ fn rings(
     let paint = |ring: ring_text::Ring,
                  band: bool,
                  plain: Color32,
-                 fill: (u32, f32, bool),
+                 (fill, faded): Filled,
                  span: &dyn Fn(u32) -> (f64, f64),
                  closed: &[u32]| {
         let (r, w, seg) = (ring.r, ring.w, ring.seg);
@@ -1464,11 +1563,20 @@ fn rings(
             let (e0, e1) = seg.ends(i, closed);
             arc(&painter, c, r, e0, e1, w, track, false);
             let filled = seg.filled(i, fill, closed);
+            if let Some((run, into)) = faded {
+                let to = seg.filled(i, (run, into, true), closed);
+                fade((r, w, band), filled.max(e0), to, plain);
+            }
             if filled > e0 {
                 let (from, long) = span(i);
                 progress((r, w, band), e0, filled, plain, &|turn| {
                     from + f64::from((turn - a0) / (a1 - a0)) * long
                 });
+            }
+            // (The whole test's never goes round again.)
+            if let Some((run, into)) = faded.filter(|_| !band) {
+                let to = seg.filled(i, (run, into, true), closed);
+                twice(r, e0, to.min(filled));
             }
         }
     };
@@ -1480,7 +1588,7 @@ fn rings(
     let under = |ring: ring_text::Ring,
                  band: bool,
                  plain: Color32,
-                 fill: (u32, f32, bool),
+                 (fill, faded): Filled,
                  span: &dyn Fn(u32) -> (f64, f64),
                  closed: &[u32],
                  reach: f32,
@@ -1489,30 +1597,48 @@ fn rings(
         let Some(i) = seg.at(turn, closed) else {
             return visuals.panel_fill;
         };
-        let filled = seg.filled(i, fill, closed);
-        if filled <= seg.ends(i, closed).0 || turn > filled {
-            track
-        } else if traced(band) {
+        let to = |fill| {
+            let filled = seg.filled(i, fill, closed);
+            filled > seg.ends(i, closed).0 && turn <= filled
+        };
+        let again = faded.is_some_and(|(run, into)| to((run, into, true)));
+        let shade = |color: Color32| {
+            if again && !band {
+                color.lerp_to_gamma(text, TWICE)
+            } else {
+                color
+            }
+        };
+        let fill = if to(fill) {
+            if !traced(band) {
+                return shade(plain);
+            }
             let (a0, a1) = seg.bounds(i);
             let (from, long) = span(i);
             let at = from + f64::from((turn - a0) / (a1 - a0)) * long;
             let Some(fill) = fill_of(at, band, plain) else {
-                return plain;
+                return shade(plain);
             };
-            if fill.share <= 1e-3 {
-                track
-            } else if fill.share + 1e-3 >= reach {
-                fill.color
-            } else {
-                let both = ring_text::PLAIN_INK.on(&[fill.color, track]);
-                if ring_text::PLAIN_INK.on(&[track]) == both {
-                    track
-                } else {
-                    fill.color
-                }
+            Fill {
+                color: shade(fill.color),
+                ..fill
             }
+        } else if again {
+            faded_fill(band, plain)
         } else {
-            plain
+            return track;
+        };
+        if fill.share <= 1e-3 {
+            track
+        } else if fill.share + 1e-3 >= reach {
+            fill.color
+        } else {
+            let both = ring_text::PLAIN_INK.on(&[fill.color, track]);
+            if ring_text::PLAIN_INK.on(&[track]) == both {
+                track
+            } else {
+                fill.color
+            }
         }
     };
     // Shuttle `i` of the level began that many shuttles before the one
@@ -1522,7 +1648,10 @@ fn rings(
     let stages = tables::stage_spans(s.m, s.p);
     let test_span = |i: u32| stages.get(i as usize).copied().unwrap_or_default();
     let (_, run, into) = segments(s);
-    let level_fill = (run, into, s.phase == Phase::Running);
+    let level_fill = (
+        (run, into, s.phase == Phase::Running),
+        faded.map(|f| f.level),
+    );
     let closed = ring_text::closed_gaps(outer.seg, &labels.outer);
     paint(outer, false, level_color, level_fill, &level_span, &closed);
     // What's under the lettering on the level's ring.
@@ -2038,6 +2167,78 @@ mod tests {
             back: 4,
         };
         assert!(super::super::ring_text::achieved(&next, all));
+    }
+
+    /// Paused `s`, its clock now `t` s in.
+    fn paused(s: Snapshot, t: f64) -> Snapshot {
+        let pos = tables::position(s.m, t, s.p);
+        Snapshot {
+            paused: Some(run::Paused {
+                t,
+                now: (!pos.done).then_some((pos.level, pos.shuttle + 1)),
+                can_resume: true,
+            }),
+            ..s
+        }
+    }
+
+    /// Paused, the rings go on, faded, to where the test would be by now,
+    /// and what was run stays as it was.
+    #[test]
+    fn a_paused_tests_rings_go_on_faded() {
+        let close = |a: f32, b: f32| assert!((a - b).abs() < 1e-3, "{a} {b}");
+        let s = snap(Phase::Running);
+        assert_eq!(faded(&s, 10), None, "not paused");
+        // Level 2, shuttle 3 of 8, 6 s of its 8 run.
+        let at = |t: f64| {
+            let p = paused(s.clone(), t);
+            assert_eq!(segments(&p), segments(&s), "what was run stays");
+            assert_eq!(shuttle_arc(&p), shuttle_arc(&s));
+            (faded(&p, 10).unwrap(), p.by_now().unwrap())
+        };
+        let start = tables::stage_spans(20, Prog::STANDARD);
+        // A quarter into the level's shuttle 4, which drains.
+        let (f, now) = at(start[1].0 + 3.25 * 8.0);
+        assert_eq!((now.level, now.shuttle, &now.paused), (2, 3, &None));
+        close(f.shuttle.0, 0.25);
+        close(f.shuttle.1, 1.0);
+        assert_eq!((f.level.0, f.test.0), (3, 1));
+        close(f.level.1, 0.25);
+        close(f.test.1, 3.25 / 8.0);
+        // On level 5, half way: half the paused level's ring, whatever its
+        // shuttles; the shuttle after an even count fills.
+        let (from, long) = start[4];
+        let (f, now) = at(from + long / 2.0);
+        assert_eq!(now.level, 5);
+        assert_eq!((f.level.0, f.test.0), (4, 4));
+        close(f.level.1, 0.0);
+        close(f.test.1, 0.5);
+        // The whole test's ring grows with it.
+        let p = paused(s.clone(), start[11].0 + 1.0);
+        assert_eq!(level_segments(&p, 10), (12, 1, level_segments(&s, 10).2));
+        // Past the end: whole.
+        let (f, _) = at(1e5);
+        assert_eq!(f.shuttle, (0.0, 1.0));
+        assert_eq!((f.level, f.test), ((8, 0.0), (20, 1.0)));
+    }
+
+    /// With alternating levels, a step back it would be in by now has its
+    /// segment, past the last level the ring shows too.
+    #[test]
+    fn a_paused_alternating_test_goes_on_into_the_step_back() {
+        let p = Prog::STANDARD.with_alt(Some(tables::Alt { back: 2, pct: 50 }));
+        let mut s = snap(Phase::Running);
+        s.p = p;
+        let stages = tables::stages(20, p);
+        let i = stages.iter().position(|s| s.back_from == Some(4)).unwrap();
+        let (from, long) = tables::stage_spans(20, p)[i];
+        let s = paused(s, from + long / 2.0);
+        let (seg, fill) = test_ring(&s, 4, 100.0);
+        assert_eq!(seg.n as usize, i + 1);
+        assert_eq!(fill.0, 1, "level 2 is what was being run");
+        let f = faded(&s, 4).unwrap();
+        assert_eq!(f.test.0 as usize, i);
+        assert!((f.test.1 - 0.5).abs() < 1e-3, "{f:?}");
     }
 
     /// With no heart rate to colour them, a running test's rings each have

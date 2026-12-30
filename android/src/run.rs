@@ -75,7 +75,8 @@
 //!   still come) until the watch's `idle` for it: the watch's events come
 //!   in order, so a `live` of that name after it is a new test.
 //! - **Pausing** (Chris, 29 Dec): Pause stops the cues and turn detection
-//!   and shows the test as it was then ([`Paused`]), but its clock runs on
+//!   and shows the test as it was then ([`Paused`]; the rings show where it
+//!   would be by now too, [`Snapshot::by_now`]), but its clock runs on
 //!   underneath, so that it can go on in either of two ways
 //!   ([`Input::Resume`]): from where it was paused (the start moves later by
 //!   as long as the pause was) or, `rejoin`, where it would be by now, as if
@@ -513,8 +514,11 @@ pub struct Late {
 }
 
 /// A paused test, for the Test page.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Paused {
+    /// Where its clock has got to, s since the start: where the test would
+    /// be by now, had it not been paused ([`Snapshot::by_now`]).
+    pub t: f64,
     /// The level and shuttle it would be in by now, for Rejoin; `None` when
     /// it would be over.
     pub now: Option<(u32, u32)>,
@@ -602,6 +606,39 @@ impl Snapshot {
     /// and the cues play.
     pub fn active(&self) -> bool {
         matches!(self.phase, Phase::Countdown | Phase::Running)
+    }
+
+    /// Paused: the test as it would be by now, had it not been, which is
+    /// where Rejoin goes; at its end once it would be over.
+    pub fn by_now(&self) -> Option<Snapshot> {
+        let t = self.paused.as_ref()?.t;
+        let mut s = Snapshot {
+            paused: None,
+            ..self.clone()
+        };
+        s.put(t);
+        Some(s)
+    }
+
+    /// Puts it at `t` s since the start of its test (`m`, `p`).
+    fn put(&mut self, t: f64) {
+        let pos = tables::position(self.m, t, self.p);
+        self.t = t;
+        self.level = pos.level;
+        self.shuttle = pos.shuttle;
+        self.shuttles = pos.of;
+        self.back_from = pos.back_from;
+        self.next = pos.next;
+        if t < 0.0 {
+            self.left = -t;
+            self.dur = self.countdown;
+        } else {
+            self.left = (pos.next_at - t).max(0.0);
+            self.dur = pos.next_at - pos.shuttle_start;
+        }
+        self.speed = tables::speed(pos.level, self.p);
+        self.total = pos.total;
+        self.dist = pos.total * self.m;
     }
 }
 
@@ -1834,10 +1871,11 @@ impl Run {
             }
             State::Test(test) => {
                 let t = test.reached(now);
-                let pos = tables::position(test.m, t, test.p);
                 s.paused = test.paused.map(|_| {
-                    let by_now = tables::position(test.m, test.t(now), test.p);
+                    let t = test.t(now);
+                    let by_now = tables::position(test.m, t, test.p);
                     Paused {
+                        t,
                         now: (!by_now.done).then(|| (by_now.level, by_now.shuttle + 1)),
                         can_resume: test.following().is_none() || watch.pause,
                     }
@@ -1860,23 +1898,8 @@ impl Run {
                 s.tm = test.tm;
                 s.anchored = test.anchored;
                 s.from_phone = test.from_phone;
-                s.t = t;
                 s.countdown = test.countdown;
-                s.level = pos.level;
-                s.shuttle = pos.shuttle;
-                s.shuttles = pos.of;
-                s.back_from = pos.back_from;
-                s.next = pos.next;
-                if t < 0.0 {
-                    s.left = -t;
-                    s.dur = test.countdown;
-                } else {
-                    s.left = (pos.next_at - t).max(0.0);
-                    s.dur = pos.next_at - pos.shuttle_start;
-                }
-                s.speed = tables::speed(pos.level, test.p);
-                s.total = pos.total;
-                s.dist = pos.total * test.m;
+                s.put(t);
                 let live = test.following().is_some();
                 s.bpm = test
                     .bpm
@@ -4597,8 +4620,12 @@ mod tests {
         // 36 not played, and 45's 5 s from now.
         t.go(Input::Pause);
         t.frames(t.now + 21.0, 0.1);
+        // (Where it would be by now is where Rejoin goes.)
+        let by_now = t.snap().by_now().unwrap();
         t.go(Input::Resume { rejoin: true });
         let s = t.snap();
+        assert_eq!(by_now, s);
+        assert_eq!(s.by_now(), None);
         assert!((s.t - 40.0).abs() < 0.05, "{}", s.t);
         assert_eq!((s.level, s.shuttle), (1, 4));
         let from = t.now;
