@@ -62,12 +62,14 @@
 //!   whole, or nothing but its tick when not even the first does (a few
 //!   letters of a role, "AF" beside "DI AFO", would read as another).
 //!
-//! **The personal best** ([`pb_mark`]) is a mark on the innermost ring like
-//! a standard's, roles on or off, in purple: its tick as wide
+//! **The runner's own bests** ([`Bests`], [`own_marks`]: the personal best,
+//! today's best and the last day's) are marks on the innermost ring like a
+//! standard's, roles on or off, in purple: the tick as wide
 //! ([`PB_TICK`]), deep or pale ([`PURPLE_INK`]) as reads on what's under
-//! it, its line and text purple ([`PURPLE_TEXT`]), "PB 9.4" written whole, or "PB" alone
-//! where that doesn't fit, never cut ("PB 9" would be another score), green
-//! once reached.
+//! it, the line and text purple ([`PURPLE_TEXT`]), green once reached.
+//! "PB 9.4", "Today 8.8" and "Last 9.1" are written whole, or their words
+//! alone where that doesn't fit, never cut ("PB 9" would be another
+//! score). Two at the same place are one mark, "PB, today 9.4".
 //!
 //! **The numbers** ([`numbers`]), with any test: each segment of the outer
 //! ring has its shuttle's number in its middle, and each of the innermost
@@ -75,6 +77,9 @@
 //! step back's), written along the ring as the labels are, in the same
 //! font; none where it would be over a label's text or a label's tick
 //! ([`label_spans`], [`tick_spans`]), or wouldn't fit its segment.
+//!
+//! **The size**: the labels are as large as they can be without more of them
+//! being cut than at the smallest ([`largest`]).
 //!
 //! All of it is pure layout (tested with the app's own fonts) but
 //! [`paint`], [`paint_spokes`] and [`paint_glyphs`].
@@ -89,7 +94,7 @@ use std::f32::consts::{PI, TAU};
 pub const TICK: f32 = 1.5;
 /// The labels' font, as a fraction of the ring's width: as large as fits
 /// with a little air.
-pub const FONT_OF_W: f32 = 0.7;
+pub const FONT_OF_W: f32 = 0.8;
 /// The smallest font written, points: on a ring too thin for it, only the
 /// ticks show.
 pub const FONT_MIN: f32 = 7.0;
@@ -102,8 +107,8 @@ const LEAD: f32 = 0.25;
 
 /// The spokes' font, as a fraction of the room inside the innermost ring
 /// (its inner radius), and the largest it gets, points.
-pub const SPOKE_FONT: f32 = 0.1;
-pub const SPOKE_FONT_MAX: f32 = 13.0;
+pub const SPOKE_FONT: f32 = 0.125;
+pub const SPOKE_FONT_MAX: f32 = 16.0;
 /// The room between the innermost ring and a spoke's text, as a fraction of
 /// the font's size.
 const SPOKE_LEAD: f32 = 0.7;
@@ -118,16 +123,16 @@ const SPOKE_AIR: f32 = 1.08;
 /// The shortest the spokes are cut to for that, in font sizes.
 const SPOKE_SHORTEST: f32 = 2.0;
 
-/// The spokes' font for `room` inside the innermost ring: `None` when it
-/// would be smaller than [`FONT_MIN`].
+/// The spokes' font for `room` inside the innermost ring, at its largest
+/// ([`largest`]): `None` when its smallest would be under [`FONT_MIN`].
 pub fn spoke_font_size(room: f32) -> Option<f32> {
-    Some((room * SPOKE_FONT).min(SPOKE_FONT_MAX)).filter(|&s| s >= FONT_MIN)
+    Some((room * SPOKE_FONT).min(SPOKE_FONT_MAX)).filter(|&s| s * SPOKE_LEAST >= FONT_MIN)
 }
 
-/// The font for a ring `w` thick: `None` when it would be smaller than
-/// [`FONT_MIN`].
+/// The font for a ring `w` thick, at its largest ([`largest`]): `None` when
+/// its smallest would be under [`FONT_MIN`].
 pub fn font_size(w: f32) -> Option<f32> {
-    Some(w * FONT_OF_W).filter(|&s| s >= FONT_MIN)
+    Some(w * FONT_OF_W).filter(|&s| s * LEAST >= FONT_MIN)
 }
 
 /// A ring's segments as the Test page draws them: `n` of them, with `gap`
@@ -320,9 +325,9 @@ pub struct Mark {
     pub text: String,
     pub standard: Point,
     pub done: bool,
-    /// The runner's personal best on this test type, not a role's
-    /// standard ([`pb_mark`]).
-    pub pb: bool,
+    /// One of the runner's own bests on this test type, not a role's
+    /// standard ([`own_marks`]).
+    pub own: bool,
 }
 
 /// Whether `standard` ("5.4") is achieved in the test `s` shows:
@@ -384,7 +389,7 @@ pub fn inner_marks_of(shuttles: &[u32], seg: Segments, labels: &[Label]) -> Vec<
                 standard,
                 text: l.text(),
                 done: false,
-                pb: false,
+                own: false,
             })
         })
         .collect();
@@ -425,33 +430,58 @@ pub fn outer_marks(level: u32, seg: Segments, labels: &[Label]) -> Vec<Mark> {
                 }),
                 text: l.text(),
                 done: false,
-                pb: false,
+                own: false,
             })
             .collect(),
     )
 }
 
-/// The runner's personal best (`pb`, how far the best result got on the test
-/// type being run) on the whole test's ring (`seg`), for a test
-/// whose levels have `shuttles` each: where the fill is when the test
+/// The runner's own bests on the test type being run, each how far its
+/// result got: of all time, of today, and of the last day before today
+/// with a test of this type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Bests {
+    pub pb: Option<Point>,
+    pub today: Option<Point>,
+    pub last: Option<Point>,
+}
+
+/// The runner's own `bests` on the whole test's ring (`seg`), for a test
+/// whose levels have `shuttles` each: each where the fill is when the test
 /// reaches it, as a standard's mark is ([`inner_marks_of`]), written
-/// "PB 9.4", or "PB 8.0+3" in a step back. `None` when the ring doesn't show its level (it grows to it as
-/// the test does) or it's no score at all.
-pub fn pb_mark(shuttles: &[u32], seg: Segments, pb: Point) -> Option<Mark> {
-    Some(Mark {
-        at: seg.point_at(pb, shuttles)?,
-        on_gap: false,
-        text: format!("{PB} {}", pb.text()),
-        standard: pb,
-        done: false,
-        pb: true,
-    })
+/// "PB 9.4", or "PB 8.0+3" in a step back; those with the same score in
+/// one, "PB, today 9.4". None of one whose level the ring doesn't show (it
+/// grows to it as the test does), or that's no score at all.
+pub fn own_marks(shuttles: &[u32], seg: Segments, bests: Bests) -> Vec<Mark> {
+    let mut out: Vec<Mark> = Vec::new();
+    let named = [(PB, bests.pb), ("Today", bests.today), ("Last", bests.last)];
+    for (name, best) in named {
+        let Some((best, at)) = best.and_then(|b| Some((b, seg.point_at(b, shuttles)?))) else {
+            continue;
+        };
+        if let Some(m) = out.iter_mut().find(|m| m.standard == best) {
+            m.text = format!("{}, {}", m.text, name.to_lowercase());
+        } else {
+            out.push(Mark {
+                at,
+                on_gap: false,
+                text: name.to_string(),
+                standard: best,
+                done: false,
+                own: true,
+            });
+        }
+    }
+    for m in &mut out {
+        m.text = format!("{} {}", m.text, m.standard.text());
+    }
+    out
 }
 
 /// What the personal best's spoke starts with.
 pub const PB: &str = "PB";
-/// The personal best's tick, as wide as a standard's ([`TICK`]): its
-/// purple tells it from them, points.
+/// The runner's own bests' ticks, as wide as a standard's ([`TICK`]): their
+/// purple tells them apart, points.
 pub const PB_TICK: f32 = TICK;
 
 /// The font the labels are measured and drawn in: its size, its line's
@@ -619,8 +649,8 @@ pub struct Spoke {
     pub flipped: bool,
     /// Its standard is achieved: green.
     pub done: bool,
-    /// The personal best's ([`pb_mark`]).
-    pub pb: bool,
+    /// One of the runner's own bests' ([`own_marks`]).
+    pub own: bool,
 }
 
 impl Spoke {
@@ -737,8 +767,8 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
             .iter()
             .zip(&rooms)
             .map(|(m, &room)| {
-                if m.pb {
-                    fit_pb(&m.text, room.min(len), font.edges)
+                if m.own {
+                    fit_own(&m.text, room.min(len), font.edges)
                 } else if room < len {
                     whole_roles(&m.text, room, font.edges)
                 } else {
@@ -772,12 +802,12 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
     };
     // Each stops short of the middle's text where it was turned to (shorter
     // never brings two nearer each other).
-    for (text, &turn) in texts.iter_mut().zip(&turn) {
+    for ((text, &turn), m) in texts.iter_mut().zip(&turn).zip(&marks) {
         if !text.is_empty() {
             let room = spoke_room(turn, outer, keep, font.height, avoid);
             if width(text) > room {
-                *text = if text.starts_with(PB) {
-                    fit_pb(text, room, font.edges)
+                *text = if m.own {
+                    fit_own(&m.text, room, font.edges)
                 } else {
                     whole_roles(text, room, font.edges)
                 };
@@ -802,7 +832,7 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
                 flipped: m.at.rem_euclid(1.0) > 0.5,
                 text,
                 done: m.done,
-                pb: m.pb,
+                own: m.own,
             }
         })
         .collect()
@@ -893,12 +923,15 @@ pub fn numbers(ring: Ring, font: &Measure<'_>, taken: &[(f32, f32)]) -> Vec<Numb
         .collect()
 }
 
-/// The personal best's `text` ("PB 9.4") as it fits in `room` points along
-/// a spoke: whole, or "PB" alone (its tick says where), or nothing; never
-/// cut to "PB 9", which would be another score.
-fn fit_pb(text: &str, room: f32, edges: &dyn Fn(&str) -> Vec<f32>) -> String {
+/// One of the runner's own bests' `text` ("PB 9.4", "PB, today 9.4") as it
+/// fits in `room` points along a spoke: whole, or without the score (its
+/// tick says where), or its first word alone, or nothing; never cut to
+/// "PB 9", which would be another score.
+fn fit_own(text: &str, room: f32, edges: &dyn Fn(&str) -> Vec<f32>) -> String {
     let width = |t: &str| edges(t).last().copied().unwrap_or(0.0);
-    [text, PB]
+    let words = text.rsplit_once(' ').map_or(text, |(words, _)| words);
+    let first = words.split(", ").next().unwrap_or(words);
+    [text, words, first]
         .into_iter()
         .find(|t| width(t) <= room)
         .map_or_else(String::new, str::to_string)
@@ -947,11 +980,61 @@ pub fn closed_gaps(seg: Segments, placed: &[Placed]) -> Vec<u32> {
 /// The labels on the Test page's rings: along the outer one (the level
 /// being run, `level`), and inside the innermost (the whole test, as many
 /// levels as its segments) as spokes: the police roles' standards when
-/// the setting is on, and the runner's personal best ([`pb_mark`]).
+/// the setting is on, and the runner's own bests ([`own_marks`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Labels {
     pub outer: Vec<Placed>,
     pub inner: Vec<Spoke>,
+    /// The fonts they were laid out in, the outer ring's and the spokes'.
+    pub size: Option<f32>,
+    pub spoke_size: Option<f32>,
+}
+
+/// The smallest the labels are written, of [`font_size`] (the outer ring's)
+/// and of [`spoke_font_size`], where they'd be cut shorter at that.
+pub const LEAST: f32 = 0.7 / FONT_OF_W;
+pub const SPOKE_LEAST: f32 = 0.8;
+/// The sizes they're tried at, from the largest (0) to the smallest (1).
+const STEPS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+
+/// The labels in the largest font (of [`STEPS`]) that cuts none of them
+/// shorter than the smallest does, the outer ring's (`w` thick) and the
+/// spokes' (`room` inside the innermost) each on their own: `lay` lays them
+/// out in the two sizes given. A few are large; the ten police roles, or
+/// the spokes beside Start, as small as it takes.
+pub fn largest(w: f32, room: f32, lay: impl Fn(Option<f32>, Option<f32>) -> Labels) -> Labels {
+    let at = |k: f32| {
+        let of = |size: Option<f32>, least: f32| size.map(|s| s * (1.0 - k * (1.0 - least)));
+        lay(
+            of(font_size(w), LEAST),
+            of(spoke_font_size(room), SPOKE_LEAST),
+        )
+    };
+    let mut out = at(STEPS[STEPS.len() - 1]);
+    let (mut outer, mut inner) = (false, false);
+    for k in &STEPS[..STEPS.len() - 1] {
+        let l = at(*k);
+        if !outer
+            && l.outer
+                .iter()
+                .map(|p| &p.text)
+                .eq(out.outer.iter().map(|p| &p.text))
+        {
+            (out.outer, out.size, outer) = (l.outer, l.size, true);
+        }
+        if !inner
+            && l.inner
+                .iter()
+                .map(|s| &s.text)
+                .eq(out.inner.iter().map(|s| &s.text))
+        {
+            (out.inner, out.spoke_size, inner) = (l.inner, l.spoke_size, true);
+        }
+        if outer && inner {
+            break;
+        }
+    }
+    out
 }
 
 /// The middle of the rings, where the innermost ring's labels go: the
@@ -966,12 +1049,12 @@ pub struct Middle<'a> {
 /// Lays out [`Labels`] for the test `s` shows (its course and speeds, any,
 /// the level being run, the targets it has achieved), on the rings
 /// `outer` and `inner`, and in `middle`: the targets `labels` (none:
-/// nothing of them), and the personal best `pb` when there is one (green
-/// once the test reaches it, as a target is).
+/// nothing of them), and the runner's own `bests` (green once the test
+/// reaches them, as a target is).
 pub fn place(
     labels: &[Label],
     s: &Snapshot,
-    pb: Option<Point>,
+    bests: Bests,
     outer: Ring,
     inner: Ring,
     font: &Measure<'_>,
@@ -996,13 +1079,15 @@ pub fn place(
         },
         inner_marks_of(&shuttles, inner.seg, labels),
     );
-    inner_marks.extend(pb.and_then(|pb| pb_mark(&shuttles, inner.seg, pb)));
+    inner_marks.extend(own_marks(&shuttles, inner.seg, bests));
     if outer_marks.is_empty() && inner_marks.is_empty() {
         return Labels::default();
     }
     Labels {
         outer: layout(outer, &done(outer_marks), font),
         inner: spokes(middle.room, &done(inner_marks), middle.font, middle.avoid),
+        size: font.size,
+        spoke_size: middle.font.size,
     }
 }
 
@@ -1045,13 +1130,13 @@ pub const GREEN_INK: Ink = Ink {
     light: Color32::from_rgb(0xb0, 0xff, 0xc0),
 };
 
-/// The personal best's: a deep purple and a pale one, whichever reads on
+/// The runner's own bests': a deep purple and a pale one, whichever reads on
 /// what's under it, so it reads on the whole test's ring's own violet too.
 pub const PURPLE_INK: Ink = Ink {
     dark: Color32::from_rgb(0x3b, 0x0f, 0x7a),
     light: Color32::from_rgb(0xc9, 0xa4, 0xff),
 };
-/// The personal best's text on the page: a purple that reads on the light
+/// Their text on the page: a purple that reads on the light
 /// theme's ground and one that reads on the dark's.
 pub const PURPLE_TEXT: Ink = Ink {
     dark: Color32::from_rgb(0x6b, 0x2f, 0xc4),
@@ -1170,9 +1255,9 @@ pub fn paint_glyphs<'a>(
 /// (radius `r`, `w` thick, in the ink that reads on `under`'s colour
 /// there: [`PLAIN_INK`]), a `line` from the tick to its text, and the text
 /// along its radius in `ink`, at `size`; an achieved standard's tick, line
-/// and text in `green` instead. The personal best's is purple, its tick
-/// as wide ([`PB_TICK`], [`PURPLE_INK`] on `under`), its text and line
-/// `purple`; green, too, once reached.
+/// and text in `green` instead. The runner's own bests' are purple, their
+/// ticks as wide ([`PB_TICK`], [`PURPLE_INK`] on `under`), their text and
+/// line `purple`; green, too, once reached.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_spokes(
     painter: &egui::Painter,
@@ -1189,10 +1274,10 @@ pub fn paint_spokes(
         painter.line_segment(
             [c + (r - w / 2.0) * d, c + (r + w / 2.0) * d],
             egui::Stroke::new(
-                if s.pb { PB_TICK } else { TICK },
+                if s.own { PB_TICK } else { TICK },
                 if s.done {
                     green
-                } else if s.pb {
+                } else if s.own {
                     PURPLE_INK.on(&[under(s.at)])
                 } else {
                     PLAIN_INK.on(&[under(s.at)])
@@ -1207,7 +1292,7 @@ pub fn paint_spokes(
     for s in spokes.iter().filter(|s| !s.text.is_empty()) {
         let (ink, line) = if s.done {
             (green, green)
-        } else if s.pb {
+        } else if s.own {
             (purple, purple)
         } else {
             (ink, line)
@@ -1231,6 +1316,15 @@ mod tests {
     use super::*;
 
     /// The police roles' standards, as the rings have them.
+    /// The personal best's mark alone ([`own_marks`]).
+    fn pb_mark(shuttles: &[u32], seg: Segments, pb: Point) -> Option<Mark> {
+        let bests = Bests {
+            pb: Some(pb),
+            ..Bests::default()
+        };
+        own_marks(shuttles, seg, bests).pop()
+    }
+
     fn police() -> Vec<Label> {
         crate::targets::labels(true, &[])
     }
@@ -1271,11 +1365,12 @@ mod tests {
         )
     }
 
-    /// The middle of those rings: the spokes' font for it, nothing written
-    /// there but `avoid`.
+    /// The middle of those rings: the spokes' font for it (the smallest, as
+    /// the ten police roles' are written), nothing written there but
+    /// `avoid`.
     fn with_middle<R>(d: f32, avoid: &[Rect], f: impl FnOnce(&Middle<'_>) -> R) -> R {
         let room = geometry(d).room;
-        with_font(spoke_font_size(room), |font| {
+        with_font(spoke_font_size(room).map(|s| s * SPOKE_LEAST), |font| {
             f(&Middle { room, font, avoid })
         })
     }
@@ -1307,7 +1402,7 @@ mod tests {
             text: String::new(),
             standard: Point::default(),
             done: false,
-            pb: false,
+            own: false,
         }
     }
 
@@ -1566,7 +1661,7 @@ mod tests {
 
     #[test]
     fn the_gaps_close_under_the_text_only() {
-        with_font(font_size(15.0), |font| {
+        with_font(font_size(15.0).map(|s| s * LEAST), |font| {
             let (outer, _) = rings(340.0, 9, 10);
             {
                 let ring = outer;
@@ -1628,7 +1723,7 @@ mod tests {
         let m = pb_mark(&shuttles, seg, pb).unwrap();
         let (a0, a1) = seg.bounds(8);
         assert!(close(m.at, a0 + (a1 - a0) * 4.0 / 11.0), "{}", m.at);
-        assert_eq!((m.text.as_str(), m.standard, m.pb), ("PB 9.4", pb, true));
+        assert_eq!((m.text.as_str(), m.standard, m.own), ("PB 9.4", pb, true));
         // Past the levels the ring shows: none, until it grows to them.
         assert_eq!(pb_mark(&shuttles, Segments::new(8, 120.0, 2.0), pb), None);
         assert!(pb_mark(&shuttles, Segments::new(9, 120.0, 2.0), pb).is_some());
@@ -1646,14 +1741,123 @@ mod tests {
     }
 
     #[test]
+    fn todays_best_and_the_last_days_are_marked_beside_the_personal_best() {
+        let shuttles = tables::shuttles(20, Prog::STANDARD);
+        let seg = Segments::new(10, 120.0, 2.0);
+        let at = |level, shuttle| Some(Point::from(Score { level, shuttle }));
+        let texts = |pb, today, last| -> Vec<String> {
+            let marks = own_marks(&shuttles, seg, Bests { pb, today, last });
+            assert!(marks.iter().all(|m| m.own));
+            marks.into_iter().map(|m| m.text).collect()
+        };
+        assert_eq!(
+            texts(at(9, 4), at(8, 8), at(9, 1)),
+            ["PB 9.4", "Today 8.8", "Last 9.1"]
+        );
+        // The same score twice is one mark, with both their names.
+        assert_eq!(
+            texts(at(9, 4), at(9, 4), at(9, 1)),
+            ["PB, today 9.4", "Last 9.1"]
+        );
+        assert_eq!(
+            texts(at(9, 4), at(8, 8), at(8, 8)),
+            ["PB 9.4", "Today, last 8.8"]
+        );
+        assert_eq!(texts(at(9, 4), at(9, 4), at(9, 4)), ["PB, today, last 9.4"]);
+        // None yet today, and one past the levels the ring shows.
+        assert_eq!(texts(at(9, 4), None, at(9, 1)), ["PB 9.4", "Last 9.1"]);
+        assert_eq!(texts(at(11, 4), at(8, 8), None), ["Today 8.8"]);
+        assert!(texts(None, None, None).is_empty());
+    }
+
+    /// The usual three, a few shuttles apart near the end of the ring, are
+    /// each written whole with nothing in the middle, and clear of each
+    /// other.
+    #[test]
+    fn three_bests_close_together_are_all_written_whole() {
+        let g = crate::ui::test::geometry(340.0);
+        with_font(spoke_font_size(g.room).map(|s| s * SPOKE_LEAST), |font| {
+            let shuttles = tables::shuttles(20, Prog::STANDARD);
+            let seg = Segments::new(10, g.r_test, 2.0);
+            let at = |level, shuttle| Some(Point::from(Score { level, shuttle }));
+            for (pb, today, last) in [
+                (at(9, 4), at(8, 8), at(9, 1)),
+                (at(9, 4), at(9, 2), at(9, 3)),
+                (at(10, 11), at(10, 10), at(10, 9)),
+                (at(6, 2), at(5, 9), at(6, 1)),
+            ] {
+                let marks = own_marks(&shuttles, seg, Bests { pb, today, last });
+                let s = spokes(g.room, &marks, font, &[]);
+                let mut want: Vec<&str> = marks.iter().map(|m| m.text.as_str()).collect();
+                let mut got: Vec<&str> = s.iter().map(|s| s.text.as_str()).collect();
+                want.sort_unstable();
+                got.sort_unstable();
+                assert_eq!(got, want);
+                let c = Pos2::new(200.0, 200.0);
+                for (i, a) in s.iter().enumerate() {
+                    for b in &s[i + 1..] {
+                        assert!(!over(&a.corners(c), &b.corners(c)), "{a:?} {b:?}");
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_labels_are_as_large_as_leaves_them_all_as_they_were() {
+        let g = crate::ui::test::geometry(340.0);
+        let (most, least) = (spoke_font_size(g.room).unwrap(), SPOKE_LEAST);
+        // Laid out as the page does, with an outer label that's cut above
+        // `whole` points, and a spoke that is.
+        let lay = |whole: f32| {
+            largest(g.w, g.room, |size, spoke_size| Labels {
+                inner: vec![Spoke {
+                    at: 0.0,
+                    turn: 0.0,
+                    text: if spoke_size.unwrap() <= whole {
+                        "Today 8.8"
+                    } else {
+                        "Today"
+                    }
+                    .into(),
+                    inner: 0.0,
+                    outer: 0.0,
+                    height: 0.0,
+                    flipped: false,
+                    done: false,
+                    own: true,
+                }],
+                outer: Vec::new(),
+                size,
+                spoke_size,
+            })
+        };
+        // It fits at any size: the largest, as do the outer ring's (none).
+        let l = lay(100.0);
+        assert_eq!((l.spoke_size, l.size), (Some(most), font_size(g.w)));
+        // Only at 0.9 of it or less, and only at the smallest.
+        for (whole, k) in [(most * 0.91, 0.9), (most * 0.81, least)] {
+            let l = lay(whole);
+            assert_eq!(l.inner[0].text, "Today 8.8");
+            assert!(close(l.spoke_size.unwrap(), most * k), "{:?}", l.spoke_size);
+            assert_eq!(l.size, font_size(g.w));
+        }
+        // It's cut even at the smallest: no reason to be small.
+        assert_eq!(lay(0.0).spoke_size, Some(most));
+    }
+
+    #[test]
     fn the_personal_best_shows_with_the_roles_off_and_goes_green_once_reached() {
         with_font(font_size(15.0), |font| {
             with_middle(340.0, &[], |middle| {
                 let (outer, inner) = rings(340.0, 9, 10);
-                let pb = Some(Point::from(Score {
-                    level: 6,
-                    shuttle: 3,
-                }));
+                let pb = Bests {
+                    pb: Some(Point::from(Score {
+                        level: 6,
+                        shuttle: 3,
+                    })),
+                    ..Bests::default()
+                };
                 let at = |level, shuttle| shown(Prog::STANDARD, Phase::Running, level, shuttle);
                 // The roles off: the personal best alone, inside the ring.
                 let l = place(&[], &at(5, 6), pb, outer, inner, font, middle);
@@ -1661,7 +1865,7 @@ mod tests {
                 assert_eq!(l.inner.len(), 1);
                 let spoke = &l.inner[0];
                 assert_eq!(
-                    (spoke.text.as_str(), spoke.pb, spoke.done),
+                    (spoke.text.as_str(), spoke.own, spoke.done),
                     ("PB 6.3", true, false)
                 );
                 // Reached: green, as a standard is.
@@ -1673,13 +1877,13 @@ mod tests {
                 // With the roles on: beside their standards, and still whole.
                 let l = place(&police(), &at(5, 6), pb, outer, inner, font, middle);
                 assert_eq!(l.inner.len(), 11);
-                let pbs: Vec<&Spoke> = l.inner.iter().filter(|s| s.pb).collect();
+                let pbs: Vec<&Spoke> = l.inner.iter().filter(|s| s.own).collect();
                 assert_eq!(pbs.len(), 1);
                 assert!(["PB 6.3", "PB", ""].contains(&pbs[0].text.as_str()));
                 assert!(
                     l.inner
                         .iter()
-                        .filter(|s| !s.pb)
+                        .filter(|s| !s.own)
                         .all(|s| !s.text.starts_with(PB))
                 );
             });
@@ -1714,7 +1918,7 @@ mod tests {
             let pb = Mark {
                 at: 0.25,
                 text: "PB 9.4".into(),
-                pb: true,
+                own: true,
                 ..mark()
             };
             let text = |room: u8| {
@@ -1730,6 +1934,12 @@ mod tests {
             );
             assert!(all.iter().any(|t| t == "PB"), "{all:?}");
             assert_eq!(spokes(100.0, &[pb], font, &[])[0].text, "PB 9.4");
+            // Two in one: whole, then without the score, then the first.
+            let edges = |t: &str| vec![t.len() as f32];
+            let fits: Vec<String> = [13, 12, 8, 1]
+                .map(|room| fit_own("PB, today 9.4", room as f32, &edges))
+                .into();
+            assert_eq!(fits, ["PB, today 9.4", "PB, today", "PB", ""]);
         });
     }
 
@@ -1740,13 +1950,21 @@ mod tests {
                 let (outer, inner) = rings(340.0, 9, 10);
                 let at5 = |p| shown(p, Phase::Running, 5, 6);
                 assert_eq!(
-                    place(&[], &at5(Prog::POLICE), None, outer, inner, font, middle),
+                    place(
+                        &[],
+                        &at5(Prog::POLICE),
+                        Bests::default(),
+                        outer,
+                        inner,
+                        font,
+                        middle
+                    ),
                     Labels::default()
                 );
                 let on = place(
                     &police(),
                     &at5(Prog::POLICE),
-                    None,
+                    Bests::default(),
                     outer,
                     inner,
                     font,
@@ -1762,11 +1980,11 @@ mod tests {
                 ] {
                     let s = at5(p);
                     assert_eq!(
-                        place(&[], &s, None, outer, inner, font, middle),
+                        place(&[], &s, Bests::default(), outer, inner, font, middle),
                         Labels::default()
                     );
                     let police = crate::targets::labels(true, &[]);
-                    let got = place(&police, &s, None, outer, inner, font, middle);
+                    let got = place(&police, &s, Bests::default(), outer, inner, font, middle);
                     assert_eq!((got.outer.len(), got.inner.len()), (3, 10), "{p:?}");
                     let shuttles = tables::shuttles(s.m, p);
                     let want: Vec<f32> = police
@@ -1787,9 +2005,17 @@ mod tests {
                 let (outer, _) = rings(340.0, 7, 10);
                 let ready = shown(Prog::POLICE, Phase::Ready, 1, 0);
                 assert!(
-                    place(&police(), &ready, None, outer, inner, font, middle)
-                        .outer
-                        .is_empty()
+                    place(
+                        &police(),
+                        &ready,
+                        Bests::default(),
+                        outer,
+                        inner,
+                        font,
+                        middle
+                    )
+                    .outer
+                    .is_empty()
                 );
             });
         });
@@ -1858,7 +2084,7 @@ mod tests {
                 let (outer, inner) = rings(340.0, 9, 10);
                 for p in [Prog::STANDARD, Prog::POLICE] {
                     let s = shown(p, Phase::Running, 5, 6);
-                    let none = place(&[], &s, None, outer, inner, font, middle);
+                    let none = place(&[], &s, Bests::default(), outer, inner, font, middle);
                     assert!(closed_gaps(outer.seg, &none.outer).is_empty());
                     assert!(none.inner.is_empty());
                 }
@@ -1930,7 +2156,10 @@ mod tests {
                     }
                 }
                 if d >= 288.0 {
-                    assert!(font.size.is_some_and(|s| (s - 0.7 * w).abs() < 1e-4), "{d}");
+                    assert!(
+                        font.size.is_some_and(|s| (s - FONT_OF_W * w).abs() < 1e-4),
+                        "{d}"
+                    );
                     assert!(font.height < w, "{d}: {} in {w}", font.height);
                 } else {
                     assert_eq!(font.size, None, "{d}: {w} is too thin to write in");
@@ -2279,7 +2508,7 @@ mod tests {
             with_middle(340.0, &[], |middle| {
                 let (outer, inner) = rings(340.0, 9, 10);
                 let done = |s: &Snapshot| {
-                    let l = place(&police(), s, None, outer, inner, font, middle);
+                    let l = place(&police(), s, Bests::default(), outer, inner, font, middle);
                     let outer: Vec<bool> = l.outer.iter().map(|p| p.done).collect();
                     let inner: Vec<bool> = l.inner.iter().map(|p| p.done).collect();
                     (outer, inner)
@@ -2289,7 +2518,7 @@ mod tests {
                 // 5.8; the officers' four roles together.
                 let s = shown(Prog::POLICE, Phase::Running, 5, 7);
                 assert_eq!(done(&s), (vec![true, true, false], tens(2)));
-                let l = place(&police(), &s, None, outer, inner, font, middle);
+                let l = place(&police(), &s, Bests::default(), outer, inner, font, middle);
                 assert_eq!(l.inner[0].text, "Officer");
                 assert_eq!(
                     l.outer[0].text,
@@ -2332,7 +2561,7 @@ mod tests {
             height: 14.0,
             flipped: false,
             done,
-            pb: false,
+            own: false,
         };
         let spokes = [spoke(0.1, true), spoke(0.3, false)];
         let ctx = egui::Context::default();
@@ -2381,7 +2610,7 @@ mod tests {
             height: 14.0,
             flipped: false,
             done,
-            pb: true,
+            own: true,
         };
         let ctx = egui::Context::default();
         crate::ui::apply_theme(&ctx);

@@ -282,6 +282,9 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
             .unwrap()
             .to_string()
     };
+    // (The pause is by the clock on the wall, not the harness's: however
+    // long this machine takes from here.)
+    let paused = std::time::Instant::now();
     harness.get_by_label("Pause").click();
     wait(&mut harness, 0.1);
     assert_eq!(phase(), Phase::Running);
@@ -322,7 +325,12 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     wait(&mut harness, 0.1);
     let told = sent("beeptest-resume");
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("\"n\":1,\"d\":0."), "{told:?}");
+    let d: f64 = told[0]
+        .split_once("\"n\":1,\"d\":")
+        .and_then(|(_, d)| d.split([',', '}']).next()?.parse().ok())
+        .unwrap_or_else(|| panic!("{told:?}"));
+    let most = paused.elapsed().as_secs_f64();
+    assert!(d > 0.0 && d <= most + 0.01, "{told:?}, of {most}");
     harness.get_by_label_contains("Level 2 of 10, shuttle 3/8, ");
     harness.get_by_label("Pause");
     live_paused(&f, 83.4, 151, "1:");

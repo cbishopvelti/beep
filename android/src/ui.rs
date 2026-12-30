@@ -231,6 +231,8 @@ pub(crate) struct View {
     /// The best result on each course and speed progression: (course in
     /// m, `p`) to its log's name.
     pub bests: BTreeMap<crate::store::Kind, String>,
+    /// How far the best result of each day got, by type ([`day_bests`]).
+    pub days: DayBests,
     pub watch: WatchState,
     /// The test settings, and which aren't on the watch yet.
     pub settings: TestSettings,
@@ -243,6 +245,32 @@ pub(crate) struct View {
     pub suggest: Option<crate::heart::Suggest>,
 }
 
+/// How far the best result of each day got, by the type of test
+/// (`Entry::kind`, as [`View::bests`]).
+pub(crate) type DayBests =
+    BTreeMap<crate::store::Kind, BTreeMap<crate::health::Day, crate::tables::Point>>;
+
+/// The best of each day in `results`, on the phone's calendar: the
+/// furthest distance, as the best of them all is (`Store::bests`).
+pub(crate) fn day_bests(results: &[TestResult]) -> DayBests {
+    let mut best: BTreeMap<_, BTreeMap<_, &crate::store::Entry>> = BTreeMap::new();
+    for e in results.iter().map(|r| &r.entry) {
+        let Some(day) = crate::health::local_day(e.t.div_euclid(1000)) else {
+            continue;
+        };
+        let of = best.entry(e.kind()).or_default().entry(day).or_insert(e);
+        if e.d > of.d {
+            *of = e;
+        }
+    }
+    best.into_iter()
+        .map(|(kind, days)| {
+            let days = days.into_iter().map(|(day, e)| (day, e.point()));
+            (kind, days.collect())
+        })
+        .collect()
+}
+
 impl View {
     fn load(store: &Store, page: &Page) -> View {
         let log = match page {
@@ -253,6 +281,7 @@ impl View {
         let results = store.results();
         let suggest = crate::heart::refresh(store, &results);
         View {
+            days: day_bests(&results),
             results,
             bests: store.bests(),
             watch: store.watch_state(),
