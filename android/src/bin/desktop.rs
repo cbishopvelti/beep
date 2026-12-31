@@ -71,11 +71,11 @@
 //!   results past 150, the question whether to update it opens).
 //! - `BEEP_TREADMILL`: Settings' Treadmill turned on, as Settings would; a
 //!   number above 1 is the whole `tm` setting (its options too).
+//! - `BEEP_AT`: with `test` and `--running`, how many seconds into the test
+//!   it is, instead of half way through level 8.
 //! - `BEEP_AUTO_STOP`: how Settings' Auto stop counts, as Settings would:
 //!   `test` (late beeps in the whole test) or `warn` (warnings only).
 //! - `BEEP_COUNTDOWN`: Settings' Countdown, s.
-//! - `BEEP_AT`: with `test` and `--running`, how many seconds into the test
-//!   it is, instead of half way through level 8.
 //! - `BEEP_DAYS`: with `--demo`, more tests on 20 m at the standard speeds,
 //!   as "days ago:shuttles" (`0:66,3:70`: today's best and the last day's
 //!   on the Test page's rings).
