@@ -55,7 +55,7 @@ fn the_page_stays_put_under_the_finger_as_fixed_incline_turns_on_and_off() {
     // Back up a little, so it's clear of the top bar.
     h.event(Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
-        delta: vec2(0.0, 210.0),
+        delta: vec2(0.0, 160.0),
         modifiers: Default::default(),
     });
     h.run_steps(10);

@@ -1,9 +1,9 @@
-//! The Technical settings page, in the menu after Settings: what changes how a test sounds, shows and is
-//! recorded, and how the phone reaches the watch, rather than the test
+//! The Technical settings page, in the menu after Settings: what changes how a test starts, sounds, shows
+//! and is recorded, and how the phone reaches the watch, rather than the test
 //! itself, so Settings keeps to what sets the test (the treadmill's
 //! incline, braking and weight included: Chris counts them as the test's).
 //!
-//! - **Sounds** (Beep on the phone, Say at each new level, and whether the
+//! - **Start** (Countdown), **Sounds** (Beep on the phone, Say at each new level, and whether the
 //!   "Beep test running" notification shows, with Allow), **Rings** (Test
 //!   ring levels, Police role levels with the bell and the voice) and
 //!   **Recording** (Record GPS speed on the watch): `ui/test_settings.rs`'s
