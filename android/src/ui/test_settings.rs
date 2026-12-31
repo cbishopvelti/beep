@@ -1087,7 +1087,12 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 .wrap(),
             );
             super::watch::update_offer(ui, &watch, false);
-        } else if let Some(what) = pending_words(pending) {
+        } else if let Some(what) = pending_words(Pending {
+            // (Technical settings' own, said there.)
+            gps: false,
+            cd: false,
+            ..pending
+        }) {
             not_on_watch(ui, &what);
         }
         ui.add(

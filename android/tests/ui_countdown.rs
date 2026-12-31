@@ -102,6 +102,16 @@ fn the_countdown_is_set_and_used() {
     assert_eq!(sent("beeptest-set"), [link::cd_line(5)]);
     assert_eq!(store.test_settings().cd, 5);
     h.get_by_label_contains("The countdown: not on the watch yet");
+    h.state_mut().open(Page::Settings);
+    h.run_steps(5);
+    assert!(
+        h.query_all_by_label_contains("not on the watch yet")
+            .next()
+            .is_none(),
+        "said on its own page alone"
+    );
+    h.state_mut().open(Page::Technical);
+    h.run_steps(5);
     // Typed, within its range.
     type_into(&mut h, "99");
     assert_eq!(store.test_settings().cd, 60);
