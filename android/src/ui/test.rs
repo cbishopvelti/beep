@@ -1475,14 +1475,6 @@ fn rings(
         w: g.w_test,
         seg: test_seg,
     };
-    // The levels' numbers are written along the wide ring's inner edge,
-    // where a ring as thin as the others would be: under the heart rate's
-    // height, whatever it is, and under the zones' lines.
-    let inner_numbers = ring_text::Ring {
-        r: g.r_test_numbers,
-        w: g.w,
-        seg: inner.seg,
-    };
     // What's written in the middle, laid out first: the innermost ring's
     // labels, inside it, keep clear of it.
     let lines = centre(s);
@@ -1541,11 +1533,27 @@ fn rings(
         &measure,
         &ring_text::label_spans(&labels.outer, outer.r),
     );
-    let level_numbers = ring_text::numbers(
-        inner_numbers,
-        &measure,
-        &ring_text::tick_spans(&labels.inner, inner_numbers.r),
-    );
+    // (Larger than the shuttles', along the wide ring's inner edge: under
+    // the heart rate's height, whatever it is, and most of its lines.)
+    let level_fonts: Vec<(f32, FontId)> = ring_text::level_sizes(g.w, g.w_test)
+        .into_iter()
+        .map(|size| (size, FontId::proportional(size)))
+        .collect();
+    let fonts = &painter;
+    let level_edges: Vec<_> = level_fonts
+        .iter()
+        .map(|(_, font)| move |t: &str| fonts.fonts_mut(|f| ring_text::edges(f, t, font.clone())))
+        .collect();
+    let level_measures: Vec<ring_text::Measure<'_>> = level_fonts
+        .iter()
+        .zip(&level_edges)
+        .map(|((size, font), edges)| ring_text::Measure {
+            size: Some(*size),
+            height: painter.fonts_mut(|f| f.row_height(font)),
+            edges,
+        })
+        .collect();
+    let level_numbers = ring_text::level_numbers(inner.seg, g.room, &level_measures, &labels.inner);
     // What is being run fills its segment in the same colour as what was
     // run: no paler shade for it.
     // (`span`: when segment `i` began, seconds into the test, and how long
@@ -1692,29 +1700,30 @@ fn rings(
     if traced(true) && pulse.zones {
         super::heart::zone_lines(&painter, c, (inner.r, inner.w), pulse.top, text);
     }
-    // (The numbers reach as high as a thin ring is.)
-    let numbers_reach = g.w / g.w_test;
-    ring_text::paint_glyphs(
-        &painter,
-        c,
-        inner_numbers.r,
-        level_numbers.iter().flat_map(|n| &n.glyphs),
-        size,
-        &|t| {
-            under(
-                inner,
-                true,
-                test_color,
-                test_fill,
-                &test_span,
-                &[],
-                numbers_reach,
-                t,
-            )
-        },
-        ring_text::PLAIN_INK,
-        NUMBER_INK,
-    );
+    let numbers_reach = level_numbers.height / g.w_test;
+    for (size, number) in &level_numbers.numbers {
+        ring_text::paint_glyphs(
+            &painter,
+            c,
+            level_numbers.r,
+            number.glyphs.iter(),
+            Some(*size),
+            &|t| {
+                under(
+                    inner,
+                    true,
+                    test_color,
+                    test_fill,
+                    &test_span,
+                    &[],
+                    numbers_reach,
+                    t,
+                )
+            },
+            ring_text::PLAIN_INK,
+            NUMBER_INK,
+        );
+    }
     ring_text::paint_spokes(
         &painter,
         c,
@@ -1906,9 +1915,6 @@ pub(crate) struct Geometry {
     pub r_shuttle: f32,
     /// The innermost ring: the whole test, a segment a level.
     pub r_test: f32,
-    /// Where the innermost ring's numbers are written: along its inner
-    /// edge, where the middle of a ring as thin as the others would be.
-    pub r_test_numbers: f32,
     /// The innermost ring's radius less half its width: the middle's text
     /// keeps within it.
     pub room: f32,
@@ -1934,7 +1940,6 @@ pub(crate) fn geometry(d: f32) -> Geometry {
         r_level,
         r_shuttle,
         r_test,
-        r_test_numbers: room + w / 2.0,
         room,
     }
 }
@@ -2873,10 +2878,8 @@ mod tests {
             assert!(g.w >= 3.0, "{d}: {g:?}");
             assert!(g.w_test >= 2.0 * g.w, "{d}: {g:?}");
             assert_eq!(g.room, g.r_test - g.w_test / 2.0);
-            // Its numbers go where a thin ring at its inner edge would
-            // have them, and each zone has a couple of points of its
-            // height at the least on a phone.
-            assert_eq!(g.r_test_numbers, g.room + g.w / 2.0);
+            // Each zone has a couple of points of its height at the least
+            // on a phone.
             let zone = g.w_test / 5.0;
             assert!(d < 288.0 || zone >= 4.0, "{d}: {zone}");
             // 21 segments of the whole test's ring: each a good deal longer
