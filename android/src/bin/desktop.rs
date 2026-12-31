@@ -73,7 +73,7 @@
 //!   number above 1 is the whole `tm` setting (its options too).
 //! - `BEEP_AUTO_STOP`: how Settings' Auto stop counts, as Settings would:
 //!   `test` (late beeps in the whole test) or `warn` (warnings only).
-//! - `BEEP_COUNTDOWN`: Settings' Countdown, s.
+//! - `BEEP_COUNTDOWN`: Technical settings' Countdown, s.
 //! - `BEEP_DAYS`: with `--demo`, more tests on 20 m at the standard speeds,
 //!   as "days ago:shuttles" (`0:66,3:70`: today's best and the last day's
 //!   on the Test page's rings).

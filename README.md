@@ -438,7 +438,7 @@ running there. Its result is saved on the phone only, with no heart rate, and
 marked "Run on the phone" on Results.
 
 **Beeps.** With **Beep on the phone** on (Settings), the phone beeps as the watch buzzes: a
-tick each second of the countdown (3 s at first; **Countdown** in Settings sets it, 1 to 60 s, for
+tick each second of the countdown (3 s at first; **Countdown** in Technical settings sets it, 1 to 60 s, for
 the watch too, from watch app 0.0.29: an older one counts down 10 s at most with the phone), a beep at the end of each shuttle, two at a new level, and a
 long one at the end. It beeps only while the app is on the screen, so the screen stays on while
 a test counts down or runs. Switch the app away or lock the phone and it goes quiet (the watch,

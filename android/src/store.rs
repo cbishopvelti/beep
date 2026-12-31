@@ -648,7 +648,7 @@ pub struct TestSettings {
     /// Auto stop only warns (Settings' "Warn only"): a late beep is cued,
     /// the test goes on. Goes to the watch.
     pub mw: bool,
-    /// The countdown before a test, s (Settings' stepper, 1 to
+    /// The countdown before a test, s (Technical settings' stepper, 1 to
     /// [`link::MAX_COUNTDOWN`], [`link::COUNTDOWN`] at first): the phone's
     /// tests' and the watch's. Goes to the watch.
     pub cd: u32,

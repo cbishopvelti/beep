@@ -1,4 +1,4 @@
-//! Settings' Countdown (`egui_kittest`, no pixels, the demo data): 3 s at
+//! Technical settings' Countdown (`egui_kittest`, no pixels, the demo data): 3 s at
 //! first, stepped or typed from 1 to 60, sent to the watch as one
 //! `beeptest-set`, and what the Test page then counts down from; a watch
 //! app without it is told to update, and counts from 10 s at most. A file
@@ -15,7 +15,7 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 const BOX: &str = "Countdown, seconds";
 
-/// Frames past Settings' hold on a stepper's taps (0.7 s at 30 a second).
+/// Frames past the page's hold on a stepper's taps (0.7 s at 30 a second).
 const HOLD: usize = 25;
 
 fn harness(page: Page) -> Harness<'static, App> {
@@ -82,7 +82,13 @@ fn the_countdown_is_set_and_used() {
     let store = platform::open(dir.path()).unwrap();
     assert_eq!(store.watch_state().cd, Some(3), "the demo's watch has it");
 
-    let mut h = harness(Page::Settings);
+    let h = harness(Page::Settings);
+    assert!(
+        h.query_all_by_label(BOX).next().is_none(),
+        "not on Settings"
+    );
+    drop(h);
+    let mut h = harness(Page::Technical);
     let shown = |h: &Harness<'_, App>| h.get_all_by_label(BOX).find_map(|n| n.value()).unwrap();
     assert_eq!(shown(&h), "3");
     // Quick taps: shown at once, sent as one.
@@ -96,6 +102,16 @@ fn the_countdown_is_set_and_used() {
     assert_eq!(sent("beeptest-set"), [link::cd_line(5)]);
     assert_eq!(store.test_settings().cd, 5);
     h.get_by_label_contains("The countdown: not on the watch yet");
+    h.state_mut().open(Page::Settings);
+    h.run_steps(5);
+    assert!(
+        h.query_all_by_label_contains("not on the watch yet")
+            .next()
+            .is_none(),
+        "said on its own page alone"
+    );
+    h.state_mut().open(Page::Technical);
+    h.run_steps(5);
     // Typed, within its range.
     type_into(&mut h, "99");
     assert_eq!(store.test_settings().cd, 60);
@@ -103,6 +119,13 @@ fn the_countdown_is_set_and_used() {
     assert!(more.accesskit_node().is_disabled());
     type_into(&mut h, "20");
     assert_eq!(store.test_settings().cd, 20);
+    // Stepped, then the page left before the hold: sent as it's left.
+    h.get_by_label("Longer countdown").click();
+    h.run_steps(2);
+    h.state_mut().open(Page::Test);
+    h.run_steps(2);
+    assert_eq!(store.test_settings().cd, 21);
+    platform::dispatch(Input::SetCountdown(20));
     drop(h);
     let lines = start("20");
     assert!(
@@ -121,7 +144,7 @@ fn the_countdown_is_set_and_used() {
     // (The engine keeps what the watch last said: a change here has it
     // read again.)
     platform::dispatch(Input::SetCountdown(30));
-    let h = harness(Page::Settings);
+    let h = harness(Page::Technical);
     h.get_by_label_contains("counts down 10 s at most");
     drop(h);
     let lines = start("10");
