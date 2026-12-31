@@ -76,7 +76,8 @@
 //! its level's (with alternating levels, the level stepped back to in a
 //! step back's), written along the ring as the labels are, in the same
 //! font; none where it would be over a label's text or a label's tick
-//! ([`label_spans`], [`tick_spans`]), or wouldn't fit its segment.
+//! ([`label_spans`], [`tick_spans`]), or wouldn't fit its segment. The
+//! levels' are larger than the shuttles' ([`level_numbers`]).
 //!
 //! **The size**: the labels are as large as they can be without more of them
 //! being cut than at the smallest ([`largest`]).
@@ -829,6 +830,8 @@ pub fn spokes(room: f32, marks: &[Mark], font: &Measure<'_>, avoid: &[Rect]) -> 
 /// A segment's number, written in its middle along the ring.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Number {
+    /// Its segment, from 0.
+    pub segment: u32,
     /// The segment's number, from 1.
     pub n: u32,
     /// Where its text starts and ends, in turns.
@@ -889,6 +892,7 @@ pub fn numbers(ring: Ring, font: &Measure<'_>, taken: &[(f32, f32)]) -> Vec<Numb
             let flipped = mid > 0.25 && mid < 0.75;
             let glyphs = glyphs(&text, &edges, (from, to), flipped, per_turn, font.height);
             Some(Number {
+                segment: i,
                 n,
                 from,
                 to,
@@ -924,6 +928,68 @@ fn glyphs(
             }
         })
         .collect()
+}
+
+/// The levels' numbers at their largest, of the wide ring's width: they're
+/// read at arm's length, running.
+const LEVEL_FONT: f32 = 0.45;
+
+/// The sizes the numbers of the whole test's ring (`w_test` thick) are tried
+/// at, largest first, down to that of a ring `w` thick; none on one too
+/// small to write on.
+pub fn level_sizes(w: f32, w_test: f32) -> Vec<f32> {
+    font_size(w).map_or_else(Vec::new, |least| {
+        let most = (w_test * LEVEL_FONT).max(least);
+        STEPS.iter().map(|k| most + (least - most) * k).collect()
+    })
+}
+
+/// The whole test's ring's numbers: along its inner edge, at radius `r`,
+/// `height` of its width, each with its size.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LevelNumbers {
+    pub r: f32,
+    pub height: f32,
+    pub numbers: Vec<(f32, Number)>,
+}
+
+/// The numbers ([`numbers`]) of the whole test's ring `seg`, `room` inside
+/// it, in the largest of `fonts` (largest first) in which as many fit their
+/// segments as in the smallest. One that would then be over one of the
+/// `spokes`' ticks is smaller, if that clears it, or not there.
+pub fn level_numbers(
+    seg: Segments,
+    room: f32,
+    fonts: &[Measure<'_>],
+    spokes: &[Spoke],
+) -> LevelNumbers {
+    let ring = |font: &Measure<'_>| Ring {
+        r: room + font.height / 2.0,
+        w: font.height,
+        seg,
+    };
+    let fit = |font: &Measure<'_>| numbers(ring(font), font, &[]).len();
+    let Some(least) = fonts.last().map(fit) else {
+        return LevelNumbers::default();
+    };
+    let first = fonts.iter().position(|f| fit(f) == least).unwrap_or(0);
+    let fonts = &fonts[first..];
+    let ring = ring(&fonts[0]);
+    let taken = tick_spans(spokes, ring.r);
+    let mut out: Vec<(f32, Number)> = Vec::new();
+    for font in fonts {
+        for n in numbers(ring, font, &taken) {
+            if !out.iter().any(|(_, m)| m.segment == n.segment) {
+                out.push((font.size.unwrap_or_default(), n));
+            }
+        }
+    }
+    out.sort_by_key(|(_, n)| n.segment);
+    LevelNumbers {
+        r: ring.r,
+        height: ring.w,
+        numbers: out,
+    }
 }
 
 /// The word one of the runner's own bests' `text` starts with: "PB".
@@ -2390,6 +2456,69 @@ mod tests {
 
     /// Each segment's number in its middle, along the ring, inside its
     /// band; none over a label, a tick, or in a segment too short for it.
+    /// The levels' numbers in the sizes the page tries.
+    fn levels(seg: Segments, d: f32, spokes: &[Spoke]) -> LevelNumbers {
+        let g = geometry(d);
+        let ctx = egui::Context::default();
+        crate::ui::apply_theme(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let fonts: Vec<(f32, FontId)> = level_sizes(g.w, g.w_test)
+            .into_iter()
+            .map(|s| (s, FontId::proportional(s)))
+            .collect();
+        let ctx = &ctx;
+        let widths: Vec<_> = fonts
+            .iter()
+            .map(|(_, font)| move |t: &str| ctx.fonts_mut(|f| edges(f, t, font.clone())))
+            .collect();
+        let measures: Vec<Measure<'_>> = fonts
+            .iter()
+            .zip(&widths)
+            .map(|((size, font), edges)| Measure {
+                size: Some(*size),
+                height: ctx.fonts_mut(|f| f.row_height(font)),
+                edges,
+            })
+            .collect();
+        level_numbers(seg, g.room, &measures, spokes)
+    }
+
+    #[test]
+    fn the_levels_numbers_are_large_and_give_way_to_ticks_and_short_segments() {
+        for d in [288.0, 340.0] {
+            let g = geometry(d);
+            let (most, least) = (g.w_test * LEVEL_FONT, font_size(g.w).unwrap());
+            assert!(most > 1.3 * least, "{most} {least}");
+            // Ten levels: all of them, as large as they get, in the ring.
+            let seg = Segments::new(10, g.r_test, 2.0);
+            let l = levels(seg, d, &[]);
+            assert_eq!(l.numbers.len(), 10);
+            assert!(l.numbers.iter().all(|(s, _)| close(*s, most)));
+            assert!(l.height < 0.6 * g.w_test && l.r - l.height / 2.0 >= g.room - 1e-3);
+            // As many as a ring shows: every number still, smaller if need be.
+            let many = levels(Segments::new(21, g.r_test, 2.0), d, &[]);
+            assert_eq!(many.numbers.len(), 21);
+            // A tick beside a number, not on it: that one is smaller, the
+            // rest as they were; on it, it's gone.
+            let mid = (seg.bounds(8).0 + seg.bounds(8).1) / 2.0;
+            let half = (l.numbers[8].1.to - l.numbers[8].1.from) / 2.0;
+            let tick = |at: f32| {
+                let m = Mark { at, ..mark() };
+                with_font(spoke_font_size(g.room), |f| spokes(g.room, &[m], f, &[]))
+            };
+            let beside = levels(seg, d, &tick(mid + half * 1.9));
+            assert_eq!(beside.numbers.len(), 10);
+            for (size, n) in &beside.numbers {
+                assert_eq!(*size < most - 1e-3, n.n == 9, "{size} {}", n.n);
+            }
+            let on = levels(seg, d, &tick(mid));
+            assert!(on.numbers.len() == 9 && on.numbers.iter().all(|(_, n)| n.n != 9));
+        }
+        // Too small to write on: none.
+        let seg = Segments::new(10, geometry(120.0).r_test, 2.0);
+        assert!(levels(seg, 120.0, &[]).numbers.is_empty());
+    }
+
     #[test]
     fn the_segments_are_numbered_where_nothing_else_is() {
         with_font(font_size(15.0), |font| {
