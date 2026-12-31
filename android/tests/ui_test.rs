@@ -238,11 +238,13 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
         dist.left() > level.right() && dist.top() == level.top(),
         "{dist:?} right of {level:?}"
     );
-    let speed = harness.get_by_label("Speed").rect();
-    let next = harness.get_by_label("Next").rect();
+    // (They take turns: level 1 was on the left, so level 2 is on the
+    // right and the next, 3, on the left; Chris, 31 Dec.)
+    let speed = harness.get_by_label("Now · Level 2").rect();
+    let next = harness.get_by_label("Next · Level 3").rect();
     assert!(
-        next.left() > speed.right() && next.top() == speed.top(),
-        "{next:?} right of {speed:?}"
+        next.right() < speed.left() && next.top() == speed.top(),
+        "{next:?} left of {speed:?}"
     );
     assert!(level.bottom() < speed.top(), "{level:?} over {speed:?}");
     let rate = harness.get_by_label("Heart rate").rect();

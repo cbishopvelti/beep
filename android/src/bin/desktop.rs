@@ -74,6 +74,8 @@
 //! - `BEEP_AUTO_STOP`: how Settings' Auto stop counts, as Settings would:
 //!   `test` (late beeps in the whole test) or `warn` (warnings only).
 //! - `BEEP_COUNTDOWN`: Settings' Countdown, s.
+//! - `BEEP_AT`: with `test` and `--running`, how many seconds into the test
+//!   it is, instead of half way through level 8.
 //! - `BEEP_DAYS`: with `--demo`, more tests on 20 m at the standard speeds,
 //!   as "days ago:shuttles" (`0:66,3:70`: today's best and the last day's
 //!   on the Test page's rings).
@@ -595,7 +597,13 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
 /// Seconds into a test on 20 m at the standard speeds that are half way
 /// through level 8 (of the 10 on the whole test's ring, and its 11
 /// shuttles: the rings fill differently), a shuttle part run.
+///
+/// `BEEP_AT` is another moment, in seconds.
 fn mid_level() -> f64 {
+    let at = std::env::var("BEEP_AT").ok();
+    if let Some(t) = at.and_then(|t| t.parse().ok()) {
+        return t;
+    }
     let p = Prog::STANDARD;
     let half = tables::shuttles(20, p)[7] / 2;
     tables::level_start(20, 8, p) + (f64::from(half) + 0.35) * tables::shuttle_time(20, 8, p)
