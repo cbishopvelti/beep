@@ -59,11 +59,13 @@
              Rust side can't stop, nor start again in the same process).
              configChanges lists every change the app takes as it is, so
              that none of them destroys the activity: the window just
-             changes size or look. -->
+             changes size or look. (assetsPaths is a runtime overlay put on
+             or taken off, such as the phone's theme colours changing with
+             the wallpaper: it closed the app, and a test with it.) -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|touchscreen|uiMode|density|fontScale|fontWeightAdjustment|locale|layoutDirection|colorMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|touchscreen|uiMode|density|fontScale|fontWeightAdjustment|locale|layoutDirection|colorMode|grammaticalGender|assetsPaths"
             android:windowSoftInputMode="adjustResize|stateHidden">
             <meta-data android:name="android.app.lib_name" android:value="beep_android" />
             <intent-filter>
