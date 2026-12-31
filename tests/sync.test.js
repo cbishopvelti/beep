@@ -1221,6 +1221,44 @@ test("resume with d 0: where it would be by now; stop while paused saves as of t
   assert.eq([history(h)[0].l, history(h)[0].s, history(h)[0].dur], [3, 2, Math.round(t)]);
 });
 
+test("stop while paused: the last sample has the heart rate as of the pause, not of the stop (also after a load())", async h => {
+  const lastSample = f => readFile(h, f).split("\n").filter(l => /^\d/.test(l)).pop().split(",");
+  for (const reload of [false, true]) {
+    await h.connect();
+    await h.load("beeptest.app.js");
+    startAgo(h, 20, timeAt(h, 20, 3, 2) + 1);
+    const f = h.eval(`${BT}.status().f`);
+    for (let i = 0; i < 3; i++) { h.tx('Bangle.emit("HRM",{bpm:171,confidence:95})'); await h.wait(1000); }
+    const at = h.eval(`${BT}.status().t`);
+    await h.gb({ t: "beeptest-pause", n: 1, at });
+    if (reload) await h.load("beeptest.app.js");
+    // standing still: the heart rate comes down while it's paused
+    h.tx('Bangle.emit("HRM",{bpm:139,confidence:94})');
+    await h.wait(3000);
+    await h.gb({ t: "beeptest-stop" });
+    const last = lastSample(f);
+    assert.near(+last[0], at, 0.05, "as of the pause");
+    assert.eq([last[1], last[2]], ["171", "95"], (reload ? "after a load(): " : "") + last.join());
+  }
+});
+
+test("stop from the watch's menu: the last sample has the heart rate as of opening the menu", async h => {
+  await h.load("beeptest.app.js");
+  startAgo(h, 20, timeAt(h, 20, 3, 2) + 1);
+  const f = h.eval(`${BT}.status().f`);
+  for (let i = 0; i < 3; i++) { h.tx('Bangle.emit("HRM",{bpm:168,confidence:97})'); await h.wait(1000); }
+  spyMenu(h);
+  h.tx("showMenu()");
+  h.tx('Bangle.emit("HRM",{bpm:141,confidence:90})');
+  await h.wait(2500);
+  h.tx('MENU["Stop & save"]()');
+  const lines = readFile(h, f).split("\n");
+  const end = lines.find(l => /^end,/.test(l)).split(",");
+  const last = lines.filter(l => /^\d/.test(l)).filter(l => +l.split(",")[0] <= +end[1]).pop().split(",");
+  assert.eq(last[0], end[1], "the stop's own sample");
+  assert.eq([last[1], last[2]], ["168", "97"], last.join());
+});
+
 test("pause: kept across a load(); the watch's menu goes on by itself, and live says so; forgotten for an hour, it's saved", async h => {
   await h.connect();
   await h.load("beeptest.app.js");

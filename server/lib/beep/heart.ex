@@ -8,7 +8,11 @@ defmodule Beep.Heart do
   `clock,<s>` lines where the watch's clock was set, and an `end,<t>,...` line once the test is
   over. `readings/2` takes from it what the phone's result chart draws (`beeplog::hr_series`):
   every reading above 0 bpm with at least the confidence asked for, from 0 to 6 hours in and up
-  to 300 bpm, none after the end, in time order.
+  to 300 bpm, none at the end's time or after, in time order.
+
+  The end's own sample is left out: until watch app 0.0.34 it held the heart rate of the moment
+  Stop or Finish was pressed, stamped with the time the test stopped (a pause's, or when the
+  watch's menu was opened), so a test paused and then finished on the phone ended in a cliff.
   """
 
   @doc "The confidence, 0 to 100, below which the phone leaves a reading out unless asked."
@@ -30,7 +34,7 @@ defmodule Beep.Heart do
 
     lines
     |> Enum.flat_map(&reading(&1, min_confidence))
-    |> Enum.filter(fn {t, _} -> end_t == nil or t <= end_t end)
+    |> Enum.filter(fn {t, _} -> end_t == nil or t < end_t end)
     |> Enum.sort_by(fn {t, _} -> t end)
   end
 
