@@ -13,6 +13,7 @@
 //!   cargo test --test server_sync -- --nocapture
 //! ```
 
+use beep_android::heart::Heart;
 use beep_android::server;
 use beep_android::store::{Entry, LogState, Store};
 use beep_android::tables::{Prog, Score};
@@ -70,6 +71,10 @@ fn two_phones_sync_through_the_server() {
     let log = "t,bpm\n0,0\n";
     a.store.add_phone_result(&entry, log).unwrap();
     a.store.set_note(&f, "Windy").unwrap();
+    // Said with the sync's token: the website's Heart rate page then has the
+    // zones of a maximum of 190 (Z5 from 171).
+    let heart = Heart::default().with_max(190);
+    beep_android::heart::save(&a.store, heart).unwrap();
 
     let up = sync(&a);
     assert!(up.up >= 1, "{up:?}");

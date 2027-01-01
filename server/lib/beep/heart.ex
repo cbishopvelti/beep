@@ -22,6 +22,20 @@ defmodule Beep.Heart do
   @longest_s 6 * 3600
   @highest_bpm 300
 
+  # The percentage of the maximum each zone begins at, as the phone's (heart.rs, ZONE_FROM).
+  @zone_from [50, 60, 70, 80, 90]
+
+  @doc """
+  Where the five heart rate zones begin for a maximum of `max` bpm: `[{zone, bpm}]`, none without
+  a maximum. Half a percent under 50, 60, 70, 80 and 90%, since the phone rounds the percentage
+  before it says which zone a heart rate is in.
+  """
+  def zones(max) when is_integer(max) and max > 0 do
+    for {from, i} <- Enum.with_index(@zone_from, 1), do: {i, max * (from - 0.5) / 100}
+  end
+
+  def zones(_max), do: []
+
   @doc """
   The heart rate readings in a log, `[{seconds since the start, bpm}]` in time order, leaving
   out those with a confidence below `min_confidence`.

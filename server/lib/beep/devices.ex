@@ -206,7 +206,8 @@ defmodule Beep.Devices do
   A sync token for a device: `{:ok, %{token:, expires_at:, user_id:}}`, or `{:error, :invalid}`
   when the key is wrong or the device was unlinked. `app` is what the phone says of its app now
   (`sign_in_with_code/3`), kept when it changed; a phone that says nothing keeps what it said
-  before.
+  before. It can also carry the maximum heart rate in the phone's Settings (`"max_heart_rate"`,
+  `Beep.Accounts.keep_max_heart_rate/2`), which the user's open Heart rate pages then follow.
   """
   def token(device_id, key, app \\ %{}) do
     case device_by_key(device_id, key) do
@@ -226,6 +227,10 @@ defmodule Beep.Devices do
         }
 
         touch(device, app)
+
+        if is_map(app) and Accounts.keep_max_heart_rate(device.user_id, app["max_heart_rate"]),
+          do: Beep.Results.changed(device.user_id)
+
         {:ok, %{token: sign(claims), expires_at: exp, user_id: device.user_id}}
     end
   end

@@ -17,6 +17,8 @@ defmodule BeepWeb.HeartChart do
   @h 340
   @left 44
   @right 12
+  # Room at the right for the zones' names, when there are any.
+  @right_zones 28
   @top 12
   @bottom 40
 
@@ -27,6 +29,9 @@ defmodule BeepWeb.HeartChart do
   # the oldest shown, and never more than @most_step a line (so a few lines fade gently).
   @oldest 0.2
   @most_step 0.15
+
+  # Two numbers up the side closer than this would run into one another.
+  @label_h 13
 
   # The heart's colour (Tailwind's rose-500), for the lines when they're all one test type.
   @heart "#f43f5e"
@@ -44,10 +49,14 @@ defmodule BeepWeb.HeartChart do
   `:colors` are the test types' colours, `Beep.Results.colors/1` of all the user's results (of these
   when not given).
 
+  `:max_hr` is the user's maximum heart rate (`Beep.Accounts.max_heart_rate/1`): with one, `zones`
+  are the heart rate zones that begin within the chart, each `%{zone, y, bpm, name}` (`bpm` the
+  first whole heart rate in it), and `y_ticks` has only the round numbers under and over theirs.
+
   With `:by_level` true, each test is drawn by level rather than by time (`along_levels/3`).
 
-  Gives `%{w, h, plot, lines, shown, x_ticks, x_label, bands, by_level, y_ticks, types, filter,
-  count, total, without}`:
+  Gives `%{w, h, plot, lines, shown, x_ticks, x_label, bands, by_level, y_ticks, zones, types,
+  filter, count, total, without}`:
   `lines` oldest first (so the newest is drawn on top), each `%{id, d, score, date, test, facts,
   color, opacity, dim, width, newest}`; `shown` the same newest first, for the key; `types` the
   test types that have heart rate (`Beep.Results.types/1`); `filter` the picks still among them;
@@ -88,8 +97,10 @@ defmodule BeepWeb.HeartChart do
     one_type? = picked |> Enum.map(fn {r, _} -> r.type end) |> Enum.uniq() |> length() <= 1
 
     {{x0, x1}, y_lo, y_hi} = extent(picked, by_level)
-    x = fn v -> @left + (v - x0) / (x1 - x0) * (@w - @left - @right) end
     y = fn bpm -> @h - @bottom - (bpm - y_lo) / (y_hi - y_lo) * (@h - @top - @bottom) end
+    zones = zones(Keyword.get(opts, :max_hr), y_lo, y_hi)
+    right = if zones == [], do: @right, else: @right_zones
+    x = fn v -> @left + (v - x0) / (x1 - x0) * (@w - @left - right) end
     n = length(picked)
 
     shown =
@@ -121,7 +132,7 @@ defmodule BeepWeb.HeartChart do
       plot: %{
         x: @left,
         y: @top,
-        w: @w - @left - @right,
+        w: @w - @left - right,
         h: @h - @top - @bottom,
         bottom: @h - @bottom
       },
@@ -131,7 +142,11 @@ defmodule BeepWeb.HeartChart do
       bands: if(by_level, do: bands(x1, x), else: []),
       x_label: if(by_level, do: "level", else: "minutes from the start"),
       by_level: by_level,
-      y_ticks: y_ticks(y_lo, y_hi, y),
+      y_ticks: y_ticks(y_lo, y_hi, zones, y),
+      zones:
+        for {zone, bpm} <- zones do
+          %{zone: zone, y: fmt(y.(bpm)), bpm: Integer.to_string(ceil(bpm)), name: "Z#{zone}"}
+        end,
       types: types,
       filter: filter,
       count: count,
@@ -248,12 +263,26 @@ defmodule BeepWeb.HeartChart do
     end
   end
 
-  defp y_ticks(lo, hi, y) do
+  # The zones that begin between the chart's bottom and top, neither included.
+  defp zones(max, lo, hi), do: for({_, bpm} = z <- Heart.zones(max), bpm > lo, bpm < hi, do: z)
+
+  defp y_ticks(lo, hi, zones, y) do
     step = if hi - lo > 100, do: 20, else: 10
 
-    for bpm <- lo..hi//step do
+    for bpm <- lo..hi//step,
+        clear_of?(zones, bpm, y) do
       %{y: fmt(y.(bpm)), label: Integer.to_string(bpm)}
     end
+  end
+
+  # Whether a round number has its place beside the zones' numbers: past them all, with room.
+  defp clear_of?([], _bpm, _y), do: true
+
+  defp clear_of?(zones, bpm, y) do
+    {{_, first}, {_, last}} = {hd(zones), List.last(zones)}
+
+    (bpm < first and y.(bpm) - y.(first) >= @label_h) or
+      (bpm > last and y.(last) - y.(bpm) >= @label_h)
   end
 
   defp facts(r) do

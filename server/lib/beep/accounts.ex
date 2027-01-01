@@ -86,6 +86,34 @@ defmodule Beep.Accounts do
   """
   def get_user!(id), do: Repo.get!(User, id)
 
+  # What the phone's Settings allow (android/src/heart.rs, MAX).
+  @max_heart_rates 100..230
+
+  @doc """
+  The user's maximum heart rate, bpm, which the Heart rate page's zones are worked out from, or
+  nil when no phone has said one.
+  """
+  def max_heart_rate(user_id),
+    do: Repo.one(from u in User, where: u.id == ^user_id, select: u.max_heart_rate)
+
+  @doc """
+  Keeps the maximum heart rate a phone says as it syncs (the one in its Settings). With more than
+  one phone, the last to sync with one set is kept. Anything but a whole number the phone's
+  Settings allow changes nothing. Says whether it changed.
+  """
+  def keep_max_heart_rate(user_id, bpm) when is_integer(bpm) and bpm in @max_heart_rates do
+    if max_heart_rate(user_id) == bpm do
+      false
+    else
+      {n, _} =
+        Repo.update_all(from(u in User, where: u.id == ^user_id), set: [max_heart_rate: bpm])
+
+      n == 1
+    end
+  end
+
+  def keep_max_heart_rate(_user_id, _bpm), do: false
+
   ## User registration
 
   @doc """

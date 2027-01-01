@@ -82,7 +82,9 @@ both run), and the hub here (`/v1/ws`, `BeepWeb.SyncSocket`) merges it with the 
 column last-writer-wins. A row is keyed by the account and the result's log name
 (`Beep.Results.id/2`, `server::result_id` on the phone), so the same result from two phones is
 one row. The phone syncs when the app opens, on a pull to sync, after a result comes in or
-changes, and on Sync now. The phone side is `android/src/server.rs`.
+changes, after the heart rates in its Settings change, and on Sync now. Each sync also says the
+maximum heart rate in the phone's Settings, with the token it asks for (`"max_heart_rate"`): the
+Heart rate page's zones are worked out from it. The phone side is `android/src/server.rs`.
 
 Phones sign in with a code from the Phones page or the account's email and password, and get a
 device key; each sync trades it for a 15-minute token. Unlink on the Phones page signs the phone

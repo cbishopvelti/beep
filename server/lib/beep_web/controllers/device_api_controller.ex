@@ -10,6 +10,9 @@ defmodule BeepWeb.DeviceApiController do
   app the phone signed in from: `"app"` (its Android package) and `"app_version"`, which the
   Phones page shows (`Beep.Devices.app_name/1`).
 
+  Asking for a token can carry `"max_heart_rate"` too, the one in the phone's Settings (bpm), for
+  the Heart rate page's zones.
+
   A token comes with the phone app build this server offers (`"app"`: its `"version"`, `"built"`
   in Unix seconds, the `"watch"` app it carries and the fingerprint of its `"code"`, or null;
   `Beep.Apps.for_phones/0`), which the phone's Status page compares with its own.
