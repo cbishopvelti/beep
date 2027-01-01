@@ -1033,10 +1033,10 @@ pub(crate) fn now_place(s: &Snapshot) -> usize {
     s.stage % 2
 }
 
-/// The ground under the level being run: the blue its ring has with no
-/// heart rate, light enough for the page's text.
+/// The ground under the level being run: green (Chris, 1 Jan), light
+/// enough for the page's text.
 fn now_ground(v: &egui::Visuals) -> Color32 {
-    super::ACCENT.gamma_multiply(if v.dark_mode { 0.45 } else { 0.28 })
+    GREEN.gamma_multiply(if v.dark_mode { 0.45 } else { 0.28 })
 }
 
 /// One of the two places of [`level_speeds`]: `level`, being run (`now`) or
