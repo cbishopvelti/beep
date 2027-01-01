@@ -1277,8 +1277,9 @@ impl Score {
 
 /// How far a test got: its score, and with alternating levels the shuttles
 /// run of the step back before the score's level, stopped in it (or at its
-/// end). "8.0+3" is level 7 run to its end and 3 shuttles of the step back
-/// after it: further than 8.0, not as far as 8.1. What a personal best is,
+/// end). "7.10+3" is level 7 run to its end and 3 shuttles of the step back
+/// after it: further than the 8.0 of stopping as level 7 ended, not as far
+/// as 8.1. What a personal best is,
 /// and where it's marked. A result says it by its distance, which counts
 /// every shuttle ([`Point::of`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -1313,12 +1314,25 @@ impl Point {
         total_shuttles(m, self.score.level, self.score.shuttle, p) + self.back
     }
 
-    /// "9.4", or "8.0+3".
-    pub fn text(self) -> String {
-        if self.back > 0 {
-            format!("{}+{}", self.score.text(), self.back)
-        } else {
-            self.score.text()
+    /// "9.4". With alternating levels `alt`, the next level's 0 is reached
+    /// once the step back before it is run (Chris, 1 Jan): level 5 run to
+    /// its end is "5.9", then "5.9+1" a shuttle into the step back, and
+    /// "6.0" at the end of it. `shuttles` are the test's levels'
+    /// ([`shuttles`]).
+    pub fn text(self, shuttles: &[u32], alt: Option<Alt>) -> String {
+        let Score { level, shuttle } = self.score;
+        let n = |level: u32| shuttles.get((level as usize).checked_sub(1)?).copied();
+        // (None after level 1, nor after the last.)
+        let Some((alt, before)) = alt.zip(level.checked_sub(1)).filter(|&(_, before)| {
+            shuttle == 0 && before > 1 && (before as usize) < shuttles.len()
+        }) else {
+            return self.score.text();
+        };
+        let of = n(alt.level(before)).map_or(0, |n| alt.shuttles(n));
+        match (n(before), self.back) {
+            (Some(n), 0) => format!("{before}.{n}"),
+            (Some(n), back) if back < of => format!("{before}.{n}+{back}"),
+            _ => self.score.text(),
         }
     }
 }
@@ -2453,16 +2467,15 @@ mod tests {
             last = point;
         }
         let at = |level, shuttle, shuttles: u32| {
-            Point::of(20, p, Score { level, shuttle }, shuttles * 20).text()
+            Point::of(20, p, Score { level, shuttle }, shuttles * 20)
+                .text(&super::shuttles(20, p), p.alt())
         };
         // 40 to the end of level 4, 4 in the step back to level 2.
-        assert_eq!((at(5, 0, 40), at(5, 0, 41)), ("5.0".into(), "5.0+1".into()));
-        assert_eq!(
-            (at(5, 0, 44), at(5, 0, 99)),
-            ("5.0+4".into(), "5.0+4".into())
-        );
+        assert_eq!((at(5, 0, 40), at(5, 0, 41)), ("4.9".into(), "4.9+1".into()));
+        assert_eq!((at(5, 0, 43), at(5, 0, 44)), ("4.9+3".into(), "5.0".into()));
         assert_eq!((at(5, 1, 45), at(2, 0, 7)), ("5.1".into(), "2.0".into()));
-        assert_eq!(at(0, 0, 0), "0.0");
+        // (Level 2 has 8 shuttles; the last level has no step back after it.)
+        assert_eq!((at(3, 0, 16), at(0, 0, 0)), ("2.8+1".into(), "0.0".into()));
         // None in any other test, whatever its distance.
         let score = Score {
             level: 5,

@@ -322,7 +322,9 @@ function edit(e) {
     if (r.el === l && r.es === s) return;
     r.el = l;
     r.es = s;
-    r.ed = require("beeptest").ran(r.m, r.p, l, s);
+    // (a level's end is the next one's 0: after the step back between them)
+    i = s == n[l - 1] && l < n.length;
+    r.ed = require("beeptest").ran(r.m, r.p, i ? l + 1 : l, i ? 0 : s);
   }
   S.writeJSON(HISTORY, hist);
   Bangle.emit("beeptest", { type: "edit", data: { f: f } });

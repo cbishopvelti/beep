@@ -454,7 +454,7 @@ pub struct Bests {
 /// The runner's own `bests` on the whole test's ring (`seg`), for a test
 /// whose levels have `shuttles` each: each where the fill is when the test
 /// reaches it, as a standard's mark is ([`inner_marks_of`]), written
-/// "PB 9.4", or "PB 8.0+3" in a step back. None of one whose level the ring doesn't show (it
+/// "PB 9.4", or "PB 7.10+3" in a step back. None of one whose level the ring doesn't show (it
 /// grows to it as the test does), or that's no score at all.
 pub fn own_marks(shuttles: &[u32], seg: Segments, bests: Bests) -> Vec<Mark> {
     [(PB, bests.pb), ("Today", bests.today), ("Last", bests.last)]
@@ -464,7 +464,7 @@ pub fn own_marks(shuttles: &[u32], seg: Segments, bests: Bests) -> Vec<Mark> {
             Some(Mark {
                 at: seg.point_at(best, shuttles)?,
                 on_gap: false,
-                text: format!("{name} {}", best.text()),
+                text: format!("{name} {}", best.text(shuttles, seg.alt)),
                 standard: best,
                 done: false,
                 own: true,
@@ -1591,7 +1591,7 @@ mod tests {
         };
         let m = back(seg, 5, 3).unwrap();
         let (b0, b1) = seg.bounds(6);
-        assert_eq!((m.at, m.text.as_str()), (b0 + (b1 - b0) * 0.75, "PB 5.0+3"));
+        assert_eq!((m.at, m.text.as_str()), (b0 + (b1 - b0) * 0.75, "PB 4.9+3"));
         assert_eq!(back(seg, 6, 2), None);
         let past = Segments::alternating(5, true, Alt::new(2, 50).unwrap(), 100.0, 2.0);
         assert!(back(past, 6, 2).unwrap().at > past.bounds(7).1);

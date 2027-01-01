@@ -242,8 +242,8 @@ enum Act {
 }
 
 /// What's said under an edited score: "Edited. Recorded: 8.1".
-pub(crate) fn edited_words(recorded: crate::tables::Point) -> String {
-    format!("Edited. Recorded: {}", recorded.text())
+pub(crate) fn edited_words(recorded: &crate::store::Entry) -> String {
+    format!("Edited. Recorded: {}", recorded.score_text())
 }
 
 /// What's said of an edit the watch hasn't got yet: it goes at the next
@@ -271,7 +271,7 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool, watch_edit: bool) -> O
             act = Some(Act::Edit);
         }
         if let Some(ed) = r.edited {
-            ui.label(RichText::new(edited_words(r.recorded_entry().point())).strong());
+            ui.label(RichText::new(edited_words(&r.recorded_entry())).strong());
             if ed.pending {
                 ui.label(RichText::new(pending_words(watch_edit)).small().weak());
             }

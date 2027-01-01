@@ -761,11 +761,11 @@ test("alternating levels: the start screen, a step back and the next level on th
   press(h, 150);
   h.tx('DRAWN=[];MENU["Stop & save"]()');
   drawn = h.eval("DRAWN");
-  for (const s of ["5.0", "8.0, 9.0... 2 back 50%"]) assert(drawn.includes(s), `result: ${s}: ${drawn}`);
+  for (const s of ["4.9+3", "8.0, 9.0... 2 back 50%"]) assert(drawn.includes(s), `result: ${s}: ${drawn}`);
   tap(h);
   press(h, 150);
   h.tx("MENU.Results()");
-  assert(/ 20m alt 5\.0$/.test(menuItems(h)[0]), menuItems(h)[0]);
+  assert(/ 20m alt 4\.9\+3$/.test(menuItems(h)[0]), menuItems(h)[0]);
   for (const p of ['"a20x100:5"', JSON.stringify("a20x100:" + TABLES.T3), '"a20x100:18.25+0.25"'])
     assert(h.eval(`g.setFont("6x8").stringWidth(fmtSpeeds(${p}))`) <= 176, "fits: " + p);
   // on a treadmill the next level's speed is the step back's

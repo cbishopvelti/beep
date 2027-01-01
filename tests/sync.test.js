@@ -1836,8 +1836,8 @@ test("edit: a score the result's own test can't have is refused, one by one", as
     // custom speeds and 8.5, 9.0, 9.5... (p 4): their own shuttles
     [custom, [[1, shuttles(18, [8.5, 0.25])[0] + 1]], [[1, shuttles(18, [8.5, 0.25])[0], 18 * shuttles(18, [8.5, 0.25])[0]]]],
     // alternating levels: scored as its speeds, but the steps back between
-    // are run too (5.2: 7+8+4+8+4+9+4+2 on 20 m)
-    [alt, [[21, 17], [7, 0], [5, 10]], [[5, 2, 20 * 46], [2, 3, 200], [2, 8, 300], [21, 16, 20 * 356]]],
+    // are run too (5.2: 7+8+4+8+4+9+4+2 on 20 m; 2.8, sent for 3.0, is after level 2's 4)
+    [alt, [[21, 17], [7, 0], [5, 10]], [[5, 2, 20 * 46], [2, 3, 200], [2, 8, 380], [4, 9, 880], [21, 16, 20 * 356]]],
     [p4, [[1, shuttles(15, 4)[0] + 1]], [[1, shuttles(15, 4)[0], 15 * shuttles(15, 4)[0]]]]
   ];
   for (const [e, refused, taken] of cases) {
