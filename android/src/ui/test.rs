@@ -134,6 +134,10 @@ const NUMBER_INK: f32 = 0.7;
 /// How strong the paused rings' going on is ([`faded`]): of its colour, over
 /// the ring's track.
 const FADED: f32 = 0.4;
+/// The least of the whole test's ring's width that going on takes: a heart
+/// resting in a pause is soon under zone 1, which has no height, and the
+/// ring would seem to have stopped.
+const FADED_LEAST: f32 = 0.1;
 /// How much of the text's colour is over what was run where the faded ring
 /// has gone round again.
 const TWICE: f32 = 0.15;
@@ -441,6 +445,10 @@ pub(crate) struct Faded {
 /// faded.
 type Filled = ((u32, f32, bool), Option<(u32, f32)>);
 
+/// When segment `i` of a ring began, seconds into the test, and how long it
+/// takes.
+type Span<'a> = &'a dyn Fn(u32) -> (f64, f64);
+
 /// The paused test `s`'s, its whole test's ring showing `n` levels or more.
 pub(crate) fn faded(s: &Snapshot, n: u32) -> Option<Faded> {
     let now = s.by_now()?;
@@ -499,6 +507,17 @@ fn test_ring(s: &Snapshot, n: u32, r: f32) -> (Segments, (u32, f32, bool)) {
         None => (if run > 0 { seg.of_level(run + 1) } else { 0 }, into),
     };
     (seg, (fill.0, fill.1, part))
+}
+
+/// When the shuttle's ring began to fill, s into the test: as the shuttle
+/// being run began, or as the one before did, and it's draining now.
+fn shuttle_filled_from(s: &Snapshot) -> f64 {
+    let began = s.t - (s.dur - s.left);
+    if s.shuttle.is_multiple_of(2) {
+        began
+    } else {
+        began - s.dur
+    }
 }
 
 /// How much of the shuttle being run is, 0 to 1.
@@ -604,7 +623,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         Phase::Running => {
             let stats = app.heart.trail.stats();
             readings(ui, &s, &app.view.heart, stats);
-            graph(ui, &s, &app.view.heart, &app.heart.trail.series());
+            let trail = &app.heart.trail;
+            graph(ui, &s, &app.view.heart, (&trail.series(), &trail.aside()));
             watch_line(ui, &s);
             if s.paused.as_ref().is_some_and(|p| !p.can_resume) {
                 ui.add(
@@ -1143,10 +1163,19 @@ pub(crate) fn graph_levels(s: &Snapshot) -> Vec<beeplog::LevelRow> {
 /// rate through the test so far (`hr`: seconds in, bpm), as the result's
 /// chart draws it, the levels as bands, its line in the colour of the zone
 /// each part is in (with a maximum in Settings; the chart's red without).
-fn graph(ui: &mut egui::Ui, s: &Snapshot, heart: &crate::heart::Heart, hr: &[(f64, f64)]) {
-    if hr.is_empty() {
+/// Paused, it goes on, faded, to where the test would be by now (`aside`),
+/// as the rings do.
+fn graph(
+    ui: &mut egui::Ui,
+    s: &Snapshot,
+    heart: &crate::heart::Heart,
+    (hr, aside): (chart::Readings<'_>, chart::Readings<'_>),
+) {
+    if hr.is_empty() && aside.is_empty() {
         return;
     }
+    let by_now = s.by_now();
+    let s = by_now.as_ref().unwrap_or(s);
     ui.add_space(8.0);
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -1159,7 +1188,7 @@ fn graph(ui: &mut egui::Ui, s: &Snapshot, heart: &crate::heart::Heart, hr: &[(f6
         };
         chart::heart_rate_in(
             ui,
-            hr,
+            (hr, aside),
             &graph_levels(s),
             s.t.max(GRAPH_MIN_S),
             GRAPH_H,
@@ -1458,37 +1487,40 @@ fn rings(
                 arc(&painter, c, r, a0, a1, w, plain, false);
             }
         };
-    // When the shuttle being run began. Its ring was filled over
-    // this shuttle, or over the one before and is draining now.
+    // When the shuttle being run began.
     let began = s.t - (s.dur - s.left);
-    let filled_from = if s.shuttle.is_multiple_of(2) {
-        began
-    } else {
-        began - s.dur
-    };
-    // Paused, the rings go on, faded, under what was run: in the colour
-    // (and as high) as the heart rate was then, as none is kept in a pause.
+    let filled_from = shuttle_filled_from(s);
+    // Paused, the rings go on, faded, under what was run: in the colour of
+    // (and as high as) the heart rate heard meanwhile (`at`: when, by where
+    // the test would be), or where none was, as of the pause.
     let faded = faded(s, n);
-    let faded_fill = |band: bool, plain: Color32| {
-        let fill = fill_of(s.t, band, plain)
-            .filter(|f| f.share > 1e-3)
-            .unwrap_or(Fill {
+    let by_now = s.by_now();
+    let by_now = by_now.as_ref().unwrap_or(s);
+    let faded_fill = |at: f64, band: bool, plain: Color32| {
+        let fill = (pulse.percent)(at).or_else(|| (pulse.percent)(s.t)).map_or(
+            Fill {
                 color: plain,
                 share: 1.0,
-            });
+            },
+            |p| Fill::of(p, band.then_some(pulse.top)),
+        );
         Fill {
             color: track.lerp_to_gamma(fill.color, FADED),
-            ..fill
+            share: fill.share.max(FADED_LEAST),
         }
     };
-    let fade = |ring: (f32, f32, bool), a0: f32, a1: f32, plain: Color32| {
-        let (r, w, band) = ring;
-        let fill = faded_fill(band, plain);
-        super::heart::arc(&painter, c, r, a0, a1, w, fill.color, |_| Some(fill));
-    };
+    let fade =
+        |ring: (f32, f32, bool), a0: f32, a1: f32, plain: Color32, at: &dyn Fn(f32) -> f64| {
+            let (r, w, band) = ring;
+            super::heart::arc(&painter, c, r, a0, a1, w, plain, |turn| {
+                Some(faded_fill(at(turn), band, plain))
+            });
+        };
     if let Some(f) = &faded {
         let (from, to) = f.shuttle;
-        fade((g.r_shuttle, g.w, false), from, to, shuttle_color);
+        let filled_from = shuttle_filled_from(by_now);
+        let at = |turn: f32| filled_from + f64::from(turn) * by_now.dur;
+        fade((g.r_shuttle, g.w, false), from, to, shuttle_color, &at);
     }
     let (from, to) = shuttle_arc(s);
     progress(
@@ -1614,12 +1646,13 @@ fn rings(
     // run: no paler shade for it.
     // (`span`: when segment `i` began, seconds into the test, and how long
     // it took.)
+    // (`on`: the same of the segments it goes on to, paused.)
     // (`band`: the whole test's ring, as high as the heart rate.)
     let paint = |ring: ring_text::Ring,
                  band: bool,
                  plain: Color32,
                  (fill, faded): Filled,
-                 span: &dyn Fn(u32) -> (f64, f64),
+                 (span, on): (Span<'_>, Span<'_>),
                  closed: &[u32]| {
         let (r, w, seg) = (ring.r, ring.w, ring.seg);
         for i in 0..seg.n {
@@ -1629,7 +1662,10 @@ fn rings(
             let filled = seg.filled(i, fill, closed);
             if let Some((run, into)) = faded {
                 let to = seg.filled(i, (run, into, true), closed);
-                fade((r, w, band), filled.max(e0), to, plain);
+                let (from, long) = on(i);
+                fade((r, w, band), filled.max(e0), to, plain, &|turn| {
+                    from + f64::from((turn - a0) / (a1 - a0)) * long
+                });
             }
             if filled > e0 {
                 let (from, long) = span(i);
@@ -1653,7 +1689,7 @@ fn rings(
                  band: bool,
                  plain: Color32,
                  (fill, faded): Filled,
-                 span: &dyn Fn(u32) -> (f64, f64),
+                 (span, on): (Span<'_>, Span<'_>),
                  closed: &[u32],
                  reach: f32,
                  turn: f32| {
@@ -1673,13 +1709,16 @@ fn rings(
                 color
             }
         };
+        let at = |span: Span<'_>| {
+            let (a0, a1) = seg.bounds(i);
+            let (from, long) = span(i);
+            from + f64::from((turn - a0) / (a1 - a0)) * long
+        };
         let fill = if to(fill) {
             if !traced(band) {
                 return shade(plain);
             }
-            let (a0, a1) = seg.bounds(i);
-            let (from, long) = span(i);
-            let at = from + f64::from((turn - a0) / (a1 - a0)) * long;
+            let at = at(span);
             let Some(fill) = fill_of(at, band, plain) else {
                 return shade(plain);
             };
@@ -1688,7 +1727,7 @@ fn rings(
                 ..fill
             }
         } else if again {
-            faded_fill(band, plain)
+            faded_fill(at(on), band, plain)
         } else {
             return track;
         };
@@ -1711,13 +1750,22 @@ fn rings(
     // Each level (and step back), from the test's table.
     let stages = tables::stage_spans(s.m, s.p);
     let test_span = |i: u32| stages.get(i as usize).copied().unwrap_or_default();
+    // Going on, the level's ring is the level it would be in by now, over
+    // the paused one's segments.
+    let level_on = |i: u32| {
+        let (from, long) = test_span(by_now.stage as u32);
+        let long = long / f64::from(outer.seg.n.max(1));
+        (from + f64::from(i) * long, long)
+    };
+    let level_span: (Span<'_>, Span<'_>) = (&level_span, &level_on);
+    let test_span: (Span<'_>, Span<'_>) = (&test_span, &test_span);
     let (_, run, into) = segments(s);
     let level_fill = (
         (run, into, s.phase == Phase::Running),
         faded.map(|f| f.level),
     );
     let closed = ring_text::closed_gaps(outer.seg, &labels.outer);
-    paint(outer, false, level_color, level_fill, &level_span, &closed);
+    paint(outer, false, level_color, level_fill, level_span, &closed);
     // What's under the lettering on the level's ring.
     let under_level = |t| {
         under(
@@ -1725,7 +1773,7 @@ fn rings(
             false,
             level_color,
             level_fill,
-            &level_span,
+            level_span,
             &closed,
             1.0,
             t,
@@ -1751,7 +1799,7 @@ fn rings(
     );
     // The whole test's ring has no label written on it: its labels are
     // inside it, so none of its gaps is closed.
-    paint(inner, true, test_color, test_fill, &test_span, &[]);
+    paint(inner, true, test_color, test_fill, test_span, &[]);
     // Where the zones begin, across it, while the heart rate draws it.
     if traced(true) && pulse.zones {
         super::heart::zone_lines(&painter, c, (inner.r, inner.w), pulse.top, text);
@@ -1770,7 +1818,7 @@ fn rings(
                     true,
                     test_color,
                     test_fill,
-                    &test_span,
+                    test_span,
                     &[],
                     numbers_reach,
                     t,
@@ -1786,7 +1834,7 @@ fn rings(
         (inner.r, inner.w),
         &labels.inner,
         labels.spoke_size,
-        &|t| under(inner, true, test_color, test_fill, &test_span, &[], 1.0, t),
+        &|t| under(inner, true, test_color, test_fill, test_span, &[], 1.0, t),
         (text, weak),
         (
             status::green_text(ui),
@@ -2053,6 +2101,7 @@ mod tests {
     fn snap(phase: Phase) -> Snapshot {
         Snapshot {
             paused: None,
+            moved: 0.0,
             off_you: false,
             phase,
             watch: WatchLine::InStep,

@@ -534,6 +534,10 @@ pub struct Snapshot {
     /// Running, but paused: where it is (`t`, `level`...) is where it was
     /// then.
     pub paused: Option<Paused>,
+    /// How much later its start is than it was, s: each Resume moves it by
+    /// as long as the pause was, and Rejoin doesn't (so the seconds of the
+    /// pause are the test's).
+    pub moved: f64,
     pub watch: WatchLine,
     /// The test's course, speeds and GPS setting (ready: the phone's
     /// settings).
@@ -717,6 +721,8 @@ struct Test {
     paused: Option<Pause>,
     /// The last pause's number, 0 before the first.
     pauses: u32,
+    /// How much later pauses have made its start ([`Snapshot::moved`]).
+    moved: f64,
     /// What the watch was last told of it, and when (mono s).
     told: Option<(String, f64)>,
 }
@@ -800,6 +806,7 @@ impl Test {
             pb: None,
             paused: None,
             pauses: 0,
+            moved: 0.0,
             told: None,
         }
     }
@@ -837,6 +844,7 @@ impl Test {
             return;
         };
         self.origin += d;
+        self.moved += d;
         if let Some((from, _)) = &mut self.slew {
             *from += d;
         }
@@ -881,6 +889,7 @@ impl Test {
                 log::info!("test: resumed on the watch (t {})", r.t);
                 let d = self.t(now) - r.t;
                 self.resume(0.0, now);
+                self.moved += d;
                 self.origin = now - r.t;
                 self.slew = None;
                 self.wall_origin_ms += (d * 1000.0).round() as i64;
@@ -1822,6 +1831,7 @@ impl Run {
         let mut s = Snapshot {
             phase: Phase::Ready,
             paused: None,
+            moved: 0.0,
             watch: idle_line(WatchLine::InStep),
             m: settings.m,
             p: settings.p,
@@ -1876,6 +1886,7 @@ impl Run {
             }
             State::Test(test) => {
                 let t = test.reached(now);
+                s.moved = test.moved;
                 s.paused = test.paused.map(|_| {
                     let t = test.t(now);
                     let by_now = tables::position(test.m, t, test.p);
@@ -4618,6 +4629,8 @@ mod tests {
         t.go(Input::Resume { rejoin: false });
         let s = t.snap();
         assert!(s.paused.is_none() && (s.t - 12.0).abs() < 0.02, "{}", s.t);
+        let moved = s.moved;
+        assert!(moved > 1.0, "{moved}");
         let cues = t.frames(1003.0 + 49.0, 0.05);
         assert_eq!(cues.len(), 1, "{cues:?}");
         assert!((cues[0].0 - 1051.0).abs() < 0.07, "{cues:?}");

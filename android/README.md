@@ -560,7 +560,9 @@ messages are in `docs/DEVELOPMENT.md`, "The watch link").
   `beeptest-resume`. Until the watch's `live` agrees (`ps`) its time isn't followed, and after 2 s
   it's told again; one that went on by its own menu is followed. A watch app before 0.0.33 isn't
   told, and only Rejoin goes on then. Finish while paused scores the test as of the pause, and so
-  does an hour of it (`run.rs`, "Pausing").
+  does an hour of it (`run.rs`, "Pausing"). The heart rate heard meanwhile is kept aside, for the
+  rings' and the graph's faded parts (`ui/heart.rs`, `Trail`): Rejoin makes it the test's, Resume
+  drops it. The watch does the same with its log.
 - **Stop** sends `beeptest-stop` (Finish) or `beeptest-stop` with `cancel` (Cancel, Delete) for a test in step
   with the watch; before the start it's a cancel. A `live` with `st: "idle"` and `end` ends the
   test followed: saved (its result comes through the sync, `Finished::f` names it) or cancelled
