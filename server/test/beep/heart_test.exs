@@ -27,6 +27,19 @@ defmodule Beep.HeartTest do
     assert Heart.readings("start,1,0,20\nrubbish\n1.0,x,90\n") == []
   end
 
+  test "leaves out the stop's own reading, which a 0.0.33 watch took at the finish" do
+    # Paused at 245.1 s, finished later on the phone: 142 is the finish's heart rate.
+    log = """
+    start,1781172000000,0,20
+    244.3,171,90,6,2,1200.0
+    245.3,171,92,6,2,1203.0
+    245.1,142,53,6,2,1202.0
+    end,245.1,6,2,1202.0,175,150
+    """
+
+    assert Heart.readings(log) == [{244.3, 171.0}]
+  end
+
   defp log(minutes, bpm) do
     lines = for s <- 0..(minutes * 60), do: "#{s}.0,#{bpm + div(s, 30)},90,1,0,0.0"
     Enum.join(["start,1781172000000,0,20" | lines], "\n")

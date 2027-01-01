@@ -29,3 +29,4 @@
 0.0.30: Tells the Beep Test phone app the watch's battery level and whether it's charging, for its Status page
 0.0.32: Alternating levels: a step back can be up to twice as long as its level (200%, set on the phone), and is as long as its level (100%) at first; one already set stays as it is
 0.0.33: A test can be paused from the Beep Test phone app, and goes on from where it was paused or where it would be by now (both in the test's menu too); while it's paused there are no buzzes
+0.0.34: The heart rate log's last reading is the heart rate as of when the test stopped (the pause, or opening the menu), not of when Stop or Finish was pressed: no steep drop at the end of the heart rate graph

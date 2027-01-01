@@ -824,11 +824,17 @@ pub const HIGHEST_BPM: f64 = 300.0;
 /// from 0 to [`LONGEST_TEST_S`] and a bpm up to [`HIGHEST_BPM`]. A log is
 /// anything a broadcast brought (`parse` takes `Infinity` and `1e12`), and
 /// the chart's axes are worked out from these.
+///
+/// None at the end's time or after: the end's own sample held, until watch
+/// app 0.0.34, the heart rate of the moment Stop or Finish was pressed,
+/// stamped with the time the test stopped (a pause's, or when the watch's
+/// menu was opened), so a test paused and then finished ended in a cliff.
 pub fn hr_series(log: &Log, min_confidence: f64) -> Vec<(f64, f64)> {
     let min_conf = or(min_confidence, 0.0);
+    let end_t = log.end.map_or(f64::INFINITY, |e| e.t);
     log.samples
         .iter()
-        .filter(|s| hr_in(s, min_conf))
+        .filter(|s| hr_in(s, min_conf) && s.t < end_t)
         .filter(|s| (0.0..=LONGEST_TEST_S).contains(&s.t) && s.bpm <= HIGHEST_BPM)
         .map(|s| (s.t, s.bpm))
         .collect()
@@ -1102,5 +1108,19 @@ mod tests {
         );
         assert_eq!(log.samples.len(), 8);
         assert_eq!(hr_series(&log, 0.0), vec![(0.0, 90.0), (21600.0, 150.0)]);
+    }
+
+    #[test]
+    fn the_heart_rate_leaves_out_the_stops_own_sample() {
+        // Paused at 245.1 s, finished later: a 0.0.33 watch wrote the
+        // heart rate of the finish (142), stamped at the pause.
+        let log = parse(
+            "start,0,0,20\n244.3,171,90,6,2,1200\n245.3,171,92,6,2,1203\n\
+             245.1,142,53,6,2,1202\nend,245.1,6,2,1202,175,150\n",
+        );
+        assert_eq!(hr_series(&log, 0.0), vec![(244.3, 171.0)]);
+        // No end yet (a test still running): every sample.
+        let running = parse("start,0,0,20\n1,150,90,1,0,0\n2,151,90,1,0,2\n");
+        assert_eq!(hr_series(&running, 0.0).len(), 2);
     }
 }

@@ -301,6 +301,8 @@ function result(m, p, pr) {
 var st;          // persisted state while a test runs
 var log;         // StorageFile
 var hr = { bpm: 0, conf: 0 };
+// the samples' heart rates this run of the app, the last 30: {t, bpm, conf}
+var ticks = [];
 var gps = { speed: NaN, lat: NaN, lon: NaN }; // speed km/h, NaN = no fix
 var tBeep, tLog;
 var quiet = 0;   // getTime() until which the motor buzzes (turns(): no compass then)
@@ -362,8 +364,10 @@ function write(s) {
   try { log.write(s); } catch (e) { }
 }
 
-function writeSample(t, p) {
-  write(t.toFixed(1) + "," + Math.round(hr.bpm) + "," + Math.round(hr.conf) + "," +
+// h: the heart rate to write, {bpm, conf} (default the latest reading)
+function writeSample(t, p, h) {
+  if (!h) h = hr;
+  write(t.toFixed(1) + "," + Math.round(h.bpm) + "," + Math.round(h.conf) + "," +
     p.level + "," + p.shuttle + "," + distanceAt(p, t).toFixed(1) +
     (st.gps ? "," + fmtNum(gps.speed, 1) + "," + fmtNum(gps.lat, 6) + "," + fmtNum(gps.lon, 6) : "") + "\n");
 }
@@ -375,6 +379,18 @@ function logTick() {
     if (hr.bpm > st.hrMax) st.hrMax = hr.bpm;
   }
   writeSample(t, position(st.m, t, st.p));
+  ticks.push({ t: t, bpm: hr.bpm, conf: hr.conf });
+  if (ticks.length > 30) ticks.shift();
+}
+
+// The heart rate as of t, s since the start: the last sample's at or before
+// it (a stop at a moment gone by, the menu's or a pause's, mustn't take the
+// reading of now, after the runner stopped: a cliff at the end of the
+// graph), else the pause's, else the latest
+function hrAt(t) {
+  for (var i = ticks.length - 1; i >= 0; i--) if (ticks[i].t <= t + 0.05) return ticks[i];
+  if (paused() && st.ph) return { bpm: st.ph[0], conf: st.ph[1] };
+  return hr;
 }
 
 // The phone (Gadgetbridge) and the App Loader set the watch's clock with
@@ -668,6 +684,7 @@ exports.start = function (m, opts) {
   if (st.ms && opts.mw) st.mw = 1;
   gps.speed = gps.lat = gps.lon = NaN;
   hr.bpm = hr.conf = 0; // (the last test's reading isn't this one's)
+  ticks = [];
   S.writeJSON(STATE, st);
   log = S.open(st.file, "w");
   write("start," + Math.round(start * 1000) + "," + new Date().getTimezoneOffset() + "," + m + "," + progText(st.p) + "\n");
@@ -716,6 +733,9 @@ exports.pause = function (n, at) {
   if (!(t >= 0) || paused() || n <= st.pn) return false;
   if (n) st.pn = n;
   st.pz = at >= 0 && at < t + 1 ? at : t;
+  // the heart rate as of the pause, for a stop while paused after an app change
+  var h = hrAt(st.pz);
+  st.ph = [h.bpm, h.conf];
   if (tBeep) clearTimeout(tBeep);
   if (tLog) clearInterval(tLog);
   tBeep = tLog = undefined;
@@ -735,6 +755,7 @@ exports.unpause = function (n, d) {
   if (!(d >= 0 && d <= PAUSE_MAX + 60)) return false;
   if (n) st.pn = n;
   delete st.pz;
+  delete st.ph;
   if (d) {
     st.start += d;
     // to the export, a change of the clock
@@ -835,7 +856,7 @@ function stop(completed, at, upTo) {
   halt();
   var p = position(st.m, t, st.p);
   if (completed) { p = position(st.m, 1e9, st.p); t = p.nextAt; }
-  writeSample(t, p);
+  writeSample(t, p, hrAt(t));
   var q = upTo !== undefined ? position(st.m, beepAt(upTo) + 0.001, st.p) : p, r = result(st.m, q, st.p);
   var res = {
     t: Math.round(st.start * 1000), m: st.m, p: st.p || 0, l: r.l, s: r.s,

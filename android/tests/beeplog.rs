@@ -141,7 +141,8 @@ fn every_log_is_compared() {
 }
 
 /// What the result page draws from the same logs: a row per lap of the TCX,
-/// and the heart rate the TCX keeps.
+/// and the heart rate the TCX keeps but the end's own sample's (which a
+/// watch app before 0.0.34 took as Stop or Finish was pressed).
 #[test]
 fn the_rows_are_the_tcxs_laps() {
     for name in ["nogps", "gps", "clock", "lowconf"] {
@@ -169,8 +170,14 @@ fn the_rows_are_the_tcxs_laps() {
             .collect();
         let rows_avg: Vec<u32> = rows.iter().filter_map(|r| r.avg_hr).collect();
         assert_eq!(rows_avg, avgs, "{name}");
+        let at_end = log.end.map_or(0, |e| {
+            log.samples
+                .iter()
+                .filter(|s| s.t >= e.t && s.bpm > 0.0 && s.conf >= 50.0)
+                .count()
+        });
         assert_eq!(
-            beeplog::hr_series(&log, 50.0).len(),
+            beeplog::hr_series(&log, 50.0).len() + at_end,
             tcx.matches("<HeartRateBpm>").count(),
             "{name}"
         );
