@@ -315,24 +315,26 @@ defmodule Beep.Results.TestType do
   end
 
   @doc """
-  The shuttles of the step back after level `l - 1` that a test of `distance` metres scoring `l.0`
-  was stopped in (or at the end of), 0 for any other score or test (`tables::Point::of`): it got
-  further than `l.0`, and is written "8.0+3".
+  The score of a test of `distance` metres, as the phone writes it (`tables::Point::text`): "9.4".
+  With alternating levels the next level's 0 is reached once the step back before it is run: level
+  5 run to its end is "5.9", then "5.9+1" a shuttle into the step back, and "6.0" at the end of it.
   """
-  def step_back(m, l, 0, {:alternating, p, back, pct}, distance)
+  def score_text(m, l, 0, {:alternating, p, back, pct}, distance)
       when is_integer(m) and m > 0 and is_integer(distance) and l > 2 do
     n = shuttles(m, p)
     part = fn level -> back_shuttles(n, level, back, pct) end
 
-    if l <= length(n) do
-      before = Enum.sum(Enum.take(n, l - 1)) + Enum.sum(for i <- 2..(l - 2)//1, do: part.(i))
-      (div(distance, m) - before) |> max(0) |> min(part.(l - 1))
+    with true <- l <= length(n),
+         before = Enum.sum(Enum.take(n, l - 1)) + Enum.sum(for i <- 2..(l - 2)//1, do: part.(i)),
+         run = div(distance, m) - before,
+         true <- run < part.(l - 1) do
+      "#{l - 1}.#{Enum.at(n, l - 2)}" <> if(run > 0, do: "+#{run}", else: "")
     else
-      0
+      _ -> "#{l}.0"
     end
   end
 
-  def step_back(_m, _l, _s, _p, _distance), do: 0
+  def score_text(_m, l, s, _p, _distance), do: "#{l}.#{s}"
 
   # The step back after `level` (`tables::Alt::shuttles`): to the nearest shuttle, a half up.
   defp back_shuttles(n, level, back, pct),

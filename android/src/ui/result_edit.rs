@@ -33,7 +33,7 @@ pub(crate) fn gives_text(r: &TestResult, s: Score) -> String {
 
 /// What's said under it: the recorded score, when `s` isn't it.
 pub(crate) fn recorded_text(r: &TestResult, s: Score) -> Option<String> {
-    (s != r.recorded()).then(|| format!("Recorded: {}", r.recorded().text()))
+    (s != r.recorded()).then(|| format!("Recorded: {}", r.recorded_entry().score_text()))
 }
 
 /// `s` a level up (`dir` 1) or down (-1), its shuttle brought into the new

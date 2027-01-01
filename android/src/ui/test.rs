@@ -277,7 +277,7 @@ pub(crate) fn ring_label(s: &Snapshot, levels: u32) -> String {
         ),
         Phase::Done => match &s.result {
             Some(r) if r.unheard => "Done: ended on the watch".into(),
-            Some(r) => format!("Done: {}", r.point().text()),
+            Some(r) => format!("Done: {}", r.score_text()),
             None => "Done".into(),
         },
     }
@@ -1991,20 +1991,25 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
 }
 
 /// The score Done shows at the top of its box, and the words under it:
-/// "7.10" and "level 7, shuttle 10" (stopped in a step back, "8.0+3" and
+/// "7.10" and "level 7, shuttle 10" (stopped in a step back, "7.10+3" and
 /// "level 7, then 3 of the step back"), or "--" and "on the watch" for a test
 /// that ended there while the phone wasn't hearing it.
 pub(crate) fn done_score(r: &Finished) -> (String, String) {
     if r.unheard {
         ("--".into(), "on the watch".into())
     } else {
-        let Point { score, back } = r.point();
-        let words = if back > 0 {
-            format!("level {}, then {back} of the step back", score.level - 1)
-        } else {
-            format!("level {}, shuttle {}", score.level, score.shuttle)
+        // (The words say the score's own parts: "5.9+3", "5.9" or "6.0".)
+        let text = r.score_text();
+        let (score, back) = match text.split_once('+') {
+            Some((score, back)) => (score, Some(back)),
+            None => (text.as_str(), None),
         };
-        (r.point().text(), words)
+        let (level, shuttle) = score.split_once('.').unwrap_or((score, "0"));
+        let words = match back {
+            Some(back) => format!("level {level}, then {back} of the step back"),
+            None => format!("level {level}, shuttle {shuttle}"),
+        };
+        (text, words)
     }
 }
 
@@ -2987,7 +2992,7 @@ mod tests {
         };
         assert_eq!(
             done_score(&r),
-            ("5.0+3".into(), "level 4, then 3 of the step back".into())
+            ("4.9+3".into(), "level 4, then 3 of the step back".into())
         );
         let s = Snapshot {
             p,

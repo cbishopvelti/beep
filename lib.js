@@ -928,9 +928,17 @@ exports.cancel = cancel;
 // scored a level run to its end as its last shuttle, and scores edited on
 // the phone, which it sends that way (a watch from before takes no other).
 // The last level's last shuttle stays (no level comes after it).
-function score(m, p, l, s) {
-  var n = counts(m, p).n;
-  return l >= 1 && l < n.length && s >= n[l - 1] ? l + 1 + ".0" : l + "." + s;
+// With alternating levels a level's 0 is reached once the step back before
+// it is run, which d, the metres run, says: 5.9 as level 5 ends, 5.9+1 a
+// shuttle into the step back, 6.0 at its end (and without d).
+function score(m, p, l, s, d) {
+  var n = counts(m, p).n, b, k;
+  if (l >= 1 && l < n.length && s >= n[l - 1]) { l++; s = 0; }
+  if (l > 1 && !s && d !== undefined && (b = backs(n, parseA(p, 1), l - 1))) {
+    k = (d - ran(m, p, l - 1, n[l - 2])) / courseFor(m, p);
+    if (k < b) return l - 1 + "." + n[l - 2] + (k > 0 ? "+" + k : "");
+  }
+  return l + "." + s;
 }
 exports.score = score;
 

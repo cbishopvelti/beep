@@ -83,8 +83,8 @@ pub(crate) fn note_line(note: &str) -> Option<String> {
 }
 
 /// What a card says under an edited score.
-pub(crate) fn edited_text(recorded: crate::tables::Point) -> String {
-    format!("Edited · recorded {}", recorded.text())
+pub(crate) fn edited_text(recorded: &crate::store::Entry) -> String {
+    format!("Edited · recorded {}", recorded.score_text())
 }
 
 /// When a test was, in the phone's time zone: "Sat 28 Nov, 14:05", with
@@ -180,7 +180,7 @@ pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
             LogState::Missing | LogState::Partial(_) => Some("Heart rate log still on the watch"),
             LogState::NoLog => Some("No heart rate log"),
         },
-        edited: r.edited.map(|_| edited_text(r.recorded_entry().point())),
+        edited: r.edited.map(|_| edited_text(&r.recorded_entry())),
         note: note_line(&r.note),
     }
 }
