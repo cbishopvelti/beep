@@ -498,6 +498,11 @@ impl Finished {
     pub fn point(&self) -> Point {
         Point::of(self.m, self.p, self.score, self.dist)
     }
+
+    /// That in words, as Results has it (`store::Entry::score_text`).
+    pub fn score_text(&self) -> String {
+        self.point().text(&tables::shuttles(self.m, self.p))
+    }
 }
 
 /// Turn detection's count, as the Test page shows it.
@@ -1956,7 +1961,7 @@ fn role_boundaries(m: u32, p: Prog, labels: &[crate::targets::Label]) -> Vec<(us
 /// The boundary of an `m` metre test at speeds `p` at which it passes
 /// personal best `pb`: its own shuttle's end, where the ring's fill
 /// crosses the PB line (a 9.4 as 9.4 is completed; a 7.0, as level 6
-/// ends; a 7.0+2, two shuttles into the step back after it). `None` for a best of the whole test (nothing past it), or none
+/// ends; a 6.10+2, two shuttles into the step back after it). `None` for a best of the whole test (nothing past it), or none
 /// (0.0).
 fn pb_boundary(m: u32, p: Prog, pb: Point) -> Option<usize> {
     let Point { score, back } = pb;
@@ -4586,8 +4591,8 @@ mod tests {
         // That's further than 5.0: the personal best is 2 shuttles into the
         // step back, and is passed there.
         assert_eq!(
-            (done.point().text(), entry.score_text()),
-            ("5.0+2".into(), "5.0+2".into())
+            (done.score_text(), entry.score_text()),
+            ("4.9+2".into(), "4.9+2".into())
         );
         let pb = t.store.personal_best((20, p, 0)).unwrap();
         assert_eq!(pb, entry.point());

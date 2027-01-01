@@ -151,10 +151,10 @@ included, from watch app 0.0.27. Turn on **Alternating levels** in the phone app
   levels are always run in full.
 
 A step back starts with the 3 buzzes of any level, and the phone says "Back to level 3." The last
-level has no step back after it. Stopping in the step back after level 5 scores 6.0, as level 5 was
-run to its end, and the shuttles you ran of it count towards your personal best: the phone and the
-website write 3 of them as **6.0+3**, further than 6.0 but not as far as 6.1. (The watch shows 6.0.)
-The distance and time count every shuttle run.
+level has no step back after it. Stopping as level 5 ends scores 6.0, and the shuttles you run of the
+step back after it count towards your personal best: the phone and the website write 3 of them as
+**5.9+3**, level 5's last shuttle and 3 more, further than 6.0 but not as far as 6.1. (The watch
+shows 6.0.) The distance and time count every shuttle run.
 
 On the phone's Test page the inner ring, the whole test's, shows the levels in the order you run
 them, each step back a segment of its own, as long as it is. Your personal best is marked in the step back

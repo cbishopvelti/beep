@@ -273,7 +273,7 @@ pub(crate) fn ring_label(s: &Snapshot, levels: u32) -> String {
         ),
         Phase::Done => match &s.result {
             Some(r) if r.unheard => "Done: ended on the watch".into(),
-            Some(r) => format!("Done: {}", r.point().text()),
+            Some(r) => format!("Done: {}", r.score_text()),
             None => "Done".into(),
         },
     }
@@ -1927,7 +1927,7 @@ pub(crate) fn centre(s: &Snapshot) -> Vec<Centre> {
 }
 
 /// The score Done shows at the top of its box, and the words under it:
-/// "7.10" and "level 7, shuttle 10" (stopped in a step back, "8.0+3" and
+/// "7.10" and "level 7, shuttle 10" (stopped in a step back, "7.10+3" and
 /// "level 7, then 3 of the step back"), or "--" and "on the watch" for a test
 /// that ended there while the phone wasn't hearing it.
 pub(crate) fn done_score(r: &Finished) -> (String, String) {
@@ -1940,7 +1940,7 @@ pub(crate) fn done_score(r: &Finished) -> (String, String) {
         } else {
             format!("level {}, shuttle {}", score.level, score.shuttle)
         };
-        (r.point().text(), words)
+        (r.score_text(), words)
     }
 }
 
@@ -2922,7 +2922,7 @@ mod tests {
         };
         assert_eq!(
             done_score(&r),
-            ("5.0+3".into(), "level 4, then 3 of the step back".into())
+            ("4.9+3".into(), "level 4, then 3 of the step back".into())
         );
         let s = Snapshot {
             p,

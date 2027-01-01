@@ -125,9 +125,11 @@ defmodule Beep.Results do
     edited = if r.el != nil and r.es != nil, do: "#{r.el}.#{r.es}"
     type = TestType.of(e)
     {m, p, _} = type
-    # (Stopped in a step back of alternating levels, how far into it: "8.0+3".)
-    back = TestType.step_back(m, whole(e["l"]), whole(e["s"]), p, e["d"])
-    recorded = "#{e["l"] || 0}.#{e["s"] || 0}#{if back > 0, do: "+#{back}"}"
+
+    recorded =
+      TestType.step_back_text(m, whole(e["l"]), whole(e["s"]), p, e["d"]) ||
+        "#{e["l"] || 0}.#{e["s"] || 0}"
+
     # The score the graph plots is the edited one, as the phone's chart.
     {level, shuttle} = if edited, do: {r.el, r.es}, else: {whole(e["l"]), whole(e["s"])}
 

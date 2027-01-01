@@ -167,10 +167,10 @@ impl Entry {
         Point::of(self.m, self.p, score, self.d)
     }
 
-    /// The result as `level.shuttle`, "9.4", or "8.0+3" stopped 3 shuttles
+    /// The result as `level.shuttle`, "9.4", or "7.10+3" stopped 3 shuttles
     /// into the step back after level 7.
     pub fn score_text(&self) -> String {
-        self.point().text()
+        self.point().text(&tables::shuttles(self.m, self.p))
     }
 
     /// Shuttles completed in all (`crate::tables::total_shuttles`).
