@@ -321,17 +321,26 @@ pub fn grid_lines(scale: &Scale, step: f64) -> Vec<f64> {
     (0..n).map(|i| y0 + i as f64 * step).collect()
 }
 
-/// The y axis: a line and a number at each of [`grid_lines`].
-fn y_grid(ui: &egui::Ui, plot: Rect, scale: &Scale, step: f64) {
+/// The y axis: a line and a number at each of [`grid_lines`]. With `zones`,
+/// whose own lines and numbers are on the chart ([`zone_lines`]), only the
+/// numbers, and only those clear of the zones'.
+fn y_grid(ui: &egui::Ui, plot: Rect, scale: &Scale, step: f64, zones: &[&ZoneLine]) {
     let painter = ui.painter();
     let font = TextStyle::Small.resolve(ui.style());
     let weak = ui.visuals().weak_text_color();
+    let row = ui.text_style_height(&TextStyle::Small);
     for y in grid_lines(scale, step) {
         let p = scale.at(plot, scale.x0, y);
-        painter.line_segment(
-            [pos2(plot.left(), p.y), pos2(plot.right(), p.y)],
-            Stroke::new(1.0_f32, grid_color(ui)),
-        );
+        let over = |z: &&ZoneLine| (scale.at(plot, scale.x0, z.bpm).y - p.y).abs() < row;
+        if zones.iter().any(over) {
+            continue;
+        }
+        if zones.is_empty() {
+            painter.line_segment(
+                [pos2(plot.left(), p.y), pos2(plot.right(), p.y)],
+                Stroke::new(1.0_f32, grid_color(ui)),
+            );
+        }
         painter.text(
             pos2(plot.left() - 6.0, p.y),
             Align2::RIGHT_CENTER,
@@ -551,7 +560,7 @@ pub fn progress_in(
     let shown = |t: i64| range.is_none_or(|(a, b)| a <= t && t <= b);
     let scale = progress_scale_in(series, range);
     // A line at each level (every 2, 4... when there are many).
-    y_grid(ui, plot, &scale, y_step(&scale, 1.0));
+    y_grid(ui, plot, &scale, y_step(&scale, 1.0), &[]);
     let painter = ui.painter();
     let font = TextStyle::Small.resolve(ui.style());
     let weak = ui.visuals().weak_text_color();
@@ -654,13 +663,21 @@ pub fn heart_rate(
 }
 
 /// Where a heart rate zone begins: a dotted line across the heart rate
-/// chart in the zone's colour, with its name at the right.
+/// chart in the zone's colour, with its name at the right and its heart
+/// rate at the left.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ZoneLine {
     pub bpm: f64,
     /// "Z4".
     pub name: String,
     pub color: Color32,
+}
+
+impl ZoneLine {
+    /// The first whole heart rate in the zone: what its line says.
+    pub fn first_bpm(&self) -> u32 {
+        self.bpm.ceil().max(0.0) as u32
+    }
 }
 
 /// The dots of the zones' lines: how far apart, and their radius, points.
@@ -676,8 +693,9 @@ pub fn zones_shown<'a>(zones: &'a [ZoneLine], scale: &Scale) -> Vec<&'a ZoneLine
         .collect()
 }
 
-/// The zones' lines across `plot`, each one's name right of it (left out
-/// where it would run into the one under it).
+/// The zones' lines across `plot`, each one's name right of it and the
+/// heart rate it begins at left of it (both left out where they would run
+/// into those under them).
 fn zone_lines(ui: &egui::Ui, plot: Rect, scale: &Scale, zones: &[&ZoneLine]) {
     let font = TextStyle::Small.resolve(ui.style());
     let mut under = f32::INFINITY;
@@ -695,6 +713,13 @@ fn zone_lines(ui: &egui::Ui, plot: Rect, scale: &Scale, zones: &[&ZoneLine]) {
         if at.bottom() <= under {
             under = at.top();
             ui.painter().galley(at.min, name, z.color);
+            ui.painter().text(
+                pos2(plot.left() - 6.0, y),
+                Align2::RIGHT_CENTER,
+                z.first_bpm().to_string(),
+                font.clone(),
+                z.color,
+            );
         }
     }
 }
@@ -750,7 +775,8 @@ pub fn heart_rate_in(
             last_label = mid + w / 2.0;
         }
     }
-    y_grid(ui, plot, &scale, y_step(&scale, 20.0));
+    // The zones' lines are the only ones across it, where there are any.
+    y_grid(ui, plot, &scale, y_step(&scale, 20.0), &zones);
     zone_lines(ui, plot, &scale, &zones);
     // Minutes along the bottom, as many as fit.
     let width = |m: i64| {
@@ -1204,6 +1230,15 @@ mod tests {
         assert_eq!(shown(90.0, 185.0), ["Z1", "Z2", "Z3", "Z4", "Z5"]);
         assert_eq!(shown(126.0, 150.0), ["Z3"]);
         assert!(shown(60.0, 70.0).is_empty());
+        // A line says the first whole rate in its zone.
+        let first = |bpm: f64| {
+            ZoneLine {
+                bpm,
+                ..zones[0].clone()
+            }
+            .first_bpm()
+        };
+        assert_eq!((first(94.05), first(99.0)), (95, 99));
     }
 
     #[test]
