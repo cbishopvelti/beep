@@ -730,6 +730,18 @@ test("alternating levels: a test stopped in a step back scores the level before 
   assert.eq(h.errors, []);
 });
 
+test("alternating levels: a level's 0 is reached at the end of the step back before it", async h => {
+  // 40 shuttles to the end of level 4, 4 of the step back to level 2 after it
+  const score = (l, s, d, p, m) => h.eval(`${BT}.score(${m || 20},${q(p === undefined ? "a2x50:0" : p)},${l},${s},${d})`);
+  assert.eq([39, 40, 41, 43, 44, 45].map(n => score(n < 40 ? 4 : 5, n < 40 ? 8 : n > 44 ? 1 : 0, n * 20)),
+    ["4.8", "4.9", "4.9+1", "4.9+3", "5.0", "5.1"]);
+  // none after level 1, nor in any other test; without the distance (an edited score) the level is reached
+  assert.eq([score(2, 0, 140), score(5, 0), score(4, 9), score(5, 0, 640, 0)], ["2.0", "5.0", "5.0", "5.0"]);
+  // the police test, on its own 15 m: 52 to the end of level 5, then half of level 3's 8
+  assert.eq([52, 54, 56].map(n => score(6, 0, n * 15, "a2x50:3")), ["5.9", "5.9+2", "6.0"]);
+  assert.eq(h.errors, []);
+});
+
 test("alternating levels: run to its end, a level's cue at each change of level", async h => {
   // levels of 2, 1 and 2 shuttles (3, 2.5 and 2 s): 1, 2, 1 (one shuttle), 3
   spyBuzz(h);

@@ -501,7 +501,8 @@ impl Finished {
 
     /// That in words, as Results has it (`store::Entry::score_text`).
     pub fn score_text(&self) -> String {
-        self.point().text(&tables::shuttles(self.m, self.p))
+        self.point()
+            .text(&tables::shuttles(self.m, self.p), self.p.alt())
     }
 }
 

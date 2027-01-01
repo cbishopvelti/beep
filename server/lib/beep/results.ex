@@ -127,8 +127,7 @@ defmodule Beep.Results do
     {m, p, _} = type
 
     recorded =
-      TestType.step_back_text(m, whole(e["l"]), whole(e["s"]), p, e["d"]) ||
-        "#{e["l"] || 0}.#{e["s"] || 0}"
+      TestType.score_text(m, whole(e["l"]), whole(e["s"]), p, e["d"])
 
     # The score the graph plots is the edited one, as the phone's chart.
     {level, shuttle} = if edited, do: {r.el, r.es}, else: {whole(e["l"]), whole(e["s"])}

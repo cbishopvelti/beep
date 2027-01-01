@@ -168,9 +168,10 @@ impl Entry {
     }
 
     /// The result as `level.shuttle`, "9.4", or "7.10+3" stopped 3 shuttles
-    /// into the step back after level 7.
+    /// into the step back after level 7 ([`Point::text`]).
     pub fn score_text(&self) -> String {
-        self.point().text(&tables::shuttles(self.m, self.p))
+        self.point()
+            .text(&tables::shuttles(self.m, self.p), self.p.alt())
     }
 
     /// Shuttles completed in all (`crate::tables::total_shuttles`).
@@ -446,10 +447,12 @@ pub fn tidy_note(note: &str) -> String {
 
 /// The metres score `s` gives on an `m` metre course with progression `p`
 /// (the police test's on its own 15 m, as the watch's `ed`): the shuttles
-/// of the levels before it, and its own.
+/// of the levels before it, and its own. A level's 0 with alternating
+/// levels is once the step back before it is run ([`Point::text`]).
 pub fn edited_distance(m: u32, s: Score, p: Prog) -> u32 {
     let m = tables::course_for(m, p);
-    tables::total_shuttles(m, s.level, s.shuttle, p) * m
+    let back = tables::step_back(m, p, s).unwrap_or(0);
+    (tables::total_shuttles(m, s.level, s.shuttle, p) + back) * m
 }
 
 /// A deleted result's tombstone.
@@ -2718,6 +2721,10 @@ mod tests {
         assert_eq!(edited_distance(10, at(3, 2), table), 50);
         assert_eq!(edited_distance(10, at(0, 0), table), 0);
         assert_eq!(edited_distance(20, at(7, 3), Prog::STANDARD), 1080);
+        // Alternating levels: 5.0 is after the step back (4) after level 4.
+        let alt = Prog::STANDARD.with_alt(Alt::new(2, 50));
+        assert_eq!(edited_distance(20, at(5, 0), alt), 44 * 20);
+        assert_eq!(edited_distance(20, at(5, 1), alt), 45 * 20);
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let police = Entry {

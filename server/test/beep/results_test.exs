@@ -108,9 +108,9 @@ defmodule Beep.ResultsTest do
       Enum.find(Results.list(user.id), &(&1.id == r.id)).score
     end
 
-    assert stopped.(40, 5, 0, "a2x50:0") == "5.0"
+    assert stopped.(40, 5, 0, "a2x50:0") == "4.9"
     assert stopped.(43, 5, 0, "a2x50:0") == "4.9+3"
-    assert stopped.(44, 5, 0, "a2x50:0") == "4.9+4"
+    assert stopped.(44, 5, 0, "a2x50:0") == "5.0"
     assert stopped.(45, 5, 1, "a2x50:0") == "5.1"
     # After level 2, the first there is.
     assert stopped.(16, 3, 0, "a2x50:0") == "2.8+1"

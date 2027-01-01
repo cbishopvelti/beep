@@ -464,7 +464,7 @@ pub fn own_marks(shuttles: &[u32], seg: Segments, bests: Bests) -> Vec<Mark> {
             Some(Mark {
                 at: seg.point_at(best, shuttles)?,
                 on_gap: false,
-                text: format!("{name} {}", best.text(shuttles)),
+                text: format!("{name} {}", best.text(shuttles, seg.alt)),
                 standard: best,
                 done: false,
                 own: true,

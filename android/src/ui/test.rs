@@ -1982,13 +1982,18 @@ pub(crate) fn done_score(r: &Finished) -> (String, String) {
     if r.unheard {
         ("--".into(), "on the watch".into())
     } else {
-        let Point { score, back } = r.point();
-        let words = if back > 0 {
-            format!("level {}, then {back} of the step back", score.level - 1)
-        } else {
-            format!("level {}, shuttle {}", score.level, score.shuttle)
+        // (The words say the score's own parts: "5.9+3", "5.9" or "6.0".)
+        let text = r.score_text();
+        let (score, back) = match text.split_once('+') {
+            Some((score, back)) => (score, Some(back)),
+            None => (text.as_str(), None),
         };
-        (r.score_text(), words)
+        let (level, shuttle) = score.split_once('.').unwrap_or((score, "0"));
+        let words = match back {
+            Some(back) => format!("level {level}, then {back} of the step back"),
+            None => format!("level {level}, shuttle {shuttle}"),
+        };
+        (text, words)
     }
 }
 
