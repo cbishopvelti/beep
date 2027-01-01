@@ -180,7 +180,7 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     wait(&mut harness, 0.5);
     assert_eq!(sent("beeptest-live").len(), 1);
 
-    // So does the Settings button in the corner under the rings, and back
+    // So does the Settings button in the corner at the top right, and back
     // comes here.
     wait(&mut harness, run_settle());
     let settings = harness.get_by_label("Settings").rect();
@@ -189,10 +189,7 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
         harness.drop_at(at);
         wait(harness, 0.2);
     };
-    tap(
-        &mut harness,
-        settings.right_bottom() - egui::vec2(14.0, 14.0),
-    );
+    tap(&mut harness, settings.right_top() + egui::vec2(-14.0, 14.0));
     assert_eq!(harness.state().page(), &Page::Settings);
     assert_eq!(phase(), Phase::Ready);
     harness.state_mut().open(Page::Test);
@@ -200,7 +197,7 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     assert_eq!(sent("beeptest-live").len(), 2);
     // The part of the rings in its rectangle is still Start.
     let start = harness.get_by_label("Start").rect();
-    let on_ring = start.center() + egui::Vec2::splat(0.3 * start.width());
+    let on_ring = start.center() + 0.3 * start.width() * egui::vec2(1.0, -1.0);
     assert!(settings.contains(on_ring));
     tap(&mut harness, on_ring);
     assert_eq!(harness.state().page(), &Page::Test);
@@ -403,6 +400,13 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
             .accesskit_node()
             .is_disabled()
     );
+    // The result at the bottom left, New test at the bottom right (Chris, 1 Jan).
+    let see = harness.get_by_label("See the result").rect();
+    let new = harness.get_by_label("New test").rect();
+    assert!(see.center().x < new.center().x && (see.top() - new.top()).abs() < 1.0);
+    // Settings over New test, at the top right.
+    let settings = harness.get_by_label("Settings").rect();
+    assert!((settings.right() - new.right()).abs() < 1.0 && settings.bottom() < new.top());
     wait(&mut harness, run_settle());
     harness.get_by_label("New test").click();
     wait(&mut harness, 0.2);

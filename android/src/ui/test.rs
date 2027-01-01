@@ -655,23 +655,25 @@ pub(crate) enum Act {
     See,
 }
 
-/// The buttons in the corners round the rings (`ui/ring_buttons.rs`): Settings
-/// when ready (Chris, 1 Jan; the rings are Start), Cancel in the countdown. Running, only
-/// Pause; paused, one a corner: Resume at the bottom left, on from where the
+/// The buttons in the corners round the rings (`ui/ring_buttons.rs`): only
+/// Settings when ready (the rings are Start), at the top right, where it is
+/// when done too (Chris, 1 Jan), Cancel in the countdown. Running, only Pause; paused, one a corner: Resume at the bottom left, on from where the
 /// test was paused, Rejoin in Pause's place, on from where it would be by now, each
 /// with the level and shuttle that is, and above them Finish, and Delete,
-/// which is held, not tapped (Chris, 29 Dec). Done, New test and See the
-/// result (`here`: it's on the phone).
+/// which is held, not tapped (Chris, 29 Dec). Done, See the result (`here`:
+/// it's on the phone) at the bottom left and New test at the bottom right,
+/// where it is without a result too (Chris, 1 Jan).
 pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
     use Corner::*;
     let enabled = |b: Button, enabled| Button { enabled, ..b };
+    let settings = || {
+        (
+            Act::Settings,
+            Button::new(TopRight, "Settings", Look::Plain),
+        )
+    };
     match (s.phase, &s.paused) {
-        (Phase::Ready, _) => {
-            vec![(
-                Act::Settings,
-                Button::new(BottomRight, "Settings", Look::Plain),
-            )]
-        }
+        (Phase::Ready, _) => vec![settings()],
         (Phase::Countdown, _) => {
             vec![(Act::Cancel, Button::new(BottomLeft, "Cancel", Look::Plain))]
         }
@@ -713,14 +715,18 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
             ]
         }
         (Phase::Done, _) if s.result.is_none() => {
-            vec![(Act::New, Button::new(BottomRight, "New test", Look::Main))]
+            vec![
+                settings(),
+                (Act::New, Button::new(BottomRight, "New test", Look::Main)),
+            ]
         }
         (Phase::Done, _) => vec![
-            (Act::New, Button::new(BottomLeft, "New test", Look::Plain)),
+            settings(),
             (
                 Act::See,
-                enabled(Button::new(BottomRight, "See the result", Look::Main), here),
+                enabled(Button::new(BottomLeft, "See the result", Look::Main), here),
             ),
+            (Act::New, Button::new(BottomRight, "New test", Look::Plain)),
         ],
     }
 }
