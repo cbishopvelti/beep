@@ -635,6 +635,9 @@ pub fn progress_in(
     (response, tapped)
 }
 
+/// Heart rates: seconds into the test, and bpm.
+pub type Readings<'a> = &'a [(f64, f64)];
+
 /// The heart rate chart, `height` points high, the page's width: the
 /// levels as bands with their numbers over them, and the readings as a
 /// line, broken where there are none for a while. `zones` are where the
@@ -647,7 +650,7 @@ pub fn heart_rate(
     height: f32,
     zones: &[ZoneLine],
 ) {
-    heart_rate_in(ui, hr, rows, end_s, height, &|_| HEART, zones);
+    heart_rate_in(ui, (hr, &[]), rows, end_s, height, &|_| HEART, zones);
 }
 
 /// Where a heart rate zone begins: a dotted line across the heart rate
@@ -697,10 +700,11 @@ fn zone_lines(ui: &egui::Ui, plot: Rect, scale: &Scale, zones: &[&ZoneLine]) {
 }
 
 /// [`heart_rate`] with its line in `color`'s colour for the heart rate at
-/// each part of it (the Test page's: the zones' colours, and no `zones`).
+/// each part of it (the Test page's: the zones' colours, and no `zones`),
+/// and after it, faded, `aside`: the heart rate while the test is paused.
 pub fn heart_rate_in(
     ui: &mut egui::Ui,
-    hr: &[(f64, f64)],
+    (hr, aside): (Readings<'_>, Readings<'_>),
     rows: &[LevelRow],
     end_s: f64,
     height: f32,
@@ -708,7 +712,7 @@ pub fn heart_rate_in(
     zones: &[ZoneLine],
 ) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    let scale = hr_scale(hr, end_s);
+    let scale = hr_scale(&[hr, aside].concat(), end_s);
     let zones = zones_shown(zones, &scale);
     // Room at the right for the zones' names, when there are any.
     let right = if zones.is_empty() {
@@ -776,10 +780,32 @@ pub fn heart_rate_in(
             last_right = left + w;
         }
     }
+    hr_line(ui.painter(), plot, &scale, hr, color);
+    // (From the last reading before the pause, where that's close.)
+    let rest: Vec<(f64, f64)> = hr.last().into_iter().chain(aside).copied().collect();
+    if !aside.is_empty() {
+        hr_line(ui.painter(), plot, &scale, &rest, &|bpm| {
+            color(bpm).gamma_multiply(ASIDE_INK)
+        });
+    }
+}
+
+/// How strong the line of a pause is, of its colour.
+const ASIDE_INK: f32 = 0.45;
+
+/// The heart rate `hr` as a line in `color`'s colours, broken where there
+/// are no readings for a while.
+fn hr_line(
+    painter: &egui::Painter,
+    plot: Rect,
+    scale: &Scale,
+    hr: &[(f64, f64)],
+    color: &dyn Fn(f64) -> Color32,
+) {
     for run in hr_segments(hr, 5.0) {
         let points: Vec<Pos2> = run.iter().map(|&(t, bpm)| scale.at(plot, t, bpm)).collect();
         if points.len() == 1 {
-            ui.painter().circle_filled(points[0], 1.5, color(run[0].1));
+            painter.circle_filled(points[0], 1.5, color(run[0].1));
             continue;
         }
         // One line for each stretch in one colour (all of it, when the
@@ -790,7 +816,7 @@ pub fn heart_rate_in(
         for i in 1..run.len() {
             let next = (i + 1 < run.len()).then(|| color((run[i].1 + run[i + 1].1) / 2.0));
             if next != Some(ink) {
-                ui.painter().add(Shape::line(
+                painter.add(Shape::line(
                     points[from..=i].to_vec(),
                     Stroke::new(2.0_f32, ink),
                 ));

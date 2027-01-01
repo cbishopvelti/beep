@@ -32,6 +32,7 @@
 use super::{App, Dialog, card, dialog, status};
 use crate::heart::{self, AGE, GAP, Heart, MAX, MIN};
 use crate::platform;
+use crate::run::{Phase, Snapshot};
 use egui::{Color32, Pos2, RichText, Sense, Vec2};
 use std::f32::consts::TAU;
 
@@ -203,6 +204,11 @@ const JOIN_S: f32 = 8.0;
 const NEAR_S: f32 = 4.0;
 /// The least time between two readings kept, s.
 const EVERY_S: f32 = 0.25;
+/// And two kept in a pause, which can be an hour.
+const ASIDE_EVERY_S: f32 = 1.0;
+/// A start moved by less than this as a pause ends is a Rejoin's: one on
+/// the watch is told by its time, which comes a moment late, s.
+const REJOIN_S: f64 = 3.0;
 
 /// The running test's heart rate so far ([`Trail::stats`]), bpm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,9 +223,67 @@ pub(crate) struct Stats {
 #[derive(Debug, Default)]
 pub(crate) struct Trail {
     samples: Vec<(f32, f32)>,
+    /// The heart rate while the test is paused, by where it would be by
+    /// then: kept aside, for the rings' and the graph's faded parts, until
+    /// Rejoin makes those seconds the test's ([`Trail::go_on`]).
+    aside: Vec<(f32, f32)>,
+    /// How much pauses had moved the test's start ([`Snapshot::moved`])
+    /// when those were heard.
+    moved: f64,
 }
 
 impl Trail {
+    /// Notes the heart rate of the test as `s` shows it.
+    pub fn hear(&mut self, s: &Snapshot) {
+        let running = s.phase == Phase::Running;
+        if running && let Some(p) = &s.paused {
+            // (Another test than the one these are of.)
+            if self
+                .samples
+                .last()
+                .is_some_and(|l| s.t < f64::from(l.0) - 1.0)
+            {
+                self.samples.clear();
+            }
+            // (None past the test's end: there's nowhere to show it.)
+            self.hear_paused(p.t, s.moved, s.bpm.filter(|_| p.now.is_some()));
+        } else {
+            self.go_on(s.t, s.moved);
+            self.record(running, s.t, s.bpm);
+        }
+    }
+
+    /// Keeps aside the heart rate `bpm` of a paused test that would be at
+    /// `t` by now, its start moved by `moved` so far.
+    fn hear_paused(&mut self, t: f64, moved: f64, bpm: Option<u32>) {
+        let t = t as f32;
+        // (Another pause, its test gone on from before this.)
+        if self.aside.last().is_some_and(|l| t < l.0 - 1.0) {
+            self.aside.clear();
+        }
+        self.moved = moved;
+        if let Some(bpm) = bpm
+            && self
+                .aside
+                .last()
+                .or(self.samples.last())
+                .is_none_or(|l| t - l.0 >= ASIDE_EVERY_S)
+        {
+            self.aside.push((t, bpm as f32));
+        }
+    }
+
+    /// The test isn't paused (any more), and is at `t`: what was kept aside
+    /// up to there is the test's if it was rejoined, its start where it
+    /// was, and nobody's if it went on from the pause.
+    fn go_on(&mut self, t: f64, moved: f64) {
+        let aside = std::mem::take(&mut self.aside);
+        if (moved - self.moved).abs() < REJOIN_S {
+            let run = aside.into_iter().filter(|s| f64::from(s.0) <= t);
+            self.samples.extend(run);
+        }
+    }
+
     /// Notes the heart rate `bpm` at `t` s into the test that's `running`.
     /// A countdown, or a time before the last one (another test), starts
     /// it afresh.
@@ -241,9 +305,15 @@ impl Trail {
     /// where none was heard (the phone was elsewhere, or the watch lost).
     pub fn bpm_at(&self, t: f64) -> Option<f32> {
         let t = t as f32;
+        // (Those kept aside come after the others.)
         let i = self.samples.partition_point(|s| s.0 <= t);
-        let before = i.checked_sub(1).map(|i| self.samples[i]);
-        let after = self.samples.get(i).copied();
+        let j = self.aside.partition_point(|s| s.0 <= t);
+        let before = [
+            j.checked_sub(1).map(|j| self.aside[j]),
+            i.checked_sub(1).map(|i| self.samples[i]),
+        ];
+        let before = before.into_iter().flatten().next();
+        let after = self.samples.get(i).or(self.aside.get(j)).copied();
         match (before, after) {
             (Some(a), Some(b)) if b.0 - a.0 <= JOIN_S => {
                 Some(a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0).max(1e-3))
@@ -261,6 +331,15 @@ impl Trail {
     /// test, bpm), in order.
     pub fn series(&self) -> Vec<(f64, f64)> {
         self.samples
+            .iter()
+            .map(|s| (f64::from(s.0), f64::from(s.1)))
+            .collect()
+    }
+
+    /// Those of the pause it's in, which aren't the test's (yet), by where
+    /// it would be by then.
+    pub fn aside(&self) -> Vec<(f64, f64)> {
+        self.aside
             .iter()
             .map(|s| (f64::from(s.0), f64::from(s.1)))
             .collect()
@@ -334,8 +413,7 @@ impl App {
 pub(super) fn track(app: &mut App) {
     if platform::test_active() {
         let s = platform::test_snapshot(&app.view.watch, &app.view.settings);
-        let running = s.phase == crate::run::Phase::Running;
-        app.heart.trail.record(running, s.t, s.bpm);
+        app.heart.trail.hear(&s);
     }
 }
 
@@ -1264,6 +1342,74 @@ mod tests {
         // A new test: afresh.
         t.record(false, -3.0, None);
         assert_eq!(t.stats(), None);
+    }
+
+    /// A pause's heart rate is kept aside, and is the test's once it's
+    /// rejoined, as if it had never been paused; gone on with from the
+    /// pause, it's nobody's.
+    #[test]
+    fn a_pauses_heart_rate_is_the_tests_when_its_rejoined() {
+        let snap = |t: f64, paused: Option<f64>, moved: f64, bpm: u32| {
+            let run = crate::run::Run::new();
+            let (watch, settings) = (Default::default(), Default::default());
+            Snapshot {
+                phase: Phase::Running,
+                t,
+                paused: paused.map(|t| crate::run::Paused {
+                    t,
+                    now: Some((1, 1)),
+                    can_resume: true,
+                }),
+                moved,
+                bpm: Some(bpm),
+                ..run.snapshot(0.0, &watch, &settings)
+            }
+        };
+        // 20 s of 150, paused for 30 s at 120, then 130 again.
+        let paused = || {
+            let mut t = Trail::default();
+            for i in 0..=20 {
+                t.hear(&snap(f64::from(i), None, 0.0, 150));
+            }
+            for i in 1..=60 {
+                t.hear(&snap(20.0, Some(20.0 + f64::from(i) / 2.0), 0.0, 120));
+            }
+            t
+        };
+        let t = paused();
+        assert_eq!((t.series().len(), t.aside().len()), (21, 30));
+        assert_eq!(t.stats().unwrap().min, 150, "not the test's yet");
+        assert_eq!(t.bpm_at(19.0), Some(150.0));
+        assert_eq!(t.bpm_at(40.0), Some(120.0), "the faded rings'");
+
+        // (Told by the watch's menu, its time a little behind.)
+        for moved in [0.0, 0.4] {
+            let mut t = paused();
+            t.hear(&snap(50.5 - moved, None, moved, 130));
+            assert!(t.aside().is_empty());
+            assert_eq!(t.bpm_at(40.0), Some(120.0));
+            assert_eq!(t.bpm_at(10.0), Some(150.0));
+            assert_eq!(t.stats().unwrap().min, 120);
+            let series = t.series();
+            assert!(series.windows(2).all(|w| w[1].0 - w[0].0 < 2.0), "no hole");
+        }
+
+        let mut t = paused();
+        t.hear(&snap(20.5, None, 30.0, 130));
+        assert!(t.aside().is_empty());
+        assert_eq!(t.series().len(), 22);
+        assert_eq!(t.bpm_at(40.0), None);
+        // And paused again, later.
+        t.hear(&snap(21.0, Some(22.0), 30.0, 110));
+        assert_eq!(t.aside(), [(22.0, 110.0)]);
+        t.hear(&snap(23.0, None, 30.0, 111));
+        assert_eq!(t.bpm_at(22.0), Some(110.0));
+        // Finished, and another test starts.
+        t.hear(&Snapshot {
+            phase: Phase::Countdown,
+            ..snap(-3.0, None, 0.0, 90)
+        });
+        assert!(!t.heard() && t.aside().is_empty());
     }
 
     #[test]

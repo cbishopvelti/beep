@@ -413,7 +413,9 @@ there's only **Pause**, which stops the beeps (and the watch's buzzes) and shows
 While it's paused the rings stay as they were, and go on in a faded colour to where the test would be
 by now, where Rejoin takes you. The outer two soon go round again, over what you've run, which is a
 shade stronger as far as that has got; once it's in another level, the outer ring shows how much of that
-level is gone.
+level is gone. Your heart rate goes on too: the faded part of the rings is in its colour (and the whole
+test's as high), and the graph's line goes on faded. **Rejoin** makes that part of the test, here and in
+the result; **Resume** leaves it out. (In the result it takes watch app 0.0.35.)
 
 If you've scrolled the rings off the screen, **Pause** is at the foot of it. A test left paused for an
 hour ends by itself, and is kept. A watch app from before 0.0.33 can't pause, so its test goes on

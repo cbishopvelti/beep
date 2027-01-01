@@ -1221,6 +1221,51 @@ test("resume with d 0: where it would be by now; stop while paused saves as of t
   assert.eq([history(h)[0].l, history(h)[0].s, history(h)[0].dur], [3, 2, Math.round(t)]);
 });
 
+test("pause: its heart rate is the log's when it's rejoined, as if it had never been paused, and not when it goes on from the pause", async h => {
+  const beat = async (bpm, n) => { for (let i = 0; i < n; i++) { h.tx(`Bangle.emit("HRM",{bpm:${bpm},confidence:90})`); await h.wait(1000); } };
+  for (const rejoin of [true, false]) {
+    await h.connect();
+    await h.load("beeptest.app.js");
+    h.tx(`${BT}.start(20,{start:Date.now()})`);
+    const f = h.eval(`${BT}.status().f`);
+    await beat(150, 10);
+    const at = h.eval(`${BT}.status().t`);
+    await h.gb({ t: "beeptest-pause", n: 1, at });
+    await beat(180, 20);
+    assert.eq(h.eval(`${BT}.status().bpm`), 180, "still read");
+    const d = rejoin ? 0 : +(h.eval(`${BT}.info().t`) - at).toFixed(2);
+    await h.gb({ t: "beeptest-resume", n: 1, d });
+    await beat(160, 5);
+    await h.gb({ t: "beeptest-stop" });
+    const s = readFile(h, f).split("\n").filter(l => /^\d/.test(l)).map(l => l.split(",").map(Number));
+    const r = history(h)[0], of = bpm => s.filter(x => x[1] == bpm).length;
+    assert(s.every((x, i) => !i || (x[0] >= s[i - 1][0] - 0.01 && x[0] - s[i - 1][0] < 2.1)), "no hole: " + s.map(x => x[0]));
+    if (!rejoin) { assert.eq([of(180), r.max], [0, 160]); continue; }
+    assert(of(180) >= 19, "the pause's: " + of(180));
+    assert.eq(r.max, 180);
+    assert.near(r.avg, (10 * 150 + 20 * 180 + 5 * 160) / 35, 2);
+    // where it would have been: 9 s a shuttle
+    s.forEach(x => assert.eq(x[4], Math.floor(x[0] / 9 + 1e-6), "shuttle at " + x[0]));
+  }
+});
+
+test("pause: a long one's heart rate is thinned out, so that there's never much to keep", async h => {
+  await h.connect();
+  await h.load("beeptest.app.js");
+  h.tx(`${BT}.start(20,{start:Date.now()})`);
+  const f = h.eval(`${BT}.status().f`);
+  await h.wait(3000);
+  await h.gb({ t: "beeptest-pause", n: 1 });
+  h.tx('Bangle.emit("HRM",{bpm:120,confidence:90})');
+  await h.wait(300000);
+  await h.gb({ t: "beeptest-resume", n: 1, d: 0 });
+  await h.gb({ t: "beeptest-stop" });
+  const s = readFile(h, f).split("\n").filter(l => /^\d+[.]\d,120/.test(l)).map(l => +l.split(",")[0]);
+  assert(s.length > 60 && s.length < 125, "samples: " + s.length);
+  assert(s.every((t, i) => !i || t - s[i - 1] < 6.1), "no hole: " + s);
+  assert.eq(history(h)[0].avg, 120);
+});
+
 test("stop while paused: the last sample has the heart rate as of the pause, not of the stop (also after a load())", async h => {
   const lastSample = f => readFile(h, f).split("\n").filter(l => /^\d/.test(l)).pop().split(",");
   for (const reload of [false, true]) {

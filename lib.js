@@ -303,6 +303,11 @@ var log;         // StorageFile
 var hr = { bpm: 0, conf: 0 };
 // the samples' heart rates this run of the app, the last 30: {t, bpm, conf}
 var ticks = [];
+// the heart rate while the test is paused, kept aside (not in the log) until
+// it's known whether those seconds count: {t, bpm, conf, g}, one each
+// `every` ticks (asideN: the ticks so far)
+var aside = [], every = 1, asideN = 0;
+var ASIDE = 120; // at most this many: then every other one goes
 var gps = { speed: NaN, lat: NaN, lon: NaN }; // speed km/h, NaN = no fix
 var tBeep, tLog;
 var quiet = 0;   // getTime() until which the motor buzzes (turns(): no compass then)
@@ -364,15 +369,18 @@ function write(s) {
   try { log.write(s); } catch (e) { }
 }
 
-// h: the heart rate to write, {bpm, conf} (default the latest reading)
+// h: the heart rate to write, {bpm, conf} (default the latest reading), and
+// g, where it was then (default the latest fix)
 function writeSample(t, p, h) {
   if (!h) h = hr;
+  var g = h.g || gps;
   write(t.toFixed(1) + "," + Math.round(h.bpm) + "," + Math.round(h.conf) + "," +
     p.level + "," + p.shuttle + "," + distanceAt(p, t).toFixed(1) +
-    (st.gps ? "," + fmtNum(gps.speed, 1) + "," + fmtNum(gps.lat, 6) + "," + fmtNum(gps.lon, 6) : "") + "\n");
+    (st.gps ? "," + fmtNum(g.speed, 1) + "," + fmtNum(g.lat, 6) + "," + fmtNum(g.lon, 6) : "") + "\n");
 }
 
 function logTick() {
+  if (paused()) return asideTick();
   var t = Math.max(0, now()); // (the start's own can come a hair early)
   if (hr.bpm > 0) {
     st.hrSum += hr.bpm; st.hrN++;
@@ -382,6 +390,33 @@ function logTick() {
   ticks.push({ t: t, bpm: hr.bpm, conf: hr.conf });
   if (ticks.length > 30) ticks.shift();
 }
+
+// A second of a pause
+function asideTick() {
+  if (asideN++ % every || !(hr.bpm > 0)) return;
+  aside.push({ t: now(), bpm: hr.bpm, conf: hr.conf, g: st.gps ? { speed: gps.speed, lat: gps.lat, lon: gps.lon } : undefined });
+  if (aside.length < ASIDE) return;
+  aside = aside.filter(function (a, i) { return !(i & 1); });
+  every *= 2;
+}
+
+// Rejoined: the pause's heart rate is the test's, as if it had never been
+// paused. Into the log, and its average and highest.
+function keepAside() {
+  var p;
+  aside.forEach(function (a) {
+    // (the position worked out once a shuttle: it's slow)
+    if (!p || a.t >= p.nextAt) p = position(st.m, a.t, st.p);
+    if (p.done) return;
+    writeSample(a.t, p, a);
+    st.hrSum += a.bpm * every; st.hrN += every;
+    if (a.bpm > st.hrMax) st.hrMax = a.bpm;
+    ticks.push(a);
+    if (ticks.length > 30) ticks.shift();
+  });
+  noAside();
+}
+function noAside() { aside = []; every = 1; asideN = 0; }
 
 // The heart rate as of t, s since the start: the last sample's at or before
 // it (a stop at a moment gone by, the menu's or a pause's, mustn't take the
@@ -632,7 +667,7 @@ function run() {
   }
   log = S.open(st.file, "a");
   if (!setTime0) { setTime0 = global.setTime; global.setTime = onSetTime; }
-  if (now() >= 0 && !paused()) tLog = setInterval(logTick, 1000);
+  if (now() >= 0) tLog = setInterval(logTick, 1000);
   schedule();
   updateWidget();
 }
@@ -685,6 +720,7 @@ exports.start = function (m, opts) {
   gps.speed = gps.lat = gps.lon = NaN;
   hr.bpm = hr.conf = 0; // (the last test's reading isn't this one's)
   ticks = [];
+  noAside();
   S.writeJSON(STATE, st);
   log = S.open(st.file, "w");
   write("start," + Math.round(start * 1000) + "," + new Date().getTimezoneOffset() + "," + m + "," + progText(st.p) + "\n");
@@ -717,8 +753,8 @@ exports.shift = function (d) {
 
 // ---------- pausing ----------
 // While a test is paused (from the phone: sync.js, beeptest-pause) there are
-// no cues, no samples in its log and no turn detection, and it is where it
-// was: st.pz, s since the start. Its clock runs on underneath, so it can go
+// no cues, no samples in its log (the heart rate is kept aside, for a
+// Rejoin) and no turn detection, and it is where it was: st.pz, s since the start. Its clock runs on underneath, so it can go
 // on either from there (the start moved by as long as the pause was) or
 // where it would be by now. st.pn: the last pause's number, as the phone
 // counts them (what "live" says it has heard).
@@ -738,7 +774,9 @@ exports.pause = function (n, at) {
   st.ph = [h.bpm, h.conf];
   if (tBeep) clearTimeout(tBeep);
   if (tLog) clearInterval(tLog);
-  tBeep = tLog = undefined;
+  tBeep = undefined;
+  noAside();
+  tLog = setInterval(logTick, 1000);
   schedule();
   save();
   emit("pause");
@@ -754,6 +792,7 @@ exports.unpause = function (n, d) {
   if (d === undefined) d = now() - st.pz;
   if (!(d >= 0 && d <= PAUSE_MAX + 60)) return false;
   if (n) st.pn = n;
+  if (d) noAside();
   delete st.pz;
   delete st.ph;
   if (d) {
@@ -775,6 +814,7 @@ exports.unpause = function (n, d) {
   save();
   emit("unpause");
   schedule();
+  if (st) keepAside(); // (not if it's over by now)
   return true;
 };
 
