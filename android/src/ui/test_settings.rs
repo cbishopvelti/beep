@@ -28,13 +28,13 @@
 //! - **Treadmill** ([`treadmill`]: Fixed incline, or each level's own with
 //!   braking, its effort, air resistance and body weight; Shuttle beeps)
 //!   and **Auto stop** with its two switches.
-//! - **Countdown** ([`countdown`]): the seconds from Start to the test, a
-//!   box to type into or step.
 //!
 //! What changes how a test sounds, shows or is recorded but not the test
 //! itself (Chris: "Sounds, ring levels ... don't effect the test
 //! parameters") is on Technical settings ([`technical`]):
 //!
+//! - **Countdown** ([`countdown`]): the seconds from Start to the test, a
+//!   box to type into or step (the watch's too).
 //! - **Beep on the phone**, and under it **Say at each new level**
 //!   (`ui/say.rs`): three switches, the phone's alone.
 //! - **Test ring levels** ([`ring_row`]): how many levels the Test
@@ -135,6 +135,21 @@ impl State {
         if let Some(cd) = self.draft_cd.take() {
             platform::dispatch(Input::SetCountdown(cd));
         }
+    }
+
+    /// Dispatches what the steppers gathered [`HOLD_S`] after their last
+    /// tap, or has the page drawn again to; whether it did.
+    fn let_go(&mut self, ui: &egui::Ui) -> bool {
+        if !self.held() {
+            return false;
+        }
+        if ui.input(|i| i.time) - self.at >= HOLD_S {
+            self.flush();
+            return true;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+        false
     }
 
     fn held(&self) -> bool {
@@ -727,9 +742,31 @@ fn notice_row(ui: &mut egui::Ui) {
     );
 }
 
+/// Technical settings' part of them (Start, Sounds, Rings, Recording).
 pub(super) fn technical(app: &mut App, ui: &mut egui::Ui) {
+    if app.test_settings.let_go(ui) {
+        (app.view.settings, app.view.pending) = app.store.test_settings_pending();
+    }
     let stored = app.view.settings.clone();
     let pending = app.view.pending;
+    super::section(ui, "Start");
+    let cd = app.test_settings.draft_cd.unwrap_or(stored.cd);
+    let (set_cd, _) = card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        countdown(ui, cd, &app.view.watch)
+    });
+    if let Some(cd) = set_cd {
+        app.test_settings.draft_cd = Some(cd);
+        app.test_settings.at = ui.input(|i| i.time);
+    }
+    let mine = Pending {
+        cd: pending.cd,
+        ..Pending::default()
+    };
+    if let Some(what) = pending_words(mine) {
+        not_on_watch(ui, &what);
+    }
+    ui.add_space(12.0);
     let (m, p) = (stored.m, stored.p);
     let mut beep = stored.beep;
     let mut beep_changed = false;
@@ -821,15 +858,9 @@ pub(crate) const GPS: &str = "Record GPS speed on the watch";
 /// Draws the section (its heading is the page's).
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let now = ui.input(|i| i.time);
-    if app.test_settings.held() {
-        if now - app.test_settings.at >= HOLD_S {
-            app.test_settings.flush();
-            // What it saved, now, rather than the last frame's.
-            (app.view.settings, app.view.pending) = app.store.test_settings_pending();
-        } else {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(100));
-        }
+    if app.test_settings.let_go(ui) {
+        // What it saved, now, rather than the last frame's.
+        (app.view.settings, app.view.pending) = app.store.test_settings_pending();
     }
     let stored = app.view.settings.clone();
     let pending = app.view.pending;
@@ -856,8 +887,6 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         ..stored.clone()
     };
     let mut set_miss = None;
-    let cd = st.draft_cd.unwrap_or(stored.cd);
-    let mut set_cd = None;
     let (mut mt, mut mw) = (stored.mt, stored.mw);
     let mut late_changed = false;
     let watch = app.view.watch.clone();
@@ -1024,8 +1053,6 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                     toggle::show(ui, &mut mt, "Count late beeps in the whole test").changed();
             }
         }
-        ui.add_space(2.0);
-        set_cd = countdown(ui, cd, &watch);
         // How it stands with the watch.
         let set = TestSettings {
             m,
@@ -1060,7 +1087,12 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 .wrap(),
             );
             super::watch::update_offer(ui, &watch, false);
-        } else if let Some(what) = pending_words(pending) {
+        } else if let Some(what) = pending_words(Pending {
+            // (Technical settings' own, said there.)
+            gps: false,
+            cd: false,
+            ..pending
+        }) {
             not_on_watch(ui, &what);
         }
         ui.add(
@@ -1114,10 +1146,6 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     if let Some(miss) = set_miss {
         // Gathered as the other steppers' taps, and shown meanwhile.
         app.test_settings.draft_miss = Some(miss);
-        app.test_settings.at = now;
-    }
-    if let Some(cd) = set_cd {
-        app.test_settings.draft_cd = Some(cd);
         app.test_settings.at = now;
     }
     if show_levels {

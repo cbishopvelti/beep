@@ -2168,7 +2168,7 @@ mod tests {
         }))
     }
 
-    /// Settings' Countdown: the phone's ticks, the watch's start and the
+    /// Technical settings' Countdown: the phone's ticks, the watch's start and the
     /// ring all go by it; a watch app without it takes 10 s at most, and a
     /// test started on the watch has the watch's.
     #[test]
