@@ -371,6 +371,10 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
             .accesskit_node()
             .is_disabled()
     );
+    // The result at the bottom left, New test at the bottom right (Chris, 1 Jan).
+    let see = harness.get_by_label("See the result").rect();
+    let new = harness.get_by_label("New test").rect();
+    assert!(see.center().x < new.center().x && (see.top() - new.top()).abs() < 1.0);
     wait(&mut harness, run_settle());
     harness.get_by_label("New test").click();
     wait(&mut harness, 0.2);

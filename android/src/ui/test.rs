@@ -639,8 +639,9 @@ pub(crate) enum Act {
 /// Pause; paused, one a corner: Resume at the bottom left, on from where the
 /// test was paused, Rejoin in Pause's place, on from where it would be by now, each
 /// with the level and shuttle that is, and above them Finish, and Delete,
-/// which is held, not tapped (Chris, 29 Dec). Done, New test and See the
-/// result (`here`: it's on the phone).
+/// which is held, not tapped (Chris, 29 Dec). Done, See the result (`here`:
+/// it's on the phone) at the bottom left and New test at the bottom right,
+/// where it is without a result too (Chris, 1 Jan).
 pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
     use Corner::*;
     let enabled = |b: Button, enabled| Button { enabled, ..b };
@@ -690,11 +691,11 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
             vec![(Act::New, Button::new(BottomRight, "New test", Look::Main))]
         }
         (Phase::Done, _) => vec![
-            (Act::New, Button::new(BottomLeft, "New test", Look::Plain)),
             (
                 Act::See,
-                enabled(Button::new(BottomRight, "See the result", Look::Main), here),
+                enabled(Button::new(BottomLeft, "See the result", Look::Main), here),
             ),
+            (Act::New, Button::new(BottomRight, "New test", Look::Plain)),
         ],
     }
 }
