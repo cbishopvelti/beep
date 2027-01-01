@@ -117,11 +117,12 @@ defmodule Beep.HeartTest do
   test "by level, tests of different timings line up level by level" do
     user = user_fixture()
     # Two 20 m tests on the standard speeds (level 3 has 8 shuttles): one with a minute a level,
-    # one twice as quick; both stop 4 shuttles into level 3 (3.5).
+    # one twice as quick; both stop 4 shuttles into level 3 (3.5), half a second (a quarter) after
+    # their last reading. (A reading at the end's own time isn't drawn: see `Heart.readings/2`.)
     slow = Enum.map_join(0..150, "\n", &"#{&1}.0,#{100 + &1},90,#{div(&1, 60) + 1},0,0.0")
     quick = Enum.map_join(0..75, "\n", &"#{&1}.0,#{100 + &1},90,#{div(&1, 30) + 1},0,0.0")
-    put(user, 1, log: "start,1,0,20\n" <> slow <> "\nend,150,3,4,0,250,200")
-    put(user, 2, log: "start,1,0,20\n" <> quick <> "\nend,75,3,4,0,175,150")
+    put(user, 1, log: "start,1,0,20\n" <> slow <> "\nend,150.5,3,4,0,250,200")
+    put(user, 2, log: "start,1,0,20\n" <> quick <> "\nend,75.25,3,4,0,175,150")
 
     assert Heart.levels("start,1,0,20\n" <> quick <> "\nend,75,3,4,0,175,150") ==
              {[{1, 0.0}, {2, 30.0}, {3, 60.0}], {75.0, 3, 4}}
@@ -138,7 +139,7 @@ defmodule Beep.HeartTest do
     assert Enum.map(chart.x_ticks, & &1.label) == ~w(1 2 3)
     assert [_] = chart.bands
 
-    # Where each line is at each level's start, and at the end: the same places across.
+    # Where each line is at each level's start, and at its last reading: the same places across.
     xs = fn line ->
       line.d |> String.split(" ") |> Enum.chunk_every(2) |> Enum.map(fn [x | _] -> x end)
     end
