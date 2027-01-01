@@ -404,7 +404,9 @@ pub(crate) fn width((half, top, d): (Vec2, f32, f32), round: bool) -> f32 {
 /// `c`, the centre of rings `d` across, and `top` up: the one tapped, or held long
 /// enough, while `ready` (they have shown for a moment). `held` is when the
 /// press on the held one began. `round`: "Rounder test buttons" is on.
-/// `menu`: the middle of the menu's button.
+/// `menu`: the middle of the menu's button. Also where a tap was that fell in
+/// a button's rectangle but not on its tile: on the rings, which are Start
+/// when ready.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     c: Pos2,
@@ -413,8 +415,9 @@ pub(crate) fn show(
     menu: Option<Pos2>,
     ready: bool,
     held: &mut Option<f64>,
-) -> Option<usize> {
+) -> (Option<usize>, Option<Pos2>) {
     let mut pressed = None;
+    let mut missed = None;
     let mut holding = false;
     let tile_of = |b: &Button| {
         let y = if b.corner.way().y < 0.0 { top } else { half.y };
@@ -468,8 +471,9 @@ pub(crate) fn show(
             }
         } else if response.clicked() && ready {
             // (No pointer: pressed by TalkBack or a key.)
-            if response.interact_pointer_pos().is_none_or(on) {
-                pressed = Some(i);
+            match response.interact_pointer_pos() {
+                Some(p) if !on(p) => missed = Some(p),
+                _ => pressed = Some(i),
             }
         }
         let over = down || response.hover_pos().is_some_and(on);
@@ -478,7 +482,7 @@ pub(crate) fn show(
     if !holding {
         *held = None;
     }
-    pressed
+    (pressed, missed)
 }
 
 /// Draws one: `over` under a finger (or the pointer), `share` of the

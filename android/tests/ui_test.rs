@@ -180,6 +180,38 @@ fn the_test_page_in_step_with_the_watch_and_alone() {
     wait(&mut harness, 0.5);
     assert_eq!(sent("beeptest-live").len(), 1);
 
+    // So does the Settings button in the corner under the rings, and back
+    // comes here.
+    wait(&mut harness, run_settle());
+    let settings = harness.get_by_label("Settings").rect();
+    let tap = |harness: &mut Harness<'_, App>, at: egui::Pos2| {
+        harness.drag_at(at);
+        harness.drop_at(at);
+        wait(harness, 0.2);
+    };
+    tap(
+        &mut harness,
+        settings.right_bottom() - egui::vec2(14.0, 14.0),
+    );
+    assert_eq!(harness.state().page(), &Page::Settings);
+    assert_eq!(phase(), Phase::Ready);
+    harness.state_mut().open(Page::Test);
+    wait(&mut harness, 0.5);
+    assert_eq!(sent("beeptest-live").len(), 2);
+    // The part of the rings in its rectangle is still Start.
+    let start = harness.get_by_label("Start").rect();
+    let on_ring = start.center() + egui::Vec2::splat(0.3 * start.width());
+    assert!(settings.contains(on_ring));
+    tap(&mut harness, on_ring);
+    assert_eq!(harness.state().page(), &Page::Test);
+    assert_eq!(phase(), Phase::Countdown);
+    assert_eq!(sent("beeptest-start").len(), 1);
+    wait(&mut harness, run_settle());
+    harness.get_by_label("Cancel").click();
+    wait(&mut harness, 0.5);
+    assert_eq!(phase(), Phase::Ready);
+    assert_eq!(sent("beeptest-stop").len(), 1);
+
     // The empty corners beside the ring aren't Start.
     let corner = harness.get_by_label("Start").rect().left_bottom() + egui::vec2(8.0, -8.0);
     harness.drag_at(corner);

@@ -83,6 +83,11 @@ fn nothing_overlaps(harness: &Harness<'_, App>, width: f32, case: &str) {
                 assert!(away >= r.width() / 2.0, "{case}: {r:?} is over {v:?} {s:?}");
                 continue;
             }
+            // Nor does Settings' tile, in its bottom right corner, cover the
+            // ring: its rectangle does (`ring_buttons.rs`'s tests).
+            if w == "Start" && v == "Settings" {
+                continue;
+            }
             // Delete goes round it (`ring_buttons.rs`'s tests).
             if w == "Delete hold" && v == "Menu" {
                 continue;

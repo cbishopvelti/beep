@@ -624,6 +624,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
 /// What a button round the rings does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Act {
+    Settings,
     Cancel,
     Pause,
     Delete,
@@ -634,8 +635,8 @@ pub(crate) enum Act {
     See,
 }
 
-/// The buttons in the corners round the rings (`ui/ring_buttons.rs`): none
-/// when ready (the rings are Start), Cancel in the countdown. Running, only
+/// The buttons in the corners round the rings (`ui/ring_buttons.rs`): Settings
+/// when ready (Chris, 1 Jan; the rings are Start), Cancel in the countdown. Running, only
 /// Pause; paused, one a corner: Resume at the bottom left, on from where the
 /// test was paused, Rejoin in Pause's place, on from where it would be by now, each
 /// with the level and shuttle that is, and above them Finish, and Delete,
@@ -645,7 +646,12 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
     use Corner::*;
     let enabled = |b: Button, enabled| Button { enabled, ..b };
     match (s.phase, &s.paused) {
-        (Phase::Ready, _) => Vec::new(),
+        (Phase::Ready, _) => {
+            vec![(
+                Act::Settings,
+                Button::new(BottomRight, "Settings", Look::Plain),
+            )]
+        }
         (Phase::Countdown, _) => {
             vec![(Act::Cancel, Button::new(BottomLeft, "Cancel", Look::Plain))]
         }
@@ -708,6 +714,10 @@ fn act(app: &mut App, act: Act, s: &Snapshot) {
         Act::Resume => run::Input::Resume { rejoin: false },
         Act::Rejoin => run::Input::Resume { rejoin: true },
         Act::New => run::Input::New,
+        Act::Settings => {
+            app.open(Page::Settings);
+            return;
+        }
         Act::See => {
             if let Some(f) = s.result.as_ref().and_then(|r| r.f.clone()) {
                 app.open(Page::Result(f));
@@ -1790,7 +1800,7 @@ fn rings(
     }
     // The buttons, in the corners.
     let looks: Vec<Button> = buttons.iter().map(|(_, b)| b.clone()).collect();
-    let pressed = ring_buttons::show(
+    let (pressed, missed) = ring_buttons::show(
         ui,
         c,
         (half, top, d),
@@ -1805,8 +1815,8 @@ fn rings(
     (
         settled
             && s.phase == Phase::Ready
-            && response.clicked()
-            && response.interact_pointer_pos().is_none_or(on),
+            && (response.clicked() && response.interact_pointer_pos().is_none_or(on)
+                || missed.is_some_and(on)),
         pressed.and_then(|i| buttons.get(i)).map(|b| b.0),
         away,
     )
