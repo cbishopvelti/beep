@@ -561,6 +561,9 @@ pub struct Snapshot {
     /// While it runs: the level that comes after this one; `None` on the
     /// last.
     pub next: Option<u32>,
+    /// Which of the levels run it's in, from 0, in the order they're run
+    /// ([`tables::Position::stage`]: alternating levels' steps back count).
+    pub stage: usize,
     /// Seconds left in the shuttle being run (in the countdown: to the
     /// start).
     pub left: f64,
@@ -629,6 +632,7 @@ impl Snapshot {
         self.shuttles = pos.of;
         self.back_from = pos.back_from;
         self.next = pos.next;
+        self.stage = pos.stage;
         if t < 0.0 {
             self.left = -t;
             self.dur = self.countdown;
@@ -1831,6 +1835,7 @@ impl Run {
             shuttles: tables::shuttles(settings.m, settings.p)[0],
             back_from: None,
             next: None,
+            stage: 0,
             left: tables::shuttle_time(settings.m, 1, settings.p),
             dur: tables::shuttle_time(settings.m, 1, settings.p),
             speed: tables::speed(1, settings.p),

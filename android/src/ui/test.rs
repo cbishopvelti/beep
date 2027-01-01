@@ -33,9 +33,11 @@
 //!   as much shorter as it is, filled as it's run ([`test_ring`]). Nothing is written in the
 //!   middle: the box under the rings has the level and the shuttle as one
 //!   ("2.8", the level's shuttles small after it, "/10", and the seconds to
-//!   the beep under it) with the level's speed beside it (and the watch's
-//!   GPS speed under it when it records it and has a fix; on a treadmill
-//!   the incline), the heart rate (from the watch, "--" without one) with
+//!   the beep under it) with the distance and the time beside it, the level's
+//!   speed and the next level's in two places that take turns, a coloured
+//!   ground under the one being run ([`level_speeds`]; on a treadmill each
+//!   has its incline, and the watch's GPS speed is under the one being run
+//!   when it records it and has a fix), the heart rate (from the watch, "--" without one) with
 //!   the test's average heart rate beside it, the
 //!   test's lowest and highest heart rate, the distance and the time.
 //!   The page's buttons, in every state but Ready, are in the corners round
@@ -837,8 +839,8 @@ pub(crate) fn zone_words(zone: u8) -> String {
 /// The level and the shuttle as one ("2.8", with the level's shuttles
 /// small and grey after it, "/10", and the seconds to the beep under it),
 /// which the rings draw but don't say, and beside it the distance with the
-/// time under it; then the level's speed and the next level's (on a
-/// treadmill each with its incline); then the heart rate (with its
+/// time under it; then the level's speed and the next level's
+/// ([`level_speeds`]); then the heart rate (with its
 /// percentage and zone, once Settings has a maximum) and the test's
 /// average heart rate so far, its lowest and highest under it (`stats`)
 /// (Chris, 17 Dec).
@@ -897,56 +899,7 @@ fn readings(
             });
         });
         ui.add_space(6.0);
-        // The level's speed and the next level's, side by side; on a
-        // treadmill each with its incline under it.
-        ui.columns(2, |cols| {
-            let speed = tables::speed_text_for(s.speed, s.p);
-            reading(
-                &mut cols[0],
-                Reading {
-                    name: "Speed",
-                    value: &speed,
-                    unit: " kmh",
-                    ..Default::default()
-                },
-            );
-            if s.treadmill() {
-                incline_line(&mut cols[0], s, s.level);
-            }
-            if let Some(g) = s.gps_speed {
-                cols[0].vertical_centered(|ui| {
-                    ui.label(RichText::new(format!("GPS {g:.1} kmh")).small().weak());
-                });
-            }
-            let next = next_level(s);
-            // Alternating levels say which comes next.
-            let next_name = match next.filter(|_| s.p.alt().is_some()) {
-                Some(l) => format!("Next · Level {l}"),
-                None => "Next".to_string(),
-            };
-            let next_speed = next.map_or_else(
-                || "--".to_string(),
-                |l| tables::speed_text_for(tables::speed(l, s.p), s.p),
-            );
-            reading(
-                &mut cols[1],
-                Reading {
-                    name: &next_name,
-                    value: &next_speed,
-                    unit: " kmh",
-                    ..Default::default()
-                },
-            );
-            if s.treadmill() {
-                match next {
-                    Some(l) => incline_line(&mut cols[1], s, l),
-                    // Its room kept on the last level.
-                    None => {
-                        cols[1].label(RichText::new(" ").font(medium(22.0)));
-                    }
-                }
-            }
-        });
+        level_speeds(ui, s);
         ui.add_space(6.0);
         ui.columns(2, |cols| {
             let bpm = s.bpm.map_or_else(|| "--".to_string(), |b| b.to_string());
@@ -1033,6 +986,92 @@ fn readings(
             });
         }
     });
+}
+
+/// The speeds of the level being run and of the one after it, side by side,
+/// on a treadmill each with its incline under it. Each level keeps its
+/// place: the one being run has a coloured ground, which goes to the other
+/// place at the next level, and the place it leaves takes the level after
+/// that (Chris, 31 Dec).
+fn level_speeds(ui: &mut egui::Ui, s: &Snapshot) {
+    /// The ground's edge over and under what's on it.
+    const PAD: f32 = 4.0;
+    let ground = ui.painter().add(egui::Shape::Noop);
+    let now = now_place(s);
+    ui.add_space(PAD);
+    let places = ui.columns(2, |cols| {
+        for (place, ui) in cols.iter_mut().enumerate() {
+            let level = if place == now {
+                Some(s.level)
+            } else {
+                next_level(s)
+            };
+            level_speed(ui, s, level, place == now);
+        }
+        [0, 1].map(|i: usize| (cols[i].max_rect().x_range(), cols[i].min_rect()))
+    });
+    ui.add_space(PAD);
+    // As tall as the taller of the two, so it doesn't change size as it
+    // goes from one to the other.
+    let top = places[0].1.top().min(places[1].1.top()) - PAD;
+    let bottom = places[0].1.bottom().max(places[1].1.bottom()) + PAD;
+    ui.painter().set(
+        ground,
+        egui::Shape::rect_filled(
+            egui::Rect::from_x_y_ranges(places[now].0, top..=bottom),
+            12.0,
+            now_ground(ui.visuals()),
+        ),
+    );
+}
+
+/// The place of the level being run in [`level_speeds`], 0 the left: they
+/// take turns, the first level on the left. (With alternating levels the
+/// new levels from 2 on are so on the right, and the steps back on the
+/// left.)
+pub(crate) fn now_place(s: &Snapshot) -> usize {
+    s.stage % 2
+}
+
+/// The ground under the level being run: green (Chris, 1 Jan), light
+/// enough for the page's text.
+fn now_ground(v: &egui::Visuals) -> Color32 {
+    GREEN.gamma_multiply(if v.dark_mode { 0.45 } else { 0.28 })
+}
+
+/// One of the two places of [`level_speeds`]: `level`, being run (`now`) or
+/// the next ("--" with none after the last).
+fn level_speed(ui: &mut egui::Ui, s: &Snapshot, level: Option<u32>, now: bool) {
+    let when = if now { "Now" } else { "Next" };
+    let name = level.map_or_else(|| when.to_string(), |l| format!("{when} · Level {l}"));
+    let speed = level.map_or_else(
+        || "--".to_string(),
+        |l| tables::speed_text_for(tables::speed(l, s.p), s.p),
+    );
+    reading(
+        ui,
+        Reading {
+            name: &name,
+            value: &speed,
+            unit: " kmh",
+            strong: now,
+            ..Default::default()
+        },
+    );
+    if s.treadmill() {
+        match level {
+            Some(l) => incline_line(ui, s, l),
+            // Its room kept on the last level.
+            None => {
+                ui.label(RichText::new(" ").font(medium(22.0)));
+            }
+        }
+    }
+    if let Some(g) = s.gps_speed.filter(|_| now) {
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(format!("GPS {g:.1} kmh")).small());
+        });
+    }
 }
 
 /// Turn detection on the Test page (the watch's, or the phone's on a test
@@ -1132,16 +1171,23 @@ struct Reading<'a> {
     mark_color: Option<Color32>,
     /// The value's colour (the page's strong text without).
     color: Option<Color32>,
+    /// Its name and unit in the page's text colour, not grey: on a coloured
+    /// ground.
+    strong: bool,
 }
 
 /// One reading, centred in its column: what it is, then its value large
 /// with its mark before it and its unit after.
 fn reading(ui: &mut egui::Ui, r: Reading<'_>) {
     ui.vertical_centered(|ui| {
-        ui.label(RichText::new(r.name).small().weak());
-        let mut job = egui::text::LayoutJob::default();
         let strong = ui.visuals().strong_text_color();
-        let weak = ui.visuals().weak_text_color();
+        let weak = if r.strong {
+            strong
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        ui.label(RichText::new(r.name).small().color(weak));
+        let mut job = egui::text::LayoutJob::default();
         let big = medium(40.0);
         if !r.mark.is_empty() {
             job.append(
@@ -2012,6 +2058,7 @@ mod tests {
             shuttles: 8,
             back_from: None,
             next: Some(3),
+            stage: 1,
             left: 2.0,
             dur: 8.0,
             speed: 9.0,
@@ -2041,6 +2088,38 @@ mod tests {
         );
         assert_eq!(late(1, true, false), "Late turns: 1 of 2 in the test");
         assert_eq!(late(1, false, false), "Late for the beep: 1 of 2");
+    }
+
+    /// Each level keeps its place as the test goes on from the level before
+    /// it to it: the levels run take turns, from the left, and alternating
+    /// levels' steps back with them.
+    #[test]
+    fn a_level_keeps_its_place_when_it_starts() {
+        for alt in [None, tables::Alt::new(2, 50)] {
+            let p = Prog::STANDARD.with_alt(alt);
+            let spans = tables::stage_spans(20, p);
+            let mut waiting = None;
+            for (i, (from, long)) in spans.iter().enumerate() {
+                for t in [from + 0.01, from + long - 0.01] {
+                    let at = tables::position(20, t, p);
+                    let s = Snapshot {
+                        p,
+                        t,
+                        level: at.level,
+                        next: at.next,
+                        stage: at.stage,
+                        ..snap(Phase::Running)
+                    };
+                    assert_eq!(now_place(&s), i % 2, "{alt:?}, {t}");
+                    if t == from + 0.01 {
+                        if let Some(was) = waiting {
+                            assert_eq!((now_place(&s), Some(s.level)), was);
+                        }
+                        waiting = Some((1 - now_place(&s), next_level(&s)));
+                    }
+                }
+            }
+        }
     }
 
     /// The next level shows from the start of each level, on a treadmill
@@ -2130,6 +2209,7 @@ mod tests {
             shuttles: at.of,
             back_from: at.back_from,
             next: at.next,
+            stage: at.stage,
             ..snap(Phase::Running)
         };
         assert_eq!((s.level, s.shuttle, s.shuttles), (2, 2, 4));
@@ -2779,6 +2859,7 @@ mod tests {
                 shuttles: at.of,
                 back_from: at.back_from,
                 next: at.next,
+                stage: at.stage,
                 left: at.next_at - t,
                 dur: at.next_at - at.shuttle_start,
                 ..snap(Phase::Running)
