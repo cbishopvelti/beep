@@ -371,7 +371,7 @@ on the watch, and it says so if the watch hasn't the room, or if the watch didn'
 ### Running a test from the phone
 
 Open **Test** from the menu. The big ring is **Start**; under it are the test it will run
-(**Change** goes to Settings) and how it stands with the watch. Tap Start, put the phone
+(**Settings**, at the top right, or **Change** sets it) and how it stands with the watch. Tap Start, put the phone
 down where you can see it, and run. There are three rings: two thin ones and, inside them, a wide one. The outer one is the level, with a segment for each of its
 shuttles. The middle one is the shuttle you're running: it fills over one shuttle and drains over
 the next, turn about, reaching full or empty at each beep; the first shuttle of every level fills it. The innermost one is the whole test, a segment for
@@ -420,7 +420,7 @@ the result; **Resume** leaves it out. (In the result it takes watch app 0.0.35.)
 If you've scrolled the rings off the screen, **Pause** is at the foot of it. A test left paused for an
 hour ends by itself, and is kept. A watch app from before 0.0.33 can't pause, so its test goes on
 buzzing: the phone says so, and only Rejoin and Finish go on from there. When a test is over the page
-shows your result, with **See the result** and **New test**; leave the page, and it's a new test when
+shows your result, with **See the result**, **New test** and **Settings**; leave the page, and it's a new test when
 you come back.
 
 **In step with the watch** means the phone and the watch run the same test: Start on the phone

@@ -644,6 +644,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
 /// What a button round the rings does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Act {
+    Settings,
     Cancel,
     Pause,
     Delete,
@@ -654,18 +655,25 @@ pub(crate) enum Act {
     See,
 }
 
-/// The buttons in the corners round the rings (`ui/ring_buttons.rs`): none
-/// when ready (the rings are Start), Cancel in the countdown. Running, only
-/// Pause; paused, one a corner: Resume at the bottom left, on from where the
+/// The buttons in the corners round the rings (`ui/ring_buttons.rs`): only
+/// Settings when ready (the rings are Start), at the top right, where it is
+/// when done too (Chris, 1 Jan), Cancel in the countdown. Running, only Pause; paused, one a corner: Resume at the bottom left, on from where the
 /// test was paused, Rejoin in Pause's place, on from where it would be by now, each
 /// with the level and shuttle that is, and above them Finish, and Delete,
-/// which is held, not tapped (Chris, 29 Dec). Done, New test and See the
-/// result (`here`: it's on the phone).
+/// which is held, not tapped (Chris, 29 Dec). Done, See the result (`here`:
+/// it's on the phone) at the bottom left and New test at the bottom right,
+/// where it is without a result too (Chris, 1 Jan).
 pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
     use Corner::*;
     let enabled = |b: Button, enabled| Button { enabled, ..b };
+    let settings = || {
+        (
+            Act::Settings,
+            Button::new(TopRight, "Settings", Look::Plain),
+        )
+    };
     match (s.phase, &s.paused) {
-        (Phase::Ready, _) => Vec::new(),
+        (Phase::Ready, _) => vec![settings()],
         (Phase::Countdown, _) => {
             vec![(Act::Cancel, Button::new(BottomLeft, "Cancel", Look::Plain))]
         }
@@ -707,14 +715,18 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
             ]
         }
         (Phase::Done, _) if s.result.is_none() => {
-            vec![(Act::New, Button::new(BottomRight, "New test", Look::Main))]
+            vec![
+                settings(),
+                (Act::New, Button::new(BottomRight, "New test", Look::Main)),
+            ]
         }
         (Phase::Done, _) => vec![
-            (Act::New, Button::new(BottomLeft, "New test", Look::Plain)),
+            settings(),
             (
                 Act::See,
-                enabled(Button::new(BottomRight, "See the result", Look::Main), here),
+                enabled(Button::new(BottomLeft, "See the result", Look::Main), here),
             ),
+            (Act::New, Button::new(BottomRight, "New test", Look::Plain)),
         ],
     }
 }
@@ -728,6 +740,10 @@ fn act(app: &mut App, act: Act, s: &Snapshot) {
         Act::Resume => run::Input::Resume { rejoin: false },
         Act::Rejoin => run::Input::Resume { rejoin: true },
         Act::New => run::Input::New,
+        Act::Settings => {
+            app.open(Page::Settings);
+            return;
+        }
         Act::See => {
             if let Some(f) = s.result.as_ref().and_then(|r| r.f.clone()) {
                 app.open(Page::Result(f));
@@ -1839,7 +1855,7 @@ fn rings(
     }
     // The buttons, in the corners.
     let looks: Vec<Button> = buttons.iter().map(|(_, b)| b.clone()).collect();
-    let pressed = ring_buttons::show(
+    let (pressed, missed) = ring_buttons::show(
         ui,
         c,
         (half, top, d),
@@ -1854,8 +1870,8 @@ fn rings(
     (
         settled
             && s.phase == Phase::Ready
-            && response.clicked()
-            && response.interact_pointer_pos().is_none_or(on),
+            && (response.clicked() && response.interact_pointer_pos().is_none_or(on)
+                || missed.is_some_and(on)),
         pressed.and_then(|i| buttons.get(i)).map(|b| b.0),
         away,
     )
