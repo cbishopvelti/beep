@@ -380,12 +380,15 @@ fn with_log(app: &mut App, ui: &mut egui::Ui, log: &Log, f: &str) {
             );
             ui.add_space(4.0);
         } else {
-            chart::heart_rate(ui, &hr, &rows, end_s(log), 180.0);
-            ui.label(
-                RichText::new("bpm, with each level's number over it")
-                    .small()
-                    .weak(),
-            );
+            let zones = super::heart::chart_zones(ui, &app.view.heart);
+            chart::heart_rate(ui, &hr, &rows, end_s(log), 180.0, &zones);
+            let key = if zones.is_empty() {
+                "bpm, with each level's number over it"
+            } else {
+                "bpm, with each level's number over it and a dotted line where each heart \
+                 rate zone begins"
+            };
+            ui.label(RichText::new(key).small().weak());
         }
         ui.add_space(4.0);
         toggle::show(

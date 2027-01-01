@@ -1154,6 +1154,7 @@ fn graph(ui: &mut egui::Ui, s: &Snapshot, heart: &crate::heart::Heart, hr: &[(f6
             s.t.max(GRAPH_MIN_S),
             GRAPH_H,
             &color,
+            &[],
         );
     });
 }

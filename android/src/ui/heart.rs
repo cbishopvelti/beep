@@ -74,6 +74,19 @@ pub(crate) fn zone_color(ui: &egui::Ui, zone: u8) -> Color32 {
     }
 }
 
+/// Where each zone begins, for a heart rate chart's lines; none without a
+/// maximum in Settings.
+pub(crate) fn chart_zones(ui: &egui::Ui, heart: &Heart) -> Vec<super::chart::ZoneLine> {
+    (1_u8..)
+        .zip(heart.zone_starts().into_iter().flatten())
+        .map(|(zone, bpm)| super::chart::ZoneLine {
+            bpm,
+            name: format!("Z{zone}"),
+            color: zone_color(ui, zone),
+        })
+        .collect()
+}
+
 /// The rings' colours: "below zone 1", then each zone's own.
 const RING_ZONES: [Color32; 6] = [
     Color32::from_rgb(0x8a, 0x8f, 0x98),
