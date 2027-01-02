@@ -190,7 +190,7 @@ function showReady() {
   g.setFontAlign(0, -1).setFont("6x8", 2).drawString(bt.interval(settings.p) ? "Intervals" : onTm() ? "Treadmill" : "Beep Test", cx, R.y + 4);
   var iv = bt.interval(settings.p);
   g.setFont("Vector", iv ? 32 : 40).drawString(iv ? iv.n + " x " + fmtTime(iv.w) : settings.m + "m", cx, R.y + (iv ? 28 : 24));
-  g.setFont("6x8").drawString(iv ? "hard, " + fmtTime(iv.r) + " recovery after each" : fmtSpeeds(settings.p), cx, R.y + 64);
+  g.setFont("6x8").drawString(iv ? "hard, " + fmtTime(iv.r) + " recovery" : fmtSpeeds(settings.p), cx, R.y + 64);
   g.setFont("6x8", 2).drawString("Tap to start", cx, R.y + 80);
   var last = (storage.readJSON(HISTORY, 1) || [])[0];
   g.setFont("6x8");

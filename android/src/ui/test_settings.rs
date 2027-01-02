@@ -1011,6 +1011,11 @@ fn on_watch(ui: &mut egui::Ui, watch: &WatchState, set: &TestSettings, pending: 
         cd: false,
         ..pending
     }) {
+        let what = if p.intervals().is_some() {
+            what.replace("speeds", "intervals")
+        } else {
+            what
+        };
         not_on_watch(ui, &what);
     }
     ui.add(

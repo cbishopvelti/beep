@@ -811,7 +811,7 @@ test("intervals: the start screen, countdown, hard part, recovery, an extra one,
     const drawn = h.eval("DRAWN");
     for (const s of all) assert(drawn.includes(s), `${what}: ${s}: ${drawn}`);
   };
-  see("start", "Intervals", "4 x 4:00", "hard, 3:00 recovery after each");
+  see("start", "Intervals", "4 x 4:00", "hard, 3:00 recovery");
   tap(h);
   h.tx("DRAWN=[];drawRun()");
   see("countdown", "Get ready", "4 x 4:00 hard, 3:00 easy");
