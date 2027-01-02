@@ -6,12 +6,15 @@ defmodule BeepWeb.HeartPage do
   to show, and the test type filter (`BeepWeb.ResultsFilter`, its picks shared with Results and
   Graph) which types; another option puts the low-confidence readings back (the phone leaves them
   out too). The Levels toggle draws each test by level instead of by time, every level the same
-  width, so tests with different timings line up level by level. Picking a result in the key under the chart brings its line forward. The chart follows
+  width, so tests with different timings line up level by level. A dotted line marks where each heart rate
+  zone begins, from the maximum heart rate in the phone app's Settings, which the phone says as it
+  syncs (`Beep.Accounts.max_heart_rate/1`). Picking a result in the key under the chart brings its line forward. The chart follows
   the phones' syncs without a reload (`Beep.Results.channel/1`).
   """
 
   use Hologram.Page
 
+  alias Beep.Accounts
   alias Beep.Results
   alias BeepWeb.HeartChart
   alias BeepWeb.ResultsFilter
@@ -73,8 +76,17 @@ defmodule BeepWeb.HeartPage do
             <rect class="heart-band" x={band.x} y={@chart.plot.y} width={band.w} height={@chart.plot.h} fill="currentColor" fill-opacity="0.045" />
           {/for}
           {%for tick <- @chart.y_ticks}
-            <line x1={@chart.plot.x} x2={@chart.plot.x + @chart.plot.w} y1={tick.y} y2={tick.y} stroke="currentColor" stroke-opacity="0.12" />
+            {%if @chart.zones == []}
+              <line x1={@chart.plot.x} x2={@chart.plot.x + @chart.plot.w} y1={tick.y} y2={tick.y} stroke="currentColor" stroke-opacity="0.12" />
+            {/if}
             <text x={@chart.plot.x - 6} y={tick.y} dy="0.32em" text-anchor="end" font-size="11" fill="currentColor" fill-opacity="0.6">{tick.label}</text>
+          {/for}
+          {%for zone <- @chart.zones}
+            <g class={"heart-zone " <> zone_class(zone.zone)} id={"heart-zone-#{zone.zone}"}>
+              <line x1={@chart.plot.x} x2={@chart.plot.x + @chart.plot.w} y1={zone.y} y2={zone.y} stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="0 4" />
+              <text x={@chart.plot.x - 6} y={zone.y} dy="0.32em" text-anchor="end" font-size="11" fill="currentColor">{zone.bpm}</text>
+              <text x={@chart.plot.x + @chart.plot.w + 6} y={zone.y} dy="0.32em" font-size="11" fill="currentColor">{zone.name}</text>
+            </g>
           {/for}
           {%for tick <- @chart.x_ticks}
             {%if !@chart.by_level}
@@ -94,6 +106,9 @@ defmodule BeepWeb.HeartPage do
           {/for}
         </svg>
       </div>
+      {%if @chart.zones != []}
+        <p id="heart-zones" class="mt-2 text-sm text-base-content/70">The dotted lines are where each heart rate zone begins, from the maximum heart rate in the phone app's Settings.</p>
+      {/if}
       <ul id="heart-key" class="mt-3 divide-y divide-base-300">
         {%for line <- @chart.shown}
           <li>
@@ -220,7 +235,8 @@ defmodule BeepWeb.HeartPage do
       filter: filter,
       low: low,
       by_level: by_level,
-      colors: colors
+      colors: colors,
+      max_hr: Accounts.max_heart_rate(user_id)
     )
   end
 
@@ -234,6 +250,14 @@ defmodule BeepWeb.HeartPage do
   end
 
   defp whole(_), do: nil
+
+  # The zones' colours, the phone's (ui/heart.rs, zone_color), green and amber dark enough to read on
+  # a light page. These pages follow the system's theme, not data-theme, so `dark:` doesn't do it.
+  def zone_class(1), do: "text-[#7a8aa6]"
+  def zone_class(2), do: "text-[#4f7cff]"
+  def zone_class(3), do: "text-[#1a7338] [@media(prefers-color-scheme:dark)]:text-[#2eb85c]"
+  def zone_class(4), do: "text-[#8a5a00] [@media(prefers-color-scheme:dark)]:text-[#f0a820]"
+  def zone_class(_), do: "text-[#e04a4a]"
 
   def key_class(true),
     do: "flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-2 py-2 text-left bg-base-content/8"

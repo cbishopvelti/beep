@@ -386,19 +386,25 @@ pub fn sign_in_with_password(
 }
 
 /// A fresh sync token. [`Failure::Refused`]: the server no longer takes
-/// this phone's key (unlinked on the website).
-pub fn token(a: &Account) -> Outcome<Token> {
-    let v = post(
-        &a.server,
-        "/api/devices/token",
-        json!({"device_id": a.device_id, "device_key": a.device_key}),
-    )?;
+/// this phone's key (unlinked on the website). `max_hr` is the maximum heart
+/// rate in Settings, which the website's zones go by: none says nothing of
+/// it, and the server keeps what it has.
+pub fn token(a: &Account, max_hr: Option<u32>) -> Outcome<Token> {
+    let v = post(&a.server, "/api/devices/token", token_request(a, max_hr))?;
     let app = v.get("app").filter(|a| server_app(a).is_some()).cloned();
     Ok(Token {
         token: str_field(&v, "token")?,
         ws_url: str_field(&v, "ws_url")?,
         app,
     })
+}
+
+fn token_request(a: &Account, max_hr: Option<u32>) -> Value {
+    let mut body = json!({"device_id": a.device_id, "device_key": a.device_key});
+    if let Some(max) = max_hr {
+        body["max_heart_rate"] = json!(max);
+    }
+    body
 }
 
 // --- Updating the app from the server ------------------------------------
@@ -1321,7 +1327,7 @@ fn sync_as(store: &Store, acct: &Account) -> Result<Report, String> {
     report.up = push(store, &db, &acct.user_id).map_err(|e| e.to_string())?;
     let now = rows(&db).map_err(|e| e.to_string())?;
     Agreed::write(store, &now).map_err(|e| e.to_string())?;
-    let t = match token(acct) {
+    let t = match token(acct, crate::heart::load(store).max) {
         Ok(t) => t,
         Err(Failure::Refused(why)) => {
             signed_out_by_server(store, &why);
@@ -1355,7 +1361,8 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 static AGAIN: AtomicBool = AtomicBool::new(false);
 
 /// Syncs on a thread of its own in a moment, if the phone is signed in:
-/// the app opened, a pull to sync, a result came in or changed. Calls
+/// the app opened, a pull to sync, a result came in or changed, or the
+/// heart rates in Settings did. Calls
 /// while one is waiting or running make one more after it.
 pub fn sync_soon(store: &Arc<Store>) {
     if load(store).is_none() {
@@ -1751,6 +1758,20 @@ mod tests {
             late: None,
             tm: 0,
         }
+    }
+
+    #[test]
+    fn a_token_says_the_maximum_heart_rate_when_theres_one() {
+        let a = Account {
+            server: "http://127.0.0.1:9".into(),
+            device_id: "d".into(),
+            device_key: "k".into(),
+            user_id: ME,
+            email: "runner@example.com".into(),
+        };
+        let keys = json!({"device_id": "d", "device_key": "k"});
+        assert_eq!(token_request(&a, None), keys);
+        assert_eq!(token_request(&a, Some(185))["max_heart_rate"], 185);
     }
 
     fn score(level: u32, shuttle: u32) -> Option<Score> {

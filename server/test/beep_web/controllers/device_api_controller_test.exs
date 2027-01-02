@@ -67,4 +67,29 @@ defmodule BeepWeb.DeviceApiControllerTest do
              )
              |> json_response(200)
   end
+
+  test "a phone says its maximum heart rate with a token, and the last one said is kept" do
+    user = user_fixture()
+    {code, _} = Devices.start_code(user)
+    {:ok, %{device: device, key: key}} = Devices.sign_in_with_code(code, "Pixel")
+
+    token = fn said ->
+      params = Map.merge(%{"device_id" => device.id, "device_key" => key}, said)
+      # As the phone sends it, so a number stays one.
+      build_conn()
+      |> put_req_header("content-type", "application/json")
+      |> post(~p"/api/devices/token", Jason.encode!(params))
+      |> json_response(200)
+
+      Beep.Accounts.max_heart_rate(user.id)
+    end
+
+    assert token.(%{}) == nil
+    assert token.(%{"max_heart_rate" => 185}) == 185
+    # One that says nothing of it (none set, or an older app), or nothing it could be.
+    assert token.(%{}) == 185
+    assert token.(%{"max_heart_rate" => 900}) == 185
+    assert token.(%{"max_heart_rate" => "190"}) == 185
+    assert token.(%{"max_heart_rate" => 190}) == 190
+  end
 end

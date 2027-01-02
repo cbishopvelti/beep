@@ -10,6 +10,8 @@ defmodule Beep.Accounts.User do
     field :hashed_password, :string, redact: true
     field :confirmed_at, :utc_datetime
     field :authenticated_at, :utc_datetime, virtual: true
+    # From the phone app's Settings, bpm (Beep.Accounts.keep_max_heart_rate/2).
+    field :max_heart_rate, :integer
 
     timestamps(type: :utc_datetime)
   end

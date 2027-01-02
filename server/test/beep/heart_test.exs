@@ -155,4 +155,37 @@ defmodule Beep.HeartTest do
     [quick_line, slow_line] = HeartChart.build(Results.with_logs(user.id)).shown
     assert Enum.at(xs.(quick_line), 30) != Enum.at(xs.(slow_line), 60)
   end
+
+  test "the zones that begin within the chart, from the maximum heart rate" do
+    # As the phone has it: each zone's first whole heart rate is the first that rounds into it.
+    assert Enum.map(Heart.zones(190), fn {zone, bpm} -> {zone, ceil(bpm)} end) ==
+             [{1, 95}, {2, 114}, {3, 133}, {4, 152}, {5, 171}]
+
+    assert Heart.zones(nil) == []
+
+    user = user_fixture()
+    # 110 to 130 bpm: a chart from 100 to 140.
+    put(user, 1, log: log(10, 110))
+    results = Results.with_logs(user.id)
+
+    plain = HeartChart.build(results)
+    assert plain.zones == []
+    assert Enum.map(plain.y_ticks, & &1.label) == ~w(100 110 120 130 140)
+
+    chart = HeartChart.build(results, max_hr: 190)
+    assert [%{zone: 2, bpm: "114", name: "Z2"}, %{zone: 3, bpm: "133", name: "Z3"}] = chart.zones
+    # Up the side, highest zone highest, and room for the names beside the lines.
+    assert [z2, z3] = Enum.map(chart.zones, &String.to_float(&1.y))
+    assert z3 < z2
+    assert chart.plot.w < plain.plot.w
+  end
+
+  test "beside the zones' numbers, only the round ones past them" do
+    user = user_fixture()
+    # 86 to 196 bpm, so a number every 20, and all five zones (95 to 171) begin among them.
+    put(user, 1, log: log(55, 86))
+    chart = HeartChart.build(Results.with_logs(user.id), max_hr: 190)
+    assert length(chart.zones) == 5
+    assert Enum.map(chart.y_ticks, & &1.label) == ~w(80 180 200)
+  end
 end

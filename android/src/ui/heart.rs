@@ -35,6 +35,7 @@ use crate::platform;
 use crate::run::{Phase, Snapshot};
 use egui::{Color32, Pos2, RichText, Sense, Vec2};
 use std::f32::consts::TAU;
+use std::sync::Arc;
 
 /// The age, and the rates, the steppers start from when none is set.
 pub const FIRST_AGE: u32 = 30;
@@ -52,13 +53,15 @@ pub(crate) struct State {
 }
 
 impl State {
-    /// Saves what the steppers gathered, if anything.
-    pub fn flush(&mut self, app_error: &mut Option<String>, store: &crate::store::Store) {
+    /// Saves what the steppers gathered, if anything, and tells the server
+    /// (its zones go by the maximum).
+    pub fn flush(&mut self, app_error: &mut Option<String>, store: &Arc<crate::store::Store>) {
         if let Some(h) = self.draft.take() {
             if let Err(e) = heart::save(store, h) {
                 *app_error = Some(format!("Couldn't save your heart rate: {e}"));
             }
             platform::changed();
+            crate::server::sync_soon(store);
         }
     }
 }
@@ -721,6 +724,9 @@ pub(super) fn dialog(app: &mut App, ctx: &egui::Context) {
         // Shut any other way (the back key, a tap outside): kept, as "Keep".
         if let Err(e) = heart::answer(&app.store, s, take) {
             app.error = Some(format!("Couldn't save your heart rate: {e}"));
+        }
+        if take {
+            crate::server::sync_soon(&app.store);
         }
         app.dialog = None;
         app.view.suggest = None;
