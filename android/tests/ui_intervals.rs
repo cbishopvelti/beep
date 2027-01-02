@@ -70,6 +70,16 @@ fn finger(phase: egui::TouchPhase, at: egui::Pos2) -> Vec<egui::Event> {
     }
 }
 
+/// A finger lifted at `at`, where egui has the pointer still at `moved`, the
+/// last place it was said to move to.
+fn lifted(at: egui::Pos2, moved: egui::Pos2) -> Vec<egui::Event> {
+    let mut all = finger(egui::TouchPhase::End, moved);
+    if let egui::Event::Touch { pos, .. } = &mut all[0] {
+        *pos = at;
+    }
+    all
+}
+
 /// A finger on the wheel named `name`, still for `rest` frames, then moved
 /// by `by` points in `steps`, lifted in the same frame as the last.
 fn flick(h: &mut Harness<'_, App>, name: &str, by: f32, rest: usize, steps: usize) {
@@ -312,6 +322,33 @@ fn interval_training_is_set_run_and_kept() {
     type_into(&mut h, "Minutes", "15");
     click(&mut h, "Done");
     let work = 15 * 60;
+    // And one whose moves the phone never told of, but for where it went down
+    // and was lifted (`adb shell input swipe` on a slow emulator), or for one
+    // on the way.
+    for (on_the_way, frames) in [(0.0, 0), (0.0, 2), (0.4, 0), (0.4, 2)] {
+        click(&mut h, "Hard part, 15:00");
+        type_into(&mut h, "Minutes", "3");
+        let at = h.get_by_label("Minutes wheel").rect().center() + egui::vec2(0.0, 40.0);
+        let to = egui::vec2(0.0, -80.0);
+        let mut events = finger(egui::TouchPhase::Start, at);
+        if on_the_way > 0.0 {
+            events.extend(finger(egui::TouchPhase::Move, at + to * on_the_way));
+        }
+        h.input_mut().events.extend(events);
+        for _ in 0..frames {
+            h.step();
+        }
+        let events = lifted(at + to, at + to * on_the_way);
+        h.input_mut().events.extend(events);
+        h.step();
+        h.run_steps(60);
+        click(&mut h, "Done");
+        let rows = p().intervals().unwrap().work / 60 - 3;
+        assert!(rows >= 6, "{rows} rows, {on_the_way} {frames}");
+        click(&mut h, &format!("Hard part, {}:00", rows + 3));
+        type_into(&mut h, "Minutes", "15");
+        click(&mut h, "Done");
+    }
     click(&mut h, "Hard part, 15:00");
     // But not from a finger that stopped before it was lifted.
     turn(&mut h, "Minutes wheel", 80.0);

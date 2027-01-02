@@ -499,19 +499,37 @@ enum Finger {
     Up,
 }
 
-/// What `events` have of a finger, in order, and where.
+/// What `events` have of a finger, in order, and where. It's lifted where its
+/// own event says: egui has that at the last place it moved to, which a quick
+/// flick on a slow phone may be well past, or never have said.
 fn fingers(events: &[egui::Event]) -> Vec<(Finger, Pos2)> {
-    let one = |e: &egui::Event| match *e {
-        egui::Event::PointerMoved(pos) => Some((Finger::Moved, pos)),
-        egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            ..
-        } => Some((if pressed { Finger::Down } else { Finger::Up }, pos)),
-        _ => None,
-    };
-    events.iter().filter_map(one).collect()
+    let mut all = Vec::new();
+    let mut end = None;
+    for e in events {
+        let ended = end.take();
+        match *e {
+            // (The button's event comes right after, for the finger that's
+            // the pointer.)
+            egui::Event::Touch {
+                phase: egui::TouchPhase::End,
+                pos,
+                ..
+            } => end = Some(pos),
+            egui::Event::PointerMoved(pos) => all.push((Finger::Moved, pos)),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                ..
+            } => all.push(if pressed {
+                (Finger::Down, pos)
+            } else {
+                (Finger::Up, ended.unwrap_or(pos))
+            }),
+            _ => {}
+        }
+    }
+    all
 }
 
 /// How fast a finger went along `trail`, points a second: one that came and
