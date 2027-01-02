@@ -9,7 +9,9 @@
     g.reset().clearRect(x, y, x + 29, y + 23);
     g.setFont("6x8").setFontAlign(0, -1);
     // in the countdown, the seconds to the start
-    g.drawString(s.t < 0 ? "in " + Math.ceil(-s.t) : s.level + "." + (s.shuttle + 1), x + 15, y + 3);
+    // (intervals: the time left in the hard part or the recovery)
+    var c = Math.ceil(s.left), m = Math.floor(c / 60);
+    g.drawString(s.t < 0 ? "in " + Math.ceil(-s.t) : s.iv ? m + ":" + ("0" + (c - m * 60)).slice(-2) : s.level + "." + (s.shuttle + 1), x + 15, y + 3);
     // little heart
     g.setColor(g.theme.dark ? "#f44" : "#c00");
     g.fillCircle(x + 3, y + 15, 2).fillCircle(x + 7, y + 15, 2).fillPoly([x + 1, y + 16, x + 9, y + 16, x + 5, y + 20]);

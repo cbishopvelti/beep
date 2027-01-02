@@ -56,7 +56,7 @@ test("button on the start screen opens the menu and never starts a test", async 
   await open(h);
   press(h, 150);
   assert.eq(h.eval("view"), "menu");
-  assert.eq(menuItems(h), ["Start test", "Course", "Speeds", "Alternating", "GPS speed", "Treadmill", "Auto stop", "Count late", "Countdown", "Results", "Exit"]);
+  assert.eq(menuItems(h), ["Start test", "Intervals", "Course", "Speeds", "Alternating", "GPS speed", "Treadmill", "Auto stop", "Count late", "Countdown", "Results", "Exit"]);
   assert(!h.eval(`${BT}.active()`));
   assert.eq(h.eval("MENU.Course.format(MENU.Course.value)"), "20m");
   assert.eq(h.eval("MENU.Course.max"), 1, "only 20m and 15m");
@@ -218,18 +218,18 @@ test("Auto stop: Warn only and Count late in the test, remembered and passed to 
 test("the menu: Auto stop and Count late hidden on a treadmill, Count late with Auto stop off; built again as they change, and when the phone changes a setting", async h => {
   await open(h);
   press(h, 150);
-  const items = ["Start test", "Course", "Speeds", "Alternating", "GPS speed", "Treadmill"];
+  const items = ["Start test", "Intervals", "Course", "Speeds", "Alternating", "GPS speed", "Treadmill"];
   h.tx('MENU["Auto stop"].onchange(0)');
   await h.wait(100);
   assert.eq(menuItems(h), items.concat(["Auto stop", "Countdown", "Results", "Exit"]), "no Count late with Auto stop off");
-  assert.eq(h.eval("MENU[''].selected"), 6, "Auto stop still chosen");
+  assert.eq(h.eval("MENU[''].selected"), 7, "Auto stop still chosen");
   h.tx('MENU["Auto stop"].onchange(3)');
   await h.wait(100);
   assert.eq(menuItems(h), items.concat(["Auto stop", "Count late", "Countdown", "Results", "Exit"]));
   h.tx('MENU.Treadmill.onchange(true)');
   await h.wait(100);
   assert.eq(menuItems(h), items.concat(["Countdown", "Results", "Exit"]), "nothing to see turns on a treadmill");
-  assert.eq(h.eval("MENU[''].selected"), 5, "Treadmill still chosen");
+  assert.eq(h.eval("MENU[''].selected"), 6, "Treadmill still chosen");
   // the phone turns it off: the menu shows it at once
   await h.connect();
   await h.gb({ t: "beeptest-set", tm: 6, m: 15 });
@@ -775,6 +775,71 @@ test("alternating levels: the start screen, a step back and the next level on th
   h.tx("drawRun()");
   drawn = h.eval("DRAWN");
   assert(drawn.some(s => /^NEXT 9\.0km\/h /.test(s)), "treadmill: " + drawn);
+  assert.eq(h.errors, []);
+});
+
+// ---------- interval training ----------
+
+test("menu: Intervals takes the place of Course, Speeds and what goes with them, and gives them back", async h => {
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:15,p:"a2x50:3"})');
+  await open(h);
+  press(h, 150);
+  assert.eq(h.eval("MENU.Intervals.value"), false);
+  h.tx("MENU.Intervals.onchange(true)");
+  await h.wait(100);
+  assert.eq(menuItems(h), ["Start test", "Intervals", "GPS speed", "Countdown", "Results", "Exit"]);
+  assert.eq([h.eval("MENU.Intervals.value"), h.eval("MENU[''].selected"), h.eval("settings.p")], [true, 1, "i4x240x180"]);
+  h.tx("MENU.Intervals.onchange(false)");
+  await h.wait(100);
+  assert.eq([h.eval("settings.p"), h.eval("settings.m"), h.eval("MENU.Course.value")], ["a2x50:3", 15, 1]);
+  // the phone's own are the ones it turns on
+  await h.connect();
+  await h.gb({ t: "beeptest-set", p: "i4x480x180" });
+  await h.gb({ t: "beeptest-set", p: 0 });
+  await h.wait(100);
+  h.tx("MENU.Intervals.onchange(true)");
+  assert.eq(h.eval("settings.p"), "i4x480x180");
+  assert.eq(h.errors, []);
+});
+
+test("intervals: the start screen, countdown, hard part, recovery, an extra one, the result and Results", async h => {
+  h.tx('require("Storage").writeJSON("beeptest.settings.json",{m:20,p:"i4x240x180"})');
+  await open(h);
+  spyDraw(h);
+  h.tx("showReady()");
+  const see = (what, ...all) => {
+    const drawn = h.eval("DRAWN");
+    for (const s of all) assert(drawn.includes(s), `${what}: ${s}: ${drawn}`);
+  };
+  see("start", "Intervals", "4 x 4:00", "hard, 3:00 recovery after each");
+  tap(h);
+  h.tx("DRAWN=[];drawRun()");
+  see("countdown", "Get ready", "4 x 4:00 hard, 3:00 easy");
+  h.tx(`${BT}.cancel()`);
+  const at = async secs => {
+    startAgo(h, 20, secs, { p: '"i4x240x180"' });
+    await open(h);
+    spyDraw(h);
+    h.tx("drawRun()");
+  };
+  await at(420 + 29.5);
+  see("hard", "2 of 4", "HARD");
+  assert(h.eval("DRAWN").some(s => /^3:(31|30|29|28)$/.test(s)), "time left: " + h.eval("DRAWN"));
+  h.tx(`${BT}.cancel()`);
+  await at(420 + 250);
+  see("recovery", "2 of 4", "RECOVER");
+  h.tx(`${BT}.cancel()`);
+  await at(4 * 420 + 250);
+  see("extra", "Extra 5", "RECOVER");
+  press(h, 150);
+  h.tx('DRAWN=[];MENU["Stop & save"]()');
+  see("result", "5", "intervals done", "4 x 4:00 hard, 3:00 easy");
+  assert(!h.eval("DRAWN").some(s => /\dm\b/.test(s)), "no course or distance: " + h.eval("DRAWN"));
+  tap(h);
+  press(h, 150);
+  h.tx("MENU.Results()");
+  assert(/ intervals 5$/.test(menuItems(h)[0]), menuItems(h)[0]);
+  assert(h.eval('g.setFont("6x8").stringWidth(fmtSpeeds("i20x360x180"))') <= 176, "fits");
   assert.eq(h.errors, []);
 });
 

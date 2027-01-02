@@ -176,8 +176,19 @@ defmodule BeepWeb.HeartChart do
         []
 
       {starts, {stop_t, stop_level, stop_shuttle}} ->
-        stop = TestType.level_position(m, stop_level, stop_shuttle, p)
         {last_level, last_t} = List.last(starts)
+
+        # (An interval's hard part and recovery aren't as long as each other: how far into the
+        # last one it stopped goes by the time the one before took.)
+        stop =
+          case {p, Enum.take(starts, -2)} do
+            {{:intervals, _, _, _}, [{_, t0}, {_, t1}]} when t1 > t0 ->
+              last_level + min((stop_t - last_t) / (t1 - t0), 1.0)
+
+            _ ->
+              TestType.level_position(m, stop_level, stop_shuttle, p)
+          end
+
         # A last level with no shuttle run still gets a sliver, so its readings have room.
         last = {last_level, last_t, stop_t, max(stop, last_level + 0.02)}
 

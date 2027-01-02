@@ -254,7 +254,9 @@ pub(crate) type DayBests =
 /// furthest distance, as the best of them all is (`Store::bests`).
 pub(crate) fn day_bests(results: &[TestResult]) -> DayBests {
     let mut best: BTreeMap<_, BTreeMap<_, &crate::store::Entry>> = BTreeMap::new();
-    for e in results.iter().map(|r| &r.entry) {
+    // (Interval training has no score, so no best.)
+    let scored = |e: &&crate::store::Entry| e.p.intervals().is_none();
+    for e in results.iter().map(|r| &r.entry).filter(scored) {
         let Some(day) = crate::health::local_day(e.t.div_euclid(1000)) else {
             continue;
         };

@@ -34,7 +34,7 @@ use beep_android::link::{self, Ended, HISTORY, Hist, Live, LiveRun, State, Watch
 use beep_android::run::{self, Phase, WatchLine};
 use beep_android::store::{Edited, Entry, LogState, Store, Tombstone};
 use beep_android::sync::{Engine, Input, Progress};
-use beep_android::tables::{Prog, Score};
+use beep_android::tables::{Intervals, Prog, Score};
 use beep_android::watch_app::{self, CLEAR, CLEAR_MS, Update, Updater};
 use std::path::{Path, PathBuf};
 
@@ -124,6 +124,7 @@ fn phone_lines() -> String {
         link::set_line(Some(15), Some(false), Some(Prog::POLICE)),
         link::set_line(Some(15), None, Some(Prog::POLICE_DOC)),
         link::set_line(Some(20), None, Some(Prog::Preset(4))),
+        link::set_line(None, None, Some(Prog::Intervals(Intervals::default()))),
         link::set_line(Some(18), Some(false), Some(table(T21))),
         link::set_line(Some(20), None, Some(table(T3))),
         // Auto stop off, then after 3 late (the tests below run with it).
@@ -456,7 +457,7 @@ fn check_exchange_stored(store: &Store, events: &[Input]) {
     assert_eq!(
         (w.version.as_deref(), w.m, w.gps, w.run, w.miss, w.tm),
         (
-            Some("0.0.36"),
+            Some("0.0.37"),
             Some(15),
             Some(true),
             None,

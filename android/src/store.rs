@@ -94,7 +94,7 @@
 
 use crate::beeplog;
 use crate::link::{self, Hist};
-use crate::tables::{self, Alt, Point, Prog, Score};
+use crate::tables::{self, Alt, Intervals, Point, Prog, Score};
 use crate::targets::Target;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -146,9 +146,24 @@ pub struct Entry {
 /// them apart: a result compares only with its own type's.
 pub type Kind = (u32, Prog, u32);
 
+/// Interval training's test type ([`Entry::kind`]).
+pub const INTERVALS: Kind = (
+    20,
+    Prog::Intervals(Intervals {
+        sets: 4,
+        work: 240,
+        rest: 180,
+    }),
+    0,
+);
+
 impl Entry {
-    /// Its test type.
+    /// Its test type. Interval training is one type, however many and
+    /// however long they were: it has no score to compare.
     pub fn kind(&self) -> Kind {
+        if self.p.intervals().is_some() {
+            return INTERVALS;
+        }
         (self.m, self.p, link::tm_kind(self.tm))
     }
 
@@ -168,10 +183,24 @@ impl Entry {
     }
 
     /// The result as `level.shuttle`, "9.4", or "7.10+3" stopped 3 shuttles
-    /// into the step back after level 7 ([`Point::text`]).
+    /// into the step back after level 7 ([`Point::text`]). Interval
+    /// training, how many were run: "4 intervals".
     pub fn score_text(&self) -> String {
+        if let Some(n) = self.intervals_done() {
+            return format!("{n} interval{}", if n == 1 { "" } else { "s" });
+        }
         self.point()
             .text(&tables::shuttles(self.m, self.p), self.p.alt())
+    }
+
+    /// How many intervals were run to the end of their hard part, when it
+    /// is interval training.
+    pub fn intervals_done(&self) -> Option<u32> {
+        self.p.intervals()?;
+        Some(Intervals::done(Score {
+            level: self.l,
+            shuttle: self.s,
+        }))
     }
 
     /// Shuttles completed in all (`crate::tables::total_shuttles`).
@@ -501,7 +530,7 @@ impl Merged {
 }
 
 /// What the watch last said in a `state` event, kept in `watch.json`
-/// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`, `alt`,
+/// (keys `version`, `m`, `gps`, `p`, `live`, `presets`, `police`, `table`, `alt`, `iv`,
 /// `edit`, `shift`, `pause`, `miss`, `tm`, `mt`, `mw`, `cd`, `sn`, `bat`, `chg`, `run`, `heard`). All `None` (`live` false, `presets` 0) until it has said
 /// anything; `p` stays `None` while
 /// the watch's app has no Speeds setting (its `state` has no `p`).
@@ -532,6 +561,9 @@ pub struct WatchState {
     /// 0.0.27 on), with a step back this long at most, percent
     /// (`altmax`): the phone may send it them. 0 for none.
     pub alt: u8,
+    /// Its last `state` said it runs interval training (`iv` `"1"`, 0.0.37
+    /// on): the phone may send it them.
+    pub iv: bool,
     /// Its last `state` said it keeps a score edited on the phone (`edit`
     /// `"1"`, 0.0.11 on): the phone may send it `beeptest-edit`.
     pub edit: bool,
@@ -586,6 +618,7 @@ impl WatchState {
             presets: self.presets,
             table: self.table,
             alt: self.alt,
+            iv: self.iv,
         }
     }
 }
@@ -606,6 +639,14 @@ pub struct TestSettings {
     /// first). The phone's alone (the watch has what `p` says). In
     /// `test.json` as `"alt"`, `"2x50"`.
     pub alt: Alt,
+    /// The intervals [`TestSettings::p`] is, or was last: what Settings'
+    /// Interval training switch turns on ([`Intervals::default`] at first).
+    /// The phone's alone. In `test.json` as `"iv"`, `"i4x240x180"`.
+    pub iv: Intervals,
+    /// The speeds [`TestSettings::p`] is, or was before interval training:
+    /// what the switch turned off goes back to. In `test.json` as
+    /// `"speeds"`.
+    pub speeds: Prog,
     /// The watch records GPS speed.
     pub gps: bool,
     /// Beep on the phone (Settings' switch, on by default; the phone's
@@ -683,7 +724,13 @@ impl TestSettings {
     /// a target is reached or the personal best passed. It gets its voice
     /// ready for one then.
     pub fn speaks(&self) -> bool {
-        self.say.any() || self.says_reached()
+        self.say.any() || self.says_reached() || self.coaches()
+    }
+
+    /// Interval training says each part as it starts, and to go faster or
+    /// ease off (`crate::run`).
+    pub fn coaches(&self) -> bool {
+        self.say.coach && self.p.intervals().is_some()
     }
 
     /// The targets the test just completed, and a personal best passed,
@@ -711,6 +758,8 @@ impl Default for TestSettings {
             m: 20,
             p: Prog::STANDARD,
             alt: Alt::default(),
+            iv: Intervals::default(),
+            speeds: Prog::STANDARD,
             gps: false,
             beep: true,
             ring: RingLevels::default(),
@@ -746,6 +795,10 @@ pub struct Say {
     /// (`crate::run::Reached::words`), with the bell. In
     /// `test.json`'s `"say"` as `"role"`.
     pub role: bool,
+    /// Interval training's "Spoken prompts": each hard part and recovery as
+    /// it starts, and going faster or easing off to keep the heart rate in
+    /// its range. In `test.json`'s `"say"` as `"coach"`.
+    pub coach: bool,
 }
 
 impl Default for Say {
@@ -755,6 +808,7 @@ impl Default for Say {
             speed: true,
             bpm: true,
             role: true,
+            coach: true,
         }
     }
 }
@@ -767,7 +821,7 @@ impl Say {
 
     /// As `test.json` has it.
     pub fn json(self) -> Value {
-        json!({"level": self.level, "speed": self.speed, "bpm": self.bpm, "role": self.role})
+        json!({"level": self.level, "speed": self.speed, "bpm": self.bpm, "role": self.role, "coach": self.coach})
     }
 
     /// From `test.json`'s value: each part that isn't true or false is on.
@@ -778,6 +832,7 @@ impl Say {
             speed: on("speed"),
             bpm: on("bpm"),
             role: on("role"),
+            coach: on("coach"),
         }
     }
 }
@@ -1204,6 +1259,10 @@ impl Store {
         for r in self.data().results {
             let e = r.shown(LogState::Missing).entry;
             let key = e.kind();
+            // (Interval training has no score, so no best.)
+            if key == INTERVALS {
+                continue;
+            }
             let better = best.get(&key).is_none_or(|b| {
                 (e.d, std::cmp::Reverse((e.t, &e.f))) > (b.d, std::cmp::Reverse((b.t, &b.f)))
             });
@@ -1676,6 +1735,7 @@ impl Store {
                     .and_then(|n| u8::try_from(n).ok())
                     .unwrap_or(0),
             },
+            iv: v.get("iv").and_then(Value::as_bool).unwrap_or(false),
             edit: v.get("edit").and_then(Value::as_bool).unwrap_or(false),
             shift: v.get("shift").and_then(Value::as_bool).unwrap_or(false),
             pause: v.get("pause").and_then(Value::as_bool).unwrap_or(false),
@@ -1733,6 +1793,7 @@ impl Store {
             );
             put("table", state.table.then_some(Value::from(true)));
             put("alt", (state.alt > 0).then_some(Value::from(state.alt)));
+            put("iv", state.iv.then_some(Value::from(true)));
             put("edit", state.edit.then_some(Value::from(true)));
             put("shift", state.shift.then_some(Value::from(true)));
             put("pause", state.pause.then_some(Value::from(true)));
@@ -1858,6 +1919,19 @@ impl Store {
                 .alt()
                 .or_else(|| v.get("alt").and_then(Value::as_str).and_then(Alt::parse))
                 .unwrap_or_default(),
+            iv: p
+                .intervals()
+                .or_else(|| {
+                    v.get("iv")
+                        .and_then(Value::as_str)
+                        .and_then(Intervals::parse)
+                })
+                .unwrap_or_default(),
+            speeds: Some(p)
+                .filter(|p| p.intervals().is_none())
+                .or_else(|| v.get("speeds").and_then(Prog::from_json))
+                .filter(|p| p.intervals().is_none())
+                .unwrap_or(d.speeds),
             gps: v.get("gps").and_then(Value::as_bool).unwrap_or(d.gps),
             beep: v.get("beep").and_then(Value::as_bool).unwrap_or(d.beep),
             ring: v
@@ -1912,6 +1986,13 @@ impl Store {
             o.insert("m".into(), tables::course_for(s.m, s.p).into());
             o.insert("p".into(), s.p.json());
             o.insert("alt".into(), s.p.alt().unwrap_or(s.alt).text().into());
+            o.insert("iv".into(), s.p.intervals().unwrap_or(s.iv).text().into());
+            let speeds = if s.p.intervals().is_some() {
+                s.speeds
+            } else {
+                s.p
+            };
+            o.insert("speeds".into(), speeds.json());
             o.insert("gps".into(), s.gps.into());
             o.insert("beep".into(), s.beep.into());
             o.insert("ring".into(), s.ring.json());
@@ -2378,6 +2459,7 @@ mod tests {
             presets: 0,
             table: false,
             alt: 0,
+            iv: false,
             edit: true,
             shift: true,
             pause: true,
@@ -3015,6 +3097,8 @@ mod tests {
             m: 18,
             p: Prog::custom(8.5, 0.25).unwrap(),
             alt: Alt::new(3, 40).unwrap(),
+            iv: Intervals::new(5, 480, 120).unwrap(),
+            speeds: Prog::custom(8.5, 0.25).unwrap(),
             gps: true,
             beep: false,
             ring: RingLevels::Best,
@@ -3028,6 +3112,7 @@ mod tests {
                 speed: true,
                 bpm: false,
                 role: false,
+                coach: false,
             },
             tm: 0,
         };
@@ -3044,6 +3129,17 @@ mod tests {
         assert_eq!(store.test_settings_pending(), (s.clone(), pending));
         assert_eq!(store.test_settings(), s);
         assert!(pending.any() && !Pending::default().any());
+        // Interval training keeps the speeds it took the place of, and
+        // its own once it's off.
+        let mut iv = s.clone();
+        iv.p = Prog::Intervals(Intervals::new(4, 480, 180).unwrap());
+        store.save_test_settings(&iv, pending).unwrap();
+        let back = store.test_settings();
+        assert_eq!((back.p, back.speeds), (iv.p, s.p));
+        assert_eq!(Prog::Intervals(back.iv), iv.p);
+        let off = TestSettings { p: s.p, ..back };
+        store.save_test_settings(&off, pending).unwrap();
+        assert_eq!(Prog::Intervals(store.test_settings().iv), iv.p);
         // The police test is saved on 15 m, whatever course it's given.
         let police = TestSettings {
             m: 20,
@@ -3144,6 +3240,7 @@ mod tests {
             for roles in [false, true, false, true] {
                 let set = TestSettings {
                     p,
+                    speeds: p,
                     roles,
                     ..s.clone()
                 };
@@ -3244,6 +3341,7 @@ mod tests {
             speed: false,
             bpm: false,
             role: false,
+            coach: false,
         };
         assert!(!off.any());
         for say in [
@@ -3258,6 +3356,7 @@ mod tests {
             Say { bpm: false, ..all },
             Say { role: false, ..all },
             Say { role: true, ..off },
+            Say { coach: true, ..off },
             off,
             all,
         ] {
@@ -3279,14 +3378,14 @@ mod tests {
         assert_eq!(
             (&raw["say"], &raw["bell"]),
             (
-                &json!({"level": false, "speed": false, "bpm": false, "role": false}),
+                &json!({"level": false, "speed": false, "bpm": false, "role": false, "coach": false}),
                 &json!(false)
             )
         );
         // A part that isn't true or false is on; the others as they are.
         for (bad, want) in [
             (
-                r#""say":{"level":0,"speed":false,"bpm":false,"role":false}"#,
+                r#""say":{"level":0,"speed":false,"bpm":false,"role":false,"coach":false}"#,
                 Say { level: true, ..off },
             ),
             (
@@ -3294,12 +3393,12 @@ mod tests {
                 Say { bpm: false, ..all },
             ),
             (
-                r#""say":{"level":false,"speed":false,"bpm":null,"role":false}"#,
+                r#""say":{"level":false,"speed":false,"bpm":null,"role":false,"coach":false}"#,
                 Say { bpm: true, ..off },
             ),
             // A file from before Say each role reached: on.
             (
-                r#""say":{"level":false,"speed":false,"bpm":false}"#,
+                r#""say":{"level":false,"speed":false,"bpm":false,"coach":false}"#,
                 Say { role: true, ..off },
             ),
             (r#""say":{"role":"no"}"#, all),

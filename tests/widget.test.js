@@ -18,6 +18,15 @@ test("on the clock during a test: level.shuttle and heart rate", async h => {
   assert(drawn.includes("6.3") && drawn.includes("152"), "widget text: " + drawn);
 });
 
+test("on the clock during intervals: the time left in the part", async h => {
+  startAgo(h, 20, 420 + 240 + 110, { p: '"i4x240x180"' });
+  await h.load();
+  spyDraw(h);
+  await h.wait(1100);
+  const drawn = h.eval("DRAWN");
+  assert(drawn.some(s => /^1:(10|0\d)$/.test(s)), "widget text: " + drawn);
+});
+
 test("on the clock during a custom table's last level: 21.98 fits it", async h => {
   const T = JSON.stringify(TABLES.T21);
   startAgo(h, 18, timeAt(h, 18, 21, 97, T) + 1, { p: T });

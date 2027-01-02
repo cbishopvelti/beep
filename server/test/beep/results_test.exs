@@ -118,6 +118,18 @@ defmodule Beep.ResultsTest do
     assert stopped.(43, 5, 0, 0) == "5.0"
   end
 
+  test "interval training has intervals, not a score, and no course or distance" do
+    user = user_fixture()
+    Results.put(user.id, %{@entry | "p" => "i4x240x180", "l" => 4, "s" => 1, "d" => 0})
+    assert [r] = Results.list(user.id)
+
+    assert {r.score, r.speeds, r.course, r.distance} ==
+             {"4 intervals", "4 × 4:00 hard, 3:00 recovery", nil, nil}
+
+    assert BeepWeb.ResultsPage.test(r) == "4 × 4:00 hard, 3:00 recovery"
+    refute BeepWeb.ResultsPage.facts(r) =~ " m "
+  end
+
   test "alternating levels are said after their speeds" do
     for {p, words} <- [
           {"a2x50:0", "8.0, 9.0, 9.5... km/h · alternating (2 back, 50%)"},

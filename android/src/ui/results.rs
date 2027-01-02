@@ -27,7 +27,7 @@ use super::{App, Page, card, chart, chip, medium, status};
 use crate::health;
 use crate::link;
 use crate::platform;
-use crate::store::{Kind, LogState, TestResult};
+use crate::store::{INTERVALS, Kind, LogState, TestResult};
 use crate::sync::{Input, Progress};
 use crate::tables::{Alt, Prog};
 use egui::{Frame, Margin, RichText};
@@ -39,7 +39,7 @@ const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 pub(crate) struct CardText {
     /// "Sat 28 Nov, 14:05" (with the year when it isn't this year's).
     pub when: String,
-    /// "20 m".
+    /// "20 m"; empty in interval training, which has none.
     pub course: String,
     /// "Treadmill (braking, air)", for a test run on one, on a line of its
     /// own (beside the score it runs past the card on a narrow phone).
@@ -57,6 +57,13 @@ pub(crate) struct CardText {
     pub edited: Option<String>,
     /// The start of its note, when it has one ([`note_line`]).
     pub note: Option<String>,
+}
+
+impl CardText {
+    /// The course after the score: "on 20 m".
+    pub fn on(&self) -> Option<String> {
+        (!self.course.is_empty()).then(|| format!("on {}", self.course))
+    }
 }
 
 /// The most of a note a card shows, in characters.
@@ -159,14 +166,23 @@ pub(crate) const ON_PHONE: &str = "📱 Run on the phone, no heart rate";
 /// What the card for `r` says, at `now_s`.
 pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
     let e = &r.entry;
+    let intervals = e.p.intervals().is_some();
     CardText {
         when: when(e.t, now_s),
-        course: format!("{} m", e.m),
+        course: if intervals {
+            String::new()
+        } else {
+            format!("{} m", e.m)
+        },
         treadmill: treadmill_label(e.tm),
         score: e.score_text(),
         facts: format!(
-            "{} m · {} · {}",
-            e.d,
+            "{}{} · {}",
+            if intervals {
+                String::new()
+            } else {
+                format!("{} m · ", e.d)
+            },
             super::duration(f64::from(e.dur)),
             if e.on_phone() {
                 ON_PHONE.to_string()
@@ -209,7 +225,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let filter = app.results.filter.clone();
     let shows = |r: &TestResult| shows(&filter, r.entry.kind());
-    if app.view.results.iter().filter(|r| shows(r)).count() >= 2 {
+    let charted = |r: &&TestResult| shows(r) && r.entry.kind() != INTERVALS;
+    if app.view.results.iter().filter(charted).count() >= 2 {
         let mut series = chart::progress_series(&app.view.results);
         series.retain(|s| self::shows(&filter, s.kind()));
         let mut expand = false;
@@ -315,11 +332,14 @@ pub(crate) fn shows(filter: &[Kind], k: Kind) -> bool {
 /// The test types in `results`, a course, speed progression and
 /// treadmill setting each (as the chart's colours and Best: a result
 /// compares only with its own type's), in the chart's order (20 m first,
-/// the standard speeds first, between two lines before a treadmill).
+/// the standard speeds first, between two lines before a treadmill); then
+/// interval training, which isn't on the chart.
 pub(crate) fn test_types(results: &[TestResult]) -> Vec<Kind> {
+    let intervals = results.iter().any(|r| r.entry.kind() == INTERVALS);
     chart::progress_series(results)
         .into_iter()
         .map(|s| s.kind())
+        .chain(intervals.then_some(INTERVALS))
         .collect()
 }
 
@@ -333,6 +353,9 @@ pub(crate) fn test_types(results: &[TestResult]) -> Vec<Kind> {
 /// [`treadmill_short`], "20 m · Treadmill" (as it's set at first),
 /// "20 m · Treadmill (air)", "20 m · Treadmill 2.0%".
 pub(crate) fn type_label((m, p, tm): Kind) -> String {
+    if p.intervals().is_some() {
+        return "Intervals".into();
+    }
     let speeds = p.base();
     let mut course = if speeds == Prog::POLICE_DOC {
         "UK police (printed)".into()
@@ -397,12 +420,13 @@ pub(super) fn type_filter(
             tapped = Some(Tap::All);
         }
         for &k in types {
-            let text = type_label(k);
-            let dot = colors
-                .iter()
-                .find(|c| c.0 == k)
-                .map_or(chart::PALETTE[0], |c| c.1);
-            if chip::choice_dot(ui, &text, on.contains(&k), chip::FILTER, dot).clicked() {
+            let (text, lit) = (type_label(k), on.contains(&k));
+            // (Interval training has no dots on the chart.)
+            let chip = match colors.iter().find(|c| c.0 == k) {
+                Some(&(_, dot)) => chip::choice_dot(ui, &text, lit, chip::FILTER, dot),
+                None => chip::choice(ui, &text, lit, chip::FILTER),
+            };
+            if chip.clicked() {
                 tapped = Some(Tap::Type(k));
             }
         }
@@ -470,7 +494,9 @@ pub(super) fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i6
         ui.horizontal(|ui| {
             ui.label(RichText::new(&text.score).font(medium(34.0)).strong());
             ui.add_space(2.0);
-            ui.label(RichText::new(format!("on {}", text.course)).weak());
+            if let Some(on) = text.on() {
+                ui.label(RichText::new(on).weak());
+            }
         });
         if let Some(edited) = &text.edited {
             ui.label(RichText::new(edited).small().weak());
@@ -496,17 +522,20 @@ pub(super) fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i6
             egui::WidgetType::Button,
             true,
             format!(
-                "Result {}{} on {}{}, {}",
+                "Result {}{}{}{}, {}",
                 text.score,
                 if text.edited.is_some() {
                     " (edited)"
                 } else {
                     ""
                 },
-                text.course,
+                text.on().map(|on| format!(" {on}")).unwrap_or_default(),
                 text.speeds
                     .as_ref()
-                    .map(|speeds| format!(" at {speeds}"))
+                    .map(|speeds| match text.on() {
+                        Some(_) => format!(" at {speeds}"),
+                        None => format!(" ({speeds})"),
+                    })
                     .unwrap_or_default(),
                 text.when
             ),

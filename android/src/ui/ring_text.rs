@@ -86,7 +86,7 @@
 //! [`paint`], [`paint_spokes`] and [`paint_glyphs`].
 
 use crate::run::{Phase, Snapshot};
-use crate::tables::{self, Alt, Point, Score};
+use crate::tables::{self, Alt, Intervals, Point, Score};
 use crate::targets::Label;
 use egui::{Color32, FontId, Pos2, Rect, Vec2};
 use std::f32::consts::{PI, TAU};
@@ -154,6 +154,9 @@ pub struct Segments {
     pub n: u32,
     pub gap: f32,
     pub alt: Option<Alt>,
+    /// Of an interval's two parts ([`Segments::parts`]), how much of the
+    /// ring the first is.
+    pub hard: Option<f32>,
 }
 
 /// The shortest a step back's segment is, of a level's: its number still
@@ -168,6 +171,16 @@ impl Segments {
             n,
             gap: (gap_px / (r * TAU)).min(0.3 / n as f32),
             alt: None,
+            hard: None,
+        }
+    }
+
+    /// An interval's ring: its hard part and its recovery, each as long as
+    /// it takes.
+    pub fn parts(iv: Intervals, r: f32, gap_px: f32) -> Segments {
+        Segments {
+            hard: Some(f32::from(iv.work) / iv.each() as f32),
+            ..Segments::new(2, r, gap_px)
         }
     }
 
@@ -178,6 +191,7 @@ impl Segments {
             n: 0,
             gap: 0.0,
             alt: Some(alt),
+            hard: None,
         };
         seg.n = seg.of_level(levels) + 1 + u32::from(past && levels > 1);
         let least = seg.back_share().min(1.0) / seg.units(seg.n);
@@ -193,6 +207,9 @@ impl Segments {
 
     /// How long the first `k` segments are, in levels.
     fn units(self, k: u32) -> f32 {
+        if let Some(hard) = self.hard {
+            return [0.0, 2.0 * hard][k.min(1) as usize].max(k.saturating_sub(1) as f32 * 2.0);
+        }
         if self.alt.is_none() {
             return k as f32;
         }

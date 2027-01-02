@@ -8,7 +8,7 @@
 
 use super::{App, Page, card, chart, chip, medium, results};
 use crate::health;
-use crate::store::TestResult;
+use crate::store::{INTERVALS, TestResult};
 use egui::RichText;
 
 /// The dates the chart covers.
@@ -95,7 +95,9 @@ fn range_chips(ui: &mut egui::Ui, on: Range) -> Option<Range> {
 /// Draws the page.
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let now = health::now_s();
-    let types = results::test_types(&app.view.results);
+    let mut types = results::test_types(&app.view.results);
+    // (Interval training has no score, so it isn't on the chart.)
+    types.retain(|&k| k != INTERVALS);
     app.results.keep(&types);
     if types.len() >= 2
         && let Some(tap) = results::type_filter(ui, &app.view.results, &types, &app.results.filter)
@@ -111,7 +113,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut series = chart::progress_series(&app.view.results);
     series.retain(|s| results::shows(&filter, s.kind()));
     let shown = |r: &TestResult| {
-        results::shows(&filter, r.entry.kind())
+        r.entry.kind() != INTERVALS
+            && results::shows(&filter, r.entry.kind())
             && window.is_none_or(|(a, b)| (a..=b).contains(&r.entry.t.div_euclid(1000)))
     };
     let count = app.view.results.iter().filter(|r| shown(r)).count();

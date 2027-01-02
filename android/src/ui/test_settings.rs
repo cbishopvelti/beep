@@ -4,6 +4,10 @@
 //! engine sends the watch's part with `beeptest-set` and keeps it pending
 //! until the watch's `state` says it has it).
 //!
+//! - **Interval training** ([`intervals`]): a switch. While it's on, how
+//!   many intervals, how long each hard part is and how long the recovery,
+//!   with the heart rate each is for, and **Spoken prompts** (the phone's
+//!   alone), in place of everything below, which a beep test is made of.
 //! - **Distance**: 20 m, 15 m, or Other, with a stepper ([`OTHER_COURSE`],
 //!   1 m a step).
 //! - **Speeds**: the watch's presets in order of speed ("8, 9" is the
@@ -61,13 +65,23 @@
 use super::chip::{self, Choice};
 use super::{App, Dialog, card, dialog, toggle};
 use super::{levels, status};
+use crate::heart::Heart;
 use crate::link;
 use crate::platform;
 use crate::store::{Pending, RingLevels, TestSettings, WatchState};
 use crate::sync::Input;
-use crate::tables::{self, Alt, Prog};
+use crate::tables::{self, Alt, Intervals, Prog};
 use egui::{RichText, Sense, Vec2};
 use std::cmp::Ordering;
+
+/// Interval training's steppers: seconds a step for its two times.
+pub const PART_STEP: u16 = 30;
+/// Interval training's switches and steppers.
+pub(crate) const INTERVALS: &str = "Interval training";
+pub(crate) const SETS: &str = "Intervals";
+pub(crate) const WORK: &str = "Hard part";
+pub(crate) const REST: &str = "Recovery";
+pub(crate) const COACH: &str = "Spoken prompts";
 
 /// The Other distance's stepper, metres.
 pub const OTHER_COURSE: (u32, u32) = (5, 50);
@@ -855,6 +869,163 @@ pub(crate) const ROUND: &str = "Rounder test buttons";
 /// GPS speed's switch, on Technical settings.
 pub(crate) const GPS: &str = "Record GPS speed on the watch";
 
+/// `iv` with one of its numbers (0 how many, 1 the hard part, 2 the
+/// recovery) a step up or down; `None` when that's out of range, or the
+/// session would be over three hours.
+pub(crate) fn step_intervals(iv: Intervals, which: usize, dir: i32) -> Option<Intervals> {
+    // (To a whole step, as a time set elsewhere may be between two.)
+    let time = |v: u16| {
+        let s = f64::from(PART_STEP);
+        step(f64::from(v), dir, (0.0, f64::from(u16::MAX), s)) as u16
+    };
+    let Intervals { sets, work, rest } = iv;
+    let next = match which {
+        0 => Intervals::new(u8::try_from(i32::from(sets) + dir).ok()?, work, rest),
+        1 => Intervals::new(sets, time(work), rest),
+        _ => Intervals::new(sets, work, time(rest)),
+    };
+    next.filter(|&n| n != iv)
+}
+
+/// What an interval session `iv` is, under its steppers: "28 min planned.
+/// Then it goes on to another each time, until you press Pause."
+pub(crate) fn intervals_words(iv: Intervals) -> String {
+    let mins = f64::from(u32::from(iv.sets) * iv.each()) / 60.0;
+    format!(
+        "{} min planned. Then it goes on to another each time, until you press Pause.",
+        mins.round()
+    )
+}
+
+/// The heart rates it's for, or how to have them.
+pub(crate) fn targets_words(heart: &Heart) -> String {
+    use crate::heart::{HARD, RECOVERY};
+    match (heart.hard(), heart.recovery(), heart.max) {
+        (Some((lo, hi)), Some(rest), Some(max)) => format!(
+            "Hard: {lo} to {hi} bpm, {} to {}% of your maximum ({max}). Recovery: about {rest} \
+             bpm, {RECOVERY}%.",
+            HARD.0, HARD.1
+        ),
+        _ => "Set your maximum heart rate under Heart rate below for a target to aim for.".into(),
+    }
+}
+
+/// Interval training's part of the card, while it's on: `iv` changed by a
+/// stepper, and whether Spoken prompts (`coach`) was.
+fn intervals(
+    ui: &mut egui::Ui,
+    iv: Intervals,
+    heart: &Heart,
+    coach: &mut bool,
+) -> (Option<Intervals>, bool) {
+    let weak = |ui: &mut egui::Ui, words: &str| {
+        ui.add(egui::Label::new(RichText::new(words).small().weak()).wrap());
+    };
+    let time = |s: u16| super::duration(f64::from(s));
+    let mut next = None;
+    for (which, label, value, less, more) in [
+        (
+            0,
+            SETS,
+            iv.sets.to_string(),
+            "Fewer intervals",
+            "More intervals",
+        ),
+        (
+            1,
+            WORK,
+            time(iv.work),
+            "Shorter hard part",
+            "Longer hard part",
+        ),
+        (
+            2,
+            REST,
+            time(iv.rest),
+            "Shorter recovery",
+            "Longer recovery",
+        ),
+    ] {
+        let to = |dir| step_intervals(iv, which, dir);
+        let dir = stepper(
+            ui,
+            label,
+            &value,
+            (less, to(-1).is_some()),
+            (more, to(1).is_some()),
+        );
+        if dir != 0 {
+            next = to(dir);
+        }
+    }
+    weak(ui, &intervals_words(iv));
+    weak(ui, &targets_words(heart));
+    ui.add_space(2.0);
+    let coached = toggle::show(ui, coach, COACH).changed();
+    weak(
+        ui,
+        "Each part as it starts, and in a hard part, after its first 2 minutes, when to go \
+         faster or ease off.",
+    );
+    (next, coached)
+}
+
+/// How the test set (`set`, and what of it is `pending`) stands with the
+/// watch: its app too old for it, with the update, or not on it yet.
+fn on_watch(ui: &mut egui::Ui, watch: &WatchState, set: &TestSettings, pending: Pending) {
+    let (m, p, alt) = (set.m, set.p.base(), set.p.alt());
+    if too_old(watch, set) {
+        ui.add(
+            egui::Label::new(
+                RichText::new(if p.intervals().is_some() {
+                    "Interval training needs Beep Test 0.0.37 on the watch: update it to run it \
+                     there. Until then it's the phone's alone, with no heart rate."
+                } else if alt.is_some() && watch.alt > 0 && watch.takes(m, p) {
+                    "Step backs longer than a level need Beep Test 0.0.32 on the watch: \
+                     update it to run them there. Until then they're the phone's alone."
+                } else if alt.is_some() && watch.takes(m, p) {
+                    "Alternating levels need Beep Test 0.0.27 on the watch: update it to \
+                     run them there. Until then they're the phone's alone."
+                } else if p == Prog::POLICE_DOC {
+                    "The watch's Beep Test is too old for the police test's printed times: \
+                     update it to run them there. Until then they're the phone's alone."
+                } else if p.is_police() {
+                    "The watch's Beep Test is too old for the UK police test: update it to \
+                     run it there. Until then it's the phone's alone."
+                } else if p.is_table() && watch.takes(m, Prog::STANDARD) {
+                    "The watch's Beep Test is too old for a table of your own: update it to \
+                     run it there. Until then it's the phone's alone."
+                } else {
+                    "The watch's Beep Test is too old for this distance or these speeds: \
+                     update it to run them there. Until then they're the phone's alone."
+                })
+                .small()
+                .color(status::amber_text(ui)),
+            )
+            .wrap(),
+        );
+        super::watch::update_offer(ui, watch, false);
+    } else if let Some(what) = pending_words(Pending {
+        // (Technical settings' own, said there.)
+        gps: false,
+        cd: false,
+        ..pending
+    }) {
+        not_on_watch(ui, &what);
+    }
+    ui.add(
+        egui::Label::new(
+            RichText::new(
+                "The phone's tests and the watch's run on these. A change made on the \
+                 watch shows here too.",
+            )
+            .small()
+            .weak(),
+        )
+        .wrap(),
+    );
+}
+
 /// Draws the section (its heading is the page's).
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let now = ui.input(|i| i.time);
@@ -892,8 +1063,35 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let watch = app.view.watch.clone();
     let mut show_levels = false;
     let mut ask_start_again = None;
+    let heart = app.view.heart;
+    let mut say = stored.say;
+    let mut say_changed = false;
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
+        let mut on = whole.intervals().is_some();
+        if toggle::show(ui, &mut on, INTERVALS).changed() {
+            // (Back to the speeds there were before it.)
+            set_whole = Some(if on {
+                Prog::Intervals(stored.iv)
+            } else {
+                stored.speeds
+            });
+        }
+        if let Some(iv) = whole.intervals() {
+            let (next, coached) = intervals(ui, iv, &heart, &mut say.coach);
+            say_changed = coached;
+            if let Some(next) = next {
+                st.draft_p = Some(Prog::Intervals(next));
+                st.at = now;
+            }
+            let set = TestSettings {
+                m,
+                p: whole,
+                ..stored
+            };
+            return on_watch(ui, &watch, &set, pending);
+        }
+        ui.add_space(2.0);
         // Distance: fixed with the police test.
         let other = !tables::COURSES.contains(&m) && !p.is_police();
         let mut chips: Vec<Choice> = tables::COURSES
@@ -1053,59 +1251,12 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                     toggle::show(ui, &mut mt, "Count late beeps in the whole test").changed();
             }
         }
-        // How it stands with the watch.
         let set = TestSettings {
             m,
             p: whole,
             ..stored
         };
-        if too_old(&watch, &set) {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(if alt.is_some() && watch.alt > 0 && watch.takes(m, p) {
-                        "Step backs longer than a level need Beep Test 0.0.32 on the watch: \
-                         update it to run them there. Until then they're the phone's alone."
-                    } else if alt.is_some() && watch.takes(m, p) {
-                        "Alternating levels need Beep Test 0.0.27 on the watch: update it to \
-                         run them there. Until then they're the phone's alone."
-                    } else if p == Prog::POLICE_DOC {
-                        "The watch's Beep Test is too old for the police test's printed times: \
-                         update it to run them there. Until then they're the phone's alone."
-                    } else if p.is_police() {
-                        "The watch's Beep Test is too old for the UK police test: update it to \
-                         run it there. Until then it's the phone's alone."
-                    } else if p.is_table() && watch.takes(m, Prog::STANDARD) {
-                        "The watch's Beep Test is too old for a table of your own: update it to \
-                         run it there. Until then it's the phone's alone."
-                    } else {
-                        "The watch's Beep Test is too old for this distance or these speeds: \
-                         update it to run them there. Until then they're the phone's alone."
-                    })
-                    .small()
-                    .color(status::amber_text(ui)),
-                )
-                .wrap(),
-            );
-            super::watch::update_offer(ui, &watch, false);
-        } else if let Some(what) = pending_words(Pending {
-            // (Technical settings' own, said there.)
-            gps: false,
-            cd: false,
-            ..pending
-        }) {
-            not_on_watch(ui, &what);
-        }
-        ui.add(
-            egui::Label::new(
-                RichText::new(
-                    "The phone's tests and the watch's run on these. A change made on the \
-                     watch shows here too.",
-                )
-                .small()
-                .weak(),
-            )
-            .wrap(),
-        );
+        on_watch(ui, &watch, &set, pending);
     });
     // (Other speeds go on alternating levels.)
     let mut set_p = set_p.map(|p: Prog| p.with_alt(alt)).or(set_whole);
@@ -1124,6 +1275,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             gps: None,
             beep: None,
         });
+    }
+    if say_changed {
+        platform::dispatch(Input::SetSay(say));
+        // Shown now, so a quick second tap flips it back.
+        app.view.settings.say = say;
     }
     match tm_changed {
         Some(Sent::Now) => {
@@ -1353,6 +1509,25 @@ pub(super) fn round_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intervals_step_within_three_hours() {
+        let iv = Intervals::default();
+        let of = |sets, work, rest| Intervals::new(sets, work, rest);
+        assert_eq!(step_intervals(iv, 0, 1), of(5, 240, 180));
+        assert_eq!(step_intervals(iv, 1, 1), of(4, 270, 180));
+        assert_eq!(step_intervals(iv, 2, -1), of(4, 240, 150));
+        // A time between two steps goes to the next one.
+        assert_eq!(
+            step_intervals(of(4, 250, 180).unwrap(), 1, 1),
+            of(4, 270, 180)
+        );
+        // No further than each goes, or than three hours in all.
+        assert_eq!(step_intervals(of(1, 30, 30).unwrap(), 0, -1), None);
+        assert_eq!(step_intervals(of(1, 30, 30).unwrap(), 1, -1), None);
+        assert_eq!(step_intervals(of(1, 1200, 600).unwrap(), 1, 1), None);
+        assert_eq!(step_intervals(of(6, 1200, 600).unwrap(), 0, 1), None);
+    }
 
     #[test]
     fn the_steppers_go_a_whole_step_and_stay_in_range() {

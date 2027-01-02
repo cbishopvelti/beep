@@ -17,7 +17,8 @@ var HISTORY = "beeptest.json";
 //   5: the UK police 15m test on the College's printed times (POLICE_DOC)
 // or a custom one, [start, inc]: start km/h at level 1, inc more each level,
 // or a custom table, "t8.5x7;9x8": each level's km/h and shuttles (parseT),
-// or alternating levels on any of those, "a2x50:0" (parseA).
+// or alternating levels on any of those, "a2x50:0" (parseA),
+// or interval training, which has no speeds: "i4x240x180" (parseI).
 // Each level lasts about a minute, so shorter courses need more shuttles per level.
 // A preset keeps its index for good (results, logs and the phone have it):
 // a new one goes on the end, and PROGS.length is how many there are.
@@ -104,6 +105,26 @@ function parseA(p, once) {
   if (!once) alt1 = a;
   return a;
 }
+// Interval training (0.0.37): "i<n>x<w>x<r>", n intervals planned (1 to 20) of
+// w seconds hard (30 to 1200) and r of recovery after each (30 to 600), at
+// most IVMAX in all, "i4x240x180". There are no speeds and no course: an
+// interval is a level, and its hard part and its recovery are its two
+// shuttles (0 and 1), each as long as it says. It isn't over at the n-th:
+// another follows it, and another, until it's stopped (at IVMAX at the
+// latest: N is how many that is, 99 at most). As a table, valid only as it
+// prints, and the last one parsed is kept.
+var IV = "i4x240x180", IVMAX = 10800, iv1;
+function parseI(p) {
+  if (iv1 && iv1.k === p) return iv1;
+  if (typeof p != "string" || p[0] != "i" || p.length > 12) return;
+  var a = p.slice(1).split("x").map(function (x) { return +x; }), n = a[0], w = a[1], r = a[2], i;
+  for (i = 0; i < 3; i++) if (!(a[i] == Math.floor(a[i]))) return;
+  if (a.length != 3 || !(n >= 1 && n <= 20 && w >= 30 && w <= 1200 && r >= 30 && r <= 600 && n * (w + r) <= IVMAX) || "i" + a.join("x") != p) return;
+  iv1 = { k: p, n: n, w: w, r: r, N: Math.min(99, Math.floor(IVMAX / (w + r))) };
+  return iv1;
+}
+// The intervals run to their hard part's end, by a result's l and s
+function ivDone(l, s) { return l > 0 ? l - 1 + (s > 0 ? 1 : 0) : 0; }
 // The speeds a progression runs on: an alternating one's own, else itself
 function base(p) { var a = parseA(p); return a ? a.p : p; }
 // How a progression alternates, "2x50", or undefined
@@ -112,7 +133,7 @@ function alt(p) { var a = parseA(p); return a && a.b + "x" + a.c; }
 // with a undefined not alternating
 function withAlt(p, a) {
   p = base(p);
-  if (a === undefined) return p;
+  if (a === undefined || parseI(p)) return p;
   return prog("a" + a + ":" + progText(p)) || "a" + ALT + ":" + progText(p);
 }
 // With n shuttles per level and alternation a (parseA's), the shuttles of
@@ -126,9 +147,10 @@ function course(m) {
 }
 // A speed progression: a preset (an index into PROGS: a pair, or POLICE), a
 // custom [start, inc] (each rounded to 2 decimals; start 3 to 25, inc 0 to
-// 5), a custom table or alternating levels (its string), else undefined
+// 5), a custom table, alternating levels or intervals (its string), else
+// undefined
 function prog(p) {
-  if (typeof p == "string") return parseT(p) || parseA(p) ? p : undefined;
+  if (typeof p == "string") return parseT(p) || parseA(p) || parseI(p) ? p : undefined;
   if (typeof p == "number") return (PROGS[p] || polT(p)) && p == Math.floor(p) ? p : undefined;
   if (!Array.isArray(p) || p.length != 2 || typeof p[0] != "number" || typeof p[1] != "number") return;
   var s = Math.round(p[0] * 100) / 100, i = Math.round(p[1] * 100) / 100 || 0; // (not -0)
@@ -142,12 +164,13 @@ function progText(p) { return p && typeof p == "object" ? p[0] + "+" + p[1] : St
 function speed(l, p) { // km/h at level l of progression p
   p = base(p);
   if (polT(p)) return 15 * 3.6 / polT(p).s[l - 1];
+  if (parseI(p)) return 0;
   if (typeof p == "string") return parseT(p).v[l - 1];
   if (p && typeof p == "object") return p[0] + p[1] * (l - 1);
   var s = PROGS[p] || PROGS[0];
   return l == 1 ? s[0] : s[1] + 0.5 * (l - 2);
 }
-// seconds (the police test's are its table's)
+// seconds (the police test's are its table's; intervals have none)
 function shuttleTime(m, l, p) { return polT(p) ? polT(p).s[l - 1] : m * 3.6 / speed(l, p); }
 // Treadmill mode: the incline (%) at level l on an m metre course with
 // progression p that takes the work the turns do. Each turn the runner
@@ -226,7 +249,8 @@ function table(m, p) {
   made = { k: k, n: n, q: q, at: at, c: c };
   return made;
 }
-function shuttles(m, p) { return table(m, p).n; }
+function shuttles(m, p) { return parseI(p) ? twos(parseI(p).N) : table(m, p).n; }
+function twos(n) { for (var a = []; a.length < n;) a.push(2); return a; }
 // A test's course and shuttles per level ({m, n}), as courseFor() and
 // shuttles() give them, without making its table or keeping it in made,
 // tab1 or alt1: for an old result's test while another runs (sync.js's
@@ -234,6 +258,7 @@ function shuttles(m, p) { return table(m, p).n; }
 function counts(m, p) {
   var a = parseA(p, 1), t, n, l;
   if (a) p = a.p;
+  if (parseI(p)) return { m: course(m) || 20, n: shuttles(m, p) };
   t = typeof p == "string" && parseT(p, 1);
   if (t) return { m: course(m) || 20, n: t.n };
   p = prog(p) || 0;
@@ -248,8 +273,9 @@ function counts(m, p) {
 }
 // The metres run once a test scores l.s (s from 1): every shuttle of the
 // levels before (and of the steps back between them), and s. As counts():
-// nothing kept.
+// nothing kept. (Intervals have no distance.)
 function ran(m, p, l, s) {
+  if (parseI(p)) return 0;
   var a = parseA(p, 1), c = counts(m, p), i;
   for (i = 1; i < l; i++) s += c.n[i - 1] + backs(c.n, a, i);
   return s * c.m;
@@ -260,7 +286,11 @@ function ran(m, p, l, s) {
 // of: the shuttles it runs at this level now; next: the level it goes to
 // after this one (none on the last); up: in a step back (alternating
 // levels), the level run before it, the highest reached.
+// With intervals, level is the interval, shuttle 0 its hard part and 1 its
+// recovery.
 function position(m, t, pr) {
+  var iv = parseI(pr);
+  if (iv) return ivPosition(iv, t);
   var T = table(m, pr), q = T.q, L = q.length, i = 0, l = T.n.length, r;
   pr = prog(pr) || 0;
   m = courseFor(m, pr);
@@ -282,6 +312,15 @@ function position(m, t, pr) {
     l = T.n.length;
   }
   return { level: l, shuttle: T.n[l - 1], total: T.c[L], shuttleStart: T.at[L], nextAt: T.at[L], done: true, of: T.n[l - 1] };
+}
+
+function ivPosition(iv, t) {
+  var c = iv.w + iv.r, i = Math.max(0, Math.floor(t / c)), at = i * c, N = iv.N, s, r;
+  if (i >= N) return { level: N, shuttle: 2, total: 2 * N, shuttleStart: N * c, nextAt: N * c, done: true, of: 2 };
+  s = at + iv.w > t ? 0 : 1;
+  r = { level: i + 1, shuttle: s, total: 2 * i + s, shuttleStart: s ? at + iv.w : at, nextAt: s ? at + c : at + iv.w, done: false, of: 2 };
+  if (i < N - 1) r.next = i + 2;
+  return r;
 }
 
 // The result is the last fully completed shuttle, a level run to its end
@@ -357,6 +396,7 @@ function fmtNum(v, dp) { return isNaN(v) ? "" : v.toFixed(dp); }
 function now() { return getTime() - st.start; }
 
 function distanceAt(p, t) {
+  if (parseI(st.p)) return 0;
   var f = (t - p.shuttleStart) / (p.nextAt - p.shuttleStart);
   if (!(f > 0)) f = 0;
   if (f > 1) f = 1;
@@ -645,6 +685,8 @@ function schedule(started) {
     } else {
       // (a treadmill can do without one each shuttle)
       if (!(st.tm & TM_QUIET)) cueShuttle();
+      // (a recovery's start is a lap's too)
+      if (parseI(st.p)) writeSample(p.nextAt, q);
       emit("shuttle", q);
     }
     schedule();
@@ -699,7 +741,8 @@ function halt() {
 // warnings only (a late beep is cued, the test never stopped). opts.tm:
 // the treadmill setting (tmSet); on (TM_ON), no turns: turn detection is
 // off whatever ms says, and the screens show each level's incline with
-// its options.
+// its options. Interval training (p "i4x240x180") has neither turns nor
+// inclines: both are off.
 // opts.start: start time (ms, as Date.now()). In the future, it counts
 // down to it (a buzz each second, the sensors already on); in the past, it begins partway through a test, e.g.
 // start(20, {start: Date.now() - 400000}) when testing on the watch.
@@ -712,8 +755,8 @@ exports.start = function (m, opts) {
   var s = Math.floor(start);
   if (s <= lastS) s = lastS + 1;
   lastS = s;
-  var tm = tmSet(opts.tm) & TM_ON ? tmSet(opts.tm) : 0;
-  st = { start: start, m: m, file: "beeptest." + s + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: p, ms: opts.ms > 0 && !tm ? misses(opts.ms) : 0 };
+  var tm = tmSet(opts.tm) & TM_ON && !parseI(p) ? tmSet(opts.tm) : 0;
+  st = { start: start, m: m, file: "beeptest." + s + ".csv", hrSum: 0, hrN: 0, hrMax: 0, gps: !!opts.gps, p: p, ms: opts.ms > 0 && !tm && !parseI(p) ? misses(opts.ms) : 0 };
   if (tm) st.tm = tm;
   if (st.ms && opts.mt) st.mt = 1;
   if (st.ms && opts.mw) st.mw = 1;
@@ -900,7 +943,7 @@ function stop(completed, at, upTo) {
   var q = upTo !== undefined ? position(st.m, beepAt(upTo) + 0.001, st.p) : p, r = result(st.m, q, st.p);
   var res = {
     t: Math.round(st.start * 1000), m: st.m, p: st.p || 0, l: r.l, s: r.s,
-    d: q.total * st.m, dur: Math.round(t),
+    d: parseI(st.p) ? 0 : q.total * st.m, dur: Math.round(t),
     max: st.hrMax, avg: st.hrN ? Math.round(st.hrSum / st.hrN) : 0, f: st.file
   };
   if (upTo !== undefined) res.late = lateCount(); // (stopped for so many beeps missed)
@@ -931,7 +974,9 @@ exports.cancel = cancel;
 // With alternating levels a level's 0 is reached once the step back before
 // it is run, which d, the metres run, says: 5.9 as level 5 ends, 5.9+1 a
 // shuttle into the step back, 6.0 at its end (and without d).
+// With intervals, how many were run: "4".
 function score(m, p, l, s, d) {
+  if (parseI(p)) return String(ivDone(l, s));
   var n = counts(m, p).n, b, k;
   if (l >= 1 && l < n.length && s >= n[l - 1]) { l++; s = 0; }
   if (l > 1 && !s && d !== undefined && (b = backs(n, parseA(p, 1), l - 1))) {
@@ -965,7 +1010,7 @@ exports.status = function () {
   return {
     paused: paused(),
     m: st.m, t: t, level: p.level, shuttle: p.shuttle, shuttles: p.of, next: p.next, up: p.up, alt: alt(st.p), p: st.p || 0,
-    total: p.total, dist: p.total * st.m, speed: speed(p.level, st.p),
+    iv: parseI(st.p), total: p.total, dist: parseI(st.p) ? 0 : p.total * st.m, speed: speed(p.level, st.p),
     left: p.nextAt - t, dur: p.nextAt - p.shuttleStart, bpm: hr.bpm,
     gps: st.gps, gpsSpeed: gps.speed, f: st.file, turn: turnInfo(), tm: st.tm || 0
   };
@@ -1001,6 +1046,8 @@ exports.alt = alt;
 exports.ALT = ALT;
 exports.ALTMAX = ALTMAX;
 exports.withAlt = withAlt;
+exports.interval = parseI;
+exports.IV = IV;
 // The tables kept, for the tests: made's key and tab1's string.
 exports.kept = function () { return [made.k, tab1 && tab1.k]; };
 exports.PROGS = PROGS;

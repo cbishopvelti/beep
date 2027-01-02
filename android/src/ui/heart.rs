@@ -392,10 +392,17 @@ impl Trail {
 }
 
 impl App {
-    /// Fills the running test's heart rate trail with a made-up climb from
-    /// 95 bpm to `bpm` now, `t` s in, with a heart's small rise and fall
-    /// on it (the desktop's screenshots use it: its pretend watch joins a
-    /// test part-way, with nothing heard before).
+    /// Fills the running test's heart rate trail with interval training's
+    /// (`super::demo::interval_bpm`), `t` s in (the desktop's screenshots
+    /// use it: its pretend watch joins a test part-way, with nothing heard
+    /// before).
+    pub fn demo_interval_trail(&mut self, iv: crate::tables::Intervals, max: u32, t: f64) {
+        let bpm = |at: u32| super::demo::interval_bpm(iv, max, f64::from(at)) as f32;
+        self.heart.trail.samples = (0..t as u32).map(|at| (at as f32, bpm(at))).collect();
+    }
+
+    /// The same with a beep test's: a made-up climb from 95 bpm to `bpm`
+    /// now, with a heart's small rise and fall on it.
     pub fn demo_heart_trail(&mut self, t: f64, bpm: u32) {
         let trail = &mut self.heart.trail;
         trail.samples.clear();

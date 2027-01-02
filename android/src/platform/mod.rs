@@ -126,7 +126,7 @@ pub fn dispatch(input: Input) {
     if matches!(input, Input::Test(run::Input::Frame)) {
         LAST_FRAME.store(mono_s().to_bits(), Ordering::Relaxed);
     }
-    let (changed, cues, said, reached, active, motion) = {
+    let (changed, cues, said, reached, coach, active, motion) = {
         let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
         let engine = engine.get_or_insert_with(Engine::new);
         let mut update = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -161,12 +161,14 @@ pub fn dispatch(input: Input) {
         let mut cues = Vec::new();
         let mut said = Vec::new();
         let mut reached = Vec::new();
+        let mut coach = Vec::new();
         if !(updating && only_asks) {
             let output = engine.handle_at(&store, input, clock);
             changed = send(&output, updating);
             cues = output.cues;
             said = output.say;
             reached = output.reached;
+            coach = output.coach;
         }
         // The update is over: sync (any round started meanwhile had its
         // lines held back), unless it installed and the watch's own state
@@ -182,6 +184,7 @@ pub fn dispatch(input: Input) {
             cues,
             said,
             reached,
+            coach,
             engine.test_active(),
             engine.wants_motion(),
         )
@@ -194,14 +197,17 @@ pub fn dispatch(input: Input) {
     if (server || changed) && !active {
         crate::server::sync_soon(&store);
     }
-    if !cues.is_empty() || !said.is_empty() || !reached.is_empty() {
+    if !(cues.is_empty() && said.is_empty() && reached.is_empty() && coach.is_empty()) {
         let settings = store.test_settings();
         for cue in run::sounds(&cues, &settings) {
             beep(cue);
         }
         // After the beeps: the voice waits for them to finish.
-        if let Some(text) = run::words(&reached, &said, &settings) {
-            say(&text);
+        let words = run::words(&reached, &said, &settings);
+        let prompts = run::prompts(&coach, &settings);
+        let text: Vec<String> = [words, prompts].into_iter().flatten().collect();
+        if !text.is_empty() {
+            say(&text.join(" "));
         }
     }
     if SCREEN_ON.swap(active, Ordering::Relaxed) != active {

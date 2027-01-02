@@ -109,7 +109,7 @@ defmodule Beep.Results do
   end
 
   @doc """
-  What the website shows of a result: `%{id, f, at (DateTime), score ("9.4"), recorded (the
+  What the website shows of a result: `%{id, f, at (DateTime), score ("9.4", or "4 intervals"), recorded (the
   score the test recorded, when it was edited, else nil), course (m), speeds, distance (m),
   duration (s), max, avg (bpm, nil for none), note, on_phone, treadmill, late, kind (its test
   type, `Beep.Results.TestType.of/1`), type (that as text, `Beep.Results.TestType.key/1`) and
@@ -122,6 +122,7 @@ defmodule Beep.Results do
         _ -> %{}
       end
 
+    intervals = TestType.intervals?(TestType.of(e))
     edited = if r.el != nil and r.es != nil, do: "#{r.el}.#{r.es}"
     type = TestType.of(e)
     {m, p, _} = type
@@ -138,9 +139,10 @@ defmodule Beep.Results do
       at: DateTime.from_unix!(r.t, :millisecond),
       score: edited || recorded,
       recorded: if(edited && edited != recorded, do: recorded),
-      course: e["m"],
+      # (Interval training has neither a course nor a distance.)
+      course: if(not intervals, do: e["m"]),
       speeds: speeds(e["p"]),
-      distance: e["d"],
+      distance: if(not intervals, do: e["d"]),
       duration: e["dur"],
       max: positive(e["max"]),
       avg: positive(e["avg"]),
@@ -229,7 +231,21 @@ defmodule Beep.Results do
     end
   end
 
+  # Interval training, which has no speeds: "4 × 4:00 hard, 3:00 recovery".
+  defp speeds("i" <> _ = text) do
+    case TestType.prog(text) do
+      {:intervals, sets, work, rest} ->
+        "#{sets} × #{min_s(work)} hard, #{min_s(rest)} recovery"
+
+      _ ->
+        "Other speeds"
+    end
+  end
+
   defp speeds(_), do: "Other speeds"
+
+  defp min_s(s),
+    do: "#{div(s, 60)}:#{s |> rem(60) |> Integer.to_string() |> String.pad_leading(2, "0")}"
 
   defp speeds_of({:preset, i}), do: speeds(i)
   defp speeds_of({:custom, start, inc}), do: speeds([start, inc])

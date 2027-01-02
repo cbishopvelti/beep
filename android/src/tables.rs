@@ -217,6 +217,8 @@ pub enum Prog {
     Table(Table),
     /// Alternating levels on one of the others.
     Alternating(Alternating),
+    /// Interval training, which has no speeds.
+    Intervals(Intervals),
 }
 
 impl Eq for Prog {}
@@ -284,6 +286,102 @@ impl Alt {
     }
 }
 
+/// Interval training (Chris, 2 Jan): hard parts and recoveries by the
+/// clock, with no speeds and no course (so no distance). It goes through
+/// everything a beep test does as one whose levels are the intervals, each
+/// of two "shuttles" as long as they say: 0 is the hard part, 1 the
+/// recovery. It isn't over at the last one planned: another follows, and
+/// another, until it's stopped ([`Intervals::most`] at the latest).
+///
+/// As text and JSON it's `"i<sets>x<work>x<rest>"`, `"i4x240x180"`
+/// (`lib.js` `parseI`); a watch app has it from 0.0.37 (its `state` says
+/// `iv` `"1"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Intervals {
+    /// How many are planned.
+    pub sets: u8,
+    /// How long each hard part is, s.
+    pub work: u16,
+    /// How long the recovery after it is, s.
+    pub rest: u16,
+}
+
+impl Default for Intervals {
+    /// 4 x 4 minutes, with 3 minutes between.
+    fn default() -> Intervals {
+        Intervals {
+            sets: 4,
+            work: 240,
+            rest: 180,
+        }
+    }
+}
+
+impl Intervals {
+    pub const SETS: (u8, u8) = (1, 20);
+    pub const WORK: (u16, u16) = (30, 1200);
+    pub const REST: (u16, u16) = (30, 600);
+    /// The longest session, planned or not, s.
+    pub const LONGEST: u32 = 3 * 3600;
+
+    /// `None` out of range, or for a session over [`Intervals::LONGEST`].
+    pub fn new(sets: u8, work: u16, rest: u16) -> Option<Intervals> {
+        let iv = Intervals { sets, work, rest };
+        let ok = (Intervals::SETS.0..=Intervals::SETS.1).contains(&sets)
+            && (Intervals::WORK.0..=Intervals::WORK.1).contains(&work)
+            && (Intervals::REST.0..=Intervals::REST.1).contains(&rest)
+            && u32::from(sets) * iv.each() <= Intervals::LONGEST;
+        ok.then_some(iv)
+    }
+
+    /// One and its recovery, s.
+    pub fn each(self) -> u32 {
+        u32::from(self.work) + u32::from(self.rest)
+    }
+
+    /// The most it goes on to (99 at most).
+    pub fn most(self) -> u32 {
+        (Intervals::LONGEST / self.each().max(1)).min(99)
+    }
+
+    /// How long the hard part (0) or the recovery (1) is, s.
+    pub fn part(self, shuttle: u32) -> u16 {
+        if shuttle == 0 { self.work } else { self.rest }
+    }
+
+    /// `"i4x240x180"`.
+    pub fn text(self) -> String {
+        format!("i{}x{}x{}", self.sets, self.work, self.rest)
+    }
+
+    /// Reads [`Intervals::text`], only as it writes it.
+    pub fn parse(s: &str) -> Option<Intervals> {
+        let mut n = s.strip_prefix('i')?.split('x');
+        let iv = Intervals::new(
+            n.next()?.parse().ok()?,
+            n.next()?.parse().ok()?,
+            n.next()?.parse().ok()?,
+        )?;
+        (iv.text() == s).then_some(iv)
+    }
+
+    /// "4 × 4:00 hard, 3:00 recovery".
+    pub fn words(self) -> String {
+        let t = |s: u16| format!("{}:{:02}", s / 60, s % 60);
+        format!(
+            "{} × {} hard, {} recovery",
+            self.sets,
+            t(self.work),
+            t(self.rest)
+        )
+    }
+
+    /// The intervals run to the end of their hard part, by a result's score.
+    pub fn done(score: Score) -> u32 {
+        score.level.saturating_sub(1) + u32::from(score.level > 0 && score.shuttle > 0)
+    }
+}
+
 /// Alternating levels ([`Alt`]) on speeds of their own: what
 /// [`Prog::with_alt`] makes, and [`Prog::base`] and [`Prog::alt`] take apart.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -310,6 +408,7 @@ impl Ord for Prog {
             Prog::Custom { .. } => 1,
             Prog::Table(_) => 2,
             Prog::Alternating(_) => 3,
+            Prog::Intervals(_) => 4,
         };
         match (self, other) {
             (Prog::Alternating(a), Prog::Alternating(b)) => {
@@ -320,6 +419,7 @@ impl Ord for Prog {
                 a.total_cmp(c).then(b.total_cmp(d))
             }
             (Prog::Table(a), Prog::Table(b)) => a.cmp(b),
+            (Prog::Intervals(a), Prog::Intervals(b)) => a.cmp(b),
             (a, b) => kind(a).cmp(&kind(b)),
         }
     }
@@ -399,6 +499,14 @@ impl Prog {
         }
     }
 
+    /// The intervals, if it is interval training.
+    pub fn intervals(self) -> Option<Intervals> {
+        match self {
+            Prog::Intervals(iv) => Some(iv),
+            _ => None,
+        }
+    }
+
     /// How it alternates levels, if it does.
     pub fn alt(self) -> Option<Alt> {
         match self {
@@ -408,6 +516,7 @@ impl Prog {
     }
 
     /// Its speeds alternating levels as `alt`, or not alternating.
+    /// (Intervals have none to alternate.)
     pub fn with_alt(self, alt: Option<Alt>) -> Prog {
         let base = self.base();
         let Some(alt) = alt else {
@@ -418,6 +527,7 @@ impl Prog {
             Prog::Custom { start, inc } => Base::Custom { start, inc },
             Prog::Table(t) => Base::Table(t),
             Prog::Alternating(a) => a.on,
+            Prog::Intervals(_) => return base,
         };
         Prog::Alternating(Alternating { alt, on })
     }
@@ -432,6 +542,7 @@ impl Prog {
             Prog::Preset(i) => is_progression(i),
             Prog::Custom { start, inc } => Prog::custom(start, inc) == Some(self),
             Prog::Table(t) => Table::parse(&t.text()) == Some(t),
+            Prog::Intervals(iv) => Intervals::new(iv.sets, iv.work, iv.rest).is_some(),
         }
     }
 
@@ -460,7 +571,8 @@ impl Prog {
         matches!(self.base(), Prog::Preset(POLICE | POLICE_DOC))
     }
 
-    /// The text form: `"0"`, `"8.5+0.25"`, `"t8.5x7;9x8"`, `"a2x50:0"`.
+    /// The text form: `"0"`, `"8.5+0.25"`, `"t8.5x7;9x8"`, `"a2x50:0"`,
+    /// `"i4x240x180"`.
     pub fn text(self) -> String {
         match self {
             Prog::Alternating(a) => format!("a{}:{}", a.alt.text(), self.base().text()),
@@ -471,6 +583,7 @@ impl Prog {
                 crate::beeplog::js_number(inc)
             ),
             Prog::Table(t) => t.text(),
+            Prog::Intervals(iv) => iv.text(),
         }
     }
 
@@ -478,12 +591,13 @@ impl Prog {
     /// digit), `<start>+<inc>` with plain decimals (digits, maybe a
     /// point and digits) in range, or a table in its canonical form
     /// ([`Table::parse`]), or `a<back>x<percent>:` and one of those, only as
-    /// [`Prog::text`] writes it. Anything else is `None`.
+    /// [`Prog::text`] writes it, or intervals ([`Intervals::parse`]).
+    /// Anything else is `None`.
     pub fn parse_text(s: &str) -> Option<Prog> {
         match s.as_bytes() {
             [b'a', rest @ ..] if !rest.starts_with(b"a") => {
                 let (alt, base) = s[1..].split_once(':')?;
-                if base.starts_with('a') {
+                if base.starts_with(['a', 'i']) {
                     return None;
                 }
                 let p = Prog::parse_text(base)?.with_alt(Some(Alt::parse(alt)?));
@@ -491,6 +605,7 @@ impl Prog {
             }
             [d] if d.is_ascii_digit() => Prog::preset(u32::from(d - b'0')),
             [b't', ..] => Table::parse(s).map(Prog::Table),
+            [b'i', ..] => Intervals::parse(s).map(Prog::Intervals),
             _ => {
                 let (a, b) = s.split_once('+')?;
                 Prog::custom(decimal(a)?, decimal(b)?)
@@ -509,7 +624,9 @@ impl Prog {
                 crate::beeplog::js_number(start),
                 crate::beeplog::js_number(inc)
             ),
-            Prog::Table(_) | Prog::Alternating(_) => format!("\"{}\"", self.text()),
+            Prog::Table(_) | Prog::Alternating(_) | Prog::Intervals(_) => {
+                format!("\"{}\"", self.text())
+            }
         }
     }
 
@@ -518,14 +635,14 @@ impl Prog {
         match self {
             Prog::Preset(i) => Value::from(i),
             Prog::Custom { start, inc } => Value::from(vec![start, inc]),
-            Prog::Table(_) | Prog::Alternating(_) => Value::from(self.text()),
+            Prog::Table(_) | Prog::Alternating(_) | Prog::Intervals(_) => Value::from(self.text()),
         }
     }
 
     /// Reads the JSON form: a whole number that is a preset's index (`1`,
     /// `1.0`; not `1.5`, `"1"` or `-1`), `[start, inc]`, two numbers in
     /// range, or a string that is a table's canonical text or alternating
-    /// levels'. Anything else is `None`.
+    /// levels' or intervals'. Anything else is `None`.
     pub fn from_json(v: &Value) -> Option<Prog> {
         match v {
             Value::Number(n) => {
@@ -535,7 +652,7 @@ impl Prog {
                     .flatten()
             }
             Value::Array(a) if a.len() == 2 => Prog::custom(a[0].as_f64()?, a[1].as_f64()?),
-            Value::String(s) if s.starts_with(['t', 'a']) => Prog::parse_text(s),
+            Value::String(s) if s.starts_with(['t', 'a', 'i']) => Prog::parse_text(s),
             _ => None,
         }
     }
@@ -559,6 +676,7 @@ impl Prog {
                 crate::beeplog::js_number(inc)
             ),
             Prog::Table(_) => "Table".into(),
+            Prog::Intervals(_) => "Intervals".into(),
         }
     }
 }
@@ -815,6 +933,8 @@ pub struct Can {
     /// Alternating levels: the longest step back, percent (`alt` `"1"`,
     /// 0.0.27 on, and `altmax`, 0.0.32 on); 0 for none.
     pub alt: u8,
+    /// Interval training (`iv` `"1"`, 0.0.37 on).
+    pub iv: bool,
 }
 
 /// Whether a watch app that can do `can` can run a test on an `m` metre
@@ -824,6 +944,7 @@ pub fn watch_takes(m: u32, p: Prog, can: Can) -> bool {
     match p {
         Prog::Preset(i) if i >= CLASSIC_PRESETS => i < can.presets,
         Prog::Table(_) => can.table,
+        Prog::Intervals(_) => can.iv,
         Prog::Alternating(a) => a.alt.pct <= can.alt && watch_takes(m, p.base(), can),
         _ => can.live || is_classic(m, p),
     }
@@ -859,10 +980,11 @@ pub fn course_for(m: u32, p: Prog) -> u32 {
 }
 
 /// How many levels a test with progression `p` has: 17 for the police
-/// test, a table's own, [`LEVELS`] for every other.
+/// test, a table's own, the most intervals, [`LEVELS`] for every other.
 pub fn levels(p: Prog) -> u32 {
     match p.base() {
         Prog::Table(t) => t.levels(),
+        Prog::Intervals(iv) => iv.most(),
         _ if p.is_police() => POLICE_TABLE.len() as u32,
         _ => LEVELS,
     }
@@ -883,6 +1005,9 @@ pub fn shuttles(m: u32, p: Prog) -> Vec<u32> {
     if let Prog::Table(t) = p {
         return t.iter().map(|(_, n)| n).collect();
     }
+    if let Prog::Intervals(iv) = p {
+        return vec![2; iv.most() as usize];
+    }
     let m = course(m);
     // (A preset lib.js hasn't got is the standard one.)
     let standard = matches!(p, Prog::Preset(i) if i == 0 || pair(i).is_none());
@@ -900,7 +1025,8 @@ pub fn shuttles(m: u32, p: Prog) -> Vec<u32> {
 /// level 2, then 0.5 more a level (a preset it hasn't got is the standard
 /// one: 8.0, 9.0, 9.5...); for custom speeds `start + inc * (level - 1)`;
 /// for the police test 15 m in its table's time, `15 * 3.6 / seconds`;
-/// for a custom table its level's (NaN for a level either hasn't got).
+/// for a custom table its level's (NaN for a level either hasn't got);
+/// for intervals, which have none, 0.
 pub fn speed(level: u32, p: Prog) -> f64 {
     match p {
         Prog::Alternating(_) => speed(level, p.base()),
@@ -915,6 +1041,7 @@ pub fn speed(level: u32, p: Prog) -> f64 {
         }
         Prog::Custom { start, inc } => start + inc * (f64::from(level) - 1.0),
         Prog::Table(t) => t.speed(level),
+        Prog::Intervals(_) => 0.0,
     }
 }
 
@@ -948,8 +1075,12 @@ pub fn speed_text_for(v: f64, p: Prog) -> String {
 /// or fewer, "Custom table, 10.0 km/h"). What a result's card and page say
 /// when it ran on speeds other than the standard ones, and the Test page's
 /// test. Alternating levels say so after their speeds: "8.0, 9.0, 9.5...
-/// kmh · alternating (2 back, 50%)".
+/// kmh · alternating (2 back, 50%)". Intervals, which have no speeds, say
+/// what they are: "4 × 4:00 hard, 3:00 recovery".
 pub fn speeds_text(p: Prog) -> String {
+    if let Some(iv) = p.intervals() {
+        return iv.words();
+    }
     if let Some(alt) = p.alt() {
         return format!("{} · alternating ({})", speeds_text(p.base()), alt.words());
     }
@@ -979,12 +1110,25 @@ fn police_time(level: u32, p: Prog) -> f64 {
 
 /// How long one shuttle of `level` takes on an `m` metre course in
 /// progression `p`, seconds: `m * 3.6 / speed(level, p)`, or for the
-/// police test its table's time, as `lib.js` `shuttleTime(m, l, p)`.
+/// police test its table's time, as `lib.js` `shuttleTime(m, l, p)`; an
+/// interval's hard part.
 pub fn shuttle_time(m: u32, level: u32, p: Prog) -> f64 {
+    if let Some(iv) = p.intervals() {
+        return f64::from(iv.work);
+    }
     if p.is_police() {
         return police_time(level, p);
     }
     f64::from(m) * 3.6 / speed(level, p)
+}
+
+/// How long shuttle `shuttle` (0 up) of `level` takes: every one of a
+/// level's the same, but for an interval's hard part and its recovery.
+pub fn time_of(m: u32, level: u32, shuttle: u32, p: Prog) -> f64 {
+    match p.intervals() {
+        Some(iv) => f64::from(iv.part(shuttle)),
+        None => shuttle_time(m, level, p),
+    }
 }
 
 /// Standard gravity, m/s².
@@ -1096,9 +1240,9 @@ pub fn stage_spans(m: u32, p: Prog) -> Vec<(f64, f64)> {
     stages(m, p)
         .iter()
         .map(|s| {
-            let (from, d) = (at, shuttle_time(m, s.level, p));
-            for _ in 0..s.shuttles {
-                at += d;
+            let from = at;
+            for i in 0..s.shuttles {
+                at += time_of(m, s.level, i, p);
             }
             (from, at - from)
         })
@@ -1128,9 +1272,8 @@ fn sum_until(m: u32, p: Prog, is: impl Fn(&Stage) -> bool) -> f64 {
     let m = course_for(m, p);
     let mut at = 0.0;
     for s in stages(m, p).iter().take_while(|s| !is(s)) {
-        let d = shuttle_time(m, s.level, p);
-        for _ in 0..s.shuttles {
-            at += d;
+        for i in 0..s.shuttles {
+            at += time_of(m, s.level, i, p);
         }
     }
     at
@@ -1172,8 +1315,8 @@ pub fn position(m: u32, t: f64, p: Prog) -> Position {
     let mut at = 0.0;
     let mut total = 0;
     for (stage, st) in tab.iter().enumerate() {
-        let d = shuttle_time(m, st.level, p);
         for s in 0..st.shuttles {
+            let d = time_of(m, st.level, s, p);
             if at + d > t {
                 return Position {
                     level: st.level,
@@ -1218,8 +1361,8 @@ pub fn boundaries(m: u32, p: Prog) -> Vec<Boundary> {
     let mut out = Vec::with_capacity(tab.iter().map(|s| s.shuttles as usize).sum::<usize>() + 1);
     let mut at = 0.0;
     for (stage, st) in tab.iter().enumerate() {
-        let d = shuttle_time(m, st.level, p);
         for s in 0..st.shuttles {
+            let d = time_of(m, st.level, s, p);
             out.push(Boundary {
                 t: at,
                 level: st.level,
@@ -1606,7 +1749,42 @@ mod tests {
             presets,
             table: false,
             alt: 0,
+            iv: false,
         }
+    }
+
+    #[test]
+    fn intervals_are_levels_of_two_unequal_shuttles() {
+        let p = Prog::Intervals(Intervals::default());
+        assert_eq!(
+            (p.text().as_str(), p),
+            ("i4x240x180", Prog::parse_text("i4x240x180").unwrap())
+        );
+        assert_eq!(Prog::from_json(&p.json()), Some(p));
+        assert_eq!(speeds_text(p), "4 × 4:00 hard, 3:00 recovery");
+        // No speeds to alternate, nor any course or distance.
+        assert_eq!(p.with_alt(Some(Alt::default())), p);
+        assert!(!p.is_own() && !p.is_police() && p.is_valid());
+        assert_eq!(speed(3, p), 0.0);
+        // More follow the four planned, to three hours.
+        assert_eq!(levels(p), 25);
+        assert_eq!(stage_spans(20, p)[4], (1680.0, 420.0));
+        assert_eq!(level_start(20, 2, p), 420.0);
+        assert_eq!(test_length(20, p), 10_500.0);
+        let at = |t| {
+            let b = position(20, t, p);
+            (b.level, b.shuttle, b.shuttle_start, b.next_at, b.next)
+        };
+        assert_eq!(at(239.0), (1, 0, 0.0, 240.0, Some(2)));
+        assert_eq!(at(240.0), (1, 1, 240.0, 420.0, Some(2)));
+        assert_eq!(at(1700.0), (5, 0, 1680.0, 1920.0, Some(6)));
+        // Each counts once its hard part is run.
+        let done = |t| Intervals::done(result(20, &position(20, t, p), p));
+        assert_eq!([0.0, 239.0, 240.0, 430.0, 1e9].map(done), [0, 0, 1, 1, 25]);
+        // Too long for three hours.
+        assert_eq!(Intervals::new(20, 480, 180), None);
+        let can = |iv| Can { iv, ..can(true, 6) };
+        assert!(watch_takes(20, p, can(true)) && !watch_takes(20, p, can(false)));
     }
 
     /// What `lib.js` gives, worked out with node from its tables
@@ -2372,6 +2550,7 @@ mod tests {
             presets: 5,
             table,
             alt: 0,
+            iv: false,
         };
         assert!(watch_takes(20, p, can(true)) && watch_takes(18, p, can(true)));
         assert!(!watch_takes(20, p, can(false)));

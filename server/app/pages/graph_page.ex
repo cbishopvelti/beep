@@ -12,6 +12,7 @@ defmodule BeepWeb.GraphPage do
   use Hologram.Page
 
   alias Beep.Results
+  alias Beep.Results.TestType
   alias BeepWeb.Graph
   alias BeepWeb.ResultsFilter
   alias BeepWeb.ResultsPage
@@ -24,7 +25,7 @@ defmodule BeepWeb.GraphPage do
 
   def init(_params, component, server) do
     user = get_stash(server, :current_user)
-    list = Results.list(user.id)
+    list = scored(user.id)
     {results, types} = ResultsPage.load(list)
     filter = ResultsPage.saved_filter(server, types)
     dates = get_session(server, :graph_dates) || %{}
@@ -48,6 +49,10 @@ defmodule BeepWeb.GraphPage do
 
     {component, put_subscription(server, Results.channel(user.id))}
   end
+
+  # The results with a score to plot: not interval training's.
+  defp scored(user_id),
+    do: user_id |> Results.list() |> Enum.reject(&TestType.intervals?(&1.kind))
 
   defp range_keys, do: Enum.map(Graph.ranges(), &elem(&1, 0)) ++ ["custom"]
 
@@ -200,7 +205,7 @@ defmodule BeepWeb.GraphPage do
 
   def command(:draw, params, server) do
     user = get_stash(server, :current_user)
-    list = Results.list(user.id)
+    list = scored(user.id)
     {results, types} = ResultsPage.load(list)
     filter = ResultsFilter.keep(params.filter, Enum.map(types, & &1.key))
     range = if params.range in range_keys(), do: params.range, else: "all"

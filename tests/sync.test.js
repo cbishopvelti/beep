@@ -45,7 +45,7 @@ test("sync with nothing on the watch: state with every extra, as strings", async
   await h.connect();
   await h.gb({ t: "beeptest-sync" });
   const s = last(h);
-  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", alt: "1", altmax: "200", edit: "1", shift: "1", pause: "1", miss: "2", tm: "6", mt: "0", mw: "0", cd: "3", sn: "", bat: "0", chg: "1" });
+  assert.eq(s, { event: "state", v: meta.version, m: "20", gps: "false", run: "", hist: "0:0", del: "", n: "", p: "0", live: "1", police: "1", presets: "6", table: "1", alt: "1", altmax: "200", iv: "1", edit: "1", shift: "1", pause: "1", miss: "2", tm: "6", mt: "0", mw: "0", cd: "3", sn: "", bat: "0", chg: "1" });
   const m = h.sent().filter(m => m.t == "intent").pop();
   assert.eq([m.target, m.package, m.action], ["broadcastreceiver", "com.cbishopvelti.beep", "com.cbishopvelti.beep.WATCH"]);
 });
@@ -1635,6 +1635,30 @@ test("set: alternating levels, kept as their string (and how they alternate as a
   await h.gb({ t: "beeptest-set", p: 0 });
   assert.eq([settingsFile(h).p, settingsFile(h).al], [0, "2x50"]);
   assert.eq(h.errors, []);
+});
+
+test("set: intervals, kept as iv with the speeds they took the place of as bp; state says them once the phone knows them", async h => {
+  await h.connect();
+  await h.gb({ t: "beeptest-set", m: 18, p: [8.5, 0.25] });
+  await h.gb({ t: "beeptest-set", p: "i4x480x180" });
+  assert.eq(settingsFile(h), { m: 18, cm: 18, p: "i4x480x180", cp: [8.5, 0.25], bp: [8.5, 0.25], iv: "i4x480x180" });
+  assert.eq([last(h).event, last(h).p, last(h).iv], ["state", undefined, "1"], "not to a phone that hasn't said iv");
+  await h.gb({ t: "beeptest-sync", table: 1, iv: 1 });
+  assert.eq(last(h).p, "i4x480x180");
+  await h.gb({ t: "beeptest-set", p: "i5x480x180" });
+  await h.gb({ t: "beeptest-set", p: "i5x480x1" });
+  assert.eq([last(h).p, settingsFile(h).bp], ["i5x480x180", [8.5, 0.25]], "a bad one left alone");
+  await h.gb({ t: "beeptest-set", p: 0 });
+  assert.eq([settingsFile(h).p, settingsFile(h).iv], [0, "i5x480x180"]);
+  assert.eq(h.errors, []);
+});
+
+test("edit: an intervals result has no score to edit", async h => {
+  const e = { t: 1781344800000, m: 20, p: "i4x240x180", l: 4, s: 1, d: 0, dur: 1600, max: 180, avg: 160, f: "beeptest.1781344800.csv" };
+  h.tx(`require("Storage").writeJSON("beeptest.json",[${JSON.stringify(e)}])`);
+  await h.connect();
+  await h.gb({ t: "beeptest-edit", f: e.f, l: 3, s: 1 });
+  assert.eq(h.eval('require("Storage").readJSON("beeptest.json")'), [e]);
 });
 
 test("set: a bad table is ignored like any bad value, field by field", async h => {

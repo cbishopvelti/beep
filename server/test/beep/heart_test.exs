@@ -58,6 +58,7 @@ defmodule Beep.HeartTest do
       "avg" => 150
     }
 
+    entry = Map.merge(entry, Keyword.get(opts, :entry, %{}))
     Results.put(user.id, entry, log: Keyword.get(opts, :log))
   end
 
@@ -154,6 +155,30 @@ defmodule Beep.HeartTest do
     # By time they don't.
     [quick_line, slow_line] = HeartChart.build(Results.with_logs(user.id)).shown
     assert Enum.at(xs.(quick_line), 30) != Enum.at(xs.(slow_line), 60)
+  end
+
+  test "by level, an interval is its hard part and its recovery, each as long as it took" do
+    user = user_fixture()
+    # 60 s hard and 30 s of recovery, stopped 45 s into the third.
+    log =
+      Enum.map_join(0..224, "\n", fn t ->
+        "#{t}.0,#{100 + rem(t, 50)},90,#{div(t, 90) + 1},#{div(rem(t, 90), 60)},0.0"
+      end)
+
+    log = "start,1,0,20,i2x60x30\n" <> log <> "\nend,225.0,3,0,0,149,120"
+    put(user, 1, log: log, entry: %{"p" => "i2x60x30", "l" => 3, "s" => 0, "d" => 0})
+    chart = HeartChart.build(Results.with_logs(user.id), by_level: true)
+    assert Enum.map(chart.x_ticks, & &1.label) == ~w(1 2 3)
+    assert [%{test: "Intervals", score: "2 intervals", d: d}] = chart.shown
+
+    # 90 s is an interval's width all along, the last one's too.
+    xs =
+      for [x, _] <- d |> String.split(" ") |> Enum.chunk_every(2),
+          do: x |> String.slice(1..-1//1) |> Float.parse() |> elem(0)
+
+    wide = Enum.at(xs, 90) - Enum.at(xs, 0)
+    assert_in_delta Enum.at(xs, 180) - Enum.at(xs, 90), wide, 0.1
+    assert_in_delta Enum.at(xs, 224) - Enum.at(xs, 180), wide * 44 / 90, 0.1
   end
 
   test "the zones that begin within the chart, from the maximum heart rate" do

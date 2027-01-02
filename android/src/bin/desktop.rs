@@ -59,6 +59,13 @@
 //!   with a note saved on it, which Results then shows too), or `settings-heart`
 //!   (Settings with the maximum heart rate's box tapped: with
 //!   `BEEP_KEYBOARD=<px>`, a keyboard that tall is pretended).
+//! - `BEEP_PAGE=settings-intervals`, `test-intervals` (interval training:
+//!   ready, or with `--running` the watch half way through the second hard
+//!   part, or `BEEP_AT` seconds in), `done-intervals` (that, just saved),
+//!   `results-intervals` and `result-intervals` (sessions kept).
+//! - `BEEP_INTERVALS`: how the intervals pages' go, `i4x480x180` (4 x 8 min,
+//!   3 min between); `i4x240x180` unset. `BEEP_BPM`: the heart rate the
+//!   pretend watch says from then on.
 //! - `BEEP_ALT`: how the alternating pages' levels alternate, `2x200` (2
 //!   back for 200%); `2x50` unset.
 //! - `BEEP_TARGETS`: the runner's own targets, saved as the Levels pop-up
@@ -191,6 +198,15 @@ fn main() -> eframe::Result {
                     false,
                     step_back(),
                 ))
+            } else if running && page == "test-intervals" {
+                let t = at().unwrap_or(540.0);
+                if let (Some(iv), Some(max)) = (
+                    intervals().intervals(),
+                    beep_android::heart::load(&store).max,
+                ) {
+                    app.demo_interval_trail(iv, max, t);
+                }
+                Some(FakeWatch::new(&store, 20, intervals(), false, t))
             } else if running && page != "test-done" {
                 Some(FakeWatch::new(
                     &store,
@@ -199,7 +215,10 @@ fn main() -> eframe::Result {
                     false,
                     mid_level(),
                 ))
-            } else if matches!(page.as_str(), "test" | "test-police" | "test-alternating") {
+            } else if matches!(
+                page.as_str(),
+                "test" | "test-police" | "test-alternating" | "test-intervals"
+            ) {
                 // There, with no test.
                 Some(FakeWatch::idle())
             } else {
@@ -207,7 +226,11 @@ fn main() -> eframe::Result {
             };
             // With the runner's heart set, the rings of the running test
             // get a heart rate for the part before this window opened.
-            if running && page != "test-done" && std::env::var_os("BEEP_HEART").is_some() {
+            if running
+                && page != "test-done"
+                && !page.ends_with("-intervals")
+                && std::env::var_os("BEEP_HEART").is_some()
+            {
                 // (Up to what the pretend watch says at its level: 5 of
                 // the police test, 8 of the standard one.)
                 let (t, bpm) = if page == "test-police" {
@@ -469,6 +492,56 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                 app.show_levels(20, alternating());
             }
         }
+        "settings-intervals" | "test-intervals" => {
+            platform::dispatch(Input::SetTest {
+                m: None,
+                p: Some(intervals()),
+                gps: None,
+                beep: None,
+            });
+            app.open(if page == "test-intervals" {
+                Page::Test
+            } else {
+                Page::Settings
+            });
+        }
+        // Sessions kept: the last with one more than planned.
+        "results-intervals" | "result-intervals" | "done-intervals" => {
+            let max = beep_android::heart::load(store).max.unwrap_or(185);
+            let p = intervals();
+            let each = p.intervals().map_or(0.0, |iv| f64::from(iv.each()));
+            let now = beep_android::health::now_s();
+            let mut last = None;
+            for (days, t) in [
+                (8, 3.0 * each + 200.0),
+                (4, 4.0 * each),
+                (0, 5.0 * each - 20.0),
+            ] {
+                let start = now - days * 86_400 - t as i64;
+                let kept = beep_android::ui::demo::interval_log(start, p, max, t);
+                if let Some((log, entry)) = kept {
+                    let _ = store.merge_history(
+                        std::slice::from_ref(&entry),
+                        beep_android::link::Hist::of(b"[]"),
+                    );
+                    let _ = store.drop_part(&entry.f);
+                    let _ = store.append_part(&entry.f, log.as_bytes());
+                    let _ = store.finish_log(&entry.f);
+                    last = Some(entry);
+                }
+            }
+            match (page, last) {
+                ("result-intervals", Some(e)) => app.open(Page::Result(e.f)),
+                ("done-intervals", Some(e)) => {
+                    just_saved(&e);
+                    if let Some(iv) = p.intervals() {
+                        app.demo_interval_trail(iv, max, f64::from(e.dur));
+                    }
+                    app.open(Page::Test);
+                }
+                _ => app.open(Page::Results),
+            }
+        }
         // A test of alternating levels kept, stopped in the step back
         // after level 7.
         "results-alternating" | "result-alternating" => {
@@ -494,27 +567,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         "test-done" => {
             if let Some(r) = results.iter().find(|r| r.log == LogState::Complete) {
                 let e = &r.entry;
-                let live = |live| platform::dispatch(Input::Watch(WatchEvent::Live(live)));
-                live(Live::Run(LiveRun {
-                    mt: false,
-                    mw: false,
-                    f: e.f.clone(),
-                    m: e.m,
-                    p: e.p,
-                    gps: false,
-                    t: f64::from(e.dur) - 0.5,
-                    bpm: e.max,
-                    gs: None,
-                    sh: None,
-                    ps: None,
-                    miss: None,
-                    late: None,
-                    tm: e.tm,
-                }));
-                live(Live::Idle {
-                    f: Some(e.f.clone()),
-                    end: Some(Ended::Saved),
-                });
+                just_saved(e);
                 // With the runner's heart set, the heart rate the page
                 // heard through it, which the whole test's ring keeps.
                 if std::env::var_os("BEEP_HEART").is_some() {
@@ -594,14 +647,50 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
     }
 }
 
+/// The watch has just run `e` and saved it, with the Test page open.
+fn just_saved(e: &beep_android::store::Entry) {
+    let live = |live| platform::dispatch(Input::Watch(WatchEvent::Live(live)));
+    live(Live::Run(LiveRun {
+        mt: false,
+        mw: false,
+        f: e.f.clone(),
+        m: e.m,
+        p: e.p,
+        gps: false,
+        t: f64::from(e.dur) - 0.5,
+        bpm: e.max,
+        gs: None,
+        sh: None,
+        ps: None,
+        miss: None,
+        late: None,
+        tm: e.tm,
+    }));
+    live(Live::Idle {
+        f: Some(e.f.clone()),
+        end: Some(Ended::Saved),
+    });
+}
+
+/// `BEEP_AT`, seconds into the test.
+fn at() -> Option<f64> {
+    std::env::var("BEEP_AT").ok()?.parse().ok()
+}
+
+/// Interval training, as `BEEP_INTERVALS` says or 4 x 4 minutes.
+fn intervals() -> Prog {
+    let iv = std::env::var("BEEP_INTERVALS").ok();
+    let iv = iv.and_then(|s| tables::Intervals::parse(&s));
+    Prog::Intervals(iv.unwrap_or_default())
+}
+
 /// Seconds into a test on 20 m at the standard speeds that are half way
 /// through level 8 (of the 10 on the whole test's ring, and its 11
 /// shuttles: the rings fill differently), a shuttle part run.
 ///
 /// `BEEP_AT` is another moment, in seconds.
 fn mid_level() -> f64 {
-    let at = std::env::var("BEEP_AT").ok();
-    if let Some(t) = at.and_then(|t| t.parse().ok()) {
+    if let Some(t) = at() {
         return t;
     }
     let p = Prog::STANDARD;
@@ -716,7 +805,14 @@ impl FakeWatch {
         self.next = now + 1.0;
         let t = now - self.origin;
         let level = tables::position(run.m, t, run.p).level;
-        let bpm = 112.0 + 7.0 * f64::from(level) + 3.0 * (t / 7.0).sin();
+        let store = platform::store().expect("open");
+        let max = beep_android::heart::load(&store).max.unwrap_or(185);
+        let said = std::env::var("BEEP_BPM").ok().and_then(|v| v.parse().ok());
+        let bpm = match (said, run.p.intervals()) {
+            (Some(bpm), _) => bpm,
+            (None, Some(iv)) => beep_android::ui::demo::interval_bpm(iv, max, t.max(0.0)),
+            _ => 112.0 + 7.0 * f64::from(level) + 3.0 * (t / 7.0).sin(),
+        };
         run.t = (t * 100.0).round() / 100.0;
         run.bpm = bpm.round() as u32;
         if run.gps {

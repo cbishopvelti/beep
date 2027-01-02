@@ -92,6 +92,62 @@ impl Noise {
     }
 }
 
+/// A believable heart rate `t` seconds into interval training `iv`, by a
+/// maximum of `max`: it climbs over a hard part's first minute and a half to
+/// about 92% of it, a little higher each interval, and drops over the
+/// recovery to about 70%.
+pub fn interval_bpm(iv: tables::Intervals, max: u32, t: f64) -> f64 {
+    let max = f64::from(max);
+    let (work, each) = (f64::from(iv.work), f64::from(iv.each()));
+    let (mut bpm, mut at) = (max * 0.5, 0.0);
+    while at < t {
+        let k = (at / each).floor();
+        let (want, tau) = if at - k * each < work {
+            (max * (0.915 + 0.006 * k.min(4.0)), 42.0)
+        } else {
+            (max * (0.67 + 0.01 * k.min(4.0)), 50.0)
+        };
+        let dt = (t - at).min(1.0);
+        bpm += (want - bpm) * (dt / tau);
+        at += dt;
+    }
+    bpm + 1.4 * (t / 9.0).sin()
+}
+
+/// An interval session's log and entry, as [`test_log`]'s: `p` stopped `t`
+/// seconds in.
+pub fn interval_log(start_s: i64, p: Prog, max: u32, t_end: f64) -> Option<(String, Entry)> {
+    let iv = p.intervals()?;
+    let tz = -watch_offset_min(start_s);
+    let mut text = format!("start,{},{tz},20,{p}\n", start_s * 1000);
+    let (mut sum, mut n, mut high, mut t) = (0, 0, 0, 0.0);
+    while t <= t_end {
+        let at = tables::position(20, t, p);
+        let bpm = interval_bpm(iv, max, t).round() as u32;
+        (sum, n, high) = (sum + bpm, n + 1, high.max(bpm));
+        text += &format!("{t:.1},{bpm},95,{},{},0.0\n", at.level, at.shuttle);
+        t += 1.0;
+    }
+    let r = tables::result(20, &tables::position(20, t_end, p), p);
+    let avg = sum / n.max(1);
+    text += &format!("end,{t_end:.1},{},{},0,{high},{avg}\n", r.level, r.shuttle);
+    let entry = Entry {
+        f: format!("beeptest.{start_s}.csv"),
+        t: start_s * 1000,
+        m: 20,
+        p,
+        l: r.level,
+        s: r.shuttle,
+        d: 0,
+        dur: t_end.round() as u32,
+        max: high,
+        avg,
+        late: None,
+        tm: 0,
+    };
+    Some((text, entry))
+}
+
 /// One test's log, as `lib.js` writes it (with the Speeds setting: the
 /// start line ends with the progression `p`), and its history entry.
 pub fn test_log(
@@ -264,6 +320,8 @@ pub fn fill(dir: &Path, now_s: i64, running: bool) -> io::Result<()> {
         } else {
             0
         },
+        // Interval training, with 0.0.37.
+        iv: crate::watch_app::newer(version, "0.0.36"),
         // Edited scores, with 0.0.11.
         edit: crate::watch_app::newer(version, "0.0.10"),
         // Moving a test's start to the phone's, with 0.0.14.

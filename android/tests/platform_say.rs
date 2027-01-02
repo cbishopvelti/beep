@@ -117,6 +117,7 @@ fn a_new_level_is_said_as_settings_have_it() {
         speed: false,
         bpm: false,
         role: false,
+        coach: false,
     };
     platform::dispatch(Input::SetSay(off));
     assert_eq!(store.test_settings().say, off);

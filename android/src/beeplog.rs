@@ -55,6 +55,14 @@ pub struct Log {
     pub end: Option<End>,
 }
 
+impl Log {
+    /// It's interval training: a level is an interval, its shuttle 0 the
+    /// hard part and 1 the recovery.
+    pub fn intervals(&self) -> bool {
+        self.progression.intervals().is_some()
+    }
+}
+
 /// One sample line.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sample {
@@ -193,6 +201,19 @@ pub struct Summary {
 /// ("20m beep test result 7.3, 1080 m", log or no end line): `beeplog.js`
 /// `resultText(log, res)`.
 pub fn result_text_with(log: &Log, edited: Option<Summary>) -> String {
+    if log.intervals() {
+        let Some(e) = log.end else {
+            return "Interval training (incomplete log)".into();
+        };
+        let part = if e.shuttle > 0.0 { 1.0 } else { 0.0 };
+        let n = if e.level > 0.0 {
+            e.level - 1.0 + part
+        } else {
+            0.0
+        };
+        let s = if n == 1.0 { "" } else { "s" };
+        return format!("Interval training, {} interval{s}", js_number(n));
+    }
     let name = format!("{}m beep test", js_number(log.course));
     if let Some(r) = edited {
         return format!("{name} result {}.{}, {} m", r.level, r.shuttle, r.dist);
@@ -210,12 +231,19 @@ pub fn result_text_with(log: &Log, edited: Option<Summary>) -> String {
 
 /// The samples' laps, one per level as `beeplog.js` groups them: a new lap
 /// whenever a sample's level isn't the one before's (so a NaN level is a
-/// lap of its own each time, as `!=` has it there).
-fn laps(samples: &[Sample]) -> Vec<Range<usize>> {
+/// lap of its own each time, as `!=` has it there). In interval training
+/// (`intervals`), one for each hard part and each recovery: a level's
+/// shuttles.
+fn laps(samples: &[Sample], intervals: bool) -> Vec<Range<usize>> {
     let mut laps: Vec<Range<usize>> = Vec::new();
     for (i, s) in samples.iter().enumerate() {
         match laps.last_mut() {
-            Some(lap) if samples[lap.start].level == s.level => lap.end = i + 1,
+            Some(lap)
+                if samples[lap.start].level == s.level
+                    && (!intervals || samples[lap.start].shuttle == s.shuttle) =>
+            {
+                lap.end = i + 1;
+            }
             _ => laps.push(i..i + 1),
         }
     }
@@ -287,7 +315,8 @@ pub fn to_tcx_noted(
     }
     let start = log.start_ms;
     let id = iso(start)?;
-    let laps = laps(samples);
+    let intervals = log.intervals();
+    let laps = laps(samples, intervals);
 
     let mut x: Vec<String> = vec![
         r#"<?xml version="1.0" encoding="UTF-8"?>"#.into(),
@@ -339,8 +368,16 @@ pub fn to_tcx_noted(
                 js_number(max)
             ));
         }
-        x.push("    <Intensity>Active</Intensity>".into());
-        x.push("    <TriggerMethod>Distance</TriggerMethod>".into());
+        let first = samples[lap.start];
+        let recovery = intervals && first.shuttle != 0.0 && !first.shuttle.is_nan();
+        x.push(format!(
+            "    <Intensity>{}</Intensity>",
+            if recovery { "Resting" } else { "Active" }
+        ));
+        x.push(format!(
+            "    <TriggerMethod>{}</TriggerMethod>",
+            if intervals { "Time" } else { "Distance" }
+        ));
         x.push("    <Track>".into());
         for p in pts {
             x.push("     <Trackpoint>".into());
@@ -372,10 +409,13 @@ pub fn to_tcx_noted(
             x.push("     </Trackpoint>".into());
         }
         x.push("    </Track>".into());
-        x.push(format!(
-            "    <Notes>Level {}</Notes>",
-            js_number(samples[lap.start].level)
-        ));
+        let level = js_number(first.level);
+        x.push(if intervals {
+            let part = if recovery { "recovery" } else { "hard" };
+            format!("    <Notes>Interval {level} {part}</Notes>")
+        } else {
+            format!("    <Notes>Level {level}</Notes>")
+        });
         x.push("   </Lap>".into());
     }
     let mut notes = result_text_with(log, edited);
@@ -444,6 +484,9 @@ pub fn file_base(log: &Log) -> Result<String, String> {
         .take(16)
         .map(|c| if c == ':' || c == 'T' { '-' } else { c })
         .collect();
+    if log.intervals() {
+        return Ok(format!("beeptest-intervals-{stamp}"));
+    }
     Ok(format!("beeptest-{}m-{stamp}", js_number(log.course)))
 }
 
@@ -768,16 +811,23 @@ pub struct LevelRow {
     /// TCX's) and highest. `None` with no readings.
     pub avg_hr: Option<u32>,
     pub max_hr: Option<u32>,
+    /// And lowest.
+    pub min_hr: Option<u32>,
+    /// In interval training, whether the row is an interval's recovery, not
+    /// its hard part; `None` in a beep test.
+    pub recovery: Option<bool>,
     /// The average of the level's GPS speeds, km/h; `None` when GPS wasn't
     /// recorded or had no fix all level.
     pub gps_kmh: Option<f64>,
 }
 
-/// A row per level, in order. Empty for a log with no samples.
+/// A row per level, in order, or in interval training per hard part and
+/// recovery. Empty for a log with no samples.
 pub fn level_rows(log: &Log, min_confidence: f64) -> Vec<LevelRow> {
     let min_conf = or(min_confidence, 0.0);
     let samples = &log.samples;
-    let laps = laps(samples);
+    let intervals = log.intervals();
+    let laps = laps(samples, intervals);
     (0..laps.len())
         .map(|i| {
             let pts = &samples[laps[i].clone()];
@@ -793,6 +843,7 @@ pub fn level_rows(log: &Log, min_confidence: f64) -> Vec<LevelRow> {
                 let (avg, max) = avg_max(&hrs);
                 (Some(js_round(avg) as u32), Some(js_round(max) as u32))
             };
+            let min_hr = hrs.iter().copied().reduce(f64::min);
             let speeds: Vec<f64> = pts
                 .iter()
                 .map(|p| p.gps_speed)
@@ -806,6 +857,8 @@ pub fn level_rows(log: &Log, min_confidence: f64) -> Vec<LevelRow> {
                 end_s,
                 avg_hr,
                 max_hr,
+                min_hr: min_hr.map(|v| js_round(v) as u32),
+                recovery: intervals.then(|| samples[laps[i].start].shuttle > 0.0),
                 gps_kmh,
             }
         })
@@ -1077,6 +1130,8 @@ mod tests {
                 end_s: 63.0,
                 avg_hr: Some(110),
                 max_hr: Some(120),
+                min_hr: Some(100),
+                recovery: None,
                 gps_kmh: None,
             }
         );

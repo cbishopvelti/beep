@@ -48,9 +48,11 @@ const OWN_COLORS: [Kind; 3] = [
 /// until there are more than ten (then the colours go round again). Give
 /// it all the results, not only the ones on show: a type then keeps its
 /// colour whatever the filter, and a new one doesn't change the others'.
+/// Interval training has none: it has no score for the chart.
 pub fn kind_colors(results: &[TestResult]) -> Vec<(Kind, Color32)> {
     let mut runs: Vec<(i64, Kind)> = results
         .iter()
+        .filter(|r| r.entry.p.intervals().is_none())
         .map(|r| (r.entry.t, r.entry.kind()))
         .collect();
     runs.sort_by_key(|&(t, k)| (t, kind_order(k)));
@@ -762,9 +764,15 @@ pub fn heart_rate_in(
                 .rect_filled(Rect::from_min_max(a, b), 0.0, band);
         }
         let mid = (a.x + b.x) / 2.0;
-        let text = row.level.to_string();
+        // In interval training, over its hard part alone.
+        let recovery = row.recovery == Some(true);
+        let text = if recovery {
+            String::new()
+        } else {
+            row.level.to_string()
+        };
         let w = 7.0 * super::text_scale() * text.len() as f32;
-        if mid - w / 2.0 >= last_label + 4.0 && mid + w / 2.0 <= rect.right() {
+        if !recovery && mid - w / 2.0 >= last_label + 4.0 && mid + w / 2.0 <= rect.right() {
             ui.painter().text(
                 pos2(mid, plot.top() - 2.0),
                 Align2::CENTER_BOTTOM,

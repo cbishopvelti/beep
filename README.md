@@ -165,6 +165,32 @@ A test that alternates has its own results: they're compared, and have a persona
 tests on the same course and speeds that alternate the same way, with a filter chip of their own
 ("20 m · Alternating").
 
+### Interval training
+
+Hard parts and recoveries by the clock, rather than a beep test: 4 × 4 minutes hard with 3 minutes of
+recovery after each at first, for training between tests. It sets no speed or incline: run
+each part at whatever brings your heart rate to where it should be. Turn on **Interval training** in the
+phone app's Settings, or **Intervals** in the watch's menu (from watch app 0.0.37). How they go is set on the phone:
+
+* **Intervals**: 1 to 20. Past the last one planned it goes on to another by itself, and another,
+  until you press **Pause** and then **Finish** (three hours at the longest).
+* **Hard part** (30 seconds to 20 minutes) and **Recovery** (30 seconds to 10 minutes), half a
+  minute a step.
+* **Spoken prompts**: the phone says each part as it starts, and in a hard part, once its first 2
+  minutes are over (your heart rate takes that long to climb), **Go faster** when the last 10
+  seconds were under 90% of your maximum heart rate and **Ease off** when they were over 95%, at
+  most every half a minute. The Test page shows the same. Recovery is for getting down to about 70%.
+  They go by the maximum in Settings; without one there are no targets.
+
+The beeps are a level's as each hard part starts and a shuttle's as each recovery does. There's nothing to
+turn for, so Auto stop and Treadmill don't apply.
+
+On the phone's Test page the outer ring is the interval, its hard part and its recovery each as long
+as it takes, and the inner one the session, a segment an interval. An interval counts once its
+hard part is run to the end. The result has how many were run ("5 intervals"), and its page the
+average, highest and lowest heart rate of each hard part and recovery. It has no level, so it's never a personal best
+and isn't on the progress chart, here or on the website; its filter chip is "Intervals".
+
 ### Buttons and swipes
 
 | | Short press | Long press or swipe right |
@@ -491,6 +517,10 @@ corrected on the phone only; the watch shows them.
   whole test** counts them whether in a row or not (both need Beep Test 0.0.17 on a watch).
   With a watch it needs Beep Test 0.0.15 there, and says so on an older one; a test on the
   phone alone uses the phone's own sensors.
+* **Interval training**: hard parts and recoveries in place of a beep test
+  ([Interval training](#interval-training)), with the heart rates that gives. Only what it uses shows while it's
+  on. It needs Beep Test 0.0.37 on a watch, and says so on an older one, which leaves it to the phone
+  alone (with no heart rate).
 * **Alternating levels**: a step back to an easier level after each new one
   ([Alternating levels](#alternating-levels)). Under it while it's on, the order that gives,
   **Levels back** (typed or with **-** and **+**) and **Step back length** (typed, or a slider by

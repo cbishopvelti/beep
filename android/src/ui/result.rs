@@ -105,11 +105,17 @@ pub(crate) fn missing_words(log: LogState, fetching: bool) -> Option<(&'static s
 
 /// What a level's row says: the level, when it started and ended, its
 /// average and highest heart rate, and the GPS speed (km/h, one place)
-/// when recorded; "-" for what wasn't read.
+/// when recorded; "-" for what wasn't read. In interval training, the
+/// interval and which part of it ("2 hard", "2 easy"), and its lowest heart
+/// rate in place of the speed.
 pub(crate) fn row_cells(row: &LevelRow) -> [String; 5] {
     let hr = |v: Option<u32>| v.map_or_else(|| "-".to_string(), |v| v.to_string());
     [
-        row.level.to_string(),
+        match row.recovery {
+            None => row.level.to_string(),
+            Some(false) => format!("{} hard", row.level),
+            Some(true) => format!("{} easy", row.level),
+        },
         format!(
             "{}–{}",
             super::duration(row.start_s),
@@ -117,8 +123,12 @@ pub(crate) fn row_cells(row: &LevelRow) -> [String; 5] {
         ),
         hr(row.avg_hr),
         hr(row.max_hr),
-        row.gps_kmh
-            .map_or_else(|| "-".to_string(), |v| format!("{v:.1}")),
+        if row.recovery.is_some() {
+            hr(row.min_hr)
+        } else {
+            row.gps_kmh
+                .map_or_else(|| "-".to_string(), |v| format!("{v:.1}"))
+        },
     ]
 }
 
@@ -267,8 +277,17 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool, watch_edit: bool) -> O
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.spacing_mut().interact_size.y = 22.0;
         super::results::when_row(ui, RichText::new(&text.when).weak(), best);
-        if score_row(ui, &text.score, &format!("on {}", text.course)) {
-            act = Some(Act::Edit);
+        match text.on() {
+            Some(on) => {
+                if score_row(ui, &text.score, &on) {
+                    act = Some(Act::Edit);
+                }
+            }
+            // (Interval training has no score to edit.)
+            None => {
+                let score = RichText::new(&text.score).font(medium(44.0)).strong();
+                ui.add(egui::Label::new(score).wrap());
+            }
         }
         if let Some(ed) = r.edited {
             ui.label(RichText::new(edited_words(&r.recorded_entry())).strong());
@@ -283,7 +302,9 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool, watch_edit: bool) -> O
         }
         let e = &r.entry;
         if let Some(speeds) = &text.speeds {
-            let label = if r.entry.p.is_police() {
+            let label = if r.entry.p.intervals().is_some() {
+                "Planned"
+            } else if r.entry.p.is_police() {
                 "Test"
             } else {
                 "Speeds"
@@ -296,7 +317,9 @@ fn summary(ui: &mut egui::Ui, r: &TestResult, best: bool, watch_edit: bool) -> O
         if e.treadmill() {
             status::fact(ui, "Run on", &treadmill_fact(e.tm));
         }
-        status::fact(ui, "Distance", &format!("{} m", e.d));
+        if e.p.intervals().is_none() {
+            status::fact(ui, "Distance", &format!("{} m", e.d));
+        }
         status::fact(ui, "Time", &super::duration(f64::from(e.dur)));
         status::fact(
             ui,
@@ -382,12 +405,13 @@ fn with_log(app: &mut App, ui: &mut egui::Ui, log: &Log, f: &str) {
         } else {
             let zones = super::heart::chart_zones(ui, &app.view.heart);
             chart::heart_rate(ui, &hr, &rows, end_s(log), 180.0, &zones);
-            let key = if zones.is_empty() {
-                "bpm, with each level's number over it"
+            let of = if log.intervals() { "interval" } else { "level" };
+            let lines = if zones.is_empty() {
+                ""
             } else {
-                "bpm, with each level's number over it and a dotted line where each heart \
-                 rate zone begins"
+                " and a dotted line where each heart rate zone begins"
             };
+            let key = format!("bpm, with each {of}'s number over it{lines}");
             ui.label(RichText::new(key).small().weak());
         }
         ui.add_space(4.0);
@@ -399,7 +423,14 @@ fn with_log(app: &mut App, ui: &mut egui::Ui, log: &Log, f: &str) {
     });
 
     ui.add_space(8.0);
-    section(ui, "Levels");
+    section(
+        ui,
+        if log.intervals() {
+            "Intervals"
+        } else {
+            "Levels"
+        },
+    );
     card(ui, |ui| levels_table(ui, &rows));
 
     ui.add_space(8.0);
@@ -516,6 +547,7 @@ fn levels_table(ui: &mut egui::Ui, rows: &[LevelRow]) {
 
 /// The table's headings.
 const HEADS: [&str; 5] = ["Level", "Time", "Avg", "Max", "kmh"];
+const INTERVAL_HEADS: [&str; 5] = ["Interval", "Time", "Avg", "Max", "Min"];
 /// The least room between one column's text and the next's.
 const COLUMN_GAP: f32 = 6.0;
 
@@ -528,6 +560,8 @@ pub(crate) struct Table {
     /// The Time column says only when each level ended ("Ended"), for
     /// when even that's too wide from when to when.
     pub ends_only: bool,
+    /// The rows are interval training's.
+    pub intervals: bool,
 }
 
 impl Table {
@@ -542,7 +576,11 @@ impl Table {
 
     /// The headings.
     pub fn heads(&self) -> [&'static str; 5] {
-        let mut heads = HEADS;
+        let mut heads = if self.intervals {
+            INTERVAL_HEADS
+        } else {
+            HEADS
+        };
         if self.ends_only {
             heads[1] = "Ended";
         }
@@ -560,7 +598,8 @@ impl Table {
     /// the columns are shared as they come.
     pub fn lay_out(ui: &egui::Ui, rows: &[LevelRow], width: f32) -> Table {
         let gps = rows.iter().any(|r| r.gps_kmh.is_some());
-        let parts = column_widths(gps);
+        let intervals = rows.iter().any(|r| r.recovery.is_some());
+        let parts = column_widths(gps || intervals);
         let body = egui::TextStyle::Body.resolve(ui.style());
         let small = egui::TextStyle::Small.resolve(ui.style());
         let measure = |text: &str, font: &egui::FontId| {
@@ -587,6 +626,7 @@ impl Table {
                 widths: Vec::new(),
                 fonts,
                 ends_only,
+                intervals,
             };
             let need: Vec<f32> = (0..parts.len())
                 .map(|c| {
@@ -604,6 +644,7 @@ impl Table {
             widths: parts.iter().map(|p| p * width).collect(),
             fonts: all_small,
             ends_only: true,
+            intervals,
         }
     }
 }
@@ -766,6 +807,8 @@ mod tests {
             end_s: 125.4,
             avg_hr: Some(142),
             max_hr: Some(151),
+            min_hr: Some(120),
+            recovery: None,
             gps_kmh: Some(9.04),
         };
         assert_eq!(
@@ -904,6 +947,8 @@ mod tests {
                 end_s: f64::from(l) * 63.3,
                 avg_hr: Some(188),
                 max_hr: Some(199),
+                min_hr: Some(150),
+                recovery: None,
                 gps_kmh: Some(12.5),
             })
             .collect();

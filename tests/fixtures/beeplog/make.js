@@ -58,6 +58,7 @@ function test(o) {
     var f = (t - p.shuttleStart) / (p.nextAt - p.shuttleStart);
     if (!(f > 0)) f = 0;
     if (f > 1) f = 1;
+    if (o.intervals) f = -p.total; // (no distance)
     var bpm = Math.round(90 + t * 0.4 + r() * 6), conf = t < 4 ? Math.round(r() * 40) : Math.round(60 + r() * 40);
     if (o.lowConf && t % 7 == 3) conf = Math.round(r() * 49);
     if (t % 11 == 5) bpm = 0;
@@ -74,7 +75,7 @@ function test(o) {
   if (!o.unfinished) {
     p = T.position(o.m, o.dur, o.prog);
     var res = T.result(o.m, p, o.prog);
-    s += "end," + o.dur.toFixed(1) + "," + res.l + "," + res.s + "," + p.total * o.m + "," + hrMax + "," +
+    s += "end," + o.dur.toFixed(1) + "," + res.l + "," + res.s + "," + (o.intervals ? 0 : p.total * o.m) + "," + hrMax + "," +
       (hrN ? Math.round(hrSum / hrN) : 0) + "\n";
   }
   return s;
@@ -134,6 +135,10 @@ const LOGS = {
   // line's fifth field is "a2x50:0"), stopped in the step back to level 2
   // after level 4: a lap for each time a level is run, scoring 5.0.
   alternating: test({ start: 1781863200000, tz: -60, m: 20, prog: "a2x50:0", dur: 350, seed: 13 }),
+  // Interval training (as from 0.0.37: the start line's fifth field is
+  // "i2x60x45"), stopped in the hard part of a third interval past the two
+  // planned: a lap for each hard part and each recovery, and no distance.
+  intervals: test({ start: 1781949600000, tz: -60, m: 20, prog: "i2x60x45", intervals: true, dur: 230, seed: 14 }),
   // The watch stopped before it wrote the end (no result).
   unfinished: test({ start: 1781000000000, tz: -120, m: 15, dur: 45, unfinished: true, seed: 5 }),
   // Readings below 50% confidence, which min50 leaves out.
@@ -248,6 +253,8 @@ CASES.push([20, "t8.25x1;10x2"], [20, "t3.01x1;24.99x2"], [15, "t9.1x8;9.2x8;9.3
 CASES.push([20, "a2x50:0"], [15, "a2x50:0"], [20, "a2x50:3"], [15, "a3x33:5"], [18, "a3x40:8.5+0.25"], [20, "a1x100:4"],
   [20, "a20x1:0"], [20, "a2x50:" + TABLES.T3], [18, "a4x75:" + TABLES.T21], [20, "a2x50:" + TABLES.T1],
   [20, "a2x200:0"], [15, "a3x150:3"]);
+// intervals: the usual, the ones from 0:30, the longest, and whatever the course
+CASES.push([20, "i4x240x180"], [15, "i4x480x180"], [20, "i20x30x30"], [20, "i6x1200x600"], [20, "i1x90x30"]);
 const tables = [];
 for (const [m, prog] of CASES) {
   const rows = [];
@@ -299,6 +306,14 @@ const ALTS = [
   "a2x50:2+", "a2x50:+2", "a2x50:2+1", "a2x50:8.50+0.25", "a2x50:8.5+0.25+1", "a2x50:t8.50x7", "a2x50:t",
   "a2x50:a2x50:0", "a2:0", "ax50:0", "a2x:0", "a2x50x1:0", "A2x50:0", "a2X50:0", "a", "a:", "a:0", "a1e1x50:0"
 ].map(p => ({ p: p, ok: T.prog(p) === p }));
+// Intervals' strings, and whether lib.js takes each.
+const IVS = [
+  "i4x240x180", "i1x30x30", "i20x30x30", "i20x360x180", "i6x1200x600", "i4x480x180", "i3x61x45",
+  // refused
+  "i0x240x180", "i21x30x30", "i4x29x180", "i4x1201x180", "i4x240x29", "i4x240x601", "i20x361x180", "i7x1200x600",
+  "i4x240", "i4x240x180x1", "i4", "i", "i4x240x", "ix240x180", "i4x240.5x180", "i4x0240x180", "i04x240x180", "i+4x240x180",
+  "i4x24e1x180", "i4X240x180", "I4x240x180", "i4x240x180 ", " i4x240x180", "i 4x240x180", "iNaNx240x180", "a2x50:i4x240x180"
+].map(p => ({ p: p, ok: T.prog(p) === p }));
 const ends = (m, p) => T.table(m, p).at.slice(1);
 const strings = STRINGS.map(p => {
   const ok = T.prog(p) === p;
@@ -320,6 +335,7 @@ const made = [[18, [8.5, 0.25]], [20, [8, 0.5]], [15, [6, 1]], [20, [10, 0]], [2
 fs.writeFileSync(path.join(DIR, "../table-strings.json"), "{\"strings\": [\n" +
   strings.map(c => JSON.stringify(c)).join(",\n") + "\n],\n\"made\": [\n" +
   made.map(c => JSON.stringify(c)).join(",\n") + "\n],\n\"alts\": [\n" +
-  ALTS.map(c => JSON.stringify(c)).join(",\n") + "\n]}\n");
+  ALTS.map(c => JSON.stringify(c)).join(",\n") + "\n],\n\"intervals\": [\n" +
+  IVS.map(c => JSON.stringify(c)).join(",\n") + "\n]}\n");
 console.log(`wrote ${strings.length} table strings (${strings.filter(c => c.ok).length} valid) and ${made.length} ` +
   `tables made of custom speeds in ${path.relative(process.cwd(), path.join(DIR, ".."))}/table-strings.json`);
