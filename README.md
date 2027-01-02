@@ -388,7 +388,7 @@ the wide ring is as high as your heart rate was, on a scale of zones 1 to 5: emp
 circle. Four thin dotted lines across it are where zones 2, 3, 4 and 5 begin (60, 70, 80 and 90% of your
 maximum): the ring changes colour as its top crosses one. Once you go past your maximum, the scale grows to
 the highest you've reached: the zones' lines move down and a fifth line marks your maximum. The rings have nothing else written in them while you run, but for the UK police roles'
-standards (a segment's number is left out where a name or its tick is), with **Police role levels on the rings** on in Settings
+standards (a shuttle's number is left out where a name or its tick is; a level's is written over the ticks), with **Police role levels on the rings** on in Settings
 (it goes on when you choose the UK police test, and you can turn it on with any other speeds): on the innermost ring each standard has a tick where the test reaches it (5.4 for every officer,
 5.7 for dog handlers and the mounted branch, 6.3 for the support units, 7.6 for firearms officers,
 up to 10.5 for dynamic intervention), with its name inside the circle, written along the line from
