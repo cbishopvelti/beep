@@ -168,15 +168,16 @@ tests on the same course and speeds that alternate the same way, with a filter c
 ### Interval training
 
 Hard parts and recoveries by the clock, rather than a beep test: 4 × 4 minutes hard with 3 minutes of
-recovery after each at first, and 10 minutes of warm-up before them, for training between tests. It sets no
+recovery between them at first, and 10 minutes of warm-up before them, for training between tests. It sets no
 speed or incline: run each part at whatever brings your heart rate to where it should be. Pick **Intervals**
 as the **Mode**, in the phone app's Settings or the watch's menu (from watch app 0.0.37). How they go is set
 on the phone. Tap a time there to pick it: turn the minutes and seconds wheels (the seconds go by 5,
 round and round, and take the minutes with them), or type any time in the boxes over them.
 
 * **Warm-up**: 1 to 30 minutes, or none. It's for getting up to about 70% of your maximum heart rate.
-* **How many**: 1 to 20. Past the last one planned it goes on to another by itself, and another,
-  until you press **Pause** and then **Finish** (three hours at the longest).
+* **How many**: 1 to 20. There's no recovery after the last one planned: that's the end, and the time to press
+  **Pause** and then **Finish**. Until you do, it goes on by itself to an extra one, its recovery first and
+  then its hard part, and another (three hours at the longest).
 * **Hard part** (30 seconds to 20 minutes) and **Recovery** (30 seconds to 10 minutes).
 * **Spoken prompts**: the phone says each part as it starts, and in a hard part, once its first 2
   minutes are over (your heart rate takes that long to climb), **Go faster** when the last 10
@@ -189,8 +190,9 @@ The beeps are a level's as each hard part starts and a shuttle's as each recover
 turn for, so Auto stop and Treadmill don't apply.
 
 On the phone's Test page the outer ring is the interval, its hard part and its recovery each as long
-as it takes, with the warm-up before the first, and the inner one the session, a segment for the warm-up and
-each hard part and recovery. An interval counts once its
+as it takes, and the innermost one the session, a segment for the warm-up and each hard part and recovery. The
+one between is the part being run. In the warm-up, and in the last one planned, the outer ring goes round once
+with it; an extra one has its recovery first. An interval counts once its
 hard part is run to the end. The result has how many were run ("5 intervals"), and its page the
 average, highest and lowest heart rate of each hard part and recovery. It has no level, so it's never a personal best
 and isn't on the progress chart by level, but it's there by heart rate; its filter chip is "Intervals".

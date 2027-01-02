@@ -192,17 +192,24 @@ impl Segments {
         }
     }
 
-    /// `n` intervals' parts, the warm-up before them with `warm`: each hard
-    /// part and each recovery divided off (Chris, 2 Jan), as long as it
-    /// takes.
-    pub fn parts(iv: Intervals, warm: bool, n: u32, r: f32, gap_px: f32) -> Segments {
+    /// The whole session's ring of `n` intervals: each hard part and each
+    /// recovery between two divided off (Chris, 2 Jan), as long as it
+    /// takes, after the warm-up. None after the last.
+    pub fn session(iv: Intervals, n: u32, r: f32, gap_px: f32) -> Segments {
+        let n = (2 * n).saturating_sub(1).max(1) + u32::from(iv.warm > 0);
+        Segments::parts(iv.warm, iv.work, iv.rest, n, r, gap_px)
+    }
+
+    /// `n` parts: one of `first` s (0 for none), then of `work` and `rest`
+    /// s in turn.
+    pub fn parts(first: u16, work: u16, rest: u16, n: u32, r: f32, gap_px: f32) -> Segments {
         let parts = Parts {
-            warm: if warm { iv.warm.into() } else { 0.0 },
-            work: iv.work.into(),
-            rest: iv.rest.into(),
+            warm: first.into(),
+            work: work.into(),
+            rest: rest.into(),
         };
         let mut seg = Segments {
-            n: 2 * n + u32::from(parts.warm > 0.0),
+            n,
             gap: 0.0,
             alt: None,
             parts: Some(parts),

@@ -45,6 +45,12 @@ fn turn(h: &mut Harness<'_, App>, name: &str, by: f32) {
 /// what a finger's on after 0.8 s), then moved by `by` points in three
 /// frames and lifted as it goes: a flick.
 fn hold_and_flick(h: &mut Harness<'_, App>, name: &str, by: f32) {
+    flick(h, name, by, 45, 3);
+}
+
+/// A finger on the wheel named `name`, still for `rest` frames, then moved
+/// by `by` points in `steps`, lifted in the same frame as the last.
+fn flick(h: &mut Harness<'_, App>, name: &str, by: f32, rest: usize, steps: usize) {
     let at = h.get_by_label(name).rect().center();
     let touch = |phase, pos| egui::Event::Touch {
         device_id: egui::TouchDeviceId(1),
@@ -53,20 +59,41 @@ fn hold_and_flick(h: &mut Harness<'_, App>, name: &str, by: f32) {
         pos,
         force: None,
     };
-    h.event(touch(egui::TouchPhase::Start, at));
-    h.hover_at(at);
-    h.drag_at(at);
-    h.run_steps(45);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    // (Straight into the frame, several at once, as a phone has them:
+    // `Harness::event` gives each a frame of its own.)
+    let down = [
+        touch(egui::TouchPhase::Start, at),
+        egui::Event::PointerMoved(at),
+        button(at, true),
+    ];
+    h.input_mut().events.extend(down);
+    h.step();
+    h.run_steps(rest);
     let mut to = at;
-    for _ in 0..3 {
-        to.y += by / 3.0;
-        h.event(touch(egui::TouchPhase::Move, to));
-        h.hover_at(to);
-        h.step();
+    for i in 1..=steps {
+        to.y += by / steps as f32;
+        let moved = [
+            touch(egui::TouchPhase::Move, to),
+            egui::Event::PointerMoved(to),
+        ];
+        h.input_mut().events.extend(moved);
+        if i < steps {
+            h.step();
+        }
     }
-    h.event(touch(egui::TouchPhase::End, to));
-    h.drop_at(to);
-    h.event(egui::Event::PointerGone);
+    let up = [
+        touch(egui::TouchPhase::End, to),
+        button(to, false),
+        egui::Event::PointerGone,
+    ];
+    h.input_mut().events.extend(up);
+    h.step();
     h.run_steps(60);
 }
 
@@ -139,7 +166,7 @@ fn interval_training_is_set_run_and_kept() {
     for gone in ["Distance", "Alternating levels", "Treadmill", "Auto stop"] {
         assert!(h.query_by_label(gone).is_none(), "{gone}");
     }
-    h.get_by_label_contains("38 min planned. Then it goes on to another each time");
+    h.get_by_label_contains("35 min planned. Then it goes on to another each time");
     h.get_by_label_contains("Hard: 180 to 190 bpm, 90 to 95% of your maximum (200)");
     h.get_by_label_contains("Interval training needs Beep Test 0.0.37 on the watch");
     // The watch updated: it goes there, quick taps as one.
@@ -234,6 +261,20 @@ fn interval_training_is_set_run_and_kept() {
     click(&mut h, "Done");
     assert_eq!(p(), set(6, 600, 150, 600));
     click(&mut h, "Hard part, 10:00");
+    type_into(&mut h, "Minutes", "8");
+    click(&mut h, "Done");
+    // However quick: at once, in a tenth of a second.
+    click(&mut h, "Hard part, 8:00");
+    flick(&mut h, "Minutes wheel", -120.0, 0, 2);
+    click(&mut h, "Done");
+    let work = p().intervals().unwrap().work;
+    assert!(work >= 480 + 6 * 60 && work.is_multiple_of(60), "{work}");
+    click(&mut h, &format!("Hard part, {}:00", work / 60));
+    // But not from a finger that stopped before it was lifted.
+    turn(&mut h, "Minutes wheel", 80.0);
+    click(&mut h, "Done");
+    assert_eq!(p(), set(6, work - 120, 150, 600));
+    click(&mut h, &format!("Hard part, {}:00", work / 60 - 2));
     type_into(&mut h, "Minutes", "8");
     click(&mut h, "Done");
     // Dropped by Cancel. And a warm-up of none.
