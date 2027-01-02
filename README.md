@@ -171,13 +171,13 @@ Hard parts and recoveries by the clock, rather than a beep test: 4 × 4 minutes 
 recovery after each at first, and 10 minutes of warm-up before them, for training between tests. It sets no
 speed or incline: run each part at whatever brings your heart rate to where it should be. Pick **Intervals**
 as the **Mode**, in the phone app's Settings or the watch's menu (from watch app 0.0.37). How they go is set
-on the phone:
+on the phone. Tap a time there to pick it: turn the minutes and seconds wheels (the seconds go by 5), or type
+any time in the boxes over them.
 
 * **Warm-up**: 1 to 30 minutes, or none. It's for getting up to about 70% of your maximum heart rate.
 * **How many**: 1 to 20. Past the last one planned it goes on to another by itself, and another,
   until you press **Pause** and then **Finish** (three hours at the longest).
-* **Hard part** (30 seconds to 20 minutes) and **Recovery** (30 seconds to 10 minutes), half a
-  minute a step.
+* **Hard part** (30 seconds to 20 minutes) and **Recovery** (30 seconds to 10 minutes).
 * **Spoken prompts**: the phone says each part as it starts, and in a hard part, once its first 2
   minutes are over (your heart rate takes that long to climb), **Go faster** when the last 10
   seconds were under 90% of your maximum heart rate and **Ease off** when they were over 95%, at

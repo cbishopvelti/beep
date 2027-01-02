@@ -605,6 +605,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             unit: "",
             range: AGE,
             tenths: false,
+            pad: false,
             hint: "–",
         };
         match stepper(
@@ -629,6 +630,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             unit: "bpm",
             range: MIN,
             tenths: false,
+            pad: false,
             hint: "–",
         };
         match stepper(
@@ -653,6 +655,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             unit: "bpm",
             range: MAX,
             tenths: false,
+            pad: false,
             hint: "–",
         };
         match stepper(
@@ -756,6 +759,8 @@ pub(crate) struct Number {
     pub unit: &'static str,
     pub range: (u32, u32),
     pub tenths: bool,
+    /// Two digits at least ("05"), for seconds.
+    pub pad: bool,
     pub hint: &'static str,
 }
 
@@ -774,6 +779,7 @@ impl Number {
             unit,
             range,
             tenths: false,
+            pad: false,
             hint: "–",
         }
     }
@@ -782,6 +788,8 @@ impl Number {
     fn text(&self, v: u32) -> String {
         if self.tenths {
             format!("{}.{}", v / 10, v % 10)
+        } else if self.pad {
+            format!("{v:02}")
         } else {
             v.to_string()
         }
@@ -907,7 +915,12 @@ pub(crate) fn number_row(ui: &mut egui::Ui, label: &str, number: Number) -> Opti
 /// soon as it's in the range, and when the box is left, what's typed
 /// brought into the range (nothing when it's empty, so it shows the saved
 /// value again). `None` too when that's the value already.
-fn number_box(ui: &mut egui::Ui, number: Number, width: f32, label: egui::Id) -> Option<u32> {
+pub(crate) fn number_box(
+    ui: &mut egui::Ui,
+    number: Number,
+    width: f32,
+    label: egui::Id,
+) -> Option<u32> {
     let id = ui.make_persistent_id(number.name);
     let typing = id.with("typing");
     let kept: Option<String> = ui.data(|d| d.get_temp(typing));
@@ -1495,6 +1508,7 @@ mod tests {
                         unit: "bpm",
                         range: MAX,
                         tenths: false,
+                        pad: false,
                         hint: "–",
                     };
                     let asked = stepper(

@@ -64,6 +64,7 @@
 //! one that hasn't got them (before 0.0.10: its `state` has no `table`).
 
 use super::chip::{self, Choice};
+use super::time_picker::{Part, TimeEdit};
 use super::{App, Dialog, card, dialog, toggle};
 use super::{levels, status};
 use crate::heart::Heart;
@@ -75,16 +76,11 @@ use crate::tables::{self, Alt, Intervals, Prog};
 use egui::{RichText, Sense, Vec2};
 use std::cmp::Ordering;
 
-/// Interval training's steppers: seconds a step for its two times.
-pub const PART_STEP: u16 = 30;
 /// The kind of test, at the top: the speeds it runs on, or intervals.
 pub(crate) const MODE: &str = "Mode";
 /// The last of its chips, and interval training's steppers and switch.
 pub(crate) const INTERVALS: &str = "Intervals";
 pub(crate) const SETS: &str = "How many";
-pub(crate) const WARM: &str = "Warm-up";
-pub(crate) const WORK: &str = "Hard part";
-pub(crate) const REST: &str = "Recovery";
 pub(crate) const COACH: &str = "Spoken prompts";
 
 /// The Other distance's stepper, metres.
@@ -153,6 +149,17 @@ impl State {
         if let Some(cd) = self.draft_cd.take() {
             platform::dispatch(Input::SetCountdown(cd));
         }
+    }
+
+    /// The speeds, or intervals, as stepped, or as `saved`.
+    pub fn shown(&self, saved: &TestSettings) -> Prog {
+        self.draft_p.unwrap_or(saved.p)
+    }
+
+    /// Dispatches `p`, with anything else gathered.
+    pub fn set_p(&mut self, p: Prog) {
+        self.draft_p = Some(p);
+        self.flush();
     }
 
     /// Dispatches what the steppers gathered [`HOLD_S`] after their last
@@ -528,6 +535,7 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent
                     unit: "%",
                     range: (0, link::MAX_FIXED),
                     tenths: true,
+                    pad: false,
                     hint: "–",
                 };
                 let to = match super::heart::stepper(
@@ -596,6 +604,7 @@ fn treadmill(ui: &mut egui::Ui, tm: &mut u32, watch: &WatchState) -> Option<Sent
                         unit: "kg",
                         range: link::KG,
                         tenths: false,
+                        pad: false,
                         hint: "–",
                     };
                     let to = match super::heart::stepper(
@@ -873,33 +882,11 @@ pub(crate) const ROUND: &str = "Rounder test buttons";
 /// GPS speed's switch, on Technical settings.
 pub(crate) const GPS: &str = "Record GPS speed on the watch";
 
-/// `iv` with one of its numbers (0 how many, 1 the hard part, 2 the
-/// recovery, 3 the warm-up, which goes down to none) a step up or down; `None` when that's out of range, or the
+/// `iv` with one more or fewer; `None` when that's out of range, or the
 /// session would be over three hours.
-pub(crate) fn step_intervals(iv: Intervals, which: usize, dir: i32) -> Option<Intervals> {
-    // (To a whole step, as a time set elsewhere may be between two.)
-    let time = |v: u16| {
-        let s = f64::from(PART_STEP);
-        step(f64::from(v), dir, (0.0, f64::from(u16::MAX), s)) as u16
-    };
-    let Intervals {
-        sets,
-        work,
-        rest,
-        warm,
-    } = iv;
-    let next = match which {
-        0 => Intervals::new(u8::try_from(i32::from(sets) + dir).ok()?, work, rest),
-        1 => Intervals::new(sets, time(work), rest),
-        2 => Intervals::new(sets, work, time(rest)),
-        _ => {
-            let most = f64::from(Intervals::WARM.1);
-            let warm = step(f64::from(warm), dir, (0.0, most, 60.0)) as u16;
-            return iv.with_warm(warm).filter(|&n| n != iv);
-        }
-    };
-    let next = next.and_then(|n| n.with_warm(warm));
-    next.filter(|&n| n != iv)
+pub(crate) fn step_sets(iv: Intervals, dir: i32) -> Option<Intervals> {
+    let sets = u8::try_from(i32::from(iv.sets) + dir).ok()?;
+    Intervals::new(sets, iv.work, iv.rest)?.with_warm(iv.warm)
 }
 
 /// What an interval session `iv` is, under its steppers: "28 min planned.
@@ -931,74 +918,58 @@ pub(crate) fn targets_words(iv: Intervals, heart: &Heart) -> String {
     }
 }
 
-/// Interval training's part of the card, while it's on: `iv` changed by a
-/// stepper, and whether Spoken prompts (`coach`) was.
-fn intervals(
-    ui: &mut egui::Ui,
-    iv: Intervals,
-    heart: &Heart,
-    coach: &mut bool,
-) -> (Option<Intervals>, bool) {
+/// What Interval training's part of the card was asked ([`intervals`]).
+#[derive(Default)]
+struct Asked {
+    /// More or fewer of them.
+    sets: Option<Intervals>,
+    /// A time to pick.
+    time: Option<Part>,
+    /// Spoken prompts on or off.
+    coached: bool,
+}
+
+/// Interval training's part of the card, while it's on: how many of `iv`
+/// (a stepper), its times, each a button that opens the pop-up to pick it
+/// (`ui/time_picker.rs`), and Spoken prompts (`coach`).
+fn intervals(ui: &mut egui::Ui, iv: Intervals, heart: &Heart, coach: &mut bool) -> Asked {
     let weak = |ui: &mut egui::Ui, words: &str| {
         ui.add(egui::Label::new(RichText::new(words).small().weak()).wrap());
     };
-    let time = |s: u16| super::duration(f64::from(s));
-    let mut next = None;
-    for (which, label, value, less, more) in [
-        (
-            3,
-            WARM,
-            match iv.warm {
-                0 => "Off".into(),
-                s => time(s),
-            },
-            "Shorter warm-up",
-            "Longer warm-up",
-        ),
-        (
-            0,
-            SETS,
-            iv.sets.to_string(),
-            "Fewer intervals",
-            "More intervals",
-        ),
-        (
-            1,
-            WORK,
-            time(iv.work),
-            "Shorter hard part",
-            "Longer hard part",
-        ),
-        (
-            2,
-            REST,
-            time(iv.rest),
-            "Shorter recovery",
-            "Longer recovery",
-        ),
-    ] {
-        let to = |dir| step_intervals(iv, which, dir);
-        let dir = stepper(
-            ui,
-            label,
-            &value,
-            (less, to(-1).is_some()),
-            (more, to(1).is_some()),
-        );
-        if dir != 0 {
-            next = to(dir);
+    let mut asked = Asked::default();
+    let mut time = |ui: &mut egui::Ui, part: Part| {
+        let value = match part.of(iv) {
+            0 => "Off".to_string(),
+            s => super::duration(f64::from(s)),
+        };
+        if time_row(ui, part.label(), &value) {
+            asked.time = Some(part);
         }
+    };
+    time(ui, Part::Warm);
+    let (less, more) = (step_sets(iv, -1), step_sets(iv, 1));
+    match stepper(
+        ui,
+        SETS,
+        &iv.sets.to_string(),
+        ("Fewer intervals", less.is_some()),
+        ("More intervals", more.is_some()),
+    ) {
+        0 => {}
+        dir => asked.sets = if dir < 0 { less } else { more },
     }
+    time(ui, Part::Work);
+    time(ui, Part::Rest);
     weak(ui, &intervals_words(iv));
     weak(ui, &targets_words(iv, heart));
     ui.add_space(2.0);
-    let coached = toggle::show(ui, coach, COACH).changed();
+    asked.coached = toggle::show(ui, coach, COACH).changed();
     weak(
         ui,
         "Each part as it starts, and in a hard part, after its first 2 minutes, when to go \
          faster or ease off.",
     );
-    (next, coached)
+    asked
 }
 
 /// How the test set (`set`, and what of it is `pending`) stands with the
@@ -1068,7 +1039,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let pending = app.view.pending;
     let st = &mut app.test_settings;
     let m = st.draft_m.unwrap_or(stored.m);
-    let whole = st.draft_p.unwrap_or(stored.p);
+    let whole = st.shown(&stored);
     // The speeds on their own, and how they alternate levels.
     // (Interval training's: those it took the place of.)
     let p = whole.base();
@@ -1099,6 +1070,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let watch = app.view.watch.clone();
     let mut show_levels = false;
     let mut ask_start_again = None;
+    let mut pick_time = None;
     let heart = app.view.heart;
     let mut say = stored.say;
     let mut say_changed = false;
@@ -1142,9 +1114,10 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
             _ => {}
         }
         if let Some(iv) = whole.intervals() {
-            let (next, coached) = intervals(ui, iv, &heart, &mut say.coach);
-            say_changed = coached;
-            if let Some(next) = next {
+            let asked = intervals(ui, iv, &heart, &mut say.coach);
+            say_changed = asked.coached;
+            pick_time = asked.time.map(|part| TimeEdit::new(part, iv));
+            if let Some(next) = asked.sets {
                 st.draft_p = Some(Prog::Intervals(next));
                 st.at = now;
             }
@@ -1352,6 +1325,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     if let Some(t) = ask_start_again {
         app.dialog = Some(Dialog::StartAgain(t));
     }
+    if let Some(edit) = pick_time {
+        app.dialog = Some(Dialog::Time(edit));
+    }
 }
 
 /// Test ring levels: a My best switch (`best` levels), and with it
@@ -1457,12 +1433,9 @@ fn stepper(
     (more, can_more): (&str, bool),
 ) -> i32 {
     const TALL: f32 = 40.0;
-    let width = |t: &str| super::body_width(ui, t);
-    // The value's room: its longest ("100 m", "14.0 km/h"), so the
-    // buttons don't move as it changes.
-    let value_w = width("00.00 kmh").max(width(value)) + 8.0;
-    let controls = TALL + value_w + TALL + 2.0 * 6.0;
-    let beside = width(label) + ui.spacing().item_spacing.x + controls <= ui.available_width();
+    let (value_w, controls) = (value_width(ui, value), controls_width(ui, value));
+    let beside = super::body_width(ui, label) + ui.spacing().item_spacing.x + controls
+        <= ui.available_width();
     let mut dir = 0;
     let mut add = |ui: &mut egui::Ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -1499,6 +1472,63 @@ fn stepper(
         });
     }
     dir
+}
+
+/// A time's row: `label` on the left and `value` on a button as wide as a
+/// [`stepper`]'s controls, in line with them (under the label when they
+/// don't fit beside it). Whether it was tapped.
+fn time_row(ui: &mut egui::Ui, label: &str, value: &str) -> bool {
+    const TALL: f32 = 40.0;
+    let wide = controls_width(ui, value);
+    let beside =
+        super::body_width(ui, label) + ui.spacing().item_spacing.x + wide <= ui.available_width();
+    let button = |ui: &mut egui::Ui| {
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(wide, TALL), Sense::click());
+        response.widget_info(|| {
+            let name = format!("{label}, {value}");
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+        });
+        let pressed = response.hovered() || response.is_pointer_button_down_on();
+        ui.painter().rect(
+            rect.shrink(0.5),
+            TALL / 2.0,
+            super::ACCENT.gamma_multiply(if pressed { 0.15 } else { 0.0 }),
+            egui::Stroke::new(1.5_f32, super::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            value,
+            egui::TextStyle::Body.resolve(ui.style()),
+            ui.visuals().strong_text_color(),
+        );
+        response.clicked()
+    };
+    if beside {
+        ui.horizontal(|ui| {
+            ui.set_min_height(TALL);
+            ui.label(label);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), button)
+                .inner
+        })
+        .inner
+    } else {
+        ui.label(label);
+        button(ui)
+    }
+}
+
+/// How wide a [`stepper`]'s "−", `value` and "+" are.
+fn controls_width(ui: &egui::Ui, value: &str) -> f32 {
+    2.0 * 40.0 + value_width(ui, value) + 2.0 * 6.0
+}
+
+/// The value's room: its longest ("100 m", "14.0 km/h"), so the buttons
+/// don't move as it changes.
+fn value_width(ui: &egui::Ui, value: &str) -> f32 {
+    let width = |t: &str| super::body_width(ui, t);
+    width("00.00 kmh").max(width(value)) + 8.0
 }
 
 /// A round outlined button `size` across with `text` ("−", "+") in it,
@@ -1550,28 +1580,16 @@ mod tests {
     fn intervals_step_within_three_hours() {
         let of = |sets, work, rest| Intervals::new(sets, work, rest);
         let iv = of(4, 240, 180).unwrap();
-        // The warm-up in minutes, down to none; kept as the others change.
-        let warm = |s| iv.with_warm(s).unwrap();
-        assert_eq!(step_intervals(iv, 3, 1), Some(warm(60)));
-        assert_eq!(step_intervals(warm(60), 3, -1), Some(iv));
-        assert_eq!(step_intervals(iv, 3, -1), None);
-        assert_eq!(step_intervals(warm(1800), 3, 1), None);
-        assert_eq!(step_intervals(warm(600), 3, -1), Some(warm(540)));
-        let five = of(5, 240, 180).unwrap().with_warm(600);
-        assert_eq!(step_intervals(warm(600), 0, 1), five);
-        assert_eq!(step_intervals(iv, 0, 1), of(5, 240, 180));
-        assert_eq!(step_intervals(iv, 1, 1), of(4, 270, 180));
-        assert_eq!(step_intervals(iv, 2, -1), of(4, 240, 150));
-        // A time between two steps goes to the next one.
+        assert_eq!(step_sets(iv, 1), of(5, 240, 180));
+        // The warm-up stays.
+        let warm = |iv: Intervals| iv.with_warm(600);
         assert_eq!(
-            step_intervals(of(4, 250, 180).unwrap(), 1, 1),
-            of(4, 270, 180)
+            step_sets(warm(iv).unwrap(), -1),
+            of(3, 240, 180).and_then(warm)
         );
-        // No further than each goes, or than three hours in all.
-        assert_eq!(step_intervals(of(1, 30, 30).unwrap(), 0, -1), None);
-        assert_eq!(step_intervals(of(1, 30, 30).unwrap(), 1, -1), None);
-        assert_eq!(step_intervals(of(1, 1200, 600).unwrap(), 1, 1), None);
-        assert_eq!(step_intervals(of(6, 1200, 600).unwrap(), 0, 1), None);
+        assert_eq!(step_sets(of(1, 30, 30).unwrap(), -1), None);
+        assert_eq!(step_sets(of(20, 30, 30).unwrap(), 1), None);
+        assert_eq!(step_sets(of(6, 1200, 600).unwrap(), 1), None);
     }
 
     #[test]

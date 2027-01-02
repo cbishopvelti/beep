@@ -1,6 +1,7 @@
 //! Interval training (`egui_kittest`, no pixels, the demo data): it's the
 //! last of Settings' modes, at the top, in place of a beep test's settings,
-//! its steppers go to the watch as one `beeptest-set`, and another mode is
+//! its stepper's taps go to the watch as one `beeptest-set`, its times are
+//! picked on wheels or typed, and another mode is
 //! back to a beep test. The Test page shows a session's parts, its heart rate targets and
 //! what to do out of them; a result has a row a part and no score to edit;
 //! Results keeps it out of the bests and off the chart by level, but on it by
@@ -22,6 +23,68 @@ const HOLD: usize = 25;
 
 fn click(h: &mut Harness<'_, App>, name: &str) {
     h.get_by_label(name).click();
+    h.run_steps(HOLD);
+}
+
+/// Turns the wheel named `name` by `by` points (up for more), slowly enough
+/// that it isn't a flick.
+fn turn(h: &mut Harness<'_, App>, name: &str, by: f32) {
+    let at = h.get_by_label(name).rect().center();
+    h.drag_at(at);
+    h.run_steps(2);
+    for i in 1..=10 {
+        h.hover_at(at + egui::vec2(0.0, by * i as f32 / 10.0));
+        h.step();
+    }
+    h.run_steps(10);
+    h.drop_at(at + egui::vec2(0.0, by));
+    h.run_steps(HOLD);
+}
+
+/// A finger held still on the wheel named `name` for 1.5 s (egui lets go of
+/// what a finger's on after 0.8 s), then moved by `by` points in three
+/// frames and lifted as it goes: a flick.
+fn hold_and_flick(h: &mut Harness<'_, App>, name: &str, by: f32) {
+    let at = h.get_by_label(name).rect().center();
+    let touch = |phase, pos| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos,
+        force: None,
+    };
+    h.event(touch(egui::TouchPhase::Start, at));
+    h.hover_at(at);
+    h.drag_at(at);
+    h.run_steps(45);
+    let mut to = at;
+    for _ in 0..3 {
+        to.y += by / 3.0;
+        h.event(touch(egui::TouchPhase::Move, to));
+        h.hover_at(to);
+        h.step();
+    }
+    h.event(touch(egui::TouchPhase::End, to));
+    h.drop_at(to);
+    h.event(egui::Event::PointerGone);
+    h.run_steps(60);
+}
+
+/// Types `text` into the box named `name`, then Done on the keyboard.
+fn type_into(h: &mut Harness<'_, App>, name: &str, text: &str) {
+    let node = |h: &Harness<'_, App>, text: Option<&str>| {
+        let all = h.get_all_by_label(name);
+        let node = all.into_iter().find(|n| n.value().is_some()).unwrap();
+        match text {
+            Some(t) => node.type_text(t),
+            None => node.click(),
+        }
+    };
+    node(h, None);
+    h.run_steps(2);
+    node(h, Some(text));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
     h.run_steps(HOLD);
 }
 
@@ -88,23 +151,75 @@ fn interval_training_is_set_run_and_kept() {
         })
         .unwrap();
     platform::take_sent();
-    for _ in 0..8 {
-        h.get_by_label("Longer hard part").click();
-        h.run_steps(2);
-    }
-    h.get_by_label("Shorter recovery").click();
-    h.run_steps(2);
-    h.get_by_label("Shorter warm-up").click();
+    let sent = || -> Vec<String> {
+        let all = platform::take_sent().into_iter();
+        all.filter(|l| l.contains("beeptest-set")).collect()
+    };
+    h.get_by_label("More intervals").click();
     h.run_steps(2);
     h.get_by_label("More intervals").click();
     h.run_steps(HOLD);
+    assert_eq!(p(), set(6, 240, 180, 600));
+    let one = sent();
+    assert_eq!(one.len(), 1, "{one:?}");
+    assert!(one[0].contains("\"i6x240x180x600\""), "{one:?}");
+    // The hard part, typed; nothing goes until Done.
+    click(&mut h, "Hard part, 4:00");
+    h.get_by_label("0:30 to 20:00.");
+    type_into(&mut h, "Minutes", "7");
+    type_into(&mut h, "Seconds", "52");
+    assert_eq!(p(), set(6, 240, 180, 600));
+    click(&mut h, "Done");
+    assert_eq!(p(), set(6, 472, 180, 600));
+    assert!(sent()[0].contains("\"i6x472x180x600\""));
+    // Its wheels: a row's the next minute, and the seconds' by five.
+    click(&mut h, "Hard part, 7:52");
+    turn(&mut h, "Minutes wheel", -40.0);
+    turn(&mut h, "Seconds wheel", 1000.0);
+    click(&mut h, "Done");
+    assert_eq!(p(), set(6, 480, 180, 600));
+    // The recovery: past its range it rolls back into it.
+    click(&mut h, "Recovery, 3:00");
+    turn(&mut h, "Minutes wheel", 1000.0);
+    assert!(h.query_all_by_value("30").next().is_some());
+    turn(&mut h, "Minutes wheel", -80.0);
+    click(&mut h, "Done");
+    assert_eq!(p(), set(6, 480, 150, 600));
+    // Flicked, a wheel rolls on past where the finger left it.
+    click(&mut h, "Hard part, 8:00");
+    hold_and_flick(&mut h, "Minutes wheel", -90.0);
+    click(&mut h, "Done");
+    let work = p().intervals().unwrap().work;
+    assert!(work > 660 && work.is_multiple_of(60), "{work}");
+    click(&mut h, &format!("Hard part, {}:00", work / 60));
+    type_into(&mut h, "Minutes", "8");
+    click(&mut h, "Done");
+    // A row tapped is the one.
+    click(&mut h, "Hard part, 8:00");
+    let at = h.get_by_label("Minutes wheel").rect().center() + egui::vec2(0.0, 80.0);
+    h.drag_at(at);
+    h.run_steps(3);
+    h.drop_at(at);
+    h.run_steps(HOLD);
+    click(&mut h, "Done");
+    assert_eq!(p(), set(6, 600, 150, 600));
+    click(&mut h, "Hard part, 10:00");
+    type_into(&mut h, "Minutes", "8");
+    click(&mut h, "Done");
+    // Dropped by Cancel. And a warm-up of none.
+    click(&mut h, "Warm-up, 10:00");
+    type_into(&mut h, "Minutes", "3");
+    click(&mut h, "Cancel");
+    assert_eq!(p(), set(6, 480, 150, 600));
+    click(&mut h, "Warm-up, 10:00");
+    type_into(&mut h, "Minutes", "0");
+    click(&mut h, "Done");
+    assert_eq!(p(), set(6, 480, 150, 0));
+    click(&mut h, "Warm-up, Off");
+    type_into(&mut h, "Minutes", "9");
+    click(&mut h, "Done");
+    click(&mut h, "Fewer intervals");
     assert_eq!(p(), set(5, 480, 150, 540));
-    let sent: Vec<String> = platform::take_sent()
-        .into_iter()
-        .filter(|l| l.contains("beeptest-set"))
-        .collect();
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert!(sent[0].contains("\"i5x480x150x540\""), "{sent:?}");
     assert!(!has(&h, "needs Beep Test"));
     // The prompts are the phone's alone.
     click(&mut h, "Spoken prompts");

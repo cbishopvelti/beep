@@ -105,6 +105,7 @@ mod status_page;
 mod technical;
 mod test;
 mod test_settings;
+mod time_picker;
 mod toggle;
 mod watch;
 
@@ -211,6 +212,9 @@ pub(crate) enum Dialog {
     /// "Start again from a starting speed?", for Settings' table of the
     /// user's own (`ui/test_settings.rs`).
     StartAgain(crate::tables::Table),
+    /// Picking one of Settings' interval training times
+    /// (`ui/time_picker.rs`), as it stands.
+    Time(time_picker::TimeEdit),
     /// "Update your maximum heart rate?": a test saw a rate past the one in
     /// Settings (`ui/heart.rs`).
     Heart(crate::heart::Suggest),
@@ -514,6 +518,16 @@ impl App {
         server::edit_form(self, id);
     }
 
+    /// Opens the pop-up that picks how long interval training's hard part is
+    /// (the desktop's screenshots), its box tapped with `typing`.
+    pub fn pick_hard_part(&mut self, typing: bool) {
+        if let Some(iv) = self.view.settings.p.intervals() {
+            let mut edit = time_picker::TimeEdit::new(time_picker::Part::Work, iv);
+            edit.typing = typing;
+            self.dialog = Some(Dialog::Time(edit));
+        }
+    }
+
     /// Asks "Delete <server>?" for the saved server `id` (the desktop's
     /// screenshots; its Delete does the same).
     pub fn ask_delete_server(&mut self, id: u64) {
@@ -709,7 +723,7 @@ impl App {
     }
 
     /// Reads what the pages show from the store again when it changed.
-    fn reload(&mut self) {
+    pub fn reload(&mut self) {
         let generation = platform::generation();
         if self.generation != Some(generation) {
             self.generation = Some(generation);
@@ -986,6 +1000,7 @@ impl App {
         levels::dialog(self, ctx);
         heart::dialog(self, ctx);
         test_settings::start_again_dialog(self, ctx);
+        time_picker::dialog(self, ctx);
         self.drawer(ctx, top, platform::nav_bar_px() / ppp);
         // Whatever a page dispatched shows from the next frame.
         self.reload();

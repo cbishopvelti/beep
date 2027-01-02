@@ -59,7 +59,8 @@
 //!   with a note saved on it, which Results then shows too), or `settings-heart`
 //!   (Settings with the maximum heart rate's box tapped: with
 //!   `BEEP_KEYBOARD=<px>`, a keyboard that tall is pretended).
-//! - `BEEP_PAGE=settings-intervals`, `test-intervals` (interval training:
+//! - `BEEP_PAGE=settings-intervals`, `settings-interval-time` (the pop-up
+//!   for how long the hard part is, its box tapped with `BEEP_KEYBOARD`), `test-intervals` (interval training:
 //!   ready, or with `--running` the watch half way through the second hard
 //!   part, or `BEEP_AT` seconds in), `done-intervals` (that, just saved),
 //!   `results-intervals`, `result-intervals` and `progress-intervals`
@@ -503,7 +504,7 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                 app.show_levels(20, alternating());
             }
         }
-        "settings-intervals" | "test-intervals" => {
+        "settings-intervals" | "settings-interval-time" | "test-intervals" => {
             platform::dispatch(Input::SetTest {
                 m: None,
                 p: Some(intervals()),
@@ -515,6 +516,10 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             } else {
                 Page::Settings
             });
+            app.reload();
+            if page == "settings-interval-time" {
+                app.pick_hard_part(std::env::var("BEEP_KEYBOARD").is_ok());
+            }
         }
         // Sessions kept: the last with one more than planned.
         "results-intervals" | "result-intervals" | "done-intervals" | "progress-intervals" => {
