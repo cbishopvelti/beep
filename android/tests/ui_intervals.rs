@@ -48,52 +48,88 @@ fn hold_and_flick(h: &mut Harness<'_, App>, name: &str, by: f32) {
     flick(h, name, by, 45, 3);
 }
 
-/// A finger on the wheel named `name`, still for `rest` frames, then moved
-/// by `by` points in `steps`, lifted in the same frame as the last.
-fn flick(h: &mut Harness<'_, App>, name: &str, by: f32, rest: usize, steps: usize) {
-    let at = h.get_by_label(name).rect().center();
-    let touch = |phase, pos| egui::Event::Touch {
+/// What a phone sends as a finger goes down at `at`, moves there, or lifts.
+fn finger(phase: egui::TouchPhase, at: egui::Pos2) -> Vec<egui::Event> {
+    let touch = egui::Event::Touch {
         device_id: egui::TouchDeviceId(1),
         id: egui::TouchId(1),
         phase,
-        pos,
+        pos: at,
         force: None,
     };
-    let button = |pos, pressed| egui::Event::PointerButton {
-        pos,
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
         button: egui::PointerButton::Primary,
         pressed,
         modifiers: egui::Modifiers::default(),
     };
+    match phase {
+        egui::TouchPhase::Start => vec![touch, egui::Event::PointerMoved(at), button(true)],
+        egui::TouchPhase::Move => vec![touch, egui::Event::PointerMoved(at)],
+        _ => vec![touch, button(false), egui::Event::PointerGone],
+    }
+}
+
+/// A finger lifted at `at`, where egui has the pointer still at `moved`, the
+/// last place it was said to move to.
+fn lifted(at: egui::Pos2, moved: egui::Pos2) -> Vec<egui::Event> {
+    let mut all = finger(egui::TouchPhase::End, moved);
+    if let egui::Event::Touch { pos, .. } = &mut all[0] {
+        *pos = at;
+    }
+    all
+}
+
+/// A finger on the wheel named `name`, still for `rest` frames, then moved
+/// by `by` points in `steps`, lifted in the same frame as the last.
+fn flick(h: &mut Harness<'_, App>, name: &str, by: f32, rest: usize, steps: usize) {
+    let mut to = h.get_by_label(name).rect().center();
     // (Straight into the frame, several at once, as a phone has them:
     // `Harness::event` gives each a frame of its own.)
-    let down = [
-        touch(egui::TouchPhase::Start, at),
-        egui::Event::PointerMoved(at),
-        button(at, true),
-    ];
+    let down = finger(egui::TouchPhase::Start, to);
     h.input_mut().events.extend(down);
     h.step();
     h.run_steps(rest);
-    let mut to = at;
     for i in 1..=steps {
         to.y += by / steps as f32;
-        let moved = [
-            touch(egui::TouchPhase::Move, to),
-            egui::Event::PointerMoved(to),
-        ];
+        let moved = finger(egui::TouchPhase::Move, to);
         h.input_mut().events.extend(moved);
         if i < steps {
             h.step();
         }
     }
-    let up = [
-        touch(egui::TouchPhase::End, to),
-        button(to, false),
-        egui::Event::PointerGone,
-    ];
+    let up = finger(egui::TouchPhase::End, to);
     h.input_mut().events.extend(up);
     h.step();
+    h.run_steps(60);
+}
+
+/// A swipe on the wheel named `name`, by `by` points in `long` s, as it comes
+/// to an app that draws a frame `every` so many seconds: in each, what the
+/// finger did since the last. It goes down `late` of a frame after one.
+fn swipe(h: &mut Harness<'_, App>, name: &str, by: f32, long: f64, every: f64, late: f64) {
+    use egui::TouchPhase::{End, Move, Start};
+    let at = h.get_by_label(name).rect().center();
+    let steps = (long / 0.005).round() as usize;
+    let mut all = vec![(0.0, finger(Start, at))];
+    for i in 1..=steps {
+        let share = i as f64 / steps as f64;
+        let to = at + egui::vec2(0.0, by * share as f32);
+        all.push((long * share, finger(Move, to)));
+    }
+    all.push((long, finger(End, at + egui::vec2(0.0, by))));
+    let (start, mut frame) = (h.ctx.input(|i| i.time), 0);
+    let mut all = all.into_iter().peekable();
+    while all.peek().is_some() {
+        frame += 1;
+        let now = every * f64::from(frame);
+        while let Some((_, events)) = all.next_if(|(t, _)| t + late * every <= now) {
+            h.input_mut().events.extend(events);
+        }
+        h.input_mut().time = Some(start + now);
+        h.step();
+    }
+    h.input_mut().time = None;
     h.run_steps(60);
 }
 
@@ -263,13 +299,57 @@ fn interval_training_is_set_run_and_kept() {
     click(&mut h, "Hard part, 10:00");
     type_into(&mut h, "Minutes", "8");
     click(&mut h, "Done");
-    // However quick: at once, in a tenth of a second.
-    click(&mut h, "Hard part, 8:00");
-    flick(&mut h, "Minutes wheel", -120.0, 0, 2);
-    click(&mut h, "Done");
+    // However quick, and however few frames it comes in: a phone that's slow
+    // to draw has the whole of a flick in one.
+    for every in [0.008, 0.016, 0.033, 0.07, 0.12] {
+        for late in [0.1, 0.5, 0.9] {
+            for long in [0.05, 0.1] {
+                let was = p().intervals().unwrap().work;
+                click(&mut h, &format!("Hard part, {}:00", was / 60));
+                type_into(&mut h, "Minutes", "2");
+                swipe(&mut h, "Minutes wheel", -120.0, long, every, late);
+                click(&mut h, "Done");
+                let rows = p().intervals().unwrap().work / 60 - 2;
+                assert!(
+                    (7..=18).contains(&rows),
+                    "{rows} rows: {long} s, a frame every {every} s, {late} of one late"
+                );
+            }
+        }
+    }
     let work = p().intervals().unwrap().work;
-    assert!(work >= 480 + 6 * 60 && work.is_multiple_of(60), "{work}");
     click(&mut h, &format!("Hard part, {}:00", work / 60));
+    type_into(&mut h, "Minutes", "15");
+    click(&mut h, "Done");
+    let work = 15 * 60;
+    // And one whose moves the phone never told of, but for where it went down
+    // and was lifted (`adb shell input swipe` on a slow emulator), or for one
+    // on the way.
+    for (on_the_way, frames) in [(0.0, 0), (0.0, 2), (0.4, 0), (0.4, 2)] {
+        click(&mut h, "Hard part, 15:00");
+        type_into(&mut h, "Minutes", "3");
+        let at = h.get_by_label("Minutes wheel").rect().center() + egui::vec2(0.0, 40.0);
+        let to = egui::vec2(0.0, -80.0);
+        let mut events = finger(egui::TouchPhase::Start, at);
+        if on_the_way > 0.0 {
+            events.extend(finger(egui::TouchPhase::Move, at + to * on_the_way));
+        }
+        h.input_mut().events.extend(events);
+        for _ in 0..frames {
+            h.step();
+        }
+        let events = lifted(at + to, at + to * on_the_way);
+        h.input_mut().events.extend(events);
+        h.step();
+        h.run_steps(60);
+        click(&mut h, "Done");
+        let rows = p().intervals().unwrap().work / 60 - 3;
+        assert!(rows >= 6, "{rows} rows, {on_the_way} {frames}");
+        click(&mut h, &format!("Hard part, {}:00", rows + 3));
+        type_into(&mut h, "Minutes", "15");
+        click(&mut h, "Done");
+    }
+    click(&mut h, "Hard part, 15:00");
     // But not from a finger that stopped before it was lifted.
     turn(&mut h, "Minutes wheel", 80.0);
     click(&mut h, "Done");

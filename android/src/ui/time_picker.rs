@@ -183,6 +183,10 @@ const ROLL_S: f32 = 0.2;
 /// before it has none), and no more than this, points a second.
 const RECENT_S: f64 = 0.1;
 const FASTEST: f32 = 5000.0;
+/// A frame counts as this long at the most, s. A quick flick comes whole in
+/// one or two of them where drawing is slow (or the phone was asleep), and
+/// how long it took within them nothing says.
+const FRAME_S: f32 = 0.05;
 /// A finger that went less than this tapped, points.
 const TAP: f32 = 6.0;
 /// The boxes' names, and the wheels'.
@@ -319,10 +323,14 @@ struct Turn {
     to: i32,
     /// How many rows a round is.
     of: i32,
-    /// How far the finger on it went, points.
+    /// Whether a finger's on it, and how far it went, points.
+    held: bool,
     moved: f32,
-    /// When and where it was, lately ([`RECENT_S`]), the last of it last.
+    /// When (by `clock`) and where it was, lately ([`RECENT_S`]), the last
+    /// of it last.
     trail: Vec<(f64, f32)>,
+    /// The time, s, with no frame longer than [`FRAME_S`].
+    clock: f64,
     pass: u64,
 }
 
@@ -347,8 +355,10 @@ fn wheel(
         at: now as f32,
         to: now,
         of,
+        held: false,
         moved: 0.0,
         trail: Vec::new(),
+        clock: 0.0,
         pass,
     };
     // (One from the last time the pop-up was open starts again.)
@@ -356,8 +366,11 @@ fn wheel(
     let kept = kept.filter(|t| pass - t.pass <= 2 && t.of == of);
     let mut turn = kept.unwrap_or(fresh);
     turn.pass = pass;
-    // (Drags alone, a tap being one that goes nowhere: egui takes a finger off
-    // what it can click after 0.8 s, and one may rest on a wheel first.)
+    let dt = ui.input(|i| i.unstable_dt).min(FRAME_S);
+    turn.clock += f64::from(dt);
+    // (So that nothing under it is dragged or scrolled. The finger is followed
+    // below, event by event: egui has no drag at all when one is put down and
+    // lifted within a frame, or has left the wheel by the end of it.)
     let response = ui.interact(rect, id, Sense::drag());
     let middle = rect.center().y;
     let item = |to: i32| items[to.rem_euclid(of) as usize];
@@ -368,36 +381,58 @@ fn wheel(
     };
     let row = |at: f32| (at.round() as i32).clamp(first, last);
     let mut turned = false;
-    if response.drag_started() {
+    let (mut pressed, mut lifted) = (false, None);
+    for (finger, pos) in ui.input(|i| fingers(&i.events)) {
+        match finger {
+            Finger::Down => {
+                let on = rect.intersect(ui.clip_rect()).contains(pos)
+                    && ui.ctx().layer_id_at(pos) == Some(ui.layer_id());
+                if on {
+                    (pressed, lifted) = (true, None);
+                    turn.held = true;
+                    turn.moved = 0.0;
+                    turn.trail = vec![(turn.clock, pos.y)];
+                }
+            }
+            Finger::Moved | Finger::Up if turn.held => {
+                let by = turn.trail.last().map_or(0.0, |&(_, before)| pos.y - before);
+                turn.moved += by.abs();
+                turn.at = (turn.at - by / ROW).clamp(first as f32 - 0.4, last as f32 + 0.4);
+                turn.trail.push((turn.clock, pos.y));
+                if finger == Finger::Up {
+                    turn.held = false;
+                    lifted = Some(pos);
+                }
+            }
+            Finger::Moved | Finger::Up => {}
+        }
+    }
+    if turn.held && !ui.input(|i| i.pointer.any_down()) {
+        // (Taken by the phone: no finger left, and none lifted.)
+        turn.held = false;
+        turn.to = row(turn.at);
+    }
+    // (The last of them stays, old as it may be: where the finger is.)
+    let (clock, newest) = (turn.clock, turn.trail.last().copied());
+    turn.trail
+        .retain(|&r| clock - r.0 <= RECENT_S || Some(r) == newest);
+    if pressed {
         // Typing is over.
         ui.memory_mut(|m| {
             if let Some(id) = m.focused() {
                 m.surrender_focus(id);
             }
         });
-        turn.moved = 0.0;
-        // (Where it was pressed: it may have moved on within the frame.)
-        let (at, t) = ui.input(|i| (i.pointer.press_origin(), i.pointer.press_start_time()));
-        turn.trail = at.zip(t).map(|(at, t)| (t, at.y)).into_iter().collect();
     }
-    if response.dragged() || response.drag_stopped() {
-        if let Some(y) = response.interact_pointer_pos().map(|p| p.y) {
-            let by = turn.trail.last().map_or(0.0, |&(_, before)| y - before);
-            turn.moved += by.abs();
-            turn.at = (turn.at - by / ROW).clamp(first as f32 - 0.4, last as f32 + 0.4);
-            let now = ui.input(|i| i.time);
-            turn.trail.retain(|&(t, _)| now - t <= RECENT_S);
-            turn.trail.push((now, y));
-        }
+    if turn.held {
         turned = true;
-    }
-    if response.dragged() {
         turn.to = row(turn.at);
-    } else if response.drag_stopped() {
-        let tap = response.interact_pointer_pos();
-        turn.to = match tap.filter(|_| turn.moved < TAP) {
-            Some(at) => row(turn.at + (at.y - middle) / ROW),
-            None => row(turn.at - speed(&turn.trail) * ROLL_S / ROW),
+    } else if let Some(at) = lifted {
+        turned = true;
+        turn.to = if turn.moved < TAP {
+            row(turn.at + (at.y - middle) / ROW)
+        } else {
+            row(turn.at - speed(&turn.trail, dt) * ROLL_S / ROW)
         };
     } else {
         // Typed, or brought into range: the shorter way there.
@@ -408,8 +443,11 @@ fn wheel(
             None => now - turn.to,
         };
     }
-    let mut rolling = response.dragged();
-    if !rolling {
+    let mut rolling = turn.held;
+    if rolling {
+        // (Frames go on under a finger held still, which is how long it was.)
+        ui.ctx().request_repaint();
+    } else {
         let left = turn.to as f32 - turn.at;
         if left.abs() < 0.01 {
             turn.at = turn.to as f32;
@@ -453,16 +491,54 @@ fn wheel(
     (turned.then(|| (item(turn.to), rounds)), rolling)
 }
 
-/// How fast a finger went along `trail`, points a second. (Not egui's own,
-/// which a quick flick is over too soon for: it takes three readings.)
-fn speed(trail: &[(f64, f32)]) -> f32 {
+/// What a finger (or the mouse) did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Finger {
+    Down,
+    Moved,
+    Up,
+}
+
+/// What `events` have of a finger, in order, and where. It's lifted where its
+/// own event says: egui has that at the last place it moved to, which a quick
+/// flick on a slow phone may be well past, or never have said.
+fn fingers(events: &[egui::Event]) -> Vec<(Finger, Pos2)> {
+    let mut all = Vec::new();
+    let mut end = None;
+    for e in events {
+        let ended = end.take();
+        match *e {
+            // (The button's event comes right after, for the finger that's
+            // the pointer.)
+            egui::Event::Touch {
+                phase: egui::TouchPhase::End,
+                pos,
+                ..
+            } => end = Some(pos),
+            egui::Event::PointerMoved(pos) => all.push((Finger::Moved, pos)),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                ..
+            } => all.push(if pressed {
+                (Finger::Down, pos)
+            } else {
+                (Finger::Up, ended.unwrap_or(pos))
+            }),
+            _ => {}
+        }
+    }
+    all
+}
+
+/// How fast a finger went along `trail`, points a second: one that came and
+/// went within a frame, in that frame's `dt`.
+fn speed(trail: &[(f64, f32)], dt: f32) -> f32 {
     let (Some(first), Some(last)) = (trail.first(), trail.last()) else {
         return 0.0;
     };
-    let t = (last.0 - first.0) as f32;
-    if t < 0.001 {
-        return 0.0;
-    }
+    let t = ((last.0 - first.0) as f32).max(dt).max(0.005);
     ((last.1 - first.1) / t).clamp(-FASTEST, FASTEST)
 }
 
@@ -527,12 +603,13 @@ mod tests {
     }
 
     #[test]
-    fn a_quick_flick_has_a_speed_from_two_readings() {
+    fn a_flick_has_a_speed_within_a_frame_or_over_several() {
+        let speed = |trail: &[_]| speed(trail, 0.02);
         assert_eq!(speed(&[(1.0, 300.0), (1.05, 200.0)]), -2000.0);
         assert_eq!(speed(&[(1.0, 300.0), (1.05, 250.0), (1.1, 200.0)]), -1000.0);
-        assert_eq!(speed(&[(1.0, 0.0), (1.01, 900.0)]), FASTEST);
+        assert_eq!(speed(&[(1.0, 300.0), (1.0, 280.0)]), -1000.0);
+        assert_eq!(speed(&[(1.0, 0.0), (1.0, 900.0)]), FASTEST);
         assert_eq!(speed(&[(1.0, 300.0)]), 0.0);
-        assert_eq!(speed(&[(1.0, 300.0), (1.0, 200.0)]), 0.0);
         assert_eq!(speed(&[]), 0.0);
     }
 
