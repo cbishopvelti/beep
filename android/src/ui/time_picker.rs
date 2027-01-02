@@ -179,6 +179,10 @@ const GAP: f32 = 6.0;
 /// How long a wheel let go takes to roll to a stop (its speed's time
 /// constant), s.
 const ROLL_S: f32 = 0.2;
+/// A finger's speed as it lets go is over this long, s (one that stopped
+/// before it has none), and no more than this, points a second.
+const RECENT_S: f64 = 0.1;
+const FASTEST: f32 = 5000.0;
 /// A finger that went less than this tapped, points.
 const TAP: f32 = 6.0;
 /// The boxes' names, and the wheels'.
@@ -307,20 +311,18 @@ fn nearest(items: &[u32], value: u32) -> usize {
 }
 
 /// How a wheel stands: the row in its middle (between two as it turns),
-/// the one it's rolling to, how fast it's being turned (points a second)
-/// and when it was last drawn.
-#[derive(Clone, Copy, Debug)]
+/// the one it's rolling to, and when it was last drawn.
+#[derive(Clone, Debug)]
 struct Turn {
     /// (Counted on past the last, or back past 0, on one that goes round.)
     at: f32,
     to: i32,
     /// How many rows a round is.
     of: i32,
-    speed: f32,
     /// How far the finger on it went, points.
     moved: f32,
-    /// Where it was last.
-    y: Option<f32>,
+    /// When and where it was, lately ([`RECENT_S`]), the last of it last.
+    trail: Vec<(f64, f32)>,
     pass: u64,
 }
 
@@ -345,9 +347,8 @@ fn wheel(
         at: now as f32,
         to: now,
         of,
-        speed: 0.0,
         moved: 0.0,
-        y: None,
+        trail: Vec::new(),
         pass,
     };
     // (One from the last time the pop-up was open starts again.)
@@ -367,33 +368,37 @@ fn wheel(
     };
     let row = |at: f32| (at.round() as i32).clamp(first, last);
     let mut turned = false;
-    if response.dragged() {
-        if response.drag_started() {
-            // Typing is over.
-            ui.memory_mut(|m| {
-                if let Some(id) = m.focused() {
-                    m.surrender_focus(id);
-                }
-            });
-            (turn.moved, turn.y) = (0.0, None);
+    if response.drag_started() {
+        // Typing is over.
+        ui.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        turn.moved = 0.0;
+        // (Where it was pressed: it may have moved on within the frame.)
+        let (at, t) = ui.input(|i| (i.pointer.press_origin(), i.pointer.press_start_time()));
+        turn.trail = at.zip(t).map(|(at, t)| (t, at.y)).into_iter().collect();
+    }
+    if response.dragged() || response.drag_stopped() {
+        if let Some(y) = response.interact_pointer_pos().map(|p| p.y) {
+            let by = turn.trail.last().map_or(0.0, |&(_, before)| y - before);
+            turn.moved += by.abs();
+            turn.at = (turn.at - by / ROW).clamp(first as f32 - 0.4, last as f32 + 0.4);
+            let now = ui.input(|i| i.time);
+            turn.trail.retain(|&(t, _)| now - t <= RECENT_S);
+            turn.trail.push((now, y));
         }
-        // (Since it was last seen on it: egui's own first step counts from
-        // wherever the pointer was before it was pressed.)
-        let y = response.interact_pointer_pos().map(|p| p.y);
-        let by = y.zip(turn.y).map_or(0.0, |(y, before)| y - before);
-        turn.y = y.or(turn.y);
-        turn.moved += by.abs();
-        turn.at = (turn.at - by / ROW).clamp(first as f32 - 0.4, last as f32 + 0.4);
-        turn.speed = ui.input(|i| i.pointer.velocity().y);
-        turn.to = row(turn.at);
         turned = true;
+    }
+    if response.dragged() {
+        turn.to = row(turn.at);
     } else if response.drag_stopped() {
         let tap = response.interact_pointer_pos();
         turn.to = match tap.filter(|_| turn.moved < TAP) {
             Some(at) => row(turn.at + (at.y - middle) / ROW),
-            None => row(turn.at - turn.speed * ROLL_S / ROW),
+            None => row(turn.at - speed(&turn.trail) * ROLL_S / ROW),
         };
-        turned = true;
     } else {
         // Typed, or brought into range: the shorter way there.
         let by = (now - turn.to).rem_euclid(of);
@@ -415,7 +420,7 @@ fn wheel(
             ui.ctx().request_repaint();
         }
     }
-    ui.data_mut(|d| d.insert_temp(id, turn));
+    ui.data_mut(|d| d.insert_temp(id, turn.clone()));
     let said = format!("{name} wheel");
     response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(item(turn.to)), &said));
 
@@ -446,6 +451,19 @@ fn wheel(
     }
     let rounds = turn.to.div_euclid(of) - was.div_euclid(of);
     (turned.then(|| (item(turn.to), rounds)), rolling)
+}
+
+/// How fast a finger went along `trail`, points a second. (Not egui's own,
+/// which a quick flick is over too soon for: it takes three readings.)
+fn speed(trail: &[(f64, f32)]) -> f32 {
+    let (Some(first), Some(last)) = (trail.first(), trail.last()) else {
+        return 0.0;
+    };
+    let t = (last.0 - first.0) as f32;
+    if t < 0.001 {
+        return 0.0;
+    }
+    ((last.1 - first.1) / t).clamp(-FASTEST, FASTEST)
 }
 
 /// `color` going away, all of it at `share` 1.
@@ -506,6 +524,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_quick_flick_has_a_speed_from_two_readings() {
+        assert_eq!(speed(&[(1.0, 300.0), (1.05, 200.0)]), -2000.0);
+        assert_eq!(speed(&[(1.0, 300.0), (1.05, 250.0), (1.1, 200.0)]), -1000.0);
+        assert_eq!(speed(&[(1.0, 0.0), (1.01, 900.0)]), FASTEST);
+        assert_eq!(speed(&[(1.0, 300.0)]), 0.0);
+        assert_eq!(speed(&[(1.0, 300.0), (1.0, 200.0)]), 0.0);
+        assert_eq!(speed(&[]), 0.0);
     }
 
     /// Down to the shortest and up to the longest, and no further.
