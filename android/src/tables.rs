@@ -354,7 +354,8 @@ impl Intervals {
             && (Intervals::WORK.0..=Intervals::WORK.1).contains(&work)
             && (Intervals::REST.0..=Intervals::REST.1).contains(&rest)
             && (warm == 0 || (Intervals::WARM.0..=Intervals::WARM.1).contains(&warm))
-            && iv.planned() <= Intervals::LONGEST;
+            // (With the last one's recovery, as the watch counts it.)
+            && iv.planned() + u32::from(rest) <= Intervals::LONGEST;
         ok.then_some(iv)
     }
 
@@ -363,9 +364,18 @@ impl Intervals {
         u32::from(self.work) + u32::from(self.rest)
     }
 
-    /// The warm-up and the intervals planned, s.
+    /// The warm-up and the intervals planned, s: to the end of the last
+    /// one's hard part, with no recovery after it (Chris, 2 Jan).
     pub fn planned(self) -> u32 {
-        u32::from(self.warm) + u32::from(self.sets) * self.each()
+        let all = u32::from(self.warm) + u32::from(self.sets) * self.each();
+        all.saturating_sub(self.rest.into())
+    }
+
+    /// The interval that part `shuttle` of interval `level` belongs to: its
+    /// own, but from the last one planned on a recovery is the next one's,
+    /// an extra one's.
+    pub fn of_part(self, level: u32, shuttle: u32) -> u32 {
+        level + u32::from(shuttle == 1 && level >= u32::from(self.sets))
     }
 
     /// The most it goes on to (99 at most).
@@ -1857,7 +1867,7 @@ mod tests {
             speeds_text(p),
             "4 × 4:00 hard, 3:00 recovery, 10:00 warm-up"
         );
-        assert_eq!((iv.planned(), levels(p)), (600 + 4 * 420, 24));
+        assert_eq!((iv.planned(), levels(p)), (600 + 4 * 420 - 180, 24));
         let at = |t| {
             let b = position(20, t, p);
             (b.level, b.shuttle, b.total, b.next_at, b.of, b.next)

@@ -109,6 +109,7 @@ use crate::store::{Entry, RingLevels};
 use crate::sync::Input;
 use crate::tables::{self, Intervals, Point, Prog, Score};
 use egui::{Color32, FontFamily, FontId, Pos2, RichText, Sense, Shape, Stroke, Vec2};
+use std::cmp::Ordering;
 use std::f32::consts::TAU;
 
 /// The rings' widest, points.
@@ -272,9 +273,9 @@ pub(crate) fn ring_label(s: &Snapshot, levels: u32) -> String {
         Phase::Running if s.p.intervals().is_some() && s.level == 0 => {
             format!("Warm-up, {} left", time_left(s.left))
         }
-        Phase::Running if s.p.intervals().is_some() => format!(
+        Phase::Running if let Some(iv) = s.p.intervals() => format!(
             "Interval {} of {levels}, {}, {} left",
-            s.level,
+            iv.of_part(s.level, s.shuttle),
             part_name(s.shuttle).to_lowercase(),
             time_left(s.left)
         ),
@@ -323,11 +324,15 @@ pub(crate) fn part_name(shuttle: u32) -> &'static str {
 
 /// Where interval training is, for Resume and Rejoin: "hard 2", "easy 2",
 /// "warm-up".
-fn part_at(level: u32, shuttle: u32) -> String {
+fn part_at(iv: Intervals, level: u32, shuttle: u32) -> String {
     if level == 0 {
         return "warm-up".into();
     }
-    format!("{} {level}", if shuttle == 0 { "hard" } else { "easy" })
+    format!(
+        "{} {}",
+        if shuttle == 0 { "hard" } else { "easy" },
+        iv.of_part(level, shuttle)
+    )
 }
 
 /// The time left in an interval's part, counting down whole seconds: "2:31".
@@ -370,27 +375,93 @@ pub(crate) fn shuttle_arc(s: &Snapshot) -> (f32, f32) {
     }
 }
 
-/// In interval training with a warm-up, the segments it has on the
-/// interval's ring: 1 before the first interval and through it, as its first
-/// part (Chris, 2 Jan), then none.
-fn warm_lead(s: &Snapshot) -> u32 {
-    let warm = s.p.intervals().is_some_and(|iv| iv.warm > 0);
-    u32::from(warm && s.level <= 1)
+/// Whether it's interval training's warm-up that's being run, or about to
+/// be. The interval's ring isn't the interval's then: it goes round once
+/// with the shuttle's ring inside it (Chris, 2 Jan).
+fn warming(s: &Snapshot) -> bool {
+    let first = matches!(s.phase, Phase::Ready | Phase::Countdown) || s.level == 0;
+    first && s.p.intervals().is_some_and(|iv| iv.warm > 0)
+}
+
+/// What the outer ring goes round for in interval training: when it began,
+/// s into the session, its parts (how long each is, s) and how many of them
+/// are run.
+#[derive(Debug, Clone, PartialEq)]
+struct Lap {
+    from: f64,
+    parts: Vec<u16>,
+    run: u32,
+}
+
+impl Lap {
+    /// The one `s` is in: the warm-up ([`warming`]); an interval, its hard
+    /// part and its recovery; the last one planned, its hard part alone; an
+    /// extra one, the recovery before it and its hard part (Chris, 2 Jan).
+    fn of(s: &Snapshot, iv: Intervals) -> Lap {
+        if warming(s) {
+            return Lap {
+                from: 0.0,
+                parts: vec![iv.warm],
+                run: 0,
+            };
+        }
+        let started = matches!(s.phase, Phase::Running | Phase::Done);
+        let (level, shuttle) = if started {
+            (s.level.max(1), s.shuttle.min(1))
+        } else {
+            (1, 0)
+        };
+        // (Done, a recovery that was going on isn't the start of another.)
+        let n = match s.phase {
+            Phase::Running => iv.of_part(level, shuttle),
+            _ => level,
+        };
+        let sets = u32::from(iv.sets);
+        let start = tables::level_start(s.m, n, s.p);
+        let (from, parts, run) = match n.cmp(&sets) {
+            Ordering::Less => (start, vec![iv.work, iv.rest], shuttle),
+            Ordering::Equal => (start, vec![iv.work], shuttle),
+            Ordering::Greater => (
+                start - f64::from(iv.rest),
+                vec![iv.rest, iv.work],
+                u32::from(n == level) + if n == level { shuttle } else { 0 },
+            ),
+        };
+        Lap { from, parts, run }
+    }
+
+    /// How long its first `k` parts are, s.
+    fn first(&self, k: u32) -> f64 {
+        let parts = self.parts.iter().take(k as usize);
+        parts.map(|&s| f64::from(s)).sum()
+    }
+
+    fn long(&self) -> f64 {
+        self.first(self.parts.len() as u32)
+    }
+
+    fn seg(&self, r: f32) -> Segments {
+        match *self.parts {
+            [a, b] => Segments::parts(0, a, b, 2, r, SEGMENT_GAP),
+            _ => Segments::new(1, r, SEGMENT_GAP),
+        }
+    }
 }
 
 /// The level's ring's (the outer one's) segments: how many (the level's
 /// shuttles), how many
 /// are run, and how far into the next it is (0 to 1).
 ///
-/// In interval training they're the interval's parts, the first's with the
-/// warm-up before it ([`warm_lead`]).
+/// In interval training they're the parts it goes round for ([`Lap`]).
 pub(crate) fn segments(s: &Snapshot) -> (u32, u32, f32) {
-    let lead = warm_lead(s);
-    let n = match s.p.intervals() {
-        Some(_) => 2 + lead,
-        None => s.shuttles.max(1),
+    let (n, run) = match s.p.intervals() {
+        Some(iv) => {
+            let lap = Lap::of(s, iv);
+            (lap.parts.len() as u32, lap.run)
+        }
+        None if s.level == 0 => (s.shuttles.max(1), 0),
+        None => (s.shuttles.max(1), s.shuttle),
     };
-    let run = if s.level == 0 { 0 } else { lead + s.shuttle };
     match s.phase {
         Phase::Running => {
             let into = if s.dur > 0.0 {
@@ -452,6 +523,8 @@ pub(crate) fn level_segments(s: &Snapshot, n: u32) -> (u32, u32, f32) {
     let reached = |s: &Snapshot| match s.phase {
         // (An interval stopped as it began isn't one.)
         Phase::Done if s.p.intervals().is_some() && s.shuttle == 0 => s.level.saturating_sub(1),
+        // (A recovery past the last one planned is on the way to another.)
+        Phase::Running if let Some(iv) = s.p.intervals() => iv.of_part(s.level, s.shuttle),
         Phase::Running | Phase::Done => s.back_from.unwrap_or(s.level),
         Phase::Ready | Phase::Countdown => 0,
     };
@@ -523,12 +596,18 @@ pub(crate) fn faded(s: &Snapshot, n: u32) -> Option<Faded> {
     let now = s.by_now()?;
     let of = segments(s).0;
     let (shuttles, run, into) = segments(&now);
-    let share = if s.p.intervals().is_some() {
-        // (From the first interval on to one without the warm-up's segment,
-        // which stays whole.)
-        (run + of - shuttles.min(of)) as f32 + into
-    } else {
-        (run as f32 + into) / shuttles as f32 * of as f32
+    let share = match s.p.intervals() {
+        Some(iv) => {
+            let (was, now) = (Lap::of(s, iv), Lap::of(&now, iv));
+            let part = now.first(run + 1) - now.first(run);
+            let share = (now.first(run) + f64::from(into) * part) / now.long();
+            // (By how much of it is over, should its parts be others.)
+            let at = share * was.long();
+            let i = (1..of).take_while(|&i| was.first(i) <= at + 1e-3).count() as u32;
+            let part = was.first(i + 1) - was.first(i);
+            i as f32 + ((at - was.first(i)) / part) as f32
+        }
+        _ => (run as f32 + into) / shuttles as f32 * of as f32,
     };
     let whole = (share + 1e-3).floor().min(of as f32);
     let (_, (levels, into, _)) = test_ring(&now, n, 1.0);
@@ -554,7 +633,7 @@ fn test_ring(s: &Snapshot, n: u32, r: f32) -> (Segments, (u32, f32, bool)) {
     let (shown, run, into) = level_segments(s, n);
     let part = matches!(s.phase, Phase::Running | Phase::Done);
     if let Some(iv) = s.p.intervals() {
-        let seg = Segments::parts(iv, true, shown, r, SEGMENT_GAP);
+        let seg = Segments::session(iv, shown, r, SEGMENT_GAP);
         // The parts run, and how far into the next: done, by how long it ran
         // (the score is only the last part run to its end).
         let (run, into) = match (s.phase, &s.result) {
@@ -794,10 +873,12 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
         (Phase::Running, Some(p)) => {
             let rejoin = match p.now {
                 // (`shuttle`: counted from 1, as the box's.)
-                Some((level, shuttle)) if s.p.intervals().is_some() => {
-                    format!("Rejoin {}", part_at(level, shuttle.saturating_sub(1)))
-                }
-                Some((level, shuttle)) => format!("Rejoin at {level}.{shuttle}"),
+                Some((level, shuttle)) => match s.p.intervals() {
+                    Some(iv) => {
+                        format!("Rejoin {}", part_at(iv, level, shuttle.saturating_sub(1)))
+                    }
+                    None => format!("Rejoin at {level}.{shuttle}"),
+                },
                 None => "Rejoin over".into(),
             };
             vec![
@@ -844,10 +925,9 @@ pub(crate) fn buttons(s: &Snapshot, here: bool) -> Vec<(Act, Button)> {
 
 /// Resume's words: "Resume at 2.8", "Resume hard 2".
 fn resume_words(s: &Snapshot) -> String {
-    if s.p.intervals().is_some() {
-        format!("Resume {}", part_at(s.level, s.shuttle))
-    } else {
-        format!("Resume at {}", level_words(s).0)
+    match s.p.intervals() {
+        Some(iv) => format!("Resume {}", part_at(iv, s.level, s.shuttle)),
+        None => format!("Resume at {}", level_words(s).0),
     }
 }
 
@@ -1022,18 +1102,19 @@ fn readings(
     card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         let iv = s.p.intervals();
+        // (Past those planned, each is an extra one.)
+        let n = iv.map_or(0, |iv| iv.of_part(s.level, s.shuttle));
         ui.columns(2, |cols| {
             let (at, of) = match iv {
-                // (Past those planned, each is an extra one.)
-                Some(iv) if s.level > u32::from(iv.sets) => (s.level.to_string(), String::new()),
-                Some(iv) => (s.level.to_string(), format!("/{}", iv.sets)),
+                Some(iv) if n > u32::from(iv.sets) => (n.to_string(), String::new()),
+                Some(iv) => (n.to_string(), format!("/{}", iv.sets)),
                 None => level_words(s),
             };
             reading(
                 &mut cols[0],
                 Reading {
                     name: if let Some(iv) = iv {
-                        match (s.paused.is_some(), s.level > u32::from(iv.sets)) {
+                        match (s.paused.is_some(), n > u32::from(iv.sets)) {
                             (true, _) => "Paused in interval",
                             (_, true) => "Extra interval",
                             _ => "Interval",
@@ -1245,6 +1326,20 @@ fn interval_part(
         0 => (0, false),
         _ => (part, false),
     };
+    if !now && part == 1 && s.level >= u32::from(iv.sets) {
+        // (No recovery after the last, unless it's left to go on.)
+        let done = Reading {
+            name: "Next",
+            value: "Done",
+            ..Default::default()
+        };
+        reading(ui, done);
+        ui.vertical_centered(|ui| {
+            let text = RichText::new("Press Pause, or it goes on").small();
+            ui.add(egui::Label::new(text).wrap());
+        });
+        return;
+    }
     let when = if now { "Now" } else { "Next" };
     let name = format!(
         "{when} · {}",
@@ -1799,7 +1894,7 @@ fn rings(
         r: g.r_level,
         w: g.w,
         seg: match s.p.intervals() {
-            Some(iv) => Segments::parts(iv, warm_lead(s) > 0, 1, g.r_level, SEGMENT_GAP),
+            Some(iv) => Lap::of(s, iv).seg(g.r_level),
             None => Segments::new(segments(s).0, g.r_level, SEGMENT_GAP),
         },
     };
@@ -1998,18 +2093,13 @@ fn rings(
     };
     // Shuttle `i` of the level began that many shuttles before the one
     // being run, each as long.
-    // (Interval training's parts each as long as they are, the warm-up
-    // before the first.)
-    let lead = warm_lead(s);
-    let part_span = |iv: tables::Intervals, level: u32, i: u32| match i.checked_sub(lead) {
-        None => (0.0, f64::from(iv.warm)),
-        Some(i) => (
-            tables::level_start(s.m, level.max(1), s.p) + f64::from(i) * f64::from(iv.work),
-            f64::from(iv.part(i)),
-        ),
-    };
-    let level_span = |i: u32| match s.p.intervals() {
-        Some(iv) => part_span(iv, s.level, i),
+    // (Interval training's parts each as long as they are; gone on to
+    // another, as much of that as there's of this one under it.)
+    let laps =
+        s.p.intervals()
+            .map(|iv| (Lap::of(s, iv), Lap::of(by_now, iv)));
+    let level_span = |i: u32| match &laps {
+        Some((lap, _)) => (lap.from + lap.first(i), lap.first(i + 1) - lap.first(i)),
         None => (began - (f64::from(s.shuttle) - f64::from(i)) * s.dur, s.dur),
     };
     // Each level (and step back), from the test's table; in interval
@@ -2026,8 +2116,9 @@ fn rings(
     // Going on, the level's ring is the level it would be in by now, over
     // the paused one's segments.
     let level_on = |i: u32| {
-        if let Some(iv) = s.p.intervals() {
-            return part_span(iv, by_now.level, i);
+        if let Some((was, now)) = &laps {
+            let of = |i| was.first(i) / was.long() * now.long();
+            return (now.from + of(i), of(i + 1) - of(i));
         }
         let (from, long) = test_span(by_now.stage as u32);
         let long = long / f64::from(outer.seg.n.max(1));
@@ -2469,7 +2560,7 @@ mod tests {
         let at = |t| of(iv, t);
         let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
         // The outer ring: 4 of the 7 minutes are the hard part.
-        let seg = Segments::parts(iv, true, 1, 100.0, 2.0);
+        let seg = Lap::of(&at(540.0), iv).seg(100.0);
         assert!(near(seg.edge(0), 0.0) && near(seg.edge(1), 4.0 / 7.0) && near(seg.edge(2), 1.0));
         // The whole session's: half way through the second hard part.
         let (shown, run, into) = level_segments(&at(540.0), 4);
@@ -2492,18 +2583,69 @@ mod tests {
         // The whole session's ring has each recovery divided off, and only
         // the hard parts numbered.
         let (seg, fill) = test_ring(&at(540.0), 4, 100.0);
-        assert_eq!((seg.n, fill), (8, (2, 0.5, true)));
-        assert_eq!([0, 1, 2, 7].map(|i| seg.number(i)), [1, 0, 2, 0]);
-        assert!(near(seg.edge(2), 0.25) && near(seg.edge(3), 0.25 + 1.0 / 7.0));
-        // With a warm-up, that's first on both, until the first interval's
-        // over: 10 of the session's 38 minutes, and of its first 17.
+        assert_eq!((seg.n, fill), (7, (2, 0.5, true)));
+        assert_eq!([0, 1, 2, 6].map(|i| seg.number(i)), [1, 0, 2, 4]);
+        assert!(near(seg.edge(2), 7.0 / 25.0) && near(seg.edge(3), 11.0 / 25.0));
+        // None after the last, whose hard part the outer ring goes round
+        // for alone, with the shuttle's. Left to go on, it's an extra one:
+        // its recovery, then its hard part, on both.
+        let last = at(1380.0);
+        assert_eq!(segments(&last), (1, 0, 0.5));
+        assert_eq!(test_ring(&last, 4, 100.0).1, (6, 0.5, true));
+        let rest = at(1590.0);
+        assert_eq!(segments(&rest), (2, 0, 0.5));
+        let (seg, fill) = test_ring(&rest, 4, 100.0);
+        assert_eq!((seg.n, fill), (9, (7, 0.5, true)));
+        assert_eq!(ring_label(&rest, 5), "Interval 5 of 5, recover, 1:30 left");
+        assert_eq!(resume_words(&rest), "Resume easy 5");
+        let extra = at(1800.0);
+        assert_eq!(segments(&extra), (2, 1, 0.5));
+        assert_eq!(Lap::of(&rest, iv).from, Lap::of(&extra, iv).from);
+        assert_eq!((Lap::of(&extra, iv).from, rest.p), (1500.0, extra.p));
+        // Finished as that recovery began, the four are whole, and no more.
+        let done = Snapshot {
+            phase: Phase::Done,
+            level: 4,
+            shuttle: 1,
+            ..at(1510.0)
+        };
+        assert_eq!(segments(&done), (1, 1, 0.0));
+        assert_eq!(level_segments(&done, 4).0, 4);
+        // With a warm-up, that's first on the session's, 10 of its 35
+        // minutes; the outer ring goes round once for it, with the
+        // shuttle's, and then is the intervals' alone.
         let warm = iv.with_warm(600).unwrap();
         let (seg, fill) = test_ring(&of(warm, 300.0), 4, 100.0);
-        assert_eq!((seg.n, fill), (9, (0, 0.5, true)));
+        assert_eq!((seg.n, fill), (8, (0, 0.5, true)));
         assert_eq!([0, 1, 2, 3].map(|i| seg.number(i)), [0, 1, 0, 2]);
-        assert!(near(seg.edge(1), 10.0 / 38.0));
-        assert_eq!(segments(&of(warm, 300.0)), (3, 0, 0.5));
-        assert_eq!(segments(&of(warm, 720.0)), (3, 1, 0.5));
+        assert!(near(seg.edge(1), 10.0 / 35.0));
+        assert_eq!(segments(&of(warm, 300.0)), (1, 0, 0.5));
+        assert_eq!(shuttle_arc(&of(warm, 300.0)), (0.0, 0.5));
+        assert_eq!(segments(&of(warm, 720.0)), (2, 0, 0.5));
+        let ready = Snapshot {
+            p: Prog::Intervals(warm),
+            ..snap(Phase::Ready)
+        };
+        assert_eq!(segments(&ready).0, 1);
+        // Paused in it and gone on: in the warm-up, then the hard part's
+        // half and the recovery's of the first interval, by their time.
+        let gone = |to: Option<(u32, u32)>, t| {
+            let paused = Snapshot {
+                paused: Some(run::Paused {
+                    t,
+                    now: to,
+                    can_resume: true,
+                }),
+                ..of(warm, 300.0)
+            };
+            faded(&paused, 4).unwrap().level
+        };
+        let (whole, into) = gone(Some((0, 0)), 450.0);
+        assert!(whole == 0 && near(into, 0.75), "{into}");
+        let (whole, into) = gone(Some((1, 0)), 720.0);
+        assert!(whole == 0 && near(into, 2.0 / 7.0), "{into}");
+        let (whole, into) = gone(Some((1, 1)), 930.0);
+        assert!(whole == 0 && near(into, 5.5 / 7.0), "{into}");
         assert_eq!(segments(&of(warm, 1140.0)), (2, 0, 0.5));
         assert_eq!(level_segments(&of(warm, 300.0), 4), (4, 0, 0.0));
         assert_eq!(ring_label(&of(warm, 300.0), 4), "Warm-up, 5:00 left");

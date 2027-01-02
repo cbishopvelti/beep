@@ -308,18 +308,20 @@ function drawRun() {
 // Interval training: the interval (of those planned; past them, the extra
 // ones have only their number), hard or recovery with the time left in it,
 // and the heart rate. The bars: this part, and the whole interval. Before the
-// first, the warm-up (level 0).
+// first, the warm-up (level 0). The last one planned has no recovery: from it
+// on, a recovery is an extra one's, before its hard part.
 function drawInterval(s) {
   var R = Bangle.appRect, cx = R.x + R.w / 2, iv = s.iv, warm = !s.level, rest = warm || s.shuttle > 0, by = R.y + 92;
+  var n = s.level + (rest && !warm && s.level >= iv.n ? 1 : 0), x = n > iv.n;
   var dark = g.theme.dark, cH = dark ? "#f44" : "#c00", cR = dark ? "#0f0" : "#080", c = rest ? cR : cH;
-  var f = Math.max(0, Math.min(1, 1 - s.left / s.dur)), all = warm ? iv.W : iv.w + iv.r;
+  var f = Math.max(0, Math.min(1, 1 - s.left / s.dur)), all = warm ? iv.W : n == iv.n ? iv.w : iv.w + iv.r;
   g.reset().clearRect(R).setFontAlign(0, -1).setFont("6x8", 2);
-  g.drawString(warm ? iv.n + " x " + fmtTime(iv.w) : (s.level > iv.n ? "Extra " + s.level : s.level + " of " + iv.n), cx, R.y + 4);
+  g.drawString(warm ? iv.n + " x " + fmtTime(iv.w) : (x ? "Extra " + n : n + " of " + iv.n), cx, R.y + 4);
   g.setColor(c).drawString(s.paused ? "PAUSED" : warm ? "WARM UP" : rest ? "RECOVER" : "HARD", cx, R.y + 24);
   g.setColor(g.theme.fg).setFont("Vector", 44).drawString(fmtTime(Math.ceil(s.left)), cx, R.y + 44);
   g.drawRect(R.x + 4, by, R.x2 - 4, by + 19);
   bar(R.x + 6, by + 2, R.x2 - 6, by + 8, 0, f, c);
-  bar(R.x + 6, by + 11, R.x2 - 6, by + 17, 0, ((rest && !warm ? iv.w : 0) + f * s.dur) / all, dark ? "#0ff" : "#00f");
+  bar(R.x + 6, by + 11, R.x2 - 6, by + 17, 0, ((warm || rest == x ? 0 : x ? iv.r : rest ? iv.w : 0) + f * s.dur) / all, dark ? "#0ff" : "#00f");
   heart(R.x + 14, by + 37, 8);
   g.setFont("Vector", 26).setFontAlign(-1, -1).drawString(s.bpm > 0 ? Math.round(s.bpm) : "--", R.x + 28, by + 27);
   g.setFont("6x8").setFontAlign(1, 1).drawString(fmtTime(s.t), R.x2 - 4, by + 49);

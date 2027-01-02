@@ -166,7 +166,7 @@ fn interval_training_is_set_run_and_kept() {
     for gone in ["Distance", "Alternating levels", "Treadmill", "Auto stop"] {
         assert!(h.query_by_label(gone).is_none(), "{gone}");
     }
-    h.get_by_label_contains("38 min planned. Then it goes on to another each time");
+    h.get_by_label_contains("35 min planned. Then it goes on to another each time");
     h.get_by_label_contains("Hard: 180 to 190 bpm, 90 to 95% of your maximum (200)");
     h.get_by_label_contains("Interval training needs Beep Test 0.0.37 on the watch");
     // The watch updated: it goes there, quick taps as one.

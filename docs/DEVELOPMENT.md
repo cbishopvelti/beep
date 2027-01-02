@@ -197,7 +197,9 @@ is an interval, of two shuttles that aren't as long: 0 the hard part, 1
 the recovery. The warm-up is level 0, of one shuttle, before them. So live events, pausing, history entries and logs carry it
 with no new fields: `l` is the interval and `s` 1 once its hard part is
 run, and `l - 1 + (s > 0)` how many were (none in level 0). It runs on past those planned,
-to as many as fit in three hours. There is no course (`m` is left as it
+to as many as fit in three hours. The last one planned has no recovery: the one it goes on to
+(still `s` 1 of that level) is shown as the start of the next, an extra one (`Intervals::of_part`,
+`app.js` `drawInterval`, from 0.0.38; the three hours count it all the same). There is no course (`m` is left as it
 is), speed or distance (`d` 0), and `tm` and `miss` are 0. A log has a
 sample at each part's start, and its export (`beeplog.js`, `beeplog.rs`)
 a lap a part, a recovery's `Resting`. On the phone and the server every

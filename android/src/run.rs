@@ -415,12 +415,14 @@ impl Coach {
             }
             Coach::Recover { n, of, secs, high } => {
                 let high = high.map_or_else(String::new, |h| format!(" Heart rate got to {h}."));
-                let over = if n == of {
-                    " That was the last one planned. Press pause to finish, or carry on."
-                } else {
-                    ""
-                };
-                format!("Recover, {}.{high}{over}", spoken_time(secs))
+                let time = spoken_time(secs);
+                if n == of {
+                    return format!(
+                        "That was the last one.{high} Press pause to finish, or recover, {time}, \
+                         for an extra one."
+                    );
+                }
+                format!("Recover, {time}.{high}")
             }
             Coach::Faster => "Go faster.".into(),
             Coach::Ease => "Ease off.".into(),
@@ -2555,8 +2557,8 @@ mod tests {
             own(&[
                 (
                     540,
-                    "Recover, 1 minute. Heart rate got to 185. That was the last one planned. \
-                     Press pause to finish, or carry on."
+                    "That was the last one. Heart rate got to 185. Press pause to finish, or \
+                     recover, 1 minute, for an extra one."
                 ),
                 (
                     600,

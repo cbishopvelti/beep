@@ -851,8 +851,26 @@ test("intervals: the start screen, countdown, hard part, recovery, an extra one,
   await at(420 + 250);
   see("recovery", "2 of 4", "RECOVER");
   h.tx(`${BT}.cancel()`);
+  // None after the last one planned: then it's an extra one's.
+  const bars = () => h.eval("B1").map(f => Math.round(f * 100) / 100);
+  const last = async secs => {
+    await at(secs);
+    h.tx("B1=[];bar=(function(b){return function(a,c,d,e,f,t,k){B1.push(t);b(a,c,d,e,f,t,k)}})(bar);DRAWN=[];drawRun()");
+  };
+  await last(3 * 420 + 120);
+  see("the last", "4 of 4", "HARD");
+  assert(bars().every(f => Math.abs(f - 0.5) < 0.03), "both bars together: " + bars());
+  h.tx(`${BT}.cancel()`);
+  await last(3 * 420 + 240 + 90);
+  see("extra recovery", "Extra 5", "RECOVER");
+  assert(Math.abs(bars()[1] - 90 / 420) < 0.03, "the extra one's from its recovery: " + bars());
+  h.tx(`${BT}.cancel()`);
+  await last(4 * 420 + 120);
+  see("extra", "Extra 5", "HARD");
+  assert(Math.abs(bars()[1] - 300 / 420) < 0.03, "then its hard part: " + bars());
+  h.tx(`${BT}.cancel()`);
   await at(4 * 420 + 250);
-  see("extra", "Extra 5", "RECOVER");
+  see("extra", "Extra 6", "RECOVER");
   press(h, 150);
   h.tx('DRAWN=[];MENU["Stop & save"]()');
   see("result", "5", "intervals done", "4 x 4:00 hard, 3:00 easy");
