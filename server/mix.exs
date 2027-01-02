@@ -88,11 +88,11 @@ defmodule Beep.MixProject do
       {:ecto_sql, "~> 3.13"},
       # bdb, embedded in this app, through its in-process Ecto adapter. See README.md.
       {:bdb_ecto, path: Path.join(bdb_path(), "elixir/bdb_ecto")},
-      {:hologram, "~> 0.12.8"},
+      {:hologram, "~> 0.13.6"},
       {:phoenix_html, "~> 4.1"},
       {:phoenix_live_reload, "~> 1.2", only: :dev},
       {:phoenix_live_view, "~> 1.2.0"},
-      {:lazy_html, ">= 0.1.0", only: :test},
+      {:lazy_html, ">= 0.1.0"},
       {:phoenix_live_dashboard, "~> 0.9.1"},
       {:esbuild, "~> 0.10", runtime: Mix.env() == :dev},
       {:tailwind, "~> 0.5", runtime: Mix.env() == :dev},

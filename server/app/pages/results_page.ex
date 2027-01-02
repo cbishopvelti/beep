@@ -20,6 +20,12 @@ defmodule BeepWeb.ResultsPage do
 
   middleware(BeepWeb.RequireUser)
 
+  state(:results, :list)
+  state(:types, :list)
+  state(:filter, :list)
+  state(:confirm, :any)
+  state(:flash, :map)
+
   def init(_params, component, server) do
     user = get_stash(server, :current_user)
 

@@ -14,6 +14,12 @@ defmodule BeepWeb.MainLayout do
   # A page wider than the usual column.
   prop(:wide, :boolean, default: false)
 
+  state(:email, :any)
+  state(:items, :list)
+  state(:current, :any)
+  state(:csrf_token, :string)
+  state(:clawswap, :any)
+
   def init(_props, component, server) do
     user = get_stash(server, :current_user)
     {csrf_token, server} = log_out_token(server)

@@ -26,6 +26,14 @@ defmodule BeepWeb.HeartPage do
 
   middleware(BeepWeb.RequireUser)
 
+  state(:want, :any)
+  state(:count_text, :string)
+  state(:low, :boolean)
+  state(:by_level, :boolean)
+  state(:focus, :any)
+  state(:seq, :integer)
+  state(:chart, :map)
+
   def init(_params, component, server) do
     user = get_stash(server, :current_user)
     filter = get_session(server, :results_filter) || []
