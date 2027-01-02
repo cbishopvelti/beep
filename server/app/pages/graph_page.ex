@@ -12,9 +12,11 @@ defmodule BeepWeb.GraphPage do
 
   use Hologram.Page
 
+  alias Beep.Accounts
   alias Beep.Results
   alias Beep.Results.TestType
   alias BeepWeb.Graph
+  alias BeepWeb.HeartPage
   alias BeepWeb.ResultsFilter
   alias BeepWeb.ResultsPage
 
@@ -93,8 +95,17 @@ defmodule BeepWeb.GraphPage do
         </div>
         <svg id="graph" class="mt-1 block h-auto w-full select-none" viewBox={"0 0 #{@chart.width} #{@chart.height}"} role="img" aria-label={"Results over time, by " <> @chart.unit}>
           {%for t <- @chart.y_ticks}
-            <line x1={@chart.plot.left} x2={@chart.plot.right} y1={t.y} y2={t.y} stroke="currentColor" stroke-opacity="0.12" />
+            {%if @chart.zones == []}
+              <line x1={@chart.plot.left} x2={@chart.plot.right} y1={t.y} y2={t.y} stroke="currentColor" stroke-opacity="0.12" />
+            {/if}
             <text x={@chart.plot.left - 6} y={t.y + 4} text-anchor="end" font-size="13" fill="currentColor" fill-opacity="0.6">{t.label}</text>
+          {/for}
+          {%for zone <- @chart.zones}
+            <g class={"graph-zone " <> HeartPage.zone_class(zone.zone)}>
+              <line x1={@chart.plot.left} x2={@chart.plot.right} y1={zone.y} y2={zone.y} stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="0 4" />
+              <text x={@chart.plot.left - 6} y={zone.y + 4} text-anchor="end" font-size="13" fill="currentColor">{zone.bpm}</text>
+              <text x={@chart.plot.right + 10} y={zone.y + 4} font-size="13" fill="currentColor">{zone.name}</text>
+            </g>
           {/for}
           {%for t <- @chart.x_ticks}
             <line x1={t.x} x2={t.x} y1={@chart.plot.bottom} y2={@chart.plot.bottom + 4} stroke="currentColor" stroke-opacity="0.4" />
@@ -114,6 +125,9 @@ defmodule BeepWeb.GraphPage do
             </g>
           {/for}
         </svg>
+        {%if @chart.zones != []}
+          <p id="graph-zones" class="mt-1 text-sm text-base-content/70">The dotted lines are where each heart rate zone begins, from the maximum heart rate in the phone app's Settings.</p>
+        {/if}
         {%if length(@types) == 1}
           <p class="mt-1 flex items-center gap-1.5 text-sm"><span class="inline-block size-2.5 rounded-full" style={"background-color: " <> hd(@types).color}></span>{hd(@types).label}</p>
         {/if}
@@ -253,7 +267,11 @@ defmodule BeepWeb.GraphPage do
     hard = if metric == "hard", do: Results.hard_averages(user_id, list), else: %{}
 
     list
-    |> Graph.build(filter, window, metric, hard)
+    |> Graph.build(filter, window,
+      metric: metric,
+      hard: hard,
+      max_hr: Accounts.max_heart_rate(user_id)
+    )
     |> Map.merge(%{unit: Graph.unit(metric), none: none_text(metric, filter)})
   end
 

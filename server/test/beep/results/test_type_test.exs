@@ -97,7 +97,7 @@ defmodule Beep.Results.TestTypeTest do
 
     # Its colour takes none of the others'.
     assert TestType.colors([intervals, other]) ==
-             Map.put(TestType.colors([other]), intervals, "#8b8f98")
+             Map.put(TestType.colors([other]), intervals, "#5cdb14")
 
     # The hard parts run to their end are what it did.
     score = fn l, s -> TestType.score_text(20, l, s, {:intervals, 4, 240, 180, 600}, 0) end

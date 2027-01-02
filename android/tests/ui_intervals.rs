@@ -228,7 +228,7 @@ fn interval_training_is_set_run_and_kept() {
     h.get_by_label("All").click();
     h.run_steps(5);
     h.get_by_label(&format!("{} results", beep_tests + 2));
-    h.get_by_label("Level").click();
+    h.get_by_label("Levels").click();
     h.run_steps(5);
     h.get_by_label(&format!("{} results", store.results().len() - 2));
 

@@ -262,7 +262,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 return;
             }
             // Tapped, it opens on a page of its own.
-            let chart = chart::progress(ui, &series, 130.0, metric);
+            let zones = super::heart::chart_zones(ui, &app.view.heart);
+            let chart = chart::progress(ui, &series, 130.0, metric, &zones);
             chart.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Open the progress chart")
             });

@@ -35,9 +35,9 @@ pub const PALETTE: [Color32; 10] = [
     Color32::from_rgb(0xf5, 0x8a, 0xc6),
     Color32::from_rgb(0x6b, 0x4a, 0x1e),
 ];
-/// Interval training's: a grey that's none of the beep tests' (the
+/// Interval training's: a lime green that's none of the beep tests' (the
 /// server's `TestType` has the same).
-pub const INTERVALS_COLOR: Color32 = Color32::from_rgb(0x8b, 0x8f, 0x98);
+pub const INTERVALS_COLOR: Color32 = Color32::from_rgb(0x5c, 0xdb, 0x14);
 /// The types the palette's first colours are kept for, while the others
 /// last: 20 m, 15 m and the UK police test, between two lines.
 const OWN_COLORS: [Kind; 3] = [
@@ -52,7 +52,7 @@ const OWN_COLORS: [Kind; 3] = [
 /// until there are more than ten (then the colours go round again). Give
 /// it all the results, not only the ones on show: a type then keeps its
 /// colour whatever the filter, and a new one doesn't change the others'.
-/// Interval training is grey, and takes none of them.
+/// Interval training is lime green, and takes none of them.
 pub fn kind_colors(results: &[TestResult]) -> Vec<(Kind, Color32)> {
     let mut runs: Vec<(i64, Kind)> = results
         .iter()
@@ -186,7 +186,7 @@ impl Metric {
     /// What its chip says.
     pub fn label(self) -> &'static str {
         match self {
-            Metric::Level => "Level",
+            Metric::Level => "Levels",
             Metric::Average => "♥ Average",
             Metric::Hard => "♥ Hard part",
             Metric::Max => "♥ Max",
@@ -196,7 +196,7 @@ impl Metric {
     /// What the chart's numbers are in.
     pub fn unit(self) -> &'static str {
         match self {
-            Metric::Level => "level",
+            Metric::Level => "levels",
             _ => "bpm",
         }
     }
@@ -290,8 +290,14 @@ pub fn progress_series_by(
 /// ones with at least half a level of room above and below (never under
 /// 0). Over `range` (Unix s, from and to), when there's one: across from
 /// its start to its end, and up the levels of the results in it alone. Up
-/// by a heart rate, to tens with at least 5 bpm of room.
-pub fn progress_scale_in(series: &[Series], range: Option<(i64, i64)>, metric: Metric) -> Scale {
+/// by a heart rate, to tens with at least 5 bpm of room, and down far enough
+/// for the start of the zone (of `zones`) its lowest dot is in.
+pub fn progress_scale_in(
+    series: &[Series],
+    range: Option<(i64, i64)>,
+    metric: Metric,
+    zones: &[ZoneLine],
+) -> Scale {
     let shown = |t: i64| range.is_none_or(|(a, b)| a <= t && t <= b);
     let all = || {
         series
@@ -317,7 +323,12 @@ pub fn progress_scale_in(series: &[Series], range: Option<(i64, i64)>, metric: M
     let (lo, hi) = if lo <= hi { (lo, hi) } else { (0.0, 0.0) };
     let (y0, y1) = match metric {
         Metric::Level => nice_range((lo - 0.5).max(0.0), hi + 0.5, 1.0),
-        _ => nice_range((lo - 5.0).max(0.0), hi + 5.0, 10.0),
+        _ => {
+            let zone = zones.iter().map(|z| z.bpm).filter(|&b| b < lo);
+            let zone = zone.fold(f64::NEG_INFINITY, f64::max);
+            let under = if zone.is_finite() { zone - 1.0 } else { lo };
+            nice_range((lo - 5.0).min(under).max(0.0), hi + 5.0, 10.0)
+        }
     };
     Scale {
         x0: t0,
@@ -502,8 +513,9 @@ pub fn progress(
     series: &[Series],
     height: f32,
     metric: Metric,
+    zones: &[ZoneLine],
 ) -> egui::Response {
-    progress_in(ui, series, height, None, &[], metric).0
+    progress_in(ui, series, height, None, &[], metric, zones).0
 }
 
 /// How near a tap must be to a dot to pick it, in points.
@@ -631,6 +643,8 @@ pub fn together(mut dots: Vec<Dot>) -> Vec<Dot> {
 /// The progress chart over `range` (Unix s, from and to; `None` for from
 /// the first result to the last), `height` points high, the page's width,
 /// with the dots of the results `picked` (their logs' file names) ringed.
+/// By a heart rate, `zones` are where the heart rate zones begin, drawn as on
+/// [`heart_rate`]'s.
 /// Its response, and the results whose dot was tapped: one, or each of
 /// those that share it.
 pub fn progress_in(
@@ -640,22 +654,26 @@ pub fn progress_in(
     range: Option<(i64, i64)>,
     picked: &[String],
     metric: Metric,
+    zones: &[ZoneLine],
 ) -> (egui::Response, Option<Vec<String>>) {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    let zones = if metric == Metric::Level { &[] } else { zones };
+    let scale = progress_scale_in(series, range, metric, zones);
+    let zones = zones_shown(zones, &scale);
     let plot = Rect::from_min_max(
         rect.min + Vec2::new(margins().0, 8.0),
-        rect.max - Vec2::new(8.0, margins().1),
+        rect.max - Vec2::new(zones_room(&zones), margins().1),
     );
     let shown = |t: i64| range.is_none_or(|(a, b)| a <= t && t <= b);
-    let scale = progress_scale_in(series, range, metric);
     // A line at each level (every 2, 4... when there are many), or each
     // 10 bpm.
     let step = match metric {
         Metric::Level => 1.0,
         _ => 10.0,
     };
-    y_grid(ui, plot, &scale, y_step(&scale, step), &[]);
+    y_grid(ui, plot, &scale, y_step(&scale, step), &zones);
+    zone_lines(ui, plot, &scale, &zones);
     let painter = ui.painter();
     let font = TextStyle::Small.resolve(ui.style());
     let weak = ui.visuals().weak_text_color();
@@ -788,6 +806,15 @@ pub fn zones_shown<'a>(zones: &'a [ZoneLine], scale: &Scale) -> Vec<&'a ZoneLine
         .collect()
 }
 
+/// The room right of a chart: for the zones' names, when there are any.
+fn zones_room(zones: &[&ZoneLine]) -> f32 {
+    if zones.is_empty() {
+        8.0
+    } else {
+        20.0 * super::text_scale() + 5.0
+    }
+}
+
 /// The zones' lines across `plot`, each one's name right of it and the
 /// heart rate it begins at left of it (both left out where they would run
 /// into those under them).
@@ -834,15 +861,9 @@ pub fn heart_rate_in(
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
     let scale = hr_scale(&[hr, aside].concat(), end_s);
     let zones = zones_shown(zones, &scale);
-    // Room at the right for the zones' names, when there are any.
-    let right = if zones.is_empty() {
-        8.0
-    } else {
-        20.0 * super::text_scale() + 5.0
-    };
     let plot = Rect::from_min_max(
         rect.min + Vec2::new(margins().0, margins().2),
-        rect.max - Vec2::new(right, margins().1),
+        rect.max - Vec2::new(zones_room(&zones), margins().1),
     );
     let font = TextStyle::Small.resolve(ui.style());
     let weak = ui.visuals().weak_text_color();
@@ -1086,7 +1107,7 @@ mod tests {
         assert_eq!(series[1].points.len(), 1);
         assert!(progress_series(&results[1..2]).iter().all(|s| s.m == 15));
 
-        let scale = progress_scale_in(&series, None, Metric::Level);
+        let scale = progress_scale_in(&series, None, Metric::Level, &[]);
         assert_eq!((scale.x0, scale.x1), (1_000_000.0, 3_000_000.0));
         // Every point is on the chart, on round lines.
         for s in &series {
@@ -1301,10 +1322,10 @@ mod tests {
         );
         // From the range's start to its end, up the levels of the two in
         // it (8.1 and 9.4), not the 4.1 before it.
-        let s = progress_scale_in(&series, Some((4_000_000, 7_000_000)), Metric::Level);
+        let s = progress_scale_in(&series, Some((4_000_000, 7_000_000)), Metric::Level, &[]);
         assert_eq!((s.x0, s.x1), (4_000_000.0, 7_000_000.0));
         assert_eq!((s.y0, s.y1), (7.0, 10.0));
-        let all = progress_scale_in(&series, None, Metric::Level);
+        let all = progress_scale_in(&series, None, Metric::Level, &[]);
         assert_eq!((all.y0, all.y1), (3.0, 10.0));
     }
 
@@ -1345,7 +1366,7 @@ mod tests {
         let levels = by(Metric::Level, Some(171));
         assert_eq!(levels.len(), 2);
         assert!(levels.iter().all(|l| l.0 != INTERVALS));
-        // Grey, and last.
+        // Its own colour, and last.
         assert_eq!(
             kind_colors(&results).last(),
             Some(&(INTERVALS, INTERVALS_COLOR))
@@ -1354,14 +1375,29 @@ mod tests {
 
         // Up in tens, with room.
         let series = progress_series_by(&results, |r| Metric::Average.of(r, None));
-        let scale = progress_scale_in(&series, None, Metric::Average);
+        let scale = progress_scale_in(&series, None, Metric::Average, &[]);
         assert_eq!((scale.y0, scale.y1), (140.0, 180.0));
+        // With the zones, down to where the lowest's begins (Z3, 133).
+        let zones: Vec<ZoneLine> = [(2, 113.0), (3, 132.1), (4, 151.1), (5, 170.1)]
+            .map(|(z, bpm)| ZoneLine {
+                bpm,
+                name: format!("Z{z}"),
+                color: HEART,
+            })
+            .into();
+        let scale = progress_scale_in(&series, None, Metric::Average, &zones);
+        assert_eq!((scale.y0, scale.y1), (130.0, 180.0));
+        let on: Vec<&str> = zones_shown(&zones, &scale)
+            .iter()
+            .map(|z| z.name.as_str())
+            .collect();
+        assert_eq!(on, ["Z3", "Z4", "Z5"]);
     }
 
     #[test]
     fn one_day_of_results_still_spreads_across() {
         let series = progress_series(&[result(5_000_000, 20, 5, 1)]);
-        let scale = progress_scale_in(&series, None, Metric::Level);
+        let scale = progress_scale_in(&series, None, Metric::Level, &[]);
         assert_eq!(scale.x1 - scale.x0, 2.0 * 86_400.0);
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0));
         assert_eq!(scale.at(rect, 5_000_000.0, scale.y0).x, 50.0);

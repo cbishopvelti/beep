@@ -9,6 +9,7 @@ defmodule BeepWeb.Graph do
   Dates are in this computer's time zone, as the Results page's.
   """
 
+  alias Beep.Heart
   alias Beep.Results.TestType
   alias BeepWeb.ResultsFilter
 
@@ -17,6 +18,9 @@ defmodule BeepWeb.Graph do
   @h 360
   @left 34
   @right 14
+  # Room at the right for the zones' names, and a number's height.
+  @right_zones 32
+  @label_h 15
   @top 12
   @bottom 30
 
@@ -33,11 +37,11 @@ defmodule BeepWeb.Graph do
   and a beep test's own average, which is hard all the way.
   """
   def metrics do
-    [{"level", "Level"}, {"average", "♥ Average"}, {"hard", "♥ Hard part"}, {"max", "♥ Max"}]
+    [{"level", "Levels"}, {"average", "♥ Average"}, {"hard", "♥ Hard part"}, {"max", "♥ Max"}]
   end
 
   @doc "What the chart's numbers are in."
-  def unit("level"), do: "level"
+  def unit("level"), do: "levels"
   def unit(_), do: "bpm"
 
   @doc """
@@ -108,10 +112,17 @@ defmodule BeepWeb.Graph do
   middle of one under another), a bit bigger: then `slices` has a slice of it for each, `%{d,
   color}` (`d` an SVG path), and `lines` the lines (their outer ends, `%{x, y}`, from its middle)
   between those of the same type, whose colour alone wouldn't tell them apart. `results` are all
-  of the user's, which the colours go by (`Beep.Results.colors/1`); it goes up by `metric`
-  (`metrics/0`), with `hard` for `"hard"` (`by/3`).
+  of the user's, which the colours go by (`Beep.Results.colors/1`).
+
+  `opts`: `:metric` is what it goes up by (`metrics/0`, `"level"` by itself), with `:hard` for
+  `"hard"` (`by/3`). By a heart rate, `:max_hr`, the user's maximum (`Beep.Accounts.max_heart_rate/1`),
+  gives `zones`, the heart rate zones that begin on the chart, as `BeepWeb.HeartChart`'s: `%{zone,
+  y, bpm, name}`. It goes down far enough to have the one its lowest dot is in.
   """
-  def build(results, filter, window, metric \\ "level", hard \\ %{}) do
+  def build(results, filter, window, opts \\ []) do
+    metric = Keyword.get(opts, :metric, "level")
+    hard = Keyword.get(opts, :hard, %{})
+    zones = if metric == "level", do: [], else: Heart.zones(Keyword.get(opts, :max_hr))
     colors = Beep.Results.colors(results)
 
     shown =
@@ -122,8 +133,10 @@ defmodule BeepWeb.Graph do
       |> Enum.sort_by(&{unix(&1), &1.value})
 
     {x0, x1} = x_range(shown, window)
-    {y0, y1} = y_range(shown, metric)
-    px = fn t -> @left + (t - x0) / max(x1 - x0, 1) * (@w - @left - @right) end
+    {y0, y1} = y_range(shown, metric, zones)
+    zones = for {_, bpm} = z <- zones, bpm > y0, bpm < y1, do: z
+    right = if zones == [], do: @right, else: @right_zones
+    px = fn t -> @left + (t - x0) / max(x1 - x0, 1) * (@w - @left - right) end
     py = fn l -> @top + (1 - (l - y0) / max(y1 - y0, 1.0e-9)) * (@h - @top - @bottom) end
 
     dots =
@@ -135,12 +148,20 @@ defmodule BeepWeb.Graph do
     %{
       width: @w,
       height: @h,
-      plot: %{left: @left, right: @w - @right, top: @top, bottom: @h - @bottom},
+      plot: %{left: @left, right: @w - right, top: @top, bottom: @h - @bottom},
       count: length(shown),
       dots: dots,
       x_ticks: for({t, label} <- x_ticks(x0, x1), do: %{x: round1(px.(t)), label: label}),
       y_ticks:
-        for(l <- y_ticks(y0, y1, metric), do: %{y: round1(py.(l)), label: Integer.to_string(l)}),
+        for(
+          l <- y_ticks(y0, y1, metric),
+          clear_of?(zones, l, py),
+          do: %{y: round1(py.(l)), label: Integer.to_string(l)}
+        ),
+      zones:
+        for {zone, bpm} <- zones do
+          %{zone: zone, y: round1(py.(bpm)), bpm: Integer.to_string(ceil(bpm)), name: "Z#{zone}"}
+        end,
       from: box_dates(shown, window) |> elem(0),
       to: box_dates(shown, window) |> elem(1)
     }
@@ -250,20 +271,27 @@ defmodule BeepWeb.Graph do
 
   # Up: whole levels with at least half a level of room above and below, never under 0; a heart
   # rate, tens with at least 5 bpm.
-  defp y_range([], "level"), do: {0, 10}
-  defp y_range([], _), do: {100, 200}
+  defp y_range([], "level", _), do: {0, 10}
+  defp y_range([], _, _), do: {100, 200}
 
-  defp y_range(shown, "level") do
+  defp y_range(shown, "level", _) do
     levels = Enum.map(shown, & &1.value)
     lo = trunc(Float.floor(max(Enum.min(levels) - 0.5, 0.0)))
     hi = trunc(Float.ceil(Enum.max(levels) + 0.5))
     if hi <= lo, do: {lo, lo + 1}, else: {lo, hi}
   end
 
-  defp y_range(shown, _) do
+  defp y_range(shown, _, zones) do
     {lo, hi} = shown |> Enum.map(& &1.value) |> Enum.min_max()
-    {max(div(lo - 5, 10), 0) * 10, div(hi + 14, 10) * 10}
+    # The start of the zone the lowest is in, so its line is on the chart.
+    zone = zones |> Enum.map(&trunc(elem(&1, 1))) |> Enum.filter(&(&1 < lo)) |> List.last()
+    lo = min(lo - 5, (zone || lo) - 1)
+    {max(div(lo, 10), 0) * 10, div(hi + 14, 10) * 10}
   end
+
+  # Whether a number on the side is clear of the zones' own.
+  defp clear_of?(zones, value, py),
+    do: Enum.all?(zones, fn {_, bpm} -> abs(py.(bpm) - py.(value)) >= @label_h end)
 
   # A line a level, or every other one past 12 levels; each 10 bpm, or 20 past 120.
   defp y_ticks(y0, y1, "level") do

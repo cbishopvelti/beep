@@ -199,13 +199,14 @@ and isn't on the progress chart by level, but it's there by heart rate; its filt
 The progress chart on the phone (on Results, and on its own page when you tap it) and the website's **Graph**
 go up by what you pick above them, for every type of test:
 
-* **Level**: the score. Interval training has none.
+* **Levels**: the score. Interval training has none.
 * **♥ Average**: the average heart rate of all of it, the warm-up and recoveries of interval training too.
 * **♥ Hard part**: the average over interval training's hard parts alone. A beep test is hard all the way, so
   it's that test's own average. It comes from the heart rate log, so a session is there once its log is.
 * **♥ Max**: the highest heart rate.
 
-Results with no heart rate are left out of those three.
+Results with no heart rate are left out of those three. With your maximum heart rate in the phone's Settings, dotted
+lines show where each heart rate zone begins, as on a result's own graph.
 
 ### Buttons and swipes
 

@@ -34,7 +34,7 @@ defmodule Beep.Results.TestType do
   # Interval training's one type (`store::INTERVALS`), and its colour here: none of the palette's,
   # as it has no dots on the graph.
   @intervals {20, {:intervals, 4, 240, 180, 0}, 0}
-  @intervals_color "#8b8f98"
+  @intervals_color "#5cdb14"
 
   @shuttles_20 [7, 8, 8, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16, 16]
   @shuttles_15 [9, 10, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 17, 17, 18, 18, 19, 19, 20, 20, 21]
@@ -277,7 +277,7 @@ defmodule Beep.Results.TestType do
   colour no type before it has, so no two are alike until there are more than ten (then the
   colours go round again). Give it every type the account has, not only the ones on show: a type
   then keeps its colour whatever the filter, and a new one doesn't change the others'. Interval
-  training's is a grey of its own, so it takes none of theirs (on the phone it has none).
+  training's is a lime green of its own, so it takes none of theirs.
   """
   def colors(types) do
     {intervals, types} = types |> Enum.uniq() |> Enum.split_with(&intervals?/1)

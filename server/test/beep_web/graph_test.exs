@@ -120,12 +120,28 @@ defmodule BeepWeb.GraphTest do
     assert at.("hard", %{"b" => 171}) == [{"a", 168}, {"b", 171}]
     assert at.("hard", %{}) == [{"a", 168}]
 
-    chart = Graph.build(results, [], nil, "average")
+    chart = Graph.build(results, [], nil, metric: "average")
     assert ids(chart) == [["a"], ["b"]]
     assert Enum.map(chart.y_ticks, & &1.label) == ~w(140 150 160 170 180)
-    assert List.last(chart.dots).color == "#8b8f98"
+    assert List.last(chart.dots).color == "#5cdb14"
     assert List.last(chart.dots).title =~ ~r/^151 bpm · .* · Intervals$/
-    assert Graph.build([], [], nil, "max").count == 0
+    assert Graph.build([], [], nil, metric: "max").count == 0
+    assert chart.zones == []
+
+    # With a maximum, the zones that begin on it: 151 is in zone 3 (from 133), so it goes down to
+    # that one's start. Round numbers are kept clear of theirs.
+    chart = Graph.build(results, [], nil, metric: "average", max_hr: 190)
+
+    assert Enum.map(chart.zones, &{&1.name, &1.bpm}) == [
+             {"Z3", "133"},
+             {"Z4", "152"},
+             {"Z5", "171"}
+           ]
+
+    assert Enum.map(chart.y_ticks, & &1.label) == ~w(140 160 180)
+    assert chart.plot.right < chart.width - 14
+    assert Enum.all?(chart.zones, &(&1.y > chart.plot.top and &1.y < chart.plot.bottom))
+    assert Graph.build(results, [], nil, max_hr: 190).zones == []
   end
 
   test "From and To are whole days, either way round, either left open" do

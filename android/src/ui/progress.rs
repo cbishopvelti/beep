@@ -153,7 +153,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 egui::Label::new(RichText::new(none).weak()).wrap(),
             );
         } else {
-            let (chart, tapped) = chart::progress_in(ui, &series, height, window, &picked, metric);
+            let zones = super::heart::chart_zones(ui, &app.view.heart);
+            let (chart, tapped) =
+                chart::progress_in(ui, &series, height, window, &picked, metric, &zones);
             chart.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "Progress chart")
             });
