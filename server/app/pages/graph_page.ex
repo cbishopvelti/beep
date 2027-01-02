@@ -26,6 +26,19 @@ defmodule BeepWeb.GraphPage do
 
   middleware(BeepWeb.RequireUser)
 
+  state(:results, :list)
+  state(:types, :list)
+  state(:filter, :list)
+  state(:metrics, :list)
+  state(:metric, :string)
+  state(:ranges, :list)
+  state(:range, :string)
+  state(:from, :any)
+  state(:to, :any)
+  state(:chart, :map)
+  state(:picked, :list)
+  state(:seq, :integer)
+
   def init(_params, component, server) do
     user = get_stash(server, :current_user)
     list = Results.list(user.id)

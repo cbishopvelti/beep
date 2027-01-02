@@ -22,6 +22,16 @@ defmodule BeepWeb.DevicesPage do
 
   middleware(BeepWeb.RequireUser)
 
+  state(:code, :any)
+  state(:expires, :any)
+  state(:confirm, :any)
+  state(:joined, :any)
+  state(:server_url, :any)
+  state(:qr, :any)
+  state(:devices, :list)
+  state(:phones, :list)
+  state(:sign_outs, :list)
+
   def init(_params, component, server) do
     user = get_stash(server, :current_user)
 

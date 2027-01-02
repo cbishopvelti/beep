@@ -28,6 +28,21 @@ defmodule BeepWeb.PhoneApps do
 
   middleware(BeepWeb.RequireUser)
 
+  state(:allowed, :boolean)
+  state(:adb, :boolean)
+  state(:build, :map)
+  state(:busy, :any)
+  state(:result, :any)
+  state(:queue, :list)
+  state(:pending, :list)
+  state(:earlier, :list)
+  state(:running_title, :any)
+  state(:qr, :any)
+  state(:devices, :any)
+  state(:devices_error, :any)
+  state(:pair_address, :string)
+  state(:connect_address, :string)
+
   # How many times the page asks for the phone that scans its QR code (each looks for about 8
   # seconds) before it stops: about 3 minutes.
   @qr_rounds 22
