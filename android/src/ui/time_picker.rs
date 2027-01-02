@@ -3,7 +3,8 @@
 //! seconds, that turn under a finger and roll on when flicked, and over each
 //! a box with its number to type into instead. The seconds go by
 //! [`SECONDS`] on the wheel; any can be typed, and then the wheel has it
-//! too. A time out of its range ([`Part::range`]) is brought into it once
+//! too. Their wheel goes round and round, a minute more each time past 55
+//! and one less past 00 (Chris, 2 Jan), as far as the time can go. A time out of its range ([`Part::range`]) is brought into it once
 //! the wheels are still and no box is being typed into. Done sets it;
 //! Cancel, the back key and a tap outside drop the change.
 
@@ -143,6 +144,23 @@ impl TimeEdit {
     fn seconds(&self) -> u32 {
         self.min * 60 + self.sec
     }
+
+    /// How many rows the seconds' wheel, of `secs`, can go down and up,
+    /// round after round, before the time is as short or as long as `iv`'s
+    /// can be.
+    fn room(&self, iv: Intervals, secs: &[u32]) -> (i32, i32) {
+        let (lo, hi, _) = self.part.range(iv);
+        let lo = if self.part == Part::Warm { 0 } else { lo };
+        let round = secs.len() as i32;
+        // (The first row at `s` or past it, counted from 0:00's.)
+        let row = |s: u32| {
+            let i = secs.iter().take_while(|&&n| n < s % 60).count();
+            (s / 60) as i32 * round + i as i32
+        };
+        let last = row(u32::from(hi) + 1) - 1;
+        let now = self.min as i32 * round + nearest(secs, self.sec) as i32;
+        ((now - row(lo.into())).max(0), (last - now).max(0))
+    }
 }
 
 /// The seconds' wheel goes by this.
@@ -226,15 +244,14 @@ fn picker(ui: &mut egui::Ui, e: &mut TimeEdit, iv: Intervals) -> bool {
     let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(all));
     let left = all.center().x - COLON / 2.0 - wide;
     let mut still = true;
-    let columns: [(&'static str, u32, Vec<u32>); 2] = [
-        (
-            MINUTES,
-            e.min,
-            (0..=u32::from(e.part.range(iv).1) / 60).collect(),
-        ),
-        (SECONDS_BOX, e.sec, seconds(e.odd)),
+    let secs = seconds(e.odd);
+    let round = e.room(iv, &secs);
+    let minutes = (0..=u32::from(e.part.range(iv).1) / 60).collect();
+    let columns: [(&'static str, u32, Vec<u32>, _); 2] = [
+        (MINUTES, e.min, minutes, None),
+        (SECONDS_BOX, e.sec, secs, Some(round)),
     ];
-    for (i, (name, value, items)) in columns.into_iter().enumerate() {
+    for (i, (name, value, items, round)) in columns.into_iter().enumerate() {
         let x = left + i as f32 * (wide + COLON);
         let at = |y: f32, tall: f32| {
             Rect::from_min_size(Pos2::new(x, all.top() + y), Vec2::new(wide, tall))
@@ -249,11 +266,12 @@ fn picker(ui: &mut egui::Ui, e: &mut TimeEdit, iv: Intervals) -> bool {
         let build = egui::UiBuilder::new().max_rect(at(caption, BOX));
         let typed = ui.scope_builder(build, |ui| number_box(ui, number, wide, label));
         let wheel_at = at(caption + BOX + GAP, rows as f32 * ROW);
-        let (turned, rolling) = wheel(ui, wheel_at, name, &items, value);
+        let (turned, rolling) = wheel(ui, wheel_at, name, &items, value, round);
         still &= !rolling;
         let to = if i == 0 { &mut e.min } else { &mut e.sec };
-        if let Some(n) = turned {
+        if let Some((n, rounds)) = turned {
             *to = n;
+            e.min = e.min.saturating_add_signed(rounds);
         } else if let Some(n) = typed.inner {
             *to = n;
             e.keep_odd();
@@ -281,13 +299,23 @@ fn seconds(odd: Option<u32>) -> Vec<u32> {
     all
 }
 
+/// Where in `items` the one nearest to `value` is.
+fn nearest(items: &[u32], value: u32) -> usize {
+    (0..items.len())
+        .min_by_key(|&i| items[i].abs_diff(value))
+        .unwrap_or(0)
+}
+
 /// How a wheel stands: the row in its middle (between two as it turns),
 /// the one it's rolling to, how fast it's being turned (points a second)
 /// and when it was last drawn.
 #[derive(Clone, Copy, Debug)]
 struct Turn {
+    /// (Counted on past the last, or back past 0, on one that goes round.)
     at: f32,
-    to: usize,
+    to: i32,
+    /// How many rows a round is.
+    of: i32,
     speed: f32,
     /// How far the finger on it went, points.
     moved: f32,
@@ -297,24 +325,26 @@ struct Turn {
 }
 
 /// A wheel named `name` in `rect`, showing `value` of `items` (or the
-/// nearest): dragged, flicked, or a row of it tapped. What it was turned
-/// to this frame, and whether it's still being turned or rolling.
+/// nearest): dragged, flicked, or a row of it tapped. With `round` it goes
+/// round and round, that many rows down and up at the most. What it was
+/// turned to this frame, and how many times past its last (or, negative,
+/// its first) on the way, and whether it's still being turned or rolling.
 fn wheel(
     ui: &mut egui::Ui,
     rect: Rect,
     name: &str,
     items: &[u32],
     value: u32,
-) -> (Option<u32>, bool) {
-    let last = items.len().saturating_sub(1);
-    let now = (0..items.len())
-        .min_by_key(|&i| items[i].abs_diff(value))
-        .unwrap_or(0);
+    round: Option<(i32, i32)>,
+) -> (Option<(u32, i32)>, bool) {
+    let of = items.len() as i32;
+    let now = nearest(items, value) as i32;
     let id = ui.make_persistent_id(("wheel", name));
     let pass = ui.ctx().cumulative_pass_nr();
     let fresh = Turn {
         at: now as f32,
         to: now,
+        of,
         speed: 0.0,
         moved: 0.0,
         y: None,
@@ -322,14 +352,21 @@ fn wheel(
     };
     // (One from the last time the pop-up was open starts again.)
     let kept = ui.data(|d| d.get_temp::<Turn>(id));
-    let mut turn = kept.filter(|t| pass - t.pass <= 2).unwrap_or(fresh);
+    let kept = kept.filter(|t| pass - t.pass <= 2 && t.of == of);
+    let mut turn = kept.unwrap_or(fresh);
     turn.pass = pass;
     // (Drags alone, a tap being one that goes nowhere: egui takes a finger off
     // what it can click after 0.8 s, and one may rest on a wheel first.)
     let response = ui.interact(rect, id, Sense::drag());
     let middle = rect.center().y;
-    let row = |at: f32| at.round().clamp(0.0, last as f32) as usize;
-    let mut turned = None;
+    let item = |to: i32| items[to.rem_euclid(of) as usize];
+    let was = turn.to;
+    let (first, last) = match round {
+        Some((down, up)) => (was - down, was + up),
+        None => (0, of - 1),
+    };
+    let row = |at: f32| (at.round() as i32).clamp(first, last);
+    let mut turned = false;
     if response.dragged() {
         if response.drag_started() {
             // Typing is over.
@@ -346,20 +383,25 @@ fn wheel(
         let by = y.zip(turn.y).map_or(0.0, |(y, before)| y - before);
         turn.y = y.or(turn.y);
         turn.moved += by.abs();
-        turn.at = (turn.at - by / ROW).clamp(-0.4, last as f32 + 0.4);
+        turn.at = (turn.at - by / ROW).clamp(first as f32 - 0.4, last as f32 + 0.4);
         turn.speed = ui.input(|i| i.pointer.velocity().y);
         turn.to = row(turn.at);
-        turned = Some(items[turn.to]);
+        turned = true;
     } else if response.drag_stopped() {
         let tap = response.interact_pointer_pos();
         turn.to = match tap.filter(|_| turn.moved < TAP) {
             Some(at) => row(turn.at + (at.y - middle) / ROW),
             None => row(turn.at - turn.speed * ROLL_S / ROW),
         };
-        turned = Some(items[turn.to]);
-    } else if turn.to != now {
-        // Typed.
-        turn.to = now;
+        turned = true;
+    } else {
+        // Typed, or brought into range: the shorter way there.
+        let by = (now - turn.to).rem_euclid(of);
+        turn.to += match round {
+            Some(_) if by > of / 2 => by - of,
+            Some(_) => by,
+            None => now - turn.to,
+        };
     }
     let mut rolling = response.dragged();
     if !rolling {
@@ -375,7 +417,7 @@ fn wheel(
     }
     ui.data_mut(|d| d.insert_temp(id, turn));
     let said = format!("{name} wheel");
-    response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(items[turn.to]), &said));
+    response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(item(turn.to)), &said));
 
     let visuals = ui.visuals();
     let strong = visuals.strong_text_color();
@@ -383,12 +425,11 @@ fn wheel(
     let band = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), ROW));
     painter.rect_filled(band, 12.0, super::ACCENT.gamma_multiply(0.15));
     let reach = rect.height() / ROW / 2.0;
-    let from = (turn.at - reach - 1.0).max(0.0) as usize;
-    for (i, n) in items.iter().enumerate().skip(from) {
+    let from = (turn.at - reach - 1.0).floor() as i32;
+    let to = (turn.at + reach + 1.0).ceil() as i32;
+    for i in from.max(first)..=to.min(last) {
         let off = i as f32 - turn.at;
-        if off > reach + 1.0 {
-            break;
-        }
+        let n = item(i);
         let near = (1.0 - off.abs()).max(0.0);
         let text = if name == MINUTES {
             n.to_string()
@@ -403,7 +444,8 @@ fn wheel(
             faded(strong, off.abs() / (reach + 0.5)),
         );
     }
-    (turned, rolling)
+    let rounds = turn.to.div_euclid(of) - was.div_euclid(of);
+    (turned.then(|| (item(turn.to), rounds)), rolling)
 }
 
 /// `color` going away, all of it at `share` 1.
@@ -464,6 +506,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Down to the shortest and up to the longest, and no further.
+    #[test]
+    fn the_seconds_go_round_as_far_as_the_time_can() {
+        let all = seconds(None);
+        let room = |part, iv| TimeEdit::new(part, iv).room(iv, &all);
+        let iv4 = iv(4, 240, 180, 600);
+        assert_eq!(room(Part::Work, iv4), (4 * 12 - 6, 16 * 12));
+        assert_eq!(room(Part::Warm, iv4), (10 * 12, 20 * 12));
+        assert_eq!(room(Part::Work, iv(4, 30, 180, 0)), (0, 20 * 12 - 6));
+        assert_eq!(room(Part::Work, iv(4, 1200, 180, 0)), (20 * 12 - 6, 0));
+        let e = TimeEdit::new(Part::Rest, iv(4, 240, 187, 0));
+        let all = seconds(e.odd);
+        assert_eq!(
+            e.room(iv(4, 240, 187, 0), &all),
+            (3 * 13 + 2 - 7, 7 * 13 - 2)
+        );
     }
 
     #[test]

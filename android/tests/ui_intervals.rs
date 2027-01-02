@@ -175,7 +175,37 @@ fn interval_training_is_set_run_and_kept() {
     // Its wheels: a row's the next minute, and the seconds' by five.
     click(&mut h, "Hard part, 7:52");
     turn(&mut h, "Minutes wheel", -40.0);
-    turn(&mut h, "Seconds wheel", 1000.0);
+    turn(&mut h, "Seconds wheel", 80.0);
+    click(&mut h, "Done");
+    assert_eq!(p(), set(6, 525, 180, 600));
+    // Past 55 it's the next minute's 0, and back past that the one before.
+    click(&mut h, "Hard part, 8:45");
+    turn(&mut h, "Seconds wheel", -160.0);
+    click(&mut h, "Done");
+    assert_eq!(p(), set(6, 545, 180, 600));
+    click(&mut h, "Hard part, 9:05");
+    turn(&mut h, "Seconds wheel", 520.0);
+    click(&mut h, "Done");
+    assert_eq!(p(), set(6, 480, 180, 600));
+    // Flicked too, and no further than the time can go.
+    click(&mut h, "Hard part, 8:00");
+    hold_and_flick(&mut h, "Seconds wheel", 90.0);
+    click(&mut h, "Done");
+    let work = p().intervals().unwrap().work;
+    assert!(work < 465 && work.is_multiple_of(5), "{work}");
+    click(
+        &mut h,
+        &format!("Hard part, {}:{:02}", work / 60, work % 60),
+    );
+    turn(&mut h, "Seconds wheel", 9000.0);
+    click(&mut h, "Done");
+    assert_eq!(p(), set(6, 30, 180, 600));
+    click(&mut h, "Hard part, 0:30");
+    turn(&mut h, "Seconds wheel", -9999.0);
+    click(&mut h, "Done");
+    assert_eq!(p(), set(6, 1200, 180, 600));
+    click(&mut h, "Hard part, 20:00");
+    type_into(&mut h, "Minutes", "8");
     click(&mut h, "Done");
     assert_eq!(p(), set(6, 480, 180, 600));
     // The recovery: past its range it rolls back into it.
