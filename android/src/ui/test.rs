@@ -62,7 +62,7 @@
 //! In every state, the runner's personal best on the test type set (its
 //! course, speeds and treadmill setting: [`personal_best`], Results' Best)
 //! is marked on the whole test's ring where the fill is when the test
-//! reaches it, in purple: a thick tick across the ring, and "PB 9.4"
+//! reaches it, in purple: a tick across the ring, and "PB 9.4"
 //! inside it as a spoke, as a role's standard is, among theirs when they're on
 //! (`ring_text::pb_mark`). It turns green once the test reaches it (done,
 //! by the score). A best past the levels the ring shows appears when the
@@ -79,7 +79,9 @@
 //! a tick at each, and its name inside the circle as a spoke
 //! (`ring_text::spokes`, `ring_text::paint_spokes`) that keeps clear of
 //! what's written in the middle ([`avoid`]), none of that ring's gaps
-//! closed. A standard the test has achieved (`ring_text::achieved`) is
+//! closed, in orange, which the levels' numbers are written over. A tick
+//! at a gap is drawn just past it, so the gap always shows
+//! (`ring_text::Segments::line_at`). A standard the test has achieved (`ring_text::achieved`) is
 //! green on both. With it off, the rings are drawn as they always were.
 //!
 //! The rings are drawn with the painter (thick polylines, straight ends), as
@@ -1792,8 +1794,8 @@ fn rings(
         };
         ring_text::place(labels, s, bests, outer, inner, &font, &middle)
     });
-    // Each segment's number, where no label or label's tick is: the
-    // shuttles' on the outer ring, the levels' on the innermost.
+    // Each segment's number: the shuttles' on the outer ring, where no
+    // label or label's tick is, the levels' on the innermost.
     // (An interval's two parts have none.)
     let shuttle_numbers = if s.p.intervals().is_some() {
         Vec::new()
@@ -1824,7 +1826,7 @@ fn rings(
             edges,
         })
         .collect();
-    let level_numbers = ring_text::level_numbers(inner.seg, g.room, &level_measures, &labels.inner);
+    let level_numbers = ring_text::level_numbers(inner.seg, g.room, &level_measures);
     // What is being run fills its segment in the same colour as what was
     // run: no paler shade for it.
     // (`span`: when segment `i` began, seconds into the test, and how long
@@ -2003,30 +2005,6 @@ fn rings(
     if traced(true) && pulse.zones {
         super::heart::zone_lines(&painter, c, (inner.r, inner.w), pulse.top, text);
     }
-    let numbers_reach = level_numbers.height / g.w_test;
-    for (size, number) in &level_numbers.numbers {
-        ring_text::paint_glyphs(
-            &painter,
-            c,
-            level_numbers.r,
-            number.glyphs.iter(),
-            Some(*size),
-            &|t| {
-                under(
-                    inner,
-                    true,
-                    test_color,
-                    test_fill,
-                    test_span,
-                    &[],
-                    numbers_reach,
-                    t,
-                )
-            },
-            ring_text::PLAIN_INK,
-            NUMBER_INK,
-        );
-    }
     ring_text::paint_spokes(
         &painter,
         c,
@@ -2034,11 +2012,34 @@ fn rings(
         &labels.inner,
         labels.spoke_size,
         &|t| under(inner, true, test_color, test_fill, test_span, &[], 1.0, t),
-        (text, weak),
         (
-            status::green_text(ui),
+            ring_text::TARGET_TEXT.on(&[visuals.panel_fill]),
             ring_text::PURPLE_TEXT.on(&[visuals.panel_fill]),
+            status::green_text(ui),
         ),
+    );
+    // (Over the labels' ticks, and as strong as they can be for that.)
+    let numbers_reach = level_numbers.height / g.w_test;
+    ring_text::paint_glyphs(
+        &painter,
+        c,
+        level_numbers.r,
+        level_numbers.numbers.iter().flat_map(|n| &n.glyphs),
+        level_numbers.size,
+        &|t| {
+            under(
+                inner,
+                true,
+                test_color,
+                test_fill,
+                test_span,
+                &[],
+                numbers_reach,
+                t,
+            )
+        },
+        ring_text::PLAIN_INK,
+        1.0,
     );
     // In the middle.
     for (at, galley) in middle {

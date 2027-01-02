@@ -28,7 +28,10 @@
 //! - **The gaps**: where a label's text (as drawn, after cutting) is over
 //!   the gap between two segments, that gap isn't drawn ([`closed_gaps`];
 //!   the Test page's segment painter meets the two segments under the
-//!   text). The gap at a label's own mark stays.
+//!   text). The gap at a label's own mark stays, and its tick is drawn just
+//!   past it ([`Segments::line_at`]), so that where one shuttle (or level)
+//!   ends and the next begins always shows. (At twelve o'clock, where the
+//!   ring ends, just before it: past it is the ring's start.)
 //! - **Colour**: each glyph and tick dark or light, whichever reads better
 //!   on what's under it ([`Ink::on`]): the track, the plain fill, or the
 //!   heart rate's colour there. A standard the test has achieved
@@ -46,8 +49,9 @@
 //!   for the little one turned across six or twelve o'clock is), in the
 //!   room's
 //!   [`SPOKE_FONT`]; a thin line from the tick to where the text starts.
-//!   An achieved standard's text, line and tick are the page's green for
-//!   text.
+//!   All three are orange ([`TARGET_TEXT`], the tick [`TARGET_LINE`]), so
+//!   that the levels' numbers can be written over the ticks; an achieved
+//!   standard's are the page's green for text.
 //! - **Apart**: standards a shuttle or two apart would be written over one
 //!   another, so spokes too close are turned apart, each as little as it
 //!   takes, the nearer the centre they reach the more. When that would take
@@ -65,8 +69,9 @@
 //! **The runner's own bests** ([`Bests`], [`own_marks`]: the personal best,
 //! today's best and the last day's) are marks on the innermost ring like a
 //! standard's, roles on or off, in purple: the tick as wide
-//! ([`PB_TICK`]), deeper or paler ([`own_ink`]) as reads on what's under
-//! it, and the only one where a standard is at the same place, the line and text purple ([`PURPLE_TEXT`]), green once reached.
+//! ([`PB_TICK`], [`PURPLE_LINE`]), the only one where a standard is at the
+//! same place, the line and text purple ([`PURPLE_TEXT`]), green once
+//! reached.
 //! "PB 9.4", "Today 8.8" and "Last 9.1" are written whole, or their words
 //! alone where that doesn't fit, never cut ("PB 9" would be another
 //! score). Two with the same score have the same tick and a label each.
@@ -75,9 +80,10 @@
 //! ring has its shuttle's number in its middle, and each of the innermost
 //! its level's (with alternating levels, the level stepped back to in a
 //! step back's), written along the ring as the labels are, in the same
-//! font; none where it would be over a label's text or a label's tick
-//! ([`label_spans`], [`tick_spans`]), or wouldn't fit its segment. The
-//! levels' are larger than the shuttles' ([`level_numbers`]).
+//! font; none that wouldn't fit its segment, or a shuttle's where it would
+//! be over a label's text or tick ([`label_spans`]). The levels' are larger
+//! than the shuttles' ([`level_numbers`]), and written over the labels'
+//! ticks, whose colours are mid tones both inks read on ([`LineInk`]).
 //!
 //! **The size**: the labels are as large as they can be without more of them
 //! being cut than at the smallest ([`largest`]).
@@ -272,6 +278,26 @@ impl Segments {
     /// `k - 1` and segment `k`.
     pub fn edge(self, k: u32) -> f32 {
         self.units(k) / self.units(self.n)
+    }
+
+    /// Where the line of a mark at `at` is drawn, `tick` wide (both in
+    /// turns), so that it's over no gap: a mark on one (a level's or a
+    /// shuttle's end, or the next one's start) has it just past the gap, but
+    /// at the ring's end just before it (past that is the ring's start); one
+    /// so near a gap that its line would reach into it, beside it on its own
+    /// side.
+    pub fn line_at(self, at: f32, tick: f32) -> f32 {
+        let (half, clear) = (self.gap / 2.0, (self.gap + tick) / 2.0);
+        for k in 0..=self.n {
+            let edge = self.edge(k);
+            let from = at - edge;
+            if from.abs() < clear {
+                let on = from.abs() <= half + 1e-6;
+                let past = if on { k < self.n } else { from > 0.0 };
+                return if past { edge + clear } else { edge - clear };
+            }
+        }
+        at
     }
 
     /// Segment `i`'s ends, from and to, in turns, its gaps all open.
@@ -537,9 +563,11 @@ impl Glyph {
 pub struct Placed {
     /// Its mark, in turns.
     pub at: f32,
+    /// Where its tick is drawn: past the gap there ([`Segments::line_at`]).
+    pub line: f32,
     /// What's written: the label, cut to fit; empty when nothing fits.
     pub text: String,
-    /// Where the written text starts and ends, in turns (both the mark
+    /// Where the written text starts and ends, in turns (both the tick
     /// when nothing is written).
     pub from: f32,
     pub to: f32,
@@ -567,9 +595,8 @@ pub fn layout(ring: Ring, marks: &[Mark], font: &Measure<'_>) -> Vec<Placed> {
     let mut out = Vec::new();
     for (i, m) in marks.iter().enumerate() {
         let end = marks.get(i + 1).map_or(1.0, |n| n.at) - pad;
-        let lead =
-            (TICK / 2.0 + LEAD * size) / per_turn + if m.on_gap { ring.seg.gap / 2.0 } else { 0.0 };
-        let from = m.at + lead;
+        let line = ring.seg.line_at(m.at, TICK / per_turn);
+        let from = line + (TICK / 2.0 + LEAD * size) / per_turn;
         let room = (end - from) * per_turn;
         let text = if font.size.is_some() {
             fit(&m.text, room, font.edges)
@@ -583,7 +610,7 @@ pub fn layout(ring: Ring, marks: &[Mark], font: &Measure<'_>) -> Vec<Placed> {
         };
         let width = edges.last().copied().unwrap_or(0.0);
         let (from, to) = if text.is_empty() {
-            (m.at, m.at)
+            (line, line)
         } else {
             (from, from + width / per_turn)
         };
@@ -592,6 +619,7 @@ pub fn layout(ring: Ring, marks: &[Mark], font: &Measure<'_>) -> Vec<Placed> {
         let glyphs = glyphs(&text, &edges, (from, to), flipped, per_turn, font.height);
         out.push(Placed {
             at: m.at,
+            line,
             text,
             from,
             to,
@@ -629,7 +657,7 @@ fn fit(text: &str, room: f32, edges: &dyn Fn(&str) -> Vec<f32>) -> String {
 /// A label written inside the innermost ring, along a radius.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spoke {
-    /// Its mark on the ring, in turns.
+    /// Its mark's tick on the ring, in turns ([`Segments::line_at`]).
     pub at: f32,
     /// Where its text is, in turns: its mark, or turned from it to clear
     /// its neighbours.
@@ -867,14 +895,8 @@ pub fn label_spans(placed: &[Placed], r: f32) -> Vec<(f32, f32)> {
     let tick = TICK / 2.0 / (r * TAU);
     placed
         .iter()
-        .map(|p| (p.at.min(p.from) - tick, p.at.max(p.to) + tick))
+        .map(|p| (p.line.min(p.from) - tick, p.line.max(p.to) + tick))
         .collect()
-}
-
-/// The parts of the innermost ring (radius `r`) its spokes' ticks take.
-pub fn tick_spans(spokes: &[Spoke], r: f32) -> Vec<(f32, f32)> {
-    let tick = TICK / 2.0 / (r * TAU);
-    spokes.iter().map(|s| (s.at - tick, s.at + tick)).collect()
 }
 
 /// The number of each of `ring`'s segments ([`Segments::number`]: 1 for the
@@ -962,51 +984,40 @@ pub fn level_sizes(w: f32, w_test: f32) -> Vec<f32> {
 }
 
 /// The whole test's ring's numbers: along its inner edge, at radius `r`,
-/// `height` of its width, each with its size.
+/// `height` of its width, at `size`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LevelNumbers {
     pub r: f32,
     pub height: f32,
-    pub numbers: Vec<(f32, Number)>,
+    pub size: Option<f32>,
+    pub numbers: Vec<Number>,
 }
 
 /// The numbers ([`numbers`]) of the whole test's ring `seg`, `room` inside
 /// it, in the largest of `fonts` (largest first) in which as many fit their
-/// segments as in the smallest. One that would then be over one of the
-/// `spokes`' ticks is smaller, if that clears it, or not there.
-pub fn level_numbers(
-    seg: Segments,
-    room: f32,
-    fonts: &[Measure<'_>],
-    spokes: &[Spoke],
-) -> LevelNumbers {
-    let ring = |font: &Measure<'_>| Ring {
-        r: room + font.height / 2.0,
-        w: font.height,
-        seg,
+/// segments as in the smallest. The labels' ticks are under them.
+pub fn level_numbers(seg: Segments, room: f32, fonts: &[Measure<'_>]) -> LevelNumbers {
+    let lay = |font: &Measure<'_>| {
+        let ring = Ring {
+            r: room + font.height / 2.0,
+            w: font.height,
+            seg,
+        };
+        LevelNumbers {
+            r: ring.r,
+            height: ring.w,
+            size: font.size,
+            numbers: numbers(ring, font, &[]),
+        }
     };
-    let fit = |font: &Measure<'_>| numbers(ring(font), font, &[]).len();
-    let Some(least) = fonts.last().map(fit) else {
+    let Some(least) = fonts.last().map(lay) else {
         return LevelNumbers::default();
     };
-    let first = fonts.iter().position(|f| fit(f) == least).unwrap_or(0);
-    let fonts = &fonts[first..];
-    let ring = ring(&fonts[0]);
-    let taken = tick_spans(spokes, ring.r);
-    let mut out: Vec<(f32, Number)> = Vec::new();
-    for font in fonts {
-        for n in numbers(ring, font, &taken) {
-            if !out.iter().any(|(_, m)| m.segment == n.segment) {
-                out.push((font.size.unwrap_or_default(), n));
-            }
-        }
-    }
-    out.sort_by_key(|(_, n)| n.segment);
-    LevelNumbers {
-        r: ring.r,
-        height: ring.w,
-        numbers: out,
-    }
+    fonts
+        .iter()
+        .map(lay)
+        .find(|l| l.numbers.len() == least.numbers.len())
+        .unwrap_or(least)
 }
 
 /// The word one of the runner's own bests' `text` starts with: "PB".
@@ -1168,6 +1179,10 @@ pub fn place(
         inner_marks_of(&shuttles, inner.seg, labels),
     );
     inner_marks.extend(own_marks(&shuttles, inner.seg, bests));
+    // (Their lines over none of the gaps between levels.)
+    for m in &mut inner_marks {
+        m.at = inner.seg.line_at(m.at, TICK / (inner.r * TAU));
+    }
     if outer_marks.is_empty() && inner_marks.is_empty() {
         return Labels::default();
     }
@@ -1231,6 +1246,13 @@ pub const PURPLE_TEXT: Ink = Ink {
     light: Color32::from_rgb(0xc3, 0x9b, 0xff),
 };
 
+/// The targets' text inside the whole test's ring, on the page: an orange
+/// for each theme, as the bests have a purple.
+pub const TARGET_TEXT: Ink = Ink {
+    dark: Color32::from_rgb(0xae, 0x4b, 0x00),
+    light: Color32::from_rgb(0xff, 0xa5, 0x52),
+};
+
 impl Ink {
     /// Its dark or light, for a glyph over all of `under` (one straddling
     /// the end of a fill, say): whichever reads better on the one it reads
@@ -1255,16 +1277,37 @@ impl Ink {
     }
 }
 
-/// The purple of one of the runner's own bests' ticks on `ground`: its
-/// text's, plainly purple, wherever that reads (the track, and so nearly
-/// always: what's run past it is green), else the one of [`PURPLE_INK`]
-/// that does, the deep one of which is near black in a thin line.
-fn own_ink(ground: Color32) -> Color32 {
-    let ink = PURPLE_TEXT.on(&[ground]);
-    if contrast(ink, ground) >= 3.0 {
-        ink
-    } else {
-        PURPLE_INK.on(&[ground])
+/// The colour of a tick across the whole test's ring: `mid`, a mid tone
+/// that shows on the track in both themes and that the numbers read on, dark
+/// or light, wherever it shows on what's under it (the track, and so nearly
+/// always: what's run past it is green), else whichever of `strong` does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LineInk {
+    pub mid: Color32,
+    pub strong: Ink,
+}
+
+/// A target's: orange, as its text is ([`TARGET_TEXT`]).
+pub const TARGET_LINE: LineInk = LineInk {
+    mid: Color32::from_rgb(0xc8, 0x5a, 0x00),
+    strong: Ink {
+        dark: Color32::from_rgb(0x4d, 0x20, 0x00),
+        light: Color32::from_rgb(0xff, 0xd9, 0xb0),
+    },
+};
+/// One of the runner's own bests': purple, as its text is ([`PURPLE_TEXT`]).
+pub const PURPLE_LINE: LineInk = LineInk {
+    mid: Color32::from_rgb(0x92, 0x5c, 0xec),
+    strong: PURPLE_INK,
+};
+
+impl LineInk {
+    pub fn on(self, ground: Color32) -> Color32 {
+        if contrast(self.mid, ground) >= 3.0 {
+            self.mid
+        } else {
+            self.strong.on(&[ground])
+        }
     }
 }
 
@@ -1301,10 +1344,13 @@ pub fn paint(
     under: &dyn Fn(f32) -> Color32,
 ) {
     for p in placed {
-        let d = dir(p.at);
+        let d = dir(p.line);
+        // (In the ink that also reads on the gap beside it, or it would
+        // look like a wider gap.)
+        let ink = Ink::of(p.done).on(&[under(p.line), under(p.at)]);
         painter.line_segment(
             [c + (r - w / 2.0) * d, c + (r + w / 2.0) * d],
-            egui::Stroke::new(TICK, Ink::of(p.done).on(&[under(p.at)])),
+            egui::Stroke::new(TICK, ink),
         );
     }
     for p in placed {
@@ -1353,12 +1399,11 @@ pub fn paint_glyphs<'a>(
 }
 
 /// Paints `spokes` around `c`: each mark's tick across the innermost ring
-/// (radius `r`, `w` thick, in the ink that reads on `under`'s colour
-/// there: [`PLAIN_INK`]), a `line` from the tick to its text, and the text
-/// along its radius in `ink`, at `size`; an achieved standard's tick, line
-/// and text in `green` instead. The runner's own bests' are purple, their
-/// ticks as wide ([`PB_TICK`], [`own_ink`] on `under`), their text and
-/// line `purple`; green, too, once reached.
+/// (radius `r`, `w` thick, in the orange that shows on `under`'s colour
+/// there: [`TARGET_LINE`]), then a line from the tick to its text and the
+/// text along its radius in `target`, at `size`. The runner's own bests'
+/// are purple, their ticks as wide ([`PB_TICK`], [`PURPLE_LINE`]), their
+/// text and line `purple`. One reached is all in `green`.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_spokes(
     painter: &egui::Painter,
@@ -1367,8 +1412,7 @@ pub fn paint_spokes(
     spokes: &[Spoke],
     size: Option<f32>,
     under: &dyn Fn(f32) -> Color32,
-    (ink, line): (Color32, Color32),
-    (green, purple): (Color32, Color32),
+    (target, purple, green): (Color32, Color32, Color32),
 ) {
     // (Where one of the runner's bests is on a standard's line, the line is
     // its purple alone: the standard's under it would darken its edges.)
@@ -1387,9 +1431,9 @@ pub fn paint_spokes(
                 if s.done {
                     green
                 } else if s.own {
-                    own_ink(under(s.at))
+                    PURPLE_LINE.on(under(s.at))
                 } else {
-                    PLAIN_INK.on(&[under(s.at)])
+                    TARGET_LINE.on(under(s.at))
                 },
             ),
         );
@@ -1399,19 +1443,19 @@ pub fn paint_spokes(
     };
     let font = FontId::proportional(size);
     for s in spokes.iter().filter(|s| !s.text.is_empty()) {
-        let (ink, line) = if s.done {
-            (green, green)
+        let ink = if s.done {
+            green
         } else if s.own {
-            (purple, purple)
+            purple
         } else {
-            (ink, line)
+            target
         };
         painter.line_segment(
             [
                 c + (r - w / 2.0) * dir(s.at),
                 c + (s.outer + size * 0.15) * dir(s.turn),
             ],
-            egui::Stroke::new(1.0_f32, line),
+            egui::Stroke::new(1.0_f32, ink),
         );
         let galley = painter.layout_no_wrap(s.text.clone(), font.clone(), ink);
         let rot = egui::emath::Rot2::from_angle(s.angle());
@@ -1673,6 +1717,39 @@ mod tests {
         assert!(m.iter().all(|m| m.at <= 1.0), "{m:?}");
     }
 
+    /// A mark's line is over no gap: just past the one it's at, before the
+    /// one at the ring's end, and where the mark is anywhere else.
+    #[test]
+    fn a_marks_line_is_past_the_gap_it_is_at() {
+        let alt = Alt::new(2, 50).unwrap();
+        for seg in [
+            Segments::new(10, 115.0, 2.0),
+            Segments::new(21, 115.0, 2.0),
+            Segments::alternating(10, true, alt, 115.0, 2.0),
+        ] {
+            let tick = TICK / (115.0 * TAU);
+            let past = |k: u32| seg.edge(k) + (seg.gap + tick) / 2.0;
+            for k in 0..seg.n {
+                // The level's end, the gap's middle, the next one's start.
+                let (half, at) = (seg.gap / 2.0, seg.edge(k));
+                for at in [at - half, at, at + half] {
+                    assert!(close(seg.line_at(at, tick), past(k)), "{at} by {k}");
+                }
+                let (a0, a1) = seg.bounds(k);
+                let middle = (a0 + a1) / 2.0;
+                assert_eq!(seg.line_at(middle, tick), middle);
+                // Almost at its end, or hardly begun: on its own side.
+                let (near, just) = (a1 - tick / 4.0, a0 + tick / 4.0);
+                assert!(close(seg.line_at(near, tick), a1 - tick / 2.0));
+                assert!(close(seg.line_at(just, tick), a0 + tick / 2.0));
+            }
+            let end = seg.bounds(seg.n - 1).1;
+            for at in [end, 1.0] {
+                assert!(close(seg.line_at(at, tick), end - tick / 2.0));
+            }
+        }
+    }
+
     #[test]
     fn a_label_is_cut_by_the_next_one() {
         with_font(font_size(15.0), |font| {
@@ -1695,9 +1772,14 @@ mod tests {
                 assert!(pair[0].to < pair[1].at, "{pair:?}");
             }
             assert!(placed.last().unwrap().to < 1.0);
-            // The text starts past the gap at its mark, on the next
-            // segment.
-            assert!(placed[0].from > placed[0].at + outer.seg.gap / 2.0);
+            // Its tick is past the gap at its mark, on the next segment,
+            // and the text past that.
+            let (_, a1) = outer.seg.bounds(3);
+            let (b0, _) = outer.seg.bounds(4);
+            let half = TICK / 2.0 / (outer.r * TAU);
+            assert!(placed[0].at > a1 && placed[0].at < b0);
+            assert!(close(placed[0].line - half, b0));
+            assert!(placed[0].from > placed[0].line + half);
         });
         // A cut never ends with a comma or a space, and has nothing after it.
         let edges = |t: &str| (0..=t.chars().count()).map(|i| i as f32 * 5.0).collect();
@@ -2471,10 +2553,8 @@ mod tests {
         assert!(spoke_font_size(geometry(340.0).room).is_some_and(|s| s <= SPOKE_FONT_MAX));
     }
 
-    /// Each segment's number in its middle, along the ring, inside its
-    /// band; none over a label, a tick, or in a segment too short for it.
     /// The levels' numbers in the sizes the page tries.
-    fn levels(seg: Segments, d: f32, spokes: &[Spoke]) -> LevelNumbers {
+    fn levels(seg: Segments, d: f32) -> LevelNumbers {
         let g = geometry(d);
         let ctx = egui::Context::default();
         crate::ui::apply_theme(&ctx);
@@ -2497,45 +2577,33 @@ mod tests {
                 edges,
             })
             .collect();
-        level_numbers(seg, g.room, &measures, spokes)
+        level_numbers(seg, g.room, &measures)
     }
 
     #[test]
-    fn the_levels_numbers_are_large_and_give_way_to_ticks_and_short_segments() {
+    fn the_levels_numbers_are_large_and_give_way_to_short_segments() {
         for d in [288.0, 340.0] {
             let g = geometry(d);
             let (most, least) = (g.w_test * LEVEL_FONT, font_size(g.w).unwrap());
             assert!(most > 1.3 * least, "{most} {least}");
             // Ten levels: all of them, as large as they get, in the ring.
             let seg = Segments::new(10, g.r_test, 2.0);
-            let l = levels(seg, d, &[]);
+            let l = levels(seg, d);
             assert_eq!(l.numbers.len(), 10);
-            assert!(l.numbers.iter().all(|(s, _)| close(*s, most)));
+            assert!(close(l.size.unwrap(), most));
             assert!(l.height < 0.6 * g.w_test && l.r - l.height / 2.0 >= g.room - 1e-3);
             // As many as a ring shows: every number still, smaller if need be.
-            let many = levels(Segments::new(21, g.r_test, 2.0), d, &[]);
+            let many = levels(Segments::new(21, g.r_test, 2.0), d);
             assert_eq!(many.numbers.len(), 21);
-            // A tick beside a number, not on it: that one is smaller, the
-            // rest as they were; on it, it's gone.
-            let mid = (seg.bounds(8).0 + seg.bounds(8).1) / 2.0;
-            let half = (l.numbers[8].1.to - l.numbers[8].1.from) / 2.0;
-            let tick = |at: f32| {
-                let m = Mark { at, ..mark() };
-                with_font(spoke_font_size(g.room), |f| spokes(g.room, &[m], f, &[]))
-            };
-            let beside = levels(seg, d, &tick(mid + half * 1.9));
-            assert_eq!(beside.numbers.len(), 10);
-            for (size, n) in &beside.numbers {
-                assert_eq!(*size < most - 1e-3, n.n == 9, "{size} {}", n.n);
-            }
-            let on = levels(seg, d, &tick(mid));
-            assert!(on.numbers.len() == 9 && on.numbers.iter().all(|(_, n)| n.n != 9));
         }
         // Too small to write on: none.
         let seg = Segments::new(10, geometry(120.0).r_test, 2.0);
-        assert!(levels(seg, 120.0, &[]).numbers.is_empty());
+        assert!(levels(seg, 120.0).numbers.is_empty());
     }
 
+    /// Each segment's number in its middle, along the ring, inside its
+    /// band; none over a label or its tick, or in a segment too short for
+    /// it.
     #[test]
     fn the_segments_are_numbered_where_nothing_else_is() {
         with_font(font_size(15.0), |font| {
@@ -2593,25 +2661,6 @@ mod tests {
                     );
                 }
             }
-            // On the whole test's ring the standards' ticks are in levels
-            // 5, 6, 7, 9 and 10: a number only where the middle of its
-            // level is clear of them.
-            with_middle(340.0, &[], |middle| {
-                let spokes = spokes(middle.room, &inner_marks(inner.seg), middle.font, &[]);
-                let taken = tick_spans(&spokes, inner.r);
-                assert_eq!(taken.len(), 10);
-                let shown = numbers(inner, font, &taken);
-                let n: Vec<u32> = shown.iter().map(|n| n.n).collect();
-                assert_eq!(&n[..4], [1, 2, 3, 4]);
-                assert!(n.contains(&8));
-                for num in &shown {
-                    for s in &spokes {
-                        assert!(num.to < s.at || num.from > s.at, "{} on a tick", num.n);
-                    }
-                }
-                // 5.4's tick is at four ninths of level 5, by its middle.
-                assert!(!n.contains(&5), "{n:?}");
-            });
         });
         // Segments too short for their numbers: none (99 shuttles on a
         // small ring), and none with no font.
@@ -2715,6 +2764,7 @@ mod tests {
     fn an_achieved_spokes_tick_is_the_green_given() {
         let violet = crate::ui::test::plain_colors(Phase::Running)[2];
         let green = Color32::from_rgb(0x1a, 0x73, 0x38);
+        let orange = TARGET_TEXT.dark;
         let spoke = |at: f32, done: bool| Spoke {
             at,
             turn: at,
@@ -2738,8 +2788,7 @@ mod tests {
                 &spokes,
                 Some(14.0),
                 &|_| violet,
-                (DARK, Color32::GRAY),
-                (green, Color32::BLUE),
+                (orange, Color32::BLUE, green),
             );
         });
         let lines: Vec<Color32> = out
@@ -2751,11 +2800,7 @@ mod tests {
             })
             .collect();
         // The two ticks, then the two lines to the text.
-        assert_eq!(
-            lines,
-            [green, PLAIN_INK.on(&[violet]), green, Color32::GRAY]
-        );
-        assert_eq!(PLAIN_INK.on(&[violet]), DARK);
+        assert_eq!(lines, [green, TARGET_LINE.on(violet), green, orange]);
     }
 
     /// The personal best's tick is purple on whatever it's over,
@@ -2786,8 +2831,7 @@ mod tests {
                 &[spoke(false), spoke(true)],
                 Some(14.0),
                 &|_| violet,
-                (DARK, Color32::GRAY),
-                (green, purple),
+                (Color32::GRAY, purple, green),
             );
         });
         let lines: Vec<(f32, Color32)> = out
@@ -2801,7 +2845,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                (PB_TICK, own_ink(violet)),
+                (PB_TICK, PURPLE_LINE.on(violet)),
                 (PB_TICK, green),
                 (1.0, purple),
                 (1.0, green),
@@ -2818,8 +2862,8 @@ mod tests {
         crate::ui::apply_theme(&ctx);
         for v in [egui::Visuals::light(), egui::Visuals::dark()] {
             let track = v.panel_fill.lerp_to_gamma(v.text_color(), 0.12);
-            let ink = own_ink(track);
-            assert_eq!(ink, PURPLE_TEXT.on(&[v.panel_fill]));
+            let ink = PURPLE_LINE.on(track);
+            assert_eq!(ink, PURPLE_LINE.mid);
             with_font(spoke_font_size(95.0).map(|s| s * SPOKE_LEAST), |font| {
                 let at = |at: f32, text: &str, own: bool| Mark {
                     at,
@@ -2851,8 +2895,7 @@ mod tests {
                         &spokes,
                         font.size,
                         &|_| track,
-                        (DARK, Color32::GRAY),
-                        (Color32::GREEN, ink),
+                        (Color32::GRAY, ink, Color32::GREEN),
                     );
                 });
                 let ticks: Vec<Color32> = out
@@ -2870,40 +2913,48 @@ mod tests {
         }
     }
 
-    /// The purple ink reads at 3:1 or more on everything the whole test's
-    /// ring can be under the personal best's tick: the track in both
-    /// themes, each zone's colour, the rings' plain colours (its own
-    /// violet among them); and its text on the page in both themes at
-    /// 4.5:1, looking purple.
+    /// The ticks across the whole test's ring, a target's orange and a
+    /// best's purple, show at 3:1 or more on everything that ring can be
+    /// under them: the track in both themes, each zone's colour, the rings'
+    /// plain colours (its own violet among them). On the track, where
+    /// nearly all are, the levels' numbers read over them too. Their text
+    /// on the page is 4.5:1 in both themes, and each looks its colour.
     #[test]
-    fn the_purple_reads_on_every_ground() {
-        let mut grounds = Vec::new();
-        for v in [egui::Visuals::light(), egui::Visuals::dark()] {
-            grounds.push(v.panel_fill.lerp_to_gamma(v.text_color(), 0.12));
-        }
+    fn the_ticks_read_on_every_ground_and_the_numbers_on_them() {
+        let themes = [egui::Visuals::light(), egui::Visuals::dark()];
+        let tracks = themes
+            .each_ref()
+            .map(|v| v.panel_fill.lerp_to_gamma(v.text_color(), 0.12));
+        let mut grounds = tracks.to_vec();
         for p in 0..=100 {
             grounds.push(crate::ui::heart::zone_ring_color(p as f32));
         }
         for phase in [Phase::Ready, Phase::Countdown, Phase::Running, Phase::Done] {
             grounds.extend(crate::ui::test::plain_colors(phase));
         }
-        for &g in &grounds {
-            let ink = own_ink(g);
-            let c = contrast(ink, g);
-            assert!(c >= 3.0, "{ink:?} on {g:?}: {c:.2}");
+        for (line, text) in [(TARGET_LINE, TARGET_TEXT), (PURPLE_LINE, PURPLE_TEXT)] {
+            for &g in &grounds {
+                let ink = line.on(g);
+                let c = contrast(ink, g);
+                assert!(c >= 3.0, "{ink:?} on {g:?}: {c:.2}");
+            }
+            for &track in &tracks {
+                assert_eq!(line.on(track), line.mid);
+                let c = contrast(ink_on(track), line.mid);
+                assert!(c >= 4.0, "a number on {:?}: {c:.2}", line.mid);
+            }
+            for v in &themes {
+                let ink = text.on(&[v.panel_fill]);
+                let c = contrast(ink, v.panel_fill);
+                assert!(c >= 4.5, "{ink:?} on {:?}: {c:.2}", v.panel_fill);
+            }
         }
-        for v in [egui::Visuals::light(), egui::Visuals::dark()] {
-            let ink = PURPLE_TEXT.on(&[v.panel_fill]);
-            let c = contrast(ink, v.panel_fill);
-            assert!(c >= 4.5, "{ink:?} on {:?}: {c:.2}", v.panel_fill);
-        }
-        for c in [
-            PURPLE_INK.dark,
-            PURPLE_INK.light,
-            PURPLE_TEXT.dark,
-            PURPLE_TEXT.light,
-        ] {
+        let all = |l: LineInk, t: Ink| [l.mid, l.strong.dark, l.strong.light, t.dark, t.light];
+        for c in all(PURPLE_LINE, PURPLE_TEXT) {
             assert!(c.b() > c.g() && c.r() > c.g(), "{c:?}");
+        }
+        for c in all(TARGET_LINE, TARGET_TEXT) {
+            assert!(c.r() > c.g() && c.g() > c.b(), "{c:?}");
         }
     }
 
