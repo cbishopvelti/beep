@@ -100,6 +100,10 @@ defmodule Beep.Results.TestTypeTest do
              Map.put(TestType.colors([other]), intervals, "#5cdb14")
 
     # The hard parts run to their end are what it did.
+    assert TestType.completed(20, 0, 0, {:intervals, 4, 240, 180, 600}, 0) == 0
+    assert TestType.completed(20, 5, 1, {:intervals, 4, 240, 180, 600}, 0) == 5
+    assert TestType.completed(20, 5, 0, {:intervals, 4, 240, 180, 600}, 0) == 4
+
     score = fn l, s -> TestType.score_text(20, l, s, {:intervals, 4, 240, 180, 600}, 0) end
 
     assert for({l, s} <- [{0, 0}, {1, 0}, {1, 1}, {2, 0}, {5, 0}, {5, 1}], do: score.(l, s)) ==

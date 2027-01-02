@@ -168,6 +168,11 @@ pub enum Metric {
     /// training has none.
     #[default]
     Level,
+    /// How many levels were completed (`Entry::levels_done`), or intervals.
+    Levels,
+    /// How long it took, minutes: of a session, its warm-up and recoveries
+    /// too.
+    Time,
     /// The average heart rate of all of it, the warm-up and recoveries of
     /// interval training with it.
     Average,
@@ -181,12 +186,21 @@ pub enum Metric {
 
 impl Metric {
     /// The chips, in order.
-    pub const CHIPS: [Metric; 4] = [Metric::Level, Metric::Average, Metric::Hard, Metric::Max];
+    pub const CHIPS: [Metric; 6] = [
+        Metric::Level,
+        Metric::Levels,
+        Metric::Time,
+        Metric::Average,
+        Metric::Hard,
+        Metric::Max,
+    ];
 
     /// What its chip says.
     pub fn label(self) -> &'static str {
         match self {
-            Metric::Level => "Levels",
+            Metric::Level => "Level",
+            Metric::Levels => "Levels",
+            Metric::Time => "Time",
             Metric::Average => "♥ Average",
             Metric::Hard => "♥ Hard part",
             Metric::Max => "♥ Max",
@@ -196,9 +210,16 @@ impl Metric {
     /// What the chart's numbers are in.
     pub fn unit(self) -> &'static str {
         match self {
-            Metric::Level => "levels",
+            Metric::Level => "level",
+            Metric::Levels => "levels completed",
+            Metric::Time => "minutes",
             _ => "bpm",
         }
+    }
+
+    /// Whether it's a heart rate.
+    pub fn bpm(self) -> bool {
+        !matches!(self, Metric::Level | Metric::Levels | Metric::Time)
     }
 
     /// Where `r` goes up the chart, `None` when it has no such thing: no
@@ -209,6 +230,8 @@ impl Metric {
         let intervals = e.p.intervals().is_some();
         let bpm = match self {
             Metric::Level => return (!intervals).then(|| e.level_position()),
+            Metric::Levels => return Some(f64::from(e.levels_done())),
+            Metric::Time => return (e.dur > 0).then(|| f64::from(e.dur) / 60.0),
             Metric::Hard if intervals => hard.unwrap_or(0),
             Metric::Average | Metric::Hard => e.avg,
             Metric::Max => e.max,
@@ -285,6 +308,12 @@ pub fn progress_series_by(
         .collect()
 }
 
+/// What a time axis over `range` minutes goes up in: single minutes, or fives
+/// over more than ten.
+fn minutes_step(range: f64) -> f64 {
+    if range > 10.0 { 5.0 } else { 1.0 }
+}
+
 /// The progress chart's scale: from the first result to the last (a day
 /// either side when they're on one day), and the levels widened to whole
 /// ones with at least half a level of room above and below (never under
@@ -321,14 +350,15 @@ pub fn progress_scale_in(
     let lo = ys().fold(f64::INFINITY, f64::min);
     let hi = ys().fold(f64::NEG_INFINITY, f64::max);
     let (lo, hi) = if lo <= hi { (lo, hi) } else { (0.0, 0.0) };
-    let (y0, y1) = match metric {
-        Metric::Level => nice_range((lo - 0.5).max(0.0), hi + 0.5, 1.0),
-        _ => {
-            let zone = zones.iter().map(|z| z.bpm).filter(|&b| b < lo);
-            let zone = zone.fold(f64::NEG_INFINITY, f64::max);
-            let under = if zone.is_finite() { zone - 1.0 } else { lo };
-            nice_range((lo - 5.0).min(under).max(0.0), hi + 5.0, 10.0)
-        }
+    let (y0, y1) = if metric.bpm() {
+        let zone = zones.iter().map(|z| z.bpm).filter(|&b| b < lo);
+        let zone = zone.fold(f64::NEG_INFINITY, f64::max);
+        let under = if zone.is_finite() { zone - 1.0 } else { lo };
+        nice_range((lo - 5.0).min(under).max(0.0), hi + 5.0, 10.0)
+    } else if metric == Metric::Time {
+        nice_range((lo - 0.5).max(0.0), hi + 0.5, minutes_step(hi - lo))
+    } else {
+        nice_range((lo - 0.5).max(0.0), hi + 0.5, 1.0)
     };
     Scale {
         x0: t0,
@@ -658,7 +688,7 @@ pub fn progress_in(
 ) -> (egui::Response, Option<Vec<String>>) {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
-    let zones = if metric == Metric::Level { &[] } else { zones };
+    let zones = if metric.bpm() { zones } else { &[] };
     let scale = progress_scale_in(series, range, metric, zones);
     let zones = zones_shown(zones, &scale);
     let plot = Rect::from_min_max(
@@ -669,7 +699,8 @@ pub fn progress_in(
     // A line at each level (every 2, 4... when there are many), or each
     // 10 bpm.
     let step = match metric {
-        Metric::Level => 1.0,
+        Metric::Level | Metric::Levels => 1.0,
+        Metric::Time => minutes_step(scale.y1 - scale.y0),
         _ => 10.0,
     };
     y_grid(ui, plot, &scale, y_step(&scale, step), &zones);
@@ -1362,6 +1393,22 @@ mod tests {
             [(m15, 168.0), (INTERVALS, 171.0)]
         );
         assert_eq!(by(Metric::Hard, None), [(m15, 168.0)]);
+        // By levels completed, everything: 4.1 of intervals is four, 6.2 five
+        // levels and 8.1 seven.
+        assert_eq!(
+            by(Metric::Levels, None),
+            [((20, Prog::STANDARD, 0), 7.0), (m15, 5.0), (INTERVALS, 4.0)]
+        );
+        // By time, in minutes, in fives when they're far apart.
+        let mut timed = results.clone();
+        (timed[0].entry.dur, timed[1].entry.dur, timed[2].entry.dur) = (2280, 450, 0);
+        let series = progress_series_by(&timed, |r| Metric::Time.of(r, None));
+        let at: Vec<f64> = series.iter().map(|s| s.points[0].1).collect();
+        assert_eq!(at, [7.5, 38.0]);
+        let scale = progress_scale_in(&series, None, Metric::Time, &[]);
+        assert_eq!((scale.y0, scale.y1), (5.0, 40.0));
+        let scale = progress_scale_in(&series[..1], None, Metric::Time, &[]);
+        assert_eq!((scale.y0, scale.y1), (7.0, 8.0));
         // By level, no interval training.
         let levels = by(Metric::Level, Some(171));
         assert_eq!(levels.len(), 2);

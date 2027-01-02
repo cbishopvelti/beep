@@ -875,6 +875,9 @@ struct Pulse {
     now: Option<Coach>,
     /// The last word said of it, and when, s since the start.
     said: Option<(Coach, f64)>,
+    /// Nothing's wrong with the heart rate until then, s since the start:
+    /// it's climbing again after a pause ([`Pulse::rested`]).
+    rested_to: f64,
 }
 
 /// A pause.
@@ -994,6 +997,7 @@ impl Test {
         let Some(p) = self.paused.take() else {
             return;
         };
+        let rest = self.t(now) - p.t;
         self.origin += d;
         self.moved += d;
         if let Some((from, _)) = &mut self.slew {
@@ -1003,6 +1007,7 @@ impl Test {
         // (No cue for what went by meanwhile.)
         self.cue_t = if d > 0.0 { p.t } else { self.t(now) };
         let t = self.t(now);
+        self.pulse.rested(t, rest);
         if let Some(turns) = &mut self.turns {
             turns.resumed(t);
         }
@@ -1295,6 +1300,15 @@ impl Pulse {
         }
     }
 
+    /// On again at `t` after a pause of `rest` s: the heart rate came down
+    /// meanwhile, so it has as long to climb again, up to the
+    /// [`COACH_AFTER_S`] it has as a hard part starts.
+    fn rested(&mut self, t: f64, rest: f64) {
+        self.rested_to = t + rest.clamp(0.0, COACH_AFTER_S);
+        self.recent.clear();
+        self.now = None;
+    }
+
     /// The hard parts' range, from the maximum heart rate set.
     fn range(&mut self, store: &Store) -> Option<(u32, u32)> {
         *self
@@ -1349,7 +1363,7 @@ impl Pulse {
     fn out_of_range(&mut self, iv: Intervals, t: f64, store: &Store) -> Option<Coach> {
         // How far into its hard part the interval is.
         let t0 = t - f64::from(iv.warm);
-        if t0 < 0.0 {
+        if t0 < 0.0 || t < self.rested_to {
             return None;
         }
         let into = t0 % f64::from(iv.each());
@@ -2569,6 +2583,52 @@ mod tests {
             coached(&mut t, 200, 150),
             [(0, "Interval 1 of 2. Hard, 4 minutes.".to_string())]
         );
+    }
+
+    /// After a pause the heart rate has as long to climb again as it had to
+    /// come down, two minutes at the most, before it's Go faster.
+    #[test]
+    fn a_pause_in_a_hard_part_gives_the_heart_rate_time_to_climb_again() {
+        let t = intervals("i2x480x60");
+        let iv = t.settings.p.intervals().unwrap();
+        let mut pulse = Pulse::default();
+        let at = |pulse: &mut Pulse, s: i32| {
+            pulse.heard(140, f64::from(s), 0);
+            pulse.coach(iv, f64::from(s), &t.store)
+        };
+        // (From, to, s: when it's first told to go faster.)
+        let first = |pulse: &mut Pulse, from, to| (from..to).find(|&s| at(pulse, s).is_some());
+        assert_eq!(first(&mut pulse, 0, 130), Some(120));
+        pulse.rested(130.0, 45.0);
+        assert_eq!(first(&mut pulse, 130, 200), Some(175));
+        pulse.rested(200.0, 1800.0);
+        assert_eq!(first(&mut pulse, 200, 400), Some(320));
+    }
+
+    /// Paused and finished early: in the warm-up, a hard part or a recovery.
+    #[test]
+    fn intervals_finished_early_count_the_hard_parts_run_to_their_end() {
+        for (at, text, secs) in [
+            (40.0, "0 intervals", 40),
+            (75.0, "0 intervals", 75),
+            (100.0, "1 interval", 100),
+            (135.0, "1 interval", 135),
+        ] {
+            let mut t = T::new(false);
+            t.settings.p = Prog::parse_text("i4x30x30x60").unwrap();
+            t.go(Input::Start);
+            let start = 1000.0 + f64::from(t.settings.cd);
+            t.frames(start + at, 0.5);
+            t.go(Input::Pause);
+            // (Long enough for what was left of it and more.)
+            t.frames(t.now + 90.0, 0.5);
+            t.go(Input::Stop { cancel: false });
+            assert_eq!(t.snap().result.unwrap().score_text(), text, "{at}");
+            let e = &t.store.results()[0].entry;
+            assert_eq!(e.dur, secs, "{at}");
+            let done = text.split(' ').next().unwrap();
+            assert_eq!(e.levels_done().to_string(), done, "{at}");
+        }
     }
 
     #[test]

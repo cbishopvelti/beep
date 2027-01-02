@@ -105,8 +105,25 @@ defmodule Beep.ResultsTest do
       f = "beeptest.#{System.unique_integer([:positive])}.csv"
       entry = %{@entry | "f" => f, "p" => p, "l" => l, "s" => s, "d" => shuttles * 20}
       r = Results.put(user.id, entry)
-      Enum.find(Results.list(user.id), &(&1.id == r.id)).score
+      found = Enum.find(Results.list(user.id), &(&1.id == r.id))
+      send(self(), {:completed, found.completed})
+      found.score
     end
+
+    completed = fn shuttles, l, s, p ->
+      stopped.(shuttles, l, s, p)
+      assert_received {:completed, n}
+      n
+    end
+
+    # Levels 1 to 4 and the steps back after 2 and 3, then the one after 4 too.
+    assert completed.(40, 5, 0, "a2x50:0") == 6
+    assert completed.(43, 5, 0, "a2x50:0") == 6
+    assert completed.(44, 5, 0, "a2x50:0") == 7
+    assert completed.(45, 5, 1, "a2x50:0") == 7
+    assert completed.(7, 2, 0, "a2x50:0") == 1
+    assert completed.(43, 5, 0, 0) == 4
+    assert completed.(3, 1, 3, 0) == 0
 
     assert stopped.(40, 5, 0, "a2x50:0") == "4.9"
     assert stopped.(43, 5, 0, "a2x50:0") == "4.9+3"

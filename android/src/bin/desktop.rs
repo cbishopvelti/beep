@@ -64,7 +64,7 @@
 //!   part, or `BEEP_AT` seconds in), `done-intervals` (that, just saved),
 //!   `results-intervals`, `result-intervals` and `progress-intervals`
 //!   (sessions kept). `BEEP_METRIC` is what the progress chart goes up by:
-//!   `average`, `hard` or `max`.
+//!   `levels`, `time`, `average`, `hard` or `max`.
 //! - `BEEP_INTERVALS`: how the intervals pages' go, `i4x480x180` (4 x 8 min,
 //!   3 min between); `i4x240x180` unset. `BEEP_BPM`: the heart rate the
 //!   pretend watch says from then on.
@@ -355,6 +355,8 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         _ => None,
     };
     app.set_progress_metric(match std::env::var("BEEP_METRIC").as_deref() {
+        Ok("levels") => Metric::Levels,
+        Ok("time") => Metric::Time,
         Ok("average") => Metric::Average,
         Ok("hard") => Metric::Hard,
         Ok("max") => Metric::Max,

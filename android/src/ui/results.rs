@@ -229,11 +229,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let filter = app.results.filter.clone();
     let shows = |r: &TestResult| shows(&filter, r.entry.kind());
-    // On the chart one way or another: by level or by heart rate.
-    let charted = |r: &&TestResult| {
-        shows(r) && (r.entry.kind() != INTERVALS || r.entry.avg > 0 || r.entry.max > 0)
-    };
-    if app.view.results.iter().filter(charted).count() >= 2 {
+    if app.view.results.iter().filter(|r| shows(r)).count() >= 2 {
         app.results.read_hard(&app.store, &app.view.results);
         let metric = app.results.metric;
         let mut series =
@@ -313,9 +309,9 @@ pub(super) fn metric_chips(ui: &mut egui::Ui, on: Metric) -> Option<Metric> {
 pub(super) fn none_text(metric: Metric, filter: &[Kind]) -> &'static str {
     match metric {
         Metric::Level if filter == [INTERVALS] => {
-            "Interval training has no level. Pick one of the heart rates."
+            "Interval training has no level. Pick another view."
         }
-        Metric::Level => "No results.",
+        Metric::Level | Metric::Levels | Metric::Time => "No results.",
         _ => "No heart rates in these results.",
     }
 }

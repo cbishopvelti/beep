@@ -144,6 +144,28 @@ defmodule BeepWeb.GraphTest do
     assert Graph.build(results, [], nil, max_hr: 190).zones == []
   end
 
+  test "by levels completed and by time, interval training too" do
+    session = %{"m" => 20, "p" => "i4x240x180x600"}
+
+    results = [
+      Map.merge(result("a", 20, 7), %{completed: 6, duration: 450}),
+      Map.merge(result("b", 10, 4, session), %{completed: 4, duration: 2280}),
+      Map.merge(result("c", 2, 8), %{completed: 7, duration: nil})
+    ]
+
+    chart = Graph.build(results, [], nil, metric: "levels", max_hr: 190)
+    assert ids(chart) == [["a"], ["b"], ["c"]]
+    assert Enum.map(chart.y_ticks, & &1.label) == ~w(3 4 5 6 7 8)
+    assert chart.zones == []
+    assert hd(chart.dots).title =~ ~r/^6 levels completed · 7.0 · .* · 20 m$/
+
+    chart = Graph.build(results, [], nil, metric: "time", max_hr: 190)
+    assert ids(chart) == [["a"], ["b"]]
+    assert Enum.map(chart.y_ticks, & &1.label) == ~w(5 10 15 20 25 30 35 40)
+    assert List.last(chart.dots).title =~ ~r/^38:00 · .* · Intervals$/
+    assert Graph.build(results, ["20/0/0"], nil, metric: "time").count == 1
+  end
+
   test "From and To are whole days, either way round, either left open" do
     {a, b} = Graph.window("custom", "2025-12-01", "2025-12-03", @now)
     assert b - a == 3 * @day - 1

@@ -181,7 +181,8 @@ on the phone:
 * **Spoken prompts**: the phone says each part as it starts, and in a hard part, once its first 2
   minutes are over (your heart rate takes that long to climb), **Go faster** when the last 10
   seconds were under 90% of your maximum heart rate and **Ease off** when they were over 95%, at
-  most every half a minute. The Test page shows the same. Recovery is for getting down to about 70%.
+  most every half a minute. The Test page shows the same. After a pause your heart rate gets as long to
+  climb again as the pause was, 2 minutes at the most. Recovery is for getting down to about 70%.
   They go by the maximum in Settings; without one there are no targets.
 
 The beeps are a level's as each hard part starts and a shuttle's as each recovery does. There's nothing to
@@ -194,15 +195,19 @@ hard part is run to the end. The result has how many were run ("5 intervals"), a
 average, highest and lowest heart rate of each hard part and recovery. It has no level, so it's never a personal best
 and isn't on the progress chart by level, but it's there by heart rate; its filter chip is "Intervals".
 
-### Heart rate on the progress chart
+### What the progress chart shows
 
 The progress chart on the phone (on Results, and on its own page when you tap it) and the website's **Graph**
 go up by what you pick above them, for every type of test:
 
-* **Levels**: the score. Interval training has none.
+* **Level**: the score. Interval training has none.
+* **Levels**: how many levels you completed, each step back of alternating levels one too. For interval training,
+  how many intervals.
+* **Time**: how long it took, in minutes. For interval training, all of it, the warm-up and recoveries too.
 * **♥ Average**: the average heart rate of all of it, the warm-up and recoveries of interval training too.
 * **♥ Hard part**: the average over interval training's hard parts alone. A beep test is hard all the way, so
-  it's that test's own average. It comes from the heart rate log, so a session is there once its log is.
+  it's that test's own average. A hard part stopped before its end is left out, unless it's all there is. It
+  comes from the heart rate log, so a session is there once its log is.
 * **♥ Max**: the highest heart rate.
 
 Results with no heart rate are left out of those three. With your maximum heart rate in the phone's Settings, dotted

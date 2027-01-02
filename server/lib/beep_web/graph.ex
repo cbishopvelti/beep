@@ -31,17 +31,30 @@ defmodule BeepWeb.Graph do
 
   @day 86_400
 
+  # What goes up in levels, not bpm.
+  @by_level ["level", "levels"]
+
   @doc """
-  The chips of what it goes up by, in order: `{metric, label}`. The average is of all of a test,
+  The chips of what it goes up by, in order: `{metric, label}`. Level is the score; levels, how many
+  levels were completed, or intervals; time, how long it all took, in minutes. The average is of all of a test,
   interval training's warm-up and recoveries with it; the hard part's is of its hard parts alone,
   and a beep test's own average, which is hard all the way.
   """
   def metrics do
-    [{"level", "Levels"}, {"average", "♥ Average"}, {"hard", "♥ Hard part"}, {"max", "♥ Max"}]
+    [
+      {"level", "Level"},
+      {"levels", "Levels"},
+      {"time", "Time"},
+      {"average", "♥ Average"},
+      {"hard", "♥ Hard part"},
+      {"max", "♥ Max"}
+    ]
   end
 
   @doc "What the chart's numbers are in."
-  def unit("level"), do: "levels"
+  def unit("level"), do: "level"
+  def unit("levels"), do: "levels completed"
+  def unit("time"), do: "minutes"
   def unit(_), do: "bpm"
 
   @doc """
@@ -53,6 +66,11 @@ defmodule BeepWeb.Graph do
   end
 
   defp value("level", r, _), do: if(not TestType.intervals?(r.kind), do: r.level)
+  defp value("levels", r, _), do: r.completed
+
+  defp value("time", r, _),
+    do: if(is_integer(r.duration) and r.duration > 0, do: r.duration / 60)
+
   defp value("max", r, _), do: r.max
 
   defp value("hard", r, hard),
@@ -122,7 +140,10 @@ defmodule BeepWeb.Graph do
   def build(results, filter, window, opts \\ []) do
     metric = Keyword.get(opts, :metric, "level")
     hard = Keyword.get(opts, :hard, %{})
-    zones = if metric == "level", do: [], else: Heart.zones(Keyword.get(opts, :max_hr))
+
+    zones =
+      if metric in ["time" | @by_level], do: [], else: Heart.zones(Keyword.get(opts, :max_hr))
+
     colors = Beep.Results.colors(results)
 
     shown =
@@ -239,6 +260,16 @@ defmodule BeepWeb.Graph do
   defp title(r, "level"),
     do: "#{r.score} · #{short_date(unix(r))} · #{TestType.label(r.kind)}"
 
+  defp title(r, "levels"),
+    do:
+      "#{r.value} #{if r.value == 1, do: "level", else: "levels"} completed · #{r.score} · " <>
+        "#{short_date(unix(r))} · #{TestType.label(r.kind)}"
+
+  defp title(r, "time"),
+    do:
+      "#{BeepWeb.ResultsPage.duration(r.duration)} · #{r.score} · #{short_date(unix(r))} · " <>
+        TestType.label(r.kind)
+
   defp title(r, _metric),
     do: "#{r.value} bpm · #{r.score} · #{short_date(unix(r))} · #{TestType.label(r.kind)}"
 
@@ -271,10 +302,18 @@ defmodule BeepWeb.Graph do
 
   # Up: whole levels with at least half a level of room above and below, never under 0; a heart
   # rate, tens with at least 5 bpm.
-  defp y_range([], "level", _), do: {0, 10}
+  defp y_range([], metric, _) when metric in @by_level, do: {0, 10}
+  defp y_range([], "time", _), do: {0, 10}
   defp y_range([], _, _), do: {100, 200}
 
-  defp y_range(shown, "level", _) do
+  # Minutes, in fives when they span more than ten.
+  defp y_range(shown, "time", _) do
+    {lo, hi} = shown |> Enum.map(& &1.value) |> Enum.min_max()
+    step = if hi - lo > 10, do: 5, else: 1
+    {trunc(max(lo - 0.5, 0) / step) * step, ceil((hi + 0.5) / step) * step}
+  end
+
+  defp y_range(shown, metric, _) when metric in @by_level do
     levels = Enum.map(shown, & &1.value)
     lo = trunc(Float.floor(max(Enum.min(levels) - 0.5, 0.0)))
     hi = trunc(Float.ceil(Enum.max(levels) + 0.5))
@@ -294,7 +333,12 @@ defmodule BeepWeb.Graph do
     do: Enum.all?(zones, fn {_, bpm} -> abs(py.(bpm) - py.(value)) >= @label_h end)
 
   # A line a level, or every other one past 12 levels; each 10 bpm, or 20 past 120.
-  defp y_ticks(y0, y1, "level") do
+  defp y_ticks(y0, y1, "time") do
+    step = Enum.find([1, 2, 5, 10, 20, 30], 60, &((y1 - y0) / &1 <= 8))
+    Enum.filter(y0..y1, &(rem(&1, step) == 0))
+  end
+
+  defp y_ticks(y0, y1, metric) when metric in @by_level do
     step = if y1 - y0 > 12, do: 2, else: 1
     Enum.filter(y0..y1, &(rem(&1, step) == 0))
   end

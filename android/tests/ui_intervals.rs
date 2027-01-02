@@ -201,7 +201,7 @@ fn interval_training_is_set_run_and_kept() {
     store.add_phone_result(&e2, &log2).unwrap();
     h.state_mut().open(Page::Results);
     h.run_steps(5);
-    h.get_by_label("Interval training has no level. Pick one of the heart rates.");
+    h.get_by_label("Interval training has no level. Pick another view.");
     assert!(!has(&h, "Open the progress chart"));
     h.get_by_label("♥ Average").click();
     h.run_steps(5);
@@ -229,6 +229,13 @@ fn interval_training_is_set_run_and_kept() {
     h.run_steps(5);
     h.get_by_label(&format!("{} results", beep_tests + 2));
     h.get_by_label("Levels").click();
+    h.run_steps(5);
+    h.get_by_label(&format!("{} results", store.results().len()));
+    h.get_by_label("levels completed");
+    h.get_by_label("Time").click();
+    h.run_steps(5);
+    h.get_by_label("minutes");
+    h.get_by_label("Level").click();
     h.run_steps(5);
     h.get_by_label(&format!("{} results", store.results().len() - 2));
 

@@ -198,7 +198,8 @@ defmodule Beep.HeartTest do
 
   test "the hard parts' average leaves out the warm-up and the recoveries" do
     user = user_fixture()
-    # 60 s of warm-up at 90 bpm, 60 s hard at 150, 30 s easy at 120, 30 s hard at 180.
+    # 60 s of warm-up at 90 bpm, 60 s hard at 150, 30 s easy at 120, 30 s hard at 180,
+    # stopped there or with its recovery begun.
     log =
       Enum.map_join(0..179, "\n", fn t ->
         {bpm, at} =
@@ -213,7 +214,8 @@ defmodule Beep.HeartTest do
       end)
 
     log = "start,1,0,20,i2x60x30x60\n" <> log <> "\nend,180.0,2,0,0,180,130"
-    assert Heart.hard_average(log) == 160
+    assert Heart.hard_average(log) == 150
+    assert Heart.hard_average(log <> "\n180.0,170,20,2,1,0.0") == 160
     assert Heart.hard_average("start,1,0,20") == nil
 
     put(user, 1, log: log, entry: %{"p" => "i2x60x30x60", "l" => 2, "s" => 0, "d" => 0})
@@ -222,7 +224,7 @@ defmodule Beep.HeartTest do
     results = Results.list(user.id)
     id = Results.id(user.id, Enum.find(results, &(&1.kind != hd(results).kind)).f)
     averages = Results.hard_averages(user.id, results)
-    assert Map.values(averages) == [160]
+    assert Map.values(averages) == [150]
     refute is_map_key(averages, id)
     assert Results.hard_averages(user_fixture().id, results) == %{}
   end

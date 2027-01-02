@@ -277,10 +277,12 @@ defmodule BeepWeb.GraphPage do
 
   defp none_text("level", [key]) do
     if TestType.intervals_key?(key),
-      do: "Interval training has no level. Pick one of the heart rates.",
+      do: "Interval training has no level. Pick another view.",
       else: "No results in these dates."
   end
 
-  defp none_text("level", _filter), do: "No results in these dates."
+  defp none_text(metric, _filter) when metric in ["level", "levels", "time"],
+    do: "No results in these dates."
+
   defp none_text(_metric, _filter), do: "No heart rates in these dates."
 end

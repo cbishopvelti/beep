@@ -145,7 +145,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         if count == 0 {
             let none = match metric {
-                Metric::Level if filter != [INTERVALS] => range.none_text(),
+                Metric::Level if filter == [INTERVALS] => results::none_text(metric, &filter),
+                Metric::Level | Metric::Levels | Metric::Time => range.none_text(),
                 _ => results::none_text(metric, &filter),
             };
             ui.add_sized(

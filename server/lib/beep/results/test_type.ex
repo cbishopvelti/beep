@@ -364,29 +364,59 @@ defmodule Beep.Results.TestType do
   5 run to its end is "5.9", then "5.9+1" a shuttle into the step back, and "6.0" at the end of it.
   Interval training says how many hard parts were run to their end, "4 intervals".
   """
-  def score_text(_m, l, s, {:intervals, _, _, _, _}, _distance) do
-    case max(l - 1, 0) + if(l > 0 and s > 0, do: 1, else: 0) do
+  def score_text(m, l, s, {:intervals, _, _, _, _} = p, distance) do
+    case completed(m, l, s, p, distance) do
       1 -> "1 interval"
       n -> "#{n} intervals"
     end
   end
 
-  def score_text(m, l, 0, {:alternating, p, back, pct}, distance)
-      when is_integer(m) and m > 0 and is_integer(distance) and l > 2 do
-    n = shuttles(m, p)
-    part = fn level -> back_shuttles(n, level, back, pct) end
-
-    with true <- l <= length(n),
-         before = Enum.sum(Enum.take(n, l - 1)) + Enum.sum(for i <- 2..(l - 2)//1, do: part.(i)),
-         run = div(distance, m) - before,
-         true <- run < part.(l - 1) do
-      "#{l - 1}.#{Enum.at(n, l - 2)}" <> if(run > 0, do: "+#{run}", else: "")
-    else
-      _ -> "#{l}.0"
+  def score_text(m, l, 0, {:alternating, p, _, _} = alt, distance) do
+    case in_step_back(m, l, alt, distance) do
+      nil -> "#{l}.0"
+      run -> "#{l - 1}.#{Enum.at(shuttles(m, p), l - 2)}" <> if(run > 0, do: "+#{run}", else: "")
     end
   end
 
   def score_text(_m, l, s, _p, _distance), do: "#{l}.#{s}"
+
+  # The shuttles run of the step back before level `l` by a test that scored `l.0` and stopped in
+  # it, by its distance; nil when it ran all of it, or there's none.
+  defp in_step_back(m, l, {:alternating, p, back, pct}, distance)
+       when is_integer(m) and m > 0 and is_integer(distance) and l > 2 do
+    n = shuttles(m, p)
+    part = fn level -> back_shuttles(n, level, back, pct) end
+
+    if l <= length(n) do
+      before = Enum.sum(Enum.take(n, l - 1)) + Enum.sum(for i <- 2..(l - 2)//1, do: part.(i))
+      run = div(distance, m) - before
+      if run < part.(l - 1), do: run
+    end
+  end
+
+  defp in_step_back(_m, _l, _p, _distance), do: nil
+
+  @doc """
+  How many levels a test that scored `l.s` ran to their end (the phone's `Entry::levels_done`), each
+  step back of alternating levels one too (`distance` says whether it stopped in one); in interval
+  training, how many hard parts.
+  """
+  def completed(_m, l, s, {:intervals, _, _, _, _}, _distance),
+    do: max(l - 1, 0) + if(l > 0 and s > 0, do: 1, else: 0)
+
+  def completed(m, l, s, p, distance) do
+    n = shuttles(m, p)
+    whole = if l >= 1 and s > 0 and s >= Enum.at(n, l - 1, s + 1), do: 1, else: 0
+    min(max(l - 1, 0), length(n)) + whole + step_backs(m, l, s, p, length(n), distance)
+  end
+
+  # The steps back run to their end: one after each level from 2 to the last but one.
+  defp step_backs(m, l, s, {:alternating, _, _, _} = p, last, distance) do
+    stopped = s == 0 and in_step_back(m, l, p, distance) != nil
+    max(min(l - 1, last - 1) - 1 - if(stopped, do: 1, else: 0), 0)
+  end
+
+  defp step_backs(_m, _l, _s, _p, _last, _distance), do: 0
 
   # The step back after `level` (`tables::Alt::shuttles`): to the nearest shuttle, a half up.
   defp back_shuttles(n, level, back, pct),

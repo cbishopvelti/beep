@@ -876,14 +876,22 @@ pub fn level_rows(log: &Log, min_confidence: f64) -> Vec<LevelRow> {
 }
 
 /// The average heart rate over interval training's hard parts alone, bpm:
-/// without the warm-up before them and the recoveries. Every reading above
+/// without the warm-up before them and the recoveries, nor the last when it
+/// was stopped before its end, unless it's all there is: its heart rate was
+/// still climbing. Every reading above
 /// 0 counts, as in the watch's average of the whole session. `None` for a
 /// beep test, and with no readings.
 pub fn hard_average(log: &Log) -> Option<u32> {
+    // (A hard part is over once its recovery began.)
+    let over = log.samples.iter().filter(|s| s.shuttle > 0.0);
+    let over = over.map(|s| s.level).fold(0.0, f64::max);
+    let to = if over > 0.0 { over } else { f64::INFINITY };
     let hrs: Vec<f64> = log
         .samples
         .iter()
-        .filter(|s| log.intervals() && s.level >= 1.0 && s.shuttle == 0.0 && hr_in(s, 0.0))
+        .filter(|s| {
+            log.intervals() && (1.0..=to).contains(&s.level) && s.shuttle == 0.0 && hr_in(s, 0.0)
+        })
         .map(|s| s.bpm)
         .collect();
     (!hrs.is_empty()).then(|| js_round(avg_max(&hrs).0) as u32)
@@ -920,6 +928,31 @@ pub fn hr_series(log: &Log, min_confidence: f64) -> Vec<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hard_average_leaves_out_one_stopped_before_its_end() {
+        let log = |to: u32| {
+            let mut text = "start,1000,0,20,i2x60x30x60\n".to_string();
+            for t in 0..to {
+                let (bpm, at) = match t {
+                    0..60 => (90, "0,0"),
+                    60..120 => (150, "1,0"),
+                    120..150 => (120, "1,1"),
+                    150..210 => (170, "2,0"),
+                    _ => (130, "2,1"),
+                };
+                text.push_str(&format!("{t}.0,{bpm},20,{at},0.0\n"));
+            }
+            parse(&text)
+        };
+        assert_eq!(hard_average(&log(50)), None);
+        // Nothing but one cut short.
+        assert_eq!(hard_average(&log(80)), Some(150));
+        assert_eq!(hard_average(&log(140)), Some(150));
+        // The second, cut short, and then run to its end.
+        assert_eq!(hard_average(&log(200)), Some(150));
+        assert_eq!(hard_average(&log(220)), Some(160));
+    }
 
     #[test]
     // The ties below are written out exactly: that they're ties is the point.

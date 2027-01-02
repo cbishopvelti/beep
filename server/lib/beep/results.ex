@@ -135,7 +135,8 @@ defmodule Beep.Results do
   score the test recorded, when it was edited, else nil), course (m), speeds, distance (m),
   duration (s), max, avg (bpm, nil for none), note, on_phone, treadmill, late, kind (its test
   type, `Beep.Results.TestType.of/1`), type (that as text, `Beep.Results.TestType.key/1`) and
-  level (where its score is in levels, for the graph)}`.
+  level (where its score is in levels) and completed (how many levels or intervals were run to
+  their end), for the graph}`.
   """
   def summary(%Result{} = r) do
     e =
@@ -174,7 +175,9 @@ defmodule Beep.Results do
       late: positive(e["late"]),
       kind: type,
       type: TestType.key(type),
-      level: TestType.level_position(m, level, shuttle, p)
+      level: TestType.level_position(m, level, shuttle, p),
+      # (An edited score is of whole levels.)
+      completed: TestType.completed(m, level, shuttle, p, if(edited, do: nil, else: e["d"]))
     }
   end
 

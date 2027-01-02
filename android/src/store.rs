@@ -204,6 +204,23 @@ impl Entry {
         }))
     }
 
+    /// How many levels were run to their end, each step back of alternating
+    /// levels one too; in interval training, how many intervals.
+    pub fn levels_done(&self) -> u32 {
+        if let Some(n) = self.intervals_done() {
+            return n;
+        }
+        let run = self.point().total(self.m, self.p);
+        let mut end = 0;
+        tables::stages(self.m, self.p)
+            .iter()
+            .take_while(|s| {
+                end += s.shuttles;
+                end <= run
+            })
+            .count() as u32
+    }
+
     /// Shuttles completed in all (`crate::tables::total_shuttles`).
     pub fn total_shuttles(&self) -> u32 {
         crate::tables::total_shuttles(self.m, self.l, self.s, self.p)
@@ -2419,6 +2436,36 @@ mod tests {
                 listed: vec!["beeptest.1.csv".into()]
             }
         );
+    }
+
+    /// The server's `TestType.completed` has the same.
+    #[test]
+    fn levels_done_count_each_step_back_run() {
+        let done = |shuttles: u32, l, s, p: &str| {
+            Entry {
+                f: "beeptest.1.csv".into(),
+                t: 1000,
+                m: 20,
+                p: Prog::parse_text(p).unwrap(),
+                l,
+                s,
+                d: shuttles * 20,
+                dur: 60,
+                max: 0,
+                avg: 0,
+                late: None,
+                tm: 0,
+            }
+            .levels_done()
+        };
+        assert_eq!(done(40, 5, 0, "a2x50:0"), 6);
+        assert_eq!(done(43, 5, 0, "a2x50:0"), 6);
+        assert_eq!(done(44, 5, 0, "a2x50:0"), 7);
+        assert_eq!(done(45, 5, 1, "a2x50:0"), 7);
+        assert_eq!(done(7, 2, 0, "a2x50:0"), 1);
+        assert_eq!(done(32, 5, 0, "0"), 4);
+        assert_eq!(done(3, 1, 3, "0"), 0);
+        assert_eq!(done(0, 5, 1, "i4x240x180x600"), 5);
     }
 
     /// `watch.json` from before it had how long a step back the watch takes.
