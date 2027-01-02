@@ -1199,6 +1199,7 @@ fn graph(
             s.t.max(GRAPH_MIN_S),
             GRAPH_H,
             &color,
+            &[],
         );
     });
 }

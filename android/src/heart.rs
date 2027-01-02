@@ -105,6 +105,15 @@ impl Heart {
         }
         Some((bpm / max * 100.0).clamp(0.0, 999.0))
     }
+
+    /// Where each zone begins, bpm: zone 1's, zone 2's... zone 5's. Half a
+    /// percent under [`ZONE_FROM`]'s, as [`Heart::percent`] is rounded, so a
+    /// rate over one is in the zone the rest of the app says it is. `None`
+    /// with no maximum.
+    pub fn zone_starts(&self) -> Option<[f64; 5]> {
+        let max = f64::from(self.max.filter(|&m| m > 0)?);
+        Some(ZONE_FROM.map(|from| max * (f64::from(from) - 0.5) / 100.0))
+    }
 }
 
 /// The percentage each zone begins at: zone 1's, zone 2's... zone 5's.
@@ -381,6 +390,14 @@ mod tests {
             max: Some(185),
         };
         assert_eq!(h35.percent(147).map(|p| (p, zone(p))), Some((79, 3)));
+        // Each zone starts between the last whole rate in the one before
+        // and its own first.
+        for (i, from) in h35.zone_starts().unwrap().into_iter().enumerate() {
+            let zone_of = |bpm: f64| zone(h35.percent(bpm as u32).unwrap());
+            assert_eq!(zone_of(from.floor()), i as u8, "{from}");
+            assert_eq!(zone_of(from.ceil()), i as u8 + 1, "{from}");
+        }
+        assert_eq!(Heart::default().zone_starts(), None);
         // Each zone from its own percentage ([`ZONE_FROM`]), none below
         // the first.
         for (i, from) in ZONE_FROM.into_iter().enumerate() {

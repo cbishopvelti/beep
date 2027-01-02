@@ -300,7 +300,8 @@ sync with the watch:
   watch.
 * It carries Beep Test for the watch, and can put it there or bring it up to date (the
   **Watch** page), so the App Loader isn't needed for that.
-* Each result has a heart rate chart with the levels marked, a table with a row per level,
+* Each result has a heart rate chart with the levels marked and, with your maximum heart rate in
+  Settings, a dotted line where each heart rate zone begins, a table with a row per level,
   and **Share TCX** and **Share CSV** (to Strava, Garmin Connect, a mail, ...), with the same
   option to leave out low-confidence readings as the download page.
 * A result's score can be corrected (below).
