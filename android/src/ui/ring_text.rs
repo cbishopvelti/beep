@@ -155,14 +155,25 @@ pub fn font_size(w: f32) -> Option<f32> {
 /// time a level is run, in that order (`tables::stages`): level 1, level 2,
 /// a step back, level 3, a step back... A step back's is as much shorter
 /// (or longer) as it runs of its level, but never under [`BACK_LEAST`].
+///
+/// Interval training's rings have a segment for each part (`parts`), as long
+/// as it takes: the warm-up, then a hard part, its recovery, a hard part...
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Segments {
     pub n: u32,
     pub gap: f32,
     pub alt: Option<Alt>,
-    /// Of an interval's two parts ([`Segments::parts`]), how much of the
-    /// ring the first is.
-    pub hard: Option<f32>,
+    /// How long interval training's parts are ([`Segments::parts`]).
+    pub parts: Option<Parts>,
+}
+
+/// How long the parts of interval training are, s: the warm-up before the
+/// first (0 with none on the ring), the hard parts and the recoveries.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Parts {
+    warm: f32,
+    work: f32,
+    rest: f32,
 }
 
 /// The shortest a step back's segment is, of a level's: its number still
@@ -177,17 +188,31 @@ impl Segments {
             n,
             gap: (gap_px / (r * TAU)).min(0.3 / n as f32),
             alt: None,
-            hard: None,
+            parts: None,
         }
     }
 
-    /// An interval's ring: its hard part and its recovery, each as long as
-    /// it takes.
-    pub fn parts(iv: Intervals, r: f32, gap_px: f32) -> Segments {
-        Segments {
-            hard: Some(f32::from(iv.work) / iv.each() as f32),
-            ..Segments::new(2, r, gap_px)
-        }
+    /// `n` intervals' parts, the warm-up before them with `warm`: each hard
+    /// part and each recovery divided off (Chris, 2 Jan), as long as it
+    /// takes.
+    pub fn parts(iv: Intervals, warm: bool, n: u32, r: f32, gap_px: f32) -> Segments {
+        let parts = Parts {
+            warm: if warm { iv.warm.into() } else { 0.0 },
+            work: iv.work.into(),
+            rest: iv.rest.into(),
+        };
+        let mut seg = Segments {
+            n: 2 * n + u32::from(parts.warm > 0.0),
+            gap: 0.0,
+            alt: None,
+            parts: Some(parts),
+        };
+        let least = [parts.warm, parts.work, parts.rest]
+            .into_iter()
+            .filter(|&s| s > 0.0)
+            .fold(f32::INFINITY, f32::min);
+        seg.gap = (gap_px / (r * TAU)).min(0.3 * least / seg.units(seg.n));
+        seg
     }
 
     /// The whole test's ring of `levels` levels alternating as `alt`, to the
@@ -197,7 +222,7 @@ impl Segments {
             n: 0,
             gap: 0.0,
             alt: Some(alt),
-            hard: None,
+            parts: None,
         };
         seg.n = seg.of_level(levels) + 1 + u32::from(past && levels > 1);
         let least = seg.back_share().min(1.0) / seg.units(seg.n);
@@ -211,10 +236,15 @@ impl Segments {
             .map_or(1.0, |a| (f32::from(a.pct) / 100.0).max(BACK_LEAST))
     }
 
-    /// How long the first `k` segments are, in levels.
+    /// How long the first `k` segments are, in levels (interval training's
+    /// parts in seconds).
     fn units(self, k: u32) -> f32 {
-        if let Some(hard) = self.hard {
-            return [0.0, 2.0 * hard][k.min(1) as usize].max(k.saturating_sub(1) as f32 * 2.0);
+        if let Some(Parts { warm, work, rest }) = self.parts {
+            let (first, k) = match k.checked_sub(1) {
+                Some(after) if warm > 0.0 => (warm, after),
+                _ => (0.0, k),
+            };
+            return first + (k / 2) as f32 * (work + rest) + (k % 2) as f32 * work;
         }
         if self.alt.is_none() {
             return k as f32;
@@ -234,8 +264,15 @@ impl Segments {
     }
 
     /// The number of segment `i`: its place, or with alternating levels the
-    /// level it is.
+    /// level it is. In interval training the interval's, on its hard part; 0
+    /// for none, on the others.
     pub fn number(self, i: u32) -> u32 {
+        if let Some(parts) = self.parts {
+            return match i.checked_sub(u32::from(parts.warm > 0.0)) {
+                Some(i) if i.is_multiple_of(2) => i / 2 + 1,
+                _ => 0,
+            };
+        }
         match self.alt {
             Some(alt) if i >= 2 && i.is_multiple_of(2) => alt.level(i / 2 + 1),
             Some(_) if i > 0 => (i + 3) / 2,
@@ -912,7 +949,7 @@ pub fn numbers(ring: Ring, font: &Measure<'_>, taken: &[(f32, f32)]) -> Vec<Numb
     let pad = NUMBER_PAD * size / per_turn;
     (0..ring.seg.n)
         .filter_map(|i| {
-            let n = ring.seg.number(i);
+            let n = Some(ring.seg.number(i)).filter(|&n| n > 0)?;
             let text = n.to_string();
             let edges = (font.edges)(&text);
             let width = edges.last().copied().unwrap_or(0.0) / per_turn;

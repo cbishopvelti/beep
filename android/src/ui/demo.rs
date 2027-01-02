@@ -95,14 +95,17 @@ impl Noise {
 /// A believable heart rate `t` seconds into interval training `iv`, by a
 /// maximum of `max`: it climbs over a hard part's first minute and a half to
 /// about 92% of it, a little higher each interval, and drops over the
-/// recovery to about 70%.
+/// recovery to about 70%. (The warm-up before them brings it there.)
 pub fn interval_bpm(iv: tables::Intervals, max: u32, t: f64) -> f64 {
     let max = f64::from(max);
     let (work, each) = (f64::from(iv.work), f64::from(iv.each()));
     let (mut bpm, mut at) = (max * 0.5, 0.0);
+    let warm = f64::from(iv.warm);
     while at < t {
-        let k = (at / each).floor();
-        let (want, tau) = if at - k * each < work {
+        let k = ((at - warm) / each).floor();
+        let (want, tau) = if at < warm {
+            (max * (0.6 + 0.1 * at / warm), 60.0)
+        } else if at - warm - k * each < work {
             (max * (0.915 + 0.006 * k.min(4.0)), 42.0)
         } else {
             (max * (0.67 + 0.01 * k.min(4.0)), 50.0)

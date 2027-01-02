@@ -291,9 +291,11 @@ impl Alt {
 /// everything a beep test does as one whose levels are the intervals, each
 /// of two "shuttles" as long as they say: 0 is the hard part, 1 the
 /// recovery. It isn't over at the last one planned: another follows, and
-/// another, until it's stopped ([`Intervals::most`] at the latest).
+/// another, until it's stopped ([`Intervals::most`] at the latest). A
+/// warm-up before the first is level 0, of one "shuttle".
 ///
-/// As text and JSON it's `"i<sets>x<work>x<rest>"`, `"i4x240x180"`
+/// As text and JSON it's `"i<sets>x<work>x<rest>"`, `"i4x240x180"`, and
+/// with a warm-up its length after that, `"i4x240x180x600"`
 /// (`lib.js` `parseI`); a watch app has it from 0.0.37 (its `state` says
 /// `iv` `"1"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -304,15 +306,18 @@ pub struct Intervals {
     pub work: u16,
     /// How long the recovery after it is, s.
     pub rest: u16,
+    /// How long the warm-up before the first is, s; 0 for none.
+    pub warm: u16,
 }
 
 impl Default for Intervals {
-    /// 4 x 4 minutes, with 3 minutes between.
+    /// 4 x 4 minutes, with 3 minutes between, after a 10 minute warm-up.
     fn default() -> Intervals {
         Intervals {
             sets: 4,
             work: 240,
             rest: 180,
+            warm: 600,
         }
     }
 }
@@ -321,16 +326,35 @@ impl Intervals {
     pub const SETS: (u8, u8) = (1, 20);
     pub const WORK: (u16, u16) = (30, 1200);
     pub const REST: (u16, u16) = (30, 600);
+    /// (Or none, 0.)
+    pub const WARM: (u16, u16) = (60, 1800);
     /// The longest session, planned or not, s.
     pub const LONGEST: u32 = 3 * 3600;
 
-    /// `None` out of range, or for a session over [`Intervals::LONGEST`].
+    /// With no warm-up. `None` out of range, or for a session over
+    /// [`Intervals::LONGEST`].
     pub fn new(sets: u8, work: u16, rest: u16) -> Option<Intervals> {
-        let iv = Intervals { sets, work, rest };
+        let iv = Intervals {
+            sets,
+            work,
+            rest,
+            warm: 0,
+        };
+        iv.with_warm(0)
+    }
+
+    /// The same after a warm-up of `warm` s (0 for none); `None` as
+    /// [`Intervals::new`].
+    pub fn with_warm(self, warm: u16) -> Option<Intervals> {
+        let iv = Intervals { warm, ..self };
+        let Intervals {
+            sets, work, rest, ..
+        } = iv;
         let ok = (Intervals::SETS.0..=Intervals::SETS.1).contains(&sets)
             && (Intervals::WORK.0..=Intervals::WORK.1).contains(&work)
             && (Intervals::REST.0..=Intervals::REST.1).contains(&rest)
-            && u32::from(sets) * iv.each() <= Intervals::LONGEST;
+            && (warm == 0 || (Intervals::WARM.0..=Intervals::WARM.1).contains(&warm))
+            && iv.planned() <= Intervals::LONGEST;
         ok.then_some(iv)
     }
 
@@ -339,19 +363,29 @@ impl Intervals {
         u32::from(self.work) + u32::from(self.rest)
     }
 
-    /// The most it goes on to (99 at most).
-    pub fn most(self) -> u32 {
-        (Intervals::LONGEST / self.each().max(1)).min(99)
+    /// The warm-up and the intervals planned, s.
+    pub fn planned(self) -> u32 {
+        u32::from(self.warm) + u32::from(self.sets) * self.each()
     }
 
-    /// How long the hard part (0) or the recovery (1) is, s.
+    /// The most it goes on to (99 at most).
+    pub fn most(self) -> u32 {
+        let left = Intervals::LONGEST.saturating_sub(self.warm.into());
+        (left / self.each().max(1)).min(99)
+    }
+
+    /// How long the hard part (0) or the recovery (1) of an interval is, s.
     pub fn part(self, shuttle: u32) -> u16 {
         if shuttle == 0 { self.work } else { self.rest }
     }
 
-    /// `"i4x240x180"`.
+    /// `"i4x240x180"`, `"i4x240x180x600"`.
     pub fn text(self) -> String {
-        format!("i{}x{}x{}", self.sets, self.work, self.rest)
+        let warm = match self.warm {
+            0 => String::new(),
+            s => format!("x{s}"),
+        };
+        format!("i{}x{}x{}{warm}", self.sets, self.work, self.rest)
     }
 
     /// Reads [`Intervals::text`], only as it writes it.
@@ -362,14 +396,20 @@ impl Intervals {
             n.next()?.parse().ok()?,
             n.next()?.parse().ok()?,
         )?;
+        let iv = iv.with_warm(n.next().map_or(Ok(0), str::parse).ok()?)?;
         (iv.text() == s).then_some(iv)
     }
 
-    /// "4 × 4:00 hard, 3:00 recovery".
+    /// "4 × 4:00 hard, 3:00 recovery", and with a warm-up ", 10:00
+    /// warm-up".
     pub fn words(self) -> String {
         let t = |s: u16| format!("{}:{:02}", s / 60, s % 60);
+        let warm = match self.warm {
+            0 => String::new(),
+            s => format!(", {} warm-up", t(s)),
+        };
         format!(
-            "{} × {} hard, {} recovery",
+            "{} × {} hard, {} recovery{warm}",
             self.sets,
             t(self.work),
             t(self.rest)
@@ -657,7 +697,7 @@ impl Prog {
         }
     }
 
-    /// How the watch's Speeds menu says it: a preset's first two speeds,
+    /// How the watch's Mode menu says it: a preset's first two speeds,
     /// "8, 8.5"; the police test, "Police 15m"; custom speeds as their
     /// start and increase, "8.5 +0.25"; a table, "Table"; alternating
     /// levels, their speeds.
@@ -1123,9 +1163,11 @@ pub fn shuttle_time(m: u32, level: u32, p: Prog) -> f64 {
 }
 
 /// How long shuttle `shuttle` (0 up) of `level` takes: every one of a
-/// level's the same, but for an interval's hard part and its recovery.
+/// level's the same, but for an interval's hard part and its recovery (and
+/// level 0, the warm-up before them).
 pub fn time_of(m: u32, level: u32, shuttle: u32, p: Prog) -> f64 {
     match p.intervals() {
+        Some(iv) if level == 0 => f64::from(iv.warm),
         Some(iv) => f64::from(iv.part(shuttle)),
         None => shuttle_time(m, level, p),
     }
@@ -1209,11 +1251,19 @@ pub struct Stage {
 
 /// The levels of a test on an `m` metre course in progression `p` in the
 /// order they're run: 1, 2, 3... each once, or with alternating levels
-/// ([`Alt`]) the steps back between them (`lib.js` `table`'s `q`).
+/// ([`Alt`]) the steps back between them (`lib.js` `table`'s `q`); before
+/// intervals their warm-up, level 0.
 pub fn stages(m: u32, p: Prog) -> Vec<Stage> {
     let tab = shuttles(course_for(m, p), p);
     let last = tab.len() as u32;
     let mut out = Vec::with_capacity(2 * tab.len());
+    if p.intervals().is_some_and(|iv| iv.warm > 0) {
+        out.push(Stage {
+            level: 0,
+            shuttles: 1,
+            back_from: None,
+        });
+    }
     for (level, &shuttles) in (1..).zip(&tab) {
         out.push(Stage {
             level,
@@ -1282,7 +1332,8 @@ fn sum_until(m: u32, p: Prog, is: impl Fn(&Stage) -> bool) -> f64 {
 /// Where a test is `t` seconds after its start: `lib.js` `position(m, t, p)`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Position {
-    /// The level being run (1 up; the last level once `done`).
+    /// The level being run (1 up, or 0 in the warm-up before intervals; the
+    /// last level once `done`).
     pub level: u32,
     /// Shuttles completed in that level.
     pub shuttle: u32,
@@ -1388,7 +1439,8 @@ pub fn boundaries(m: u32, p: Prog) -> Vec<Boundary> {
 pub struct Boundary {
     /// Seconds after the start.
     pub t: f64,
-    /// The level the shuttle is in; 0 for the end of the test.
+    /// The level the shuttle is in; 0 for the end of the test
+    /// ([`Boundary::is_end`]), and for the warm-up before intervals.
     pub level: u32,
     /// The first shuttle of its level.
     pub first: bool,
@@ -1396,6 +1448,13 @@ pub struct Boundary {
     pub stage: usize,
     /// It's in a step back of alternating levels.
     pub back: bool,
+}
+
+impl Boundary {
+    /// The end of the test, not a shuttle's start.
+    pub fn is_end(&self) -> bool {
+        self.level == 0 && !self.first
+    }
 }
 
 /// How long a whole test lasts, seconds: when the last level ends.
@@ -1755,7 +1814,7 @@ mod tests {
 
     #[test]
     fn intervals_are_levels_of_two_unequal_shuttles() {
-        let p = Prog::Intervals(Intervals::default());
+        let p = Prog::Intervals(Intervals::new(4, 240, 180).unwrap());
         assert_eq!(
             (p.text().as_str(), p),
             ("i4x240x180", Prog::parse_text("i4x240x180").unwrap())
@@ -1785,6 +1844,38 @@ mod tests {
         assert_eq!(Intervals::new(20, 480, 180), None);
         let can = |iv| Can { iv, ..can(true, 6) };
         assert!(watch_takes(20, p, can(true)) && !watch_takes(20, p, can(false)));
+    }
+
+    /// A warm-up is level 0, before the first interval, and scores nothing.
+    #[test]
+    fn a_warm_up_is_level_0() {
+        let iv = Intervals::default();
+        let p = Prog::Intervals(iv);
+        assert_eq!(p.text(), "i4x240x180x600");
+        assert_eq!(Prog::from_json(&p.json()), Some(p));
+        assert_eq!(
+            speeds_text(p),
+            "4 × 4:00 hard, 3:00 recovery, 10:00 warm-up"
+        );
+        assert_eq!((iv.planned(), levels(p)), (600 + 4 * 420, 24));
+        let at = |t| {
+            let b = position(20, t, p);
+            (b.level, b.shuttle, b.total, b.next_at, b.of, b.next)
+        };
+        assert_eq!(at(0.0), (0, 0, 0, 600.0, 1, Some(1)));
+        assert_eq!(at(600.0), (1, 0, 1, 840.0, 2, Some(2)));
+        assert_eq!(at(1021.0), (2, 0, 3, 1260.0, 2, Some(3)));
+        assert_eq!(
+            (level_start(20, 1, p), test_length(20, p)),
+            (600.0, 600.0 + 24.0 * 420.0)
+        );
+        // Its start isn't the end, which has level 0 too.
+        let b = boundaries(20, p);
+        assert!(b[0].level == 0 && b[0].first && !b[0].is_end());
+        assert!(b.last().unwrap().is_end() && b[1].t == 600.0);
+        assert_eq!(result(20, &position(20, 700.0, p), p), Score::default());
+        assert_eq!([0, 1800].map(|s| iv.with_warm(s).is_some()), [true, true]);
+        assert_eq!([30, 1860].map(|s| iv.with_warm(s)), [None, None]);
     }
 
     /// What `lib.js` gives, worked out with node from its tables

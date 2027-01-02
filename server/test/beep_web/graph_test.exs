@@ -99,6 +99,35 @@ defmodule BeepWeb.GraphTest do
     assert [%{ids: ["b"], slices: [], color: "#1b7f2a"}] = chart.dots
   end
 
+  test "by a heart rate: every type that has one, interval training too, up in tens of bpm" do
+    session = %{"m" => 20, "p" => "i4x240x180x600"}
+
+    results = [
+      Map.merge(result("a", 20, 7), %{avg: 168, max: 190}),
+      Map.merge(result("b", 10, 4, session), %{avg: 151, max: 184}),
+      # None read.
+      Map.merge(result("c", 2, 8), %{avg: nil, max: nil})
+    ]
+
+    at = fn metric, hard ->
+      for r <- Graph.by(results, metric, hard), do: {r.id, r.value}
+    end
+
+    assert at.("level", %{}) == [{"a", 7.0}, {"c", 8.0}]
+    assert at.("average", %{}) == [{"a", 168}, {"b", 151}]
+    assert at.("max", %{}) == [{"a", 190}, {"b", 184}]
+    # A beep test's hard part is all of it; a session whose log isn't here has none.
+    assert at.("hard", %{"b" => 171}) == [{"a", 168}, {"b", 171}]
+    assert at.("hard", %{}) == [{"a", 168}]
+
+    chart = Graph.build(results, [], nil, "average")
+    assert ids(chart) == [["a"], ["b"]]
+    assert Enum.map(chart.y_ticks, & &1.label) == ~w(140 150 160 170 180)
+    assert List.last(chart.dots).color == "#8b8f98"
+    assert List.last(chart.dots).title =~ ~r/^151 bpm · .* · Intervals$/
+    assert Graph.build([], [], nil, "max").count == 0
+  end
+
   test "From and To are whole days, either way round, either left open" do
     {a, b} = Graph.window("custom", "2025-12-01", "2025-12-03", @now)
     assert b - a == 3 * @day - 1

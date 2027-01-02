@@ -10,7 +10,7 @@ the end of each shuttle and three times at each new level, and shows your level,
 shuttle, a green bar for the shuttle (it fills over one shuttle and empties over the next, full or
 empty at each buzz) and a blue one for the level, your heart rate and the target speed in
 km/h side by side, and the distance so far.
-Press the button for a menu: before a test it has the course, speeds, GPS speed and past
+Press the button for a menu: before a test it has the course, mode, GPS speed and past
 results; during a test **Back to test**, **Stop & save** and **Cancel test**, and while it's
 paused from the phone app **Resume** and **Rejoin**.
 
@@ -29,7 +29,7 @@ show under **Connect** (disconnect it in Gadgetbridge, or turn off the
 
 1. Mark out two lines 20 m or 15 m apart.
 2. Open **Beep Test**. To change the course, press the button and pick **Course**
-   (20m or 15m), and **Speeds** for the speed progression (both are remembered; the
+   (20m or 15m), and **Mode** for the speeds, or intervals (both are remembered; the
    start screen shows them). Tap the screen to start (or choose **Start test**
    in the menu). You get a 3 second countdown, a short buzz each second (**Countdown** in the
    menu, or in the phone app's Settings, makes it 1 to 60 seconds; press the button
@@ -168,11 +168,13 @@ tests on the same course and speeds that alternate the same way, with a filter c
 ### Interval training
 
 Hard parts and recoveries by the clock, rather than a beep test: 4 × 4 minutes hard with 3 minutes of
-recovery after each at first, for training between tests. It sets no speed or incline: run
-each part at whatever brings your heart rate to where it should be. Turn on **Interval training** in the
-phone app's Settings, or **Intervals** in the watch's menu (from watch app 0.0.37). How they go is set on the phone:
+recovery after each at first, and 10 minutes of warm-up before them, for training between tests. It sets no
+speed or incline: run each part at whatever brings your heart rate to where it should be. Pick **Intervals**
+as the **Mode**, in the phone app's Settings or the watch's menu (from watch app 0.0.37). How they go is set
+on the phone:
 
-* **Intervals**: 1 to 20. Past the last one planned it goes on to another by itself, and another,
+* **Warm-up**: 1 to 30 minutes, or none. It's for getting up to about 70% of your maximum heart rate.
+* **How many**: 1 to 20. Past the last one planned it goes on to another by itself, and another,
   until you press **Pause** and then **Finish** (three hours at the longest).
 * **Hard part** (30 seconds to 20 minutes) and **Recovery** (30 seconds to 10 minutes), half a
   minute a step.
@@ -186,10 +188,24 @@ The beeps are a level's as each hard part starts and a shuttle's as each recover
 turn for, so Auto stop and Treadmill don't apply.
 
 On the phone's Test page the outer ring is the interval, its hard part and its recovery each as long
-as it takes, and the inner one the session, a segment an interval. An interval counts once its
+as it takes, with the warm-up before the first, and the inner one the session, a segment for the warm-up and
+each hard part and recovery. An interval counts once its
 hard part is run to the end. The result has how many were run ("5 intervals"), and its page the
 average, highest and lowest heart rate of each hard part and recovery. It has no level, so it's never a personal best
-and isn't on the progress chart, here or on the website; its filter chip is "Intervals".
+and isn't on the progress chart by level, but it's there by heart rate; its filter chip is "Intervals".
+
+### Heart rate on the progress chart
+
+The progress chart on the phone (on Results, and on its own page when you tap it) and the website's **Graph**
+go up by what you pick above them, for every type of test:
+
+* **Level**: the score. Interval training has none.
+* **♥ Average**: the average heart rate of all of it, the warm-up and recoveries of interval training too.
+* **♥ Hard part**: the average over interval training's hard parts alone. A beep test is hard all the way, so
+  it's that test's own average. It comes from the heart rate log, so a session is there once its log is.
+* **♥ Max**: the highest heart rate.
+
+Results with no heart rate are left out of those three.
 
 ### Buttons and swipes
 
@@ -214,11 +230,11 @@ button press may only wake it: press again for the menu.
 
 ## Courses and timings
 
-**Speeds** in the menu picks one of four progressions, or the UK police test
+**Mode** in the menu picks one of four progressions, or the UK police test
 ([below](#the-uk-police-15-m-test)), in this order. Each progression has 21 levels, and after
 level 2 every level adds 0.5 km/h:
 
-| Speeds | Levels 1, 2, 3... | Level 21 | |
+| Mode | Levels 1, 2, 3... | Level 21 | |
 |---|---|---|---|
 | **8, 9** (default) | 8.0, 9.0, 9.5... km/h | 18.5 km/h | The standard beep test |
 | **8, 8.5** | 8.0, 8.5, 9.0... km/h | 18.0 km/h | Léger & Lambert's original 1982 test |
@@ -249,16 +265,16 @@ table throughout. The table is in one place on each side:
 `POLICE_T` in `lib.js` and `POLICE_TABLE` in `android/src/tables.rs` (and
 `tests/fixtures/tables.json`, which checks they agree).
 
-The printed times are kept as a choice: **Police doc** in the watch's Speeds (after **UK
+The printed times are kept as a choice: **Police doc** in the watch's Mode (after **UK
 police**), or the switch **Printed times for levels 1 to 5, not the recording's** under the
-phone's Speeds when the police test is chosen. It runs levels 1 to 5 on 6.9, 6.4, 6.1, 5.6 and
+phone's Mode when the police test is chosen. It runs levels 1 to 5 on 6.9, 6.4, 6.1, 5.6 and
 5.5 s and the rest on the recording's times, with the same shuttles (`p` 5, `POLICE_DOC`; 5.4
 comes at 215.1 s, 3:35). Results on it are kept apart from the recording's, as "UK police
 (printed)". A watch app before 0.0.24 doesn't know it: the phone keeps the choice and says so.
 
 **Other courses and custom speeds** are set in the phone app's Settings: any course from
 5 to 50 m, and speeds that start at a given km/h and go up by the same amount every level
-(8.5 km/h then 0.25 more a level, say). The watch's **Course** and **Speeds** then offer them
+(8.5 km/h then 0.25 more a level, say). The watch's **Course** and **Mode** then offer them
 too, after the standard ones (as `18m` and `8.5 +0.25`). On those, as on any course other
 than 20 m and 15 m with the default speeds, each level has the fewest shuttles that take
 over a minute. With custom speeds the phone's Levels table can be changed level by level
@@ -267,10 +283,10 @@ that makes a table of your own, and every later level starts that much later. A 
 up to 25 km/h, so with custom speeds that pass it the levels past it are dimmed and a change
 keeps only the levels before them.
 
-**Custom tables** are made in the phone app too, from its Levels with Speeds on Custom: each
+**Custom tables** are made in the phone app too, from its Levels with Mode on Custom: each
 level's own speed and number of shuttles, from 1 to 21 levels (1 to 99 shuttles a level, 3 to
 25 km/h), on any course. The watch runs the table as it is, level by level, and the test ends
-after its last level. **Speeds** offers the last table the phone set as **Table**, after the
+after its last level. **Mode** offers the last table the phone set as **Table**, after the
 others; the start, countdown and result screens say "Custom table" (the running screen shows
 each level's km/h), and Results lists such a
 result as `table` (where it would give the course), as short as a police one. Tables are made
@@ -493,8 +509,7 @@ corrected on the phone only; the watch shows them.
 
 **Settings**, under **Beep test**:
 
-* **Distance**: 20 m, 15 m, or **Other**, any length from 5 to 50 m with **-** and **+**.
-* **Speeds**: the four on the watch, in order of speed (8, 9; 8, 8.5; 8.5, 9; 8.5, 9.5 km/h
+* **Mode**: the four on the watch, in order of speed (8, 9; 8, 8.5; 8.5, 9; 8.5, 9.5 km/h
   for the first two levels), **UK police (15 m)** ([the police test](#the-uk-police-15-m-test)), or **Custom**: the
   starting speed (4 to 14 km/h) and how much faster each level gets (0 to 2 km/h). Under them,
   what these give in a line ("21 levels, 8.5 to 18.5 km/h, 22 min"), and **Levels**, which
@@ -508,8 +523,13 @@ corrected on the phone only; the watch shows them.
   go back to a start and an increase. The police test fixes Distance at 15 m (shown, not a choice, with why);
   a switch under it picks the College's printed times for levels 1 to 5 over the recording's
   ([above](#the-uk-police-15-m-test)); its line says the 5.4 standard too, and its Levels marks it, with a word on where levels 6
-  and up come from. Other Speeds free Distance again. The Test page has the same Levels button
+  and up come from. Other modes free Distance again. The Test page has the same Levels button
   beside the test it's about to run.
+  Last is **Intervals**: hard parts and recoveries in place of a beep test
+  ([Interval training](#interval-training)), with the heart rates that gives. Only what it uses shows while it's
+  on. It needs Beep Test 0.0.37 on a watch, and says so on an older one, which leaves it to the phone
+  alone (with no heart rate).
+* **Distance**: 20 m, 15 m, or **Other**, any length from 5 to 50 m with **-** and **+**.
 * **Record GPS speed on the watch**, and **Beep on the phone**.
 * **Auto stop**: the watch stops a test after so many beeps in a row you're late to turn for
   (**Off**, or 1 to 5 late, with **-** and **+**; 2 at first): [Auto stop](#auto-stop-turn-detection).
@@ -517,10 +537,6 @@ corrected on the phone only; the watch shows them.
   whole test** counts them whether in a row or not (both need Beep Test 0.0.17 on a watch).
   With a watch it needs Beep Test 0.0.15 there, and says so on an older one; a test on the
   phone alone uses the phone's own sensors.
-* **Interval training**: hard parts and recoveries in place of a beep test
-  ([Interval training](#interval-training)), with the heart rates that gives. Only what it uses shows while it's
-  on. It needs Beep Test 0.0.37 on a watch, and says so on an older one, which leaves it to the phone
-  alone (with no heart rate).
 * **Alternating levels**: a step back to an easier level after each new one
   ([Alternating levels](#alternating-levels)). Under it while it's on, the order that gives,
   **Levels back** (typed or with **-** and **+**) and **Step back length** (typed, or a slider by
@@ -553,7 +569,7 @@ corrected on the phone only; the watch shows them.
 * **Rounder test buttons** (on at first, in Technical settings): whether the buttons round the Test
   page's rings have every corner as round as the outer one, or only that one.
 
-Distance, Speeds, GPS speed, Treadmill and Auto stop are the watch's settings too (Beep on the phone, Levels on
+Mode, Distance, GPS speed, Treadmill and Auto stop are the watch's settings too (Beep on the phone, Levels on
 the test ring and Police role levels on the rings are the phone's alone): a change goes to the watch straight away, and the section
 says "not on the watch yet" until the watch has it. A change made on the watch shows on the
 phone. A watch app too old for another distance, custom speeds, the police test (one before

@@ -1,7 +1,8 @@
 //! The two charts, drawn with egui's painter (no plotting crate): the
 //! progress chart on Results (each course's results over time, up a level
 //! axis: a score of `level.shuttle` at level plus the share of that
-//! level's shuttles run, so 7.5 of 10 sits halfway up level 7; a dot a
+//! level's shuttles run, so 7.5 of 10 sits halfway up level 7, or by the
+//! heart rate [`Metric`] picks, interval training's too; a dot a
 //! result in a colour a course and speed progression, with no lines
 //! between them) and the heart rate over a test on a result's
 //! page, with its levels marked as bands and a dotted line where each
@@ -12,7 +13,7 @@
 //! pixels.
 
 use crate::beeplog::{self, LevelRow};
-use crate::store::{Kind, TestResult};
+use crate::store::{INTERVALS, Kind, TestResult};
 use crate::tables::Prog;
 use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, TextStyle, Vec2, pos2};
 
@@ -34,6 +35,9 @@ pub const PALETTE: [Color32; 10] = [
     Color32::from_rgb(0xf5, 0x8a, 0xc6),
     Color32::from_rgb(0x6b, 0x4a, 0x1e),
 ];
+/// Interval training's: a grey that's none of the beep tests' (the
+/// server's `TestType` has the same).
+pub const INTERVALS_COLOR: Color32 = Color32::from_rgb(0x8b, 0x8f, 0x98);
 /// The types the palette's first colours are kept for, while the others
 /// last: 20 m, 15 m and the UK police test, between two lines.
 const OWN_COLORS: [Kind; 3] = [
@@ -48,7 +52,7 @@ const OWN_COLORS: [Kind; 3] = [
 /// until there are more than ten (then the colours go round again). Give
 /// it all the results, not only the ones on show: a type then keeps its
 /// colour whatever the filter, and a new one doesn't change the others'.
-/// Interval training has none: it has no score for the chart.
+/// Interval training is grey, and takes none of them.
 pub fn kind_colors(results: &[TestResult]) -> Vec<(Kind, Color32)> {
     let mut runs: Vec<(i64, Kind)> = results
         .iter()
@@ -76,13 +80,18 @@ pub fn kind_colors(results: &[TestResult]) -> Vec<(Kind, Color32)> {
         used[i] += 1;
         out.push((kind, PALETTE[i]));
     }
+    if results.iter().any(|r| r.entry.kind() == INTERVALS) {
+        out.push((INTERVALS, INTERVALS_COLOR));
+    }
     out
 }
 
 /// The order test types are listed in: 20 m, then 15 m, then the other
-/// courses, shortest first; on each by the speeds ([`Prog`]'s order).
+/// courses, shortest first; on each by the speeds ([`Prog`]'s order); then
+/// interval training.
 fn kind_order((m, p, tm): Kind) -> (u32, u32, Prog, u32) {
     let rank = match m {
+        _ if p.intervals().is_some() => 3,
         20 => 0,
         15 => 1,
         _ => 2,
@@ -93,6 +102,9 @@ fn kind_order((m, p, tm): Kind) -> (u32, u32, Prog, u32) {
 /// What the key calls a test type's line: [`series_label`], and on a
 /// treadmill "20 m, Treadmill (braking, air)".
 pub fn kind_label((m, p, tm): Kind) -> String {
+    if p.intervals().is_some() {
+        return "Intervals".into();
+    }
     match super::results::treadmill_label(tm) {
         Some(t) => format!("{}, {t}", series_label(m, p)),
         None => series_label(m, p),
@@ -149,8 +161,64 @@ pub fn nice_range(lo: f64, hi: f64, step: f64) -> (f64, f64) {
     (a, b)
 }
 
+/// What the progress chart plots of each result, up its side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Metric {
+    /// Where its score is in levels (`Entry::level_position`). Interval
+    /// training has none.
+    #[default]
+    Level,
+    /// The average heart rate of all of it, the warm-up and recoveries of
+    /// interval training with it.
+    Average,
+    /// The average over interval training's hard parts
+    /// ([`beeplog::hard_average`]); a beep test, hard all the way, has its
+    /// own average here.
+    Hard,
+    /// The highest heart rate.
+    Max,
+}
+
+impl Metric {
+    /// The chips, in order.
+    pub const CHIPS: [Metric; 4] = [Metric::Level, Metric::Average, Metric::Hard, Metric::Max];
+
+    /// What its chip says.
+    pub fn label(self) -> &'static str {
+        match self {
+            Metric::Level => "Level",
+            Metric::Average => "♥ Average",
+            Metric::Hard => "♥ Hard part",
+            Metric::Max => "♥ Max",
+        }
+    }
+
+    /// What the chart's numbers are in.
+    pub fn unit(self) -> &'static str {
+        match self {
+            Metric::Level => "level",
+            _ => "bpm",
+        }
+    }
+
+    /// Where `r` goes up the chart, `None` when it has no such thing: no
+    /// level, or no heart rate. `hard` is its hard parts' average, for
+    /// interval training.
+    pub fn of(self, r: &TestResult, hard: Option<u32>) -> Option<f64> {
+        let e = &r.entry;
+        let intervals = e.p.intervals().is_some();
+        let bpm = match self {
+            Metric::Level => return (!intervals).then(|| e.level_position()),
+            Metric::Hard if intervals => hard.unwrap_or(0),
+            Metric::Average | Metric::Hard => e.avg,
+            Metric::Max => e.max,
+        };
+        (bpm > 0).then_some(f64::from(bpm))
+    }
+}
+
 /// A course's results on one speed progression over time, oldest first:
-/// (when, Unix s; where its score is in levels, `Entry::level_position`).
+/// (when, Unix s; how far up the chart, as its [`Metric`] has it).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Series {
     pub m: u32,
@@ -179,7 +247,17 @@ impl Series {
 /// the order Settings shows them, by speed: [`Prog`]'s order), then custom
 /// speeds; each line oldest first. `results` are all there are, which the
 /// colours go by ([`kind_colors`]): leave out lines after, not results.
+/// Up by level ([`Metric::Level`]).
 pub fn progress_series(results: &[TestResult]) -> Vec<Series> {
+    progress_series_by(results, |r| Metric::Level.of(r, None))
+}
+
+/// [`progress_series`] with each result as far up as `value` says, and
+/// those it has none for left out; interval training's line last.
+pub fn progress_series_by(
+    results: &[TestResult],
+    value: impl Fn(&TestResult) -> Option<f64>,
+) -> Vec<Series> {
     let mut keys = kind_colors(results);
     keys.sort_by_key(|&(k, _)| kind_order(k));
     keys.into_iter()
@@ -187,9 +265,9 @@ pub fn progress_series(results: &[TestResult]) -> Vec<Series> {
             let mut dots: Vec<((i64, f64), String)> = results
                 .iter()
                 .filter(|r| r.entry.kind() == (m, p, tm))
-                .map(|r| {
-                    let at = (r.entry.t.div_euclid(1000), r.entry.level_position());
-                    (at, r.entry.f.clone())
+                .filter_map(|r| {
+                    let at = (r.entry.t.div_euclid(1000), value(r)?);
+                    Some((at, r.entry.f.clone()))
                 })
                 .collect();
             dots.sort_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
@@ -211,8 +289,9 @@ pub fn progress_series(results: &[TestResult]) -> Vec<Series> {
 /// either side when they're on one day), and the levels widened to whole
 /// ones with at least half a level of room above and below (never under
 /// 0). Over `range` (Unix s, from and to), when there's one: across from
-/// its start to its end, and up the levels of the results in it alone.
-pub fn progress_scale_in(series: &[Series], range: Option<(i64, i64)>) -> Scale {
+/// its start to its end, and up the levels of the results in it alone. Up
+/// by a heart rate, to tens with at least 5 bpm of room.
+pub fn progress_scale_in(series: &[Series], range: Option<(i64, i64)>, metric: Metric) -> Scale {
     let shown = |t: i64| range.is_none_or(|(a, b)| a <= t && t <= b);
     let all = || {
         series
@@ -236,7 +315,10 @@ pub fn progress_scale_in(series: &[Series], range: Option<(i64, i64)>) -> Scale 
     let lo = ys().fold(f64::INFINITY, f64::min);
     let hi = ys().fold(f64::NEG_INFINITY, f64::max);
     let (lo, hi) = if lo <= hi { (lo, hi) } else { (0.0, 0.0) };
-    let (y0, y1) = nice_range((lo - 0.5).max(0.0), hi + 0.5, 1.0);
+    let (y0, y1) = match metric {
+        Metric::Level => nice_range((lo - 0.5).max(0.0), hi + 0.5, 1.0),
+        _ => nice_range((lo - 5.0).max(0.0), hi + 5.0, 10.0),
+    };
     Scale {
         x0: t0,
         x1: t1,
@@ -415,8 +497,13 @@ pub fn date_labels(
 
 /// The progress chart, `height` points high, the page's width; its
 /// response, which a tap on it opens it on a page of its own with.
-pub fn progress(ui: &mut egui::Ui, series: &[Series], height: f32) -> egui::Response {
-    progress_in(ui, series, height, None, &[]).0
+pub fn progress(
+    ui: &mut egui::Ui,
+    series: &[Series],
+    height: f32,
+    metric: Metric,
+) -> egui::Response {
+    progress_in(ui, series, height, None, &[], metric).0
 }
 
 /// How near a tap must be to a dot to pick it, in points.
@@ -552,6 +639,7 @@ pub fn progress_in(
     height: f32,
     range: Option<(i64, i64)>,
     picked: &[String],
+    metric: Metric,
 ) -> (egui::Response, Option<Vec<String>>) {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
@@ -560,9 +648,14 @@ pub fn progress_in(
         rect.max - Vec2::new(8.0, margins().1),
     );
     let shown = |t: i64| range.is_none_or(|(a, b)| a <= t && t <= b);
-    let scale = progress_scale_in(series, range);
-    // A line at each level (every 2, 4... when there are many).
-    y_grid(ui, plot, &scale, y_step(&scale, 1.0), &[]);
+    let scale = progress_scale_in(series, range, metric);
+    // A line at each level (every 2, 4... when there are many), or each
+    // 10 bpm.
+    let step = match metric {
+        Metric::Level => 1.0,
+        _ => 10.0,
+    };
+    y_grid(ui, plot, &scale, y_step(&scale, step), &[]);
     let painter = ui.painter();
     let font = TextStyle::Small.resolve(ui.style());
     let weak = ui.visuals().weak_text_color();
@@ -759,7 +852,11 @@ pub fn heart_rate_in(
     for (i, row) in rows.iter().enumerate() {
         let a = scale.at(plot, row.start_s, scale.y1);
         let b = scale.at(plot, row.end_s, scale.y0);
-        if i % 2 == 1 {
+        // (In interval training, the easy parts.)
+        let shaded = row
+            .recovery
+            .map_or(i % 2 == 1, |easy| easy || row.is_warm_up());
+        if shaded {
             ui.painter()
                 .rect_filled(Rect::from_min_max(a, b), 0.0, band);
         }
@@ -768,11 +865,15 @@ pub fn heart_rate_in(
         let recovery = row.recovery == Some(true);
         let text = if recovery {
             String::new()
+        } else if row.is_warm_up() {
+            "Warm-up".to_string()
         } else {
             row.level.to_string()
         };
         let w = 7.0 * super::text_scale() * text.len() as f32;
-        if !recovery && mid - w / 2.0 >= last_label + 4.0 && mid + w / 2.0 <= rect.right() {
+        // (Words only where the band has room for them.)
+        let fits = !row.is_warm_up() || w <= b.x - a.x;
+        if !recovery && fits && mid - w / 2.0 >= last_label + 4.0 && mid + w / 2.0 <= rect.right() {
             ui.painter().text(
                 pos2(mid, plot.top() - 2.0),
                 Align2::CENTER_BOTTOM,
@@ -985,7 +1086,7 @@ mod tests {
         assert_eq!(series[1].points.len(), 1);
         assert!(progress_series(&results[1..2]).iter().all(|s| s.m == 15));
 
-        let scale = progress_scale_in(&series, None);
+        let scale = progress_scale_in(&series, None, Metric::Level);
         assert_eq!((scale.x0, scale.x1), (1_000_000.0, 3_000_000.0));
         // Every point is on the chart, on round lines.
         for s in &series {
@@ -1200,17 +1301,67 @@ mod tests {
         );
         // From the range's start to its end, up the levels of the two in
         // it (8.1 and 9.4), not the 4.1 before it.
-        let s = progress_scale_in(&series, Some((4_000_000, 7_000_000)));
+        let s = progress_scale_in(&series, Some((4_000_000, 7_000_000)), Metric::Level);
         assert_eq!((s.x0, s.x1), (4_000_000.0, 7_000_000.0));
         assert_eq!((s.y0, s.y1), (7.0, 10.0));
-        let all = progress_scale_in(&series, None);
+        let all = progress_scale_in(&series, None, Metric::Level);
         assert_eq!((all.y0, all.y1), (3.0, 10.0));
+    }
+
+    #[test]
+    fn heart_rates_are_plotted_for_every_type_that_has_them() {
+        let with = |mut r: TestResult, avg: u32, max: u32| {
+            (r.entry.avg, r.entry.max) = (avg, max);
+            r
+        };
+        let mut session = with(result(3_000_000, 20, 4, 1), 151, 184);
+        session.entry.p = Prog::parse_text("i4x240x180x600").unwrap();
+        let results = vec![
+            session,
+            with(result(2_000_000, 15, 6, 2), 168, 190),
+            // None read: run on the phone alone.
+            result(1_000_000, 20, 8, 1),
+        ];
+        let by = |m: Metric, hard| {
+            progress_series_by(&results, |r| m.of(r, hard))
+                .iter()
+                .map(|s| (s.kind(), s.points[0].1))
+                .collect::<Vec<_>>()
+        };
+        let m15 = (15, Prog::STANDARD, 0);
+        assert_eq!(
+            by(Metric::Average, None),
+            [(m15, 168.0), (INTERVALS, 151.0)]
+        );
+        assert_eq!(by(Metric::Max, None), [(m15, 190.0), (INTERVALS, 184.0)]);
+        // The hard parts' own average, and a beep test's all of it; a
+        // session whose log isn't here yet has none.
+        assert_eq!(
+            by(Metric::Hard, Some(171)),
+            [(m15, 168.0), (INTERVALS, 171.0)]
+        );
+        assert_eq!(by(Metric::Hard, None), [(m15, 168.0)]);
+        // By level, no interval training.
+        let levels = by(Metric::Level, Some(171));
+        assert_eq!(levels.len(), 2);
+        assert!(levels.iter().all(|l| l.0 != INTERVALS));
+        // Grey, and last.
+        assert_eq!(
+            kind_colors(&results).last(),
+            Some(&(INTERVALS, INTERVALS_COLOR))
+        );
+        assert!(!PALETTE.contains(&INTERVALS_COLOR));
+
+        // Up in tens, with room.
+        let series = progress_series_by(&results, |r| Metric::Average.of(r, None));
+        let scale = progress_scale_in(&series, None, Metric::Average);
+        assert_eq!((scale.y0, scale.y1), (140.0, 180.0));
     }
 
     #[test]
     fn one_day_of_results_still_spreads_across() {
         let series = progress_series(&[result(5_000_000, 20, 5, 1)]);
-        let scale = progress_scale_in(&series, None);
+        let scale = progress_scale_in(&series, None, Metric::Level);
         assert_eq!(scale.x1 - scale.x0, 2.0 * 86_400.0);
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0));
         assert_eq!(scale.at(rect, 5_000_000.0, scale.y0).x, 50.0);

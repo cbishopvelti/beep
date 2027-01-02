@@ -583,17 +583,17 @@ test("set: emits a beeptest settings event", async h => {
 
 // ---------- on the watch ----------
 
-test("changing Course, Speeds or GPS speed in the app sends state", async h => {
+test("changing Course, Mode or GPS speed in the app sends state", async h => {
   await h.connect();
   await h.load("beeptest.app.js");
   spyMenu(h);
   h.tx("showMenu()");
   h.tx("MENU.Course.onchange(1)");
   assert.eq([last(h).event, last(h).m], ["state", "15"]);
-  h.tx("MENU.Speeds.onchange(3)");
+  h.tx("MENU.Mode.onchange(3)");
   assert.eq([last(h).event, last(h).p], ["state", "2"], "8.5, 9.5 is fourth");
   // 8.5, 9 (third): no p for a phone that hasn't said it knows it
-  h.tx("MENU.Speeds.onchange(2)");
+  h.tx("MENU.Mode.onchange(2)");
   assert.eq([last(h).event, "p" in last(h)], ["state", false]);
   h.tx('MENU["GPS speed"].onchange(true)');
   assert.eq(last(h).gps, "true");

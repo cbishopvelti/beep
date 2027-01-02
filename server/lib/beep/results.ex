@@ -14,6 +14,7 @@ defmodule Beep.Results do
 
   import Ecto.Query
 
+  alias Beep.Heart
   alias Beep.Repo
   alias Beep.Results.Result
   alias Beep.Results.TestType
@@ -55,6 +56,27 @@ defmodule Beep.Results do
         order_by: [desc: r.t]
     )
     |> Enum.map(&{summary(&1), &1.log})
+  end
+
+  @doc """
+  The average heart rate of the hard parts of each interval session among `results` (as `list/1`
+  gives them), `%{id => bpm}`, from their logs: without those that have none.
+  """
+  def hard_averages(user_id, results) do
+    case for(r <- results, TestType.intervals?(r.kind), do: r.id) do
+      [] ->
+        %{}
+
+      ids ->
+        Repo.all(
+          from r in Result,
+            where: r.owner_id == ^user_id and r.id in ^ids and not is_nil(r.log),
+            select: {r.id, r.log}
+        )
+        |> Enum.map(fn {id, log} -> {id, Heart.hard_average(log)} end)
+        |> Enum.reject(fn {_, bpm} -> bpm == nil end)
+        |> Map.new()
+    end
   end
 
   @doc "One of the user's results, with its log, or nil."
@@ -234,8 +256,9 @@ defmodule Beep.Results do
   # Interval training, which has no speeds: "4 × 4:00 hard, 3:00 recovery".
   defp speeds("i" <> _ = text) do
     case TestType.prog(text) do
-      {:intervals, sets, work, rest} ->
-        "#{sets} × #{min_s(work)} hard, #{min_s(rest)} recovery"
+      {:intervals, sets, work, rest, warm} ->
+        "#{sets} × #{min_s(work)} hard, #{min_s(rest)} recovery" <>
+          if(warm > 0, do: ", #{min_s(warm)} warm-up", else: "")
 
       _ ->
         "Other speeds"

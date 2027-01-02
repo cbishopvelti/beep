@@ -117,14 +117,14 @@ fn nothing_overlaps(harness: &Harness<'_, App>, width: f32, case: &str) {
 /// The Speeds chips: in order of speed (reading order: left to right, row
 /// by row), inside the card, under or beside the label and not over it.
 fn speeds_in_order(harness: &Harness<'_, App>, case: &str) {
-    let label = harness.get_by_label("Speeds").rect();
+    let label = harness.get_by_label("Mode").rect();
     let right = harness.get_by_label("Treadmill").rect().right();
     let rects: Vec<egui::Rect> = SPEEDS
         .iter()
         .map(|c| harness.get_by_label(c).rect())
         .collect();
     for (c, r) in SPEEDS.iter().zip(&rects) {
-        assert!(!r.intersects(label), "{case}: {c} {r:?} is over Speeds");
+        assert!(!r.intersects(label), "{case}: {c} {r:?} is over Mode");
         assert!(
             r.left() >= label.left() - 0.5 && r.right() <= right + 0.5,
             "{case}: {c} {r:?} is outside the card"

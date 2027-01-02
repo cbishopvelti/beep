@@ -410,7 +410,9 @@ pub fn to_tcx_noted(
         }
         x.push("    </Track>".into());
         let level = js_number(first.level);
-        x.push(if intervals {
+        x.push(if intervals && first.level == 0.0 {
+            "    <Notes>Warm-up</Notes>".into()
+        } else if intervals {
             let part = if recovery { "recovery" } else { "hard" };
             format!("    <Notes>Interval {level} {part}</Notes>")
         } else {
@@ -814,11 +816,19 @@ pub struct LevelRow {
     /// And lowest.
     pub min_hr: Option<u32>,
     /// In interval training, whether the row is an interval's recovery, not
-    /// its hard part; `None` in a beep test.
+    /// its hard part (nor the warm-up before them, level 0); `None` in a beep
+    /// test.
     pub recovery: Option<bool>,
     /// The average of the level's GPS speeds, km/h; `None` when GPS wasn't
     /// recorded or had no fix all level.
     pub gps_kmh: Option<f64>,
+}
+
+impl LevelRow {
+    /// It's the warm-up before interval training.
+    pub fn is_warm_up(&self) -> bool {
+        self.level == 0 && self.recovery.is_some()
+    }
 }
 
 /// A row per level, in order, or in interval training per hard part and
@@ -863,6 +873,20 @@ pub fn level_rows(log: &Log, min_confidence: f64) -> Vec<LevelRow> {
             }
         })
         .collect()
+}
+
+/// The average heart rate over interval training's hard parts alone, bpm:
+/// without the warm-up before them and the recoveries. Every reading above
+/// 0 counts, as in the watch's average of the whole session. `None` for a
+/// beep test, and with no readings.
+pub fn hard_average(log: &Log) -> Option<u32> {
+    let hrs: Vec<f64> = log
+        .samples
+        .iter()
+        .filter(|s| log.intervals() && s.level >= 1.0 && s.shuttle == 0.0 && hr_in(s, 0.0))
+        .map(|s| s.bpm)
+        .collect();
+    (!hrs.is_empty()).then(|| js_round(avg_max(&hrs).0) as u32)
 }
 
 /// The longest a test can sensibly run, seconds: the chart's time axis

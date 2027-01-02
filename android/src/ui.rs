@@ -83,7 +83,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-mod chart;
+pub mod chart;
 mod chip;
 pub mod demo;
 mod dialog;
@@ -438,6 +438,17 @@ impl App {
     /// dot was tapped there.
     pub fn progress_state(&self) -> (progress::Range, &[String]) {
         (self.results.range, &self.results.picked)
+    }
+
+    /// What the progress chart goes up by.
+    pub fn progress_metric(&self) -> chart::Metric {
+        self.results.metric
+    }
+
+    /// Has the progress chart go up by `metric` (the desktop's
+    /// screenshots).
+    pub fn set_progress_metric(&mut self, metric: chart::Metric) {
+        self.results.metric = metric;
     }
 
     /// Shows test types `filter` on Results, none for all of them (the

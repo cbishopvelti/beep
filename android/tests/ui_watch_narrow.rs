@@ -101,7 +101,7 @@ fn the_settings_rows_fit_on_small_phones_with_large_text() {
         let mut harness = settings_page(width);
         let case = format!("{width} wide, text at {scale}");
         row_fits(&harness, "Distance", &DISTANCE, &case);
-        row_fits(&harness, "Speeds", &SPEEDS, &case);
+        row_fits(&harness, "Mode", &SPEEDS, &case);
         row_fits(
             &harness,
             "Other distance",

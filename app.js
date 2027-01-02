@@ -27,7 +27,7 @@ var HISTORY = "beeptest.json";
    bt.TM_AIR, chosen on the phone), cd (the countdown before a test, 1 to 60
    s, default 3: bt.cdSet); cm and cp the
    last custom course and speeds the phone set, which
-   Course and Speeds offer after the standard ones. Speeds lists the presets
+   Course and Mode offer after the standard ones. Mode lists the presets
    by their speeds, not their index (a new one has the next index): 8, 9 /
    8, 8.5 / 8.5, 9 / 8.5, 9.5, then the police test */
 var settings, courses, speeds;
@@ -190,7 +190,7 @@ function showReady() {
   g.setFontAlign(0, -1).setFont("6x8", 2).drawString(bt.interval(settings.p) ? "Intervals" : onTm() ? "Treadmill" : "Beep Test", cx, R.y + 4);
   var iv = bt.interval(settings.p);
   g.setFont("Vector", iv ? 32 : 40).drawString(iv ? iv.n + " x " + fmtTime(iv.w) : settings.m + "m", cx, R.y + (iv ? 28 : 24));
-  g.setFont("6x8").drawString(iv ? "hard, " + fmtTime(iv.r) + " recovery" : fmtSpeeds(settings.p), cx, R.y + 64);
+  g.setFont("6x8").drawString(iv ? (iv.W ? "" : "hard, ") + fmtTime(iv.r) + " recovery" + (iv.W ? ", " + fmtTime(iv.W) + " warm-up" : "") : fmtSpeeds(settings.p), cx, R.y + 64);
   g.setFont("6x8", 2).drawString("Tap to start", cx, R.y + 80);
   var last = (storage.readJSON(HISTORY, 1) || [])[0];
   g.setFont("6x8");
@@ -307,18 +307,19 @@ function drawRun() {
 
 // Interval training: the interval (of those planned; past them, the extra
 // ones have only their number), hard or recovery with the time left in it,
-// and the heart rate. The bars: this part, and the whole interval.
+// and the heart rate. The bars: this part, and the whole interval. Before the
+// first, the warm-up (level 0).
 function drawInterval(s) {
-  var R = Bangle.appRect, cx = R.x + R.w / 2, iv = s.iv, rest = s.shuttle > 0, by = R.y + 92;
+  var R = Bangle.appRect, cx = R.x + R.w / 2, iv = s.iv, warm = !s.level, rest = warm || s.shuttle > 0, by = R.y + 92;
   var dark = g.theme.dark, cH = dark ? "#f44" : "#c00", cR = dark ? "#0f0" : "#080", c = rest ? cR : cH;
-  var f = Math.max(0, Math.min(1, 1 - s.left / s.dur)), all = iv.w + iv.r;
+  var f = Math.max(0, Math.min(1, 1 - s.left / s.dur)), all = warm ? iv.W : iv.w + iv.r;
   g.reset().clearRect(R).setFontAlign(0, -1).setFont("6x8", 2);
-  g.drawString((s.level > iv.n ? "Extra " + s.level : s.level + " of " + iv.n), cx, R.y + 4);
-  g.setColor(c).drawString(s.paused ? "PAUSED" : rest ? "RECOVER" : "HARD", cx, R.y + 24);
+  g.drawString(warm ? iv.n + " x " + fmtTime(iv.w) : (s.level > iv.n ? "Extra " + s.level : s.level + " of " + iv.n), cx, R.y + 4);
+  g.setColor(c).drawString(s.paused ? "PAUSED" : warm ? "WARM UP" : rest ? "RECOVER" : "HARD", cx, R.y + 24);
   g.setColor(g.theme.fg).setFont("Vector", 44).drawString(fmtTime(Math.ceil(s.left)), cx, R.y + 44);
   g.drawRect(R.x + 4, by, R.x2 - 4, by + 19);
   bar(R.x + 6, by + 2, R.x2 - 6, by + 8, 0, f, c);
-  bar(R.x + 6, by + 11, R.x2 - 6, by + 17, 0, ((rest ? iv.w : 0) + f * s.dur) / all, dark ? "#0ff" : "#00f");
+  bar(R.x + 6, by + 11, R.x2 - 6, by + 17, 0, ((rest && !warm ? iv.w : 0) + f * s.dur) / all, dark ? "#0ff" : "#00f");
   heart(R.x + 14, by + 37, 8);
   g.setFont("Vector", 26).setFontAlign(-1, -1).drawString(s.bpm > 0 ? Math.round(s.bpm) : "--", R.x + 28, by + 27);
   g.setFont("6x8").setFontAlign(1, 1).drawString(fmtTime(s.t), R.x2 - 4, by + 49);
@@ -373,19 +374,24 @@ function showMenu(stopAt, sel) {
     m = {
       "": { title: "Beep Test", back: showReady, selected: sel },
       "Start test": startCountdown,
-      // hard parts and recoveries by the clock, with no course or speeds
-      // (how many and how long is set on the phone)
-      "Intervals": {
-        value: !!iv,
+      // the speeds, or last intervals: hard parts and recoveries by the
+      // clock, with no course or speeds (set on the phone)
+      "Mode": {
+        value: iv ? speeds.length : typeof bt.base(settings.p) != "number" ? speeds.length - 1 : speeds.indexOf(bt.base(settings.p)),
+        min: 0, max: speeds.length,
+        format: function (v) { return v < speeds.length ? fmtProg(speeds[v]) : "Intervals"; },
         onchange: function (v) {
-          if (v) { settings.bp = settings.p; settings.p = settings.iv || bt.IV; }
+          var was = bt.interval(settings.p), on = v == speeds.length;
+          if (on) { if (!was) { settings.bp = settings.p; settings.p = settings.iv || bt.IV; } }
           else {
-            settings.p = bt.prog(settings.bp) || 0;
-            settings.m = bt.courseFor(settings.m, settings.p);
+            settings.p = bt.withAlt(speeds[v], bt.alt(was ? settings.bp : settings.p));
+            // (and the police test sets the course to 15m)
+            if (bt.isPolice(settings.p)) settings.m = 15;
+            if (m.Course) m.Course.value = courses.indexOf(settings.m);
           }
           storage.writeJSON(SETTINGS, settings);
           require("beeptest.sync").state();
-          again(1);
+          if (!was != !on) again(1);
         }
       },
       "Course": {
@@ -395,19 +401,7 @@ function showMenu(stopAt, sel) {
         // the police test is on 15m only: another course, the standard speeds
         onchange: function (v) {
           settings.m = courses[v];
-          if (bt.isPolice(settings.p) && settings.m != 15) { settings.p = bt.withAlt(0, bt.alt(settings.p)); m.Speeds.value = 0; }
-          storage.writeJSON(SETTINGS, settings);
-          require("beeptest.sync").state();
-        }
-      },
-      "Speeds": {
-        value: typeof bt.base(settings.p) != "number" ? speeds.length - 1 : speeds.indexOf(bt.base(settings.p)),
-        min: 0, max: speeds.length - 1,
-        format: function (v) { return fmtProg(speeds[v]); },
-        // (and the police test sets the course to 15m)
-        onchange: function (v) {
-          settings.p = bt.withAlt(speeds[v], bt.alt(settings.p));
-          if (bt.isPolice(settings.p)) m.Course.value = courses.indexOf(settings.m = 15);
+          if (bt.isPolice(settings.p) && settings.m != 15) { settings.p = bt.withAlt(0, bt.alt(settings.p)); m.Mode.value = 0; }
           storage.writeJSON(SETTINGS, settings);
           require("beeptest.sync").state();
         }
@@ -426,7 +420,7 @@ function showMenu(stopAt, sel) {
       "Treadmill": {
         // (the incline's options, set on the phone, stay as they are)
         value: !!onTm(),
-        onchange: function (v) { settings.tm = bt.tmSet(settings.tm) & ~bt.TM_ON | (v ? bt.TM_ON : 0); storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); again(6); }
+        onchange: function (v) { settings.tm = bt.tmSet(settings.tm) & ~bt.TM_ON | (v ? bt.TM_ON : 0); storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state(); again(5); }
       },
       // the seconds from a tap to the start, set on the phone too
       "Countdown": {
@@ -442,7 +436,7 @@ function showMenu(stopAt, sel) {
     // beeps missed (2 to 6: 1 to 5), in a row or in the whole test. Not
     // on a treadmill (no turns), and Count late only with it on. Nor for
     // intervals, which have no speeds or course either.
-    if (iv) ["Course", "Speeds", "Alternating", "Treadmill"].forEach(function (k) { delete m[k]; });
+    if (iv) ["Course", "Alternating", "Treadmill"].forEach(function (k) { delete m[k]; });
     else if (!onTm()) {
       var after = {
         "Auto stop": {
@@ -455,7 +449,7 @@ function showMenu(stopAt, sel) {
             else if (v == 1) { settings.miss = bt.misses(settings.miss) || bt.MISS; settings.mw = true; }
             else { settings.miss = v - 1; delete settings.mw; }
             storage.writeJSON(SETTINGS, settings); require("beeptest.sync").state();
-            if (!was != !v) again(7);
+            if (!was != !v) again(6);
           }
         }
       };

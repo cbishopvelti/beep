@@ -181,6 +181,52 @@ defmodule Beep.HeartTest do
     assert_in_delta Enum.at(xs, 224) - Enum.at(xs, 180), wide * 44 / 90, 0.1
   end
 
+  test "by level, the warm-up before intervals is left out; by time it's there" do
+    user = user_fixture()
+    # 60 s of warm-up at 90 bpm, then 60 s hard at 150.
+    log =
+      Enum.map_join(0..119, "\n", fn t ->
+        if t < 60, do: "#{t}.0,90,90,0,0,0.0", else: "#{t}.0,150,90,1,0,0.0"
+      end)
+
+    log = "start,1,0,20,i2x60x30x60\n" <> log <> "\nend,120.0,1,1,0,150,120"
+    put(user, 1, log: log, entry: %{"p" => "i2x60x30x60", "l" => 1, "s" => 1, "d" => 0})
+    readings = fn chart -> hd(chart.shown).d |> String.split(" ") |> length() |> div(2) end
+    assert readings.(HeartChart.build(Results.with_logs(user.id), by_level: true)) == 60
+    assert readings.(HeartChart.build(Results.with_logs(user.id))) == 120
+  end
+
+  test "the hard parts' average leaves out the warm-up and the recoveries" do
+    user = user_fixture()
+    # 60 s of warm-up at 90 bpm, 60 s hard at 150, 30 s easy at 120, 30 s hard at 180.
+    log =
+      Enum.map_join(0..179, "\n", fn t ->
+        {bpm, at} =
+          cond do
+            t < 60 -> {90, "0,0"}
+            t < 120 -> {150, "1,0"}
+            t < 150 -> {120, "1,1"}
+            true -> {180, "2,0"}
+          end
+
+        "#{t}.0,#{bpm},20,#{at},0.0"
+      end)
+
+    log = "start,1,0,20,i2x60x30x60\n" <> log <> "\nend,180.0,2,0,0,180,130"
+    assert Heart.hard_average(log) == 160
+    assert Heart.hard_average("start,1,0,20") == nil
+
+    put(user, 1, log: log, entry: %{"p" => "i2x60x30x60", "l" => 2, "s" => 0, "d" => 0})
+    put(user, 2, entry: %{"p" => "i2x60x30x60", "l" => 2, "s" => 0, "d" => 0})
+    put(user, 3, log: log(10, 110))
+    results = Results.list(user.id)
+    id = Results.id(user.id, Enum.find(results, &(&1.kind != hd(results).kind)).f)
+    averages = Results.hard_averages(user.id, results)
+    assert Map.values(averages) == [160]
+    refute is_map_key(averages, id)
+    assert Results.hard_averages(user_fixture().id, results) == %{}
+  end
+
   test "the zones that begin within the chart, from the maximum heart rate" do
     # As the phone has it: each zone's first whole heart rate is the first that rounds into it.
     assert Enum.map(Heart.zones(190), fn {zone, bpm} -> {zone, ceil(bpm)} end) ==

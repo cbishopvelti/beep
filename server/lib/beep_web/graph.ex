@@ -2,8 +2,8 @@ defmodule BeepWeb.Graph do
   @moduledoc """
   The Graph page's chart, worked out on the server (`BeepWeb.GraphPage` draws it as SVG): a dot a
   result, over time across and up a level axis (`Beep.Results.TestType.level_position/4`: 7.5 of
-  10 halfway up level 7), coloured by test type, as the phone's progress chart
-  (android/src/ui/chart.rs, `progress_scale_in`). Results whose dots would cover each other share
+  10 halfway up level 7) or a heart rate one (`metrics/0`), coloured by test type, as the phone's
+  progress chart (android/src/ui/chart.rs, `progress_scale_in`, `Metric`). Results whose dots would cover each other share
   one, a slice each.
 
   Dates are in this computer's time zone, as the Results page's.
@@ -26,6 +26,35 @@ defmodule BeepWeb.Graph do
   @dot_most 11
 
   @day 86_400
+
+  @doc """
+  The chips of what it goes up by, in order: `{metric, label}`. The average is of all of a test,
+  interval training's warm-up and recoveries with it; the hard part's is of its hard parts alone,
+  and a beep test's own average, which is hard all the way.
+  """
+  def metrics do
+    [{"level", "Level"}, {"average", "♥ Average"}, {"hard", "♥ Hard part"}, {"max", "♥ Max"}]
+  end
+
+  @doc "What the chart's numbers are in."
+  def unit("level"), do: "level"
+  def unit(_), do: "bpm"
+
+  @doc """
+  `results` with how far up each goes by `metric`, `value`, and without those it has none for: no
+  level (interval training) or no heart rate. `hard` is `Beep.Results.hard_averages/2`.
+  """
+  def by(results, metric, hard \\ %{}) do
+    for r <- results, value = value(metric, r, hard), do: Map.put(r, :value, value)
+  end
+
+  defp value("level", r, _), do: if(not TestType.intervals?(r.kind), do: r.level)
+  defp value("max", r, _), do: r.max
+
+  defp value("hard", r, hard),
+    do: if(TestType.intervals?(r.kind), do: hard[r.id], else: r.avg)
+
+  defp value("average", r, _), do: r.avg
 
   @doc "The chips of the dates it covers, in order: `{range, label}`."
   def ranges do
@@ -79,27 +108,29 @@ defmodule BeepWeb.Graph do
   middle of one under another), a bit bigger: then `slices` has a slice of it for each, `%{d,
   color}` (`d` an SVG path), and `lines` the lines (their outer ends, `%{x, y}`, from its middle)
   between those of the same type, whose colour alone wouldn't tell them apart. `results` are all
-  of the user's, which the colours go by (`Beep.Results.colors/1`).
+  of the user's, which the colours go by (`Beep.Results.colors/1`); it goes up by `metric`
+  (`metrics/0`), with `hard` for `"hard"` (`by/3`).
   """
-  def build(results, filter, window) do
+  def build(results, filter, window, metric \\ "level", hard \\ %{}) do
     colors = Beep.Results.colors(results)
 
     shown =
       results
+      |> by(metric, hard)
       |> Enum.filter(&ResultsFilter.shows?(filter, &1.type))
       |> Enum.filter(fn r -> in_window?(window, unix(r)) end)
-      |> Enum.sort_by(&{unix(&1), &1.level})
+      |> Enum.sort_by(&{unix(&1), &1.value})
 
     {x0, x1} = x_range(shown, window)
-    {y0, y1} = y_range(shown)
+    {y0, y1} = y_range(shown, metric)
     px = fn t -> @left + (t - x0) / max(x1 - x0, 1) * (@w - @left - @right) end
     py = fn l -> @top + (1 - (l - y0) / max(y1 - y0, 1.0e-9)) * (@h - @top - @bottom) end
 
     dots =
       shown
-      |> Enum.map(&%{x: px.(unix(&1)), y: py.(&1.level), results: [&1]})
+      |> Enum.map(&%{x: px.(unix(&1)), y: py.(&1.value), results: [&1]})
       |> together()
-      |> Enum.map(&dot(&1, colors))
+      |> Enum.map(&dot(&1, colors, metric))
 
     %{
       width: @w,
@@ -108,7 +139,8 @@ defmodule BeepWeb.Graph do
       count: length(shown),
       dots: dots,
       x_ticks: for({t, label} <- x_ticks(x0, x1), do: %{x: round1(px.(t)), label: label}),
-      y_ticks: for(l <- y_ticks(y0, y1), do: %{y: round1(py.(l)), label: Integer.to_string(l)}),
+      y_ticks:
+        for(l <- y_ticks(y0, y1, metric), do: %{y: round1(py.(l)), label: Integer.to_string(l)}),
       from: box_dates(shown, window) |> elem(0),
       to: box_dates(shown, window) |> elem(1)
     }
@@ -143,7 +175,7 @@ defmodule BeepWeb.Graph do
 
   defp radius(n), do: min(@dot + (n - 1) * @dot_more, @dot_most)
 
-  defp dot(%{x: x, y: y, results: results}, colors) do
+  defp dot(%{x: x, y: y, results: results}, colors, metric) do
     # A type's slices side by side, its oldest first.
     results = Enum.sort_by(results, &{TestType.sort_key(&1.kind), unix(&1)})
     n = length(results)
@@ -179,11 +211,15 @@ defmodule BeepWeb.Graph do
       color: colors[hd(results).kind],
       slices: slices,
       lines: lines,
-      title: Enum.map_join(results, "\n", &title/1)
+      title: Enum.map_join(results, "\n", &title(&1, metric))
     }
   end
 
-  defp title(r), do: "#{r.score} · #{short_date(unix(r))} · #{TestType.label(r.kind)}"
+  defp title(r, "level"),
+    do: "#{r.score} · #{short_date(unix(r))} · #{TestType.label(r.kind)}"
+
+  defp title(r, _metric),
+    do: "#{r.value} bpm · #{r.score} · #{short_date(unix(r))} · #{TestType.label(r.kind)}"
 
   # What the date boxes say: the window's first and last days, or the results' when it's open.
   defp box_dates([], nil), do: {nil, nil}
@@ -212,19 +248,31 @@ defmodule BeepWeb.Graph do
   defp widen({a, b}) when b - a < @day, do: {a - @day, b}
   defp widen(range), do: range
 
-  # Up: whole levels with at least half a level of room above and below, never under 0.
-  defp y_range([]), do: {0, 10}
+  # Up: whole levels with at least half a level of room above and below, never under 0; a heart
+  # rate, tens with at least 5 bpm.
+  defp y_range([], "level"), do: {0, 10}
+  defp y_range([], _), do: {100, 200}
 
-  defp y_range(shown) do
-    levels = Enum.map(shown, & &1.level)
+  defp y_range(shown, "level") do
+    levels = Enum.map(shown, & &1.value)
     lo = trunc(Float.floor(max(Enum.min(levels) - 0.5, 0.0)))
     hi = trunc(Float.ceil(Enum.max(levels) + 0.5))
     if hi <= lo, do: {lo, lo + 1}, else: {lo, hi}
   end
 
-  # A line a level, or every other one past 12 levels.
-  defp y_ticks(y0, y1) do
+  defp y_range(shown, _) do
+    {lo, hi} = shown |> Enum.map(& &1.value) |> Enum.min_max()
+    {max(div(lo - 5, 10), 0) * 10, div(hi + 14, 10) * 10}
+  end
+
+  # A line a level, or every other one past 12 levels; each 10 bpm, or 20 past 120.
+  defp y_ticks(y0, y1, "level") do
     step = if y1 - y0 > 12, do: 2, else: 1
+    Enum.filter(y0..y1, &(rem(&1, step) == 0))
+  end
+
+  defp y_ticks(y0, y1, _) do
+    step = if y1 - y0 > 120, do: 20, else: 10
     Enum.filter(y0..y1, &(rem(&1, step) == 0))
   end
 

@@ -37,7 +37,7 @@ function fmtSpeeds(p) {
     var q = a[3], b = fmtSpeeds(q[0] == "t" ? q : q.indexOf("+") > 0 ? q.split("+") : +q);
     return (b ? b + ", " : "") + "alternating, " + a[1] + " back " + a[2] + "%";
   }
-  if (isInterval(p)) return p.slice(1).split("x").map(function (n, i) { return i ? Math.floor(n / 60) + ":" + ("0" + n % 60).slice(-2) : n + " x"; }).join(" ").replace(/ (\S+)$/, " hard, $1 recovery");
+  if (isInterval(p)) return p.slice(1).split("x").map(function (n, i) { return (i ? Math.floor(n / 60) + ":" + ("0" + n % 60).slice(-2) : n + " x") + ["", " hard,", " recovery,", " warm-up"][i]; }).join(" ").replace(/,$/, "");
   if (typeof p == "string") return "Custom table, " + p.split(";").length + " levels";
   if (Array.isArray(p)) return p[0] + " +" + p[1] + " km/h";
   return ["", "8, 8.5 km/h", "8.5, 9.5 km/h", "UK police test", "8.5, 9 km/h", "UK police test, printed times"][p] || "";

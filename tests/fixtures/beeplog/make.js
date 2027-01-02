@@ -139,6 +139,8 @@ const LOGS = {
   // "i2x60x45"), stopped in the hard part of a third interval past the two
   // planned: a lap for each hard part and each recovery, and no distance.
   intervals: test({ start: 1781949600000, tz: -60, m: 20, prog: "i2x60x45", intervals: true, dur: 230, seed: 14 }),
+  // The same with a warm-up before the first (level 0), a lap of its own.
+  warmup: test({ start: 1782036000000, tz: -60, m: 20, prog: "i2x60x45x75", intervals: true, dur: 200, seed: 15 }),
   // The watch stopped before it wrote the end (no result).
   unfinished: test({ start: 1781000000000, tz: -120, m: 15, dur: 45, unfinished: true, seed: 5 }),
   // Readings below 50% confidence, which min50 leaves out.
@@ -254,7 +256,7 @@ CASES.push([20, "a2x50:0"], [15, "a2x50:0"], [20, "a2x50:3"], [15, "a3x33:5"], [
   [20, "a20x1:0"], [20, "a2x50:" + TABLES.T3], [18, "a4x75:" + TABLES.T21], [20, "a2x50:" + TABLES.T1],
   [20, "a2x200:0"], [15, "a3x150:3"]);
 // intervals: the usual, the ones from 0:30, the longest, and whatever the course
-CASES.push([20, "i4x240x180"], [15, "i4x480x180"], [20, "i20x30x30"], [20, "i6x1200x600"], [20, "i1x90x30"]);
+CASES.push([20, "i4x240x180"], [15, "i4x480x180"], [20, "i20x30x30"], [20, "i6x1200x600"], [20, "i1x90x30"], [20, "i4x240x180x600"], [20, "i1x30x30x1800"]);
 const tables = [];
 for (const [m, prog] of CASES) {
   const rows = [];
@@ -308,10 +310,10 @@ const ALTS = [
 ].map(p => ({ p: p, ok: T.prog(p) === p }));
 // Intervals' strings, and whether lib.js takes each.
 const IVS = [
-  "i4x240x180", "i1x30x30", "i20x30x30", "i20x360x180", "i6x1200x600", "i4x480x180", "i3x61x45",
+  "i4x240x180", "i1x30x30", "i20x30x30", "i20x360x180", "i6x1200x600", "i4x480x180", "i3x61x45", "i4x240x180x600", "i4x240x180x60", "i1x1200x600x1800", "i5x1200x600x1800", "i2x60x45x61",
   // refused
   "i0x240x180", "i21x30x30", "i4x29x180", "i4x1201x180", "i4x240x29", "i4x240x601", "i20x361x180", "i7x1200x600",
-  "i4x240", "i4x240x180x1", "i4", "i", "i4x240x", "ix240x180", "i4x240.5x180", "i4x0240x180", "i04x240x180", "i+4x240x180",
+  "i4x240", "i4x240x180x1", "i4x240x180x0", "i4x240x180x59", "i4x240x180x1801", "i4x240x180x060", "i4x240x180x600x60", "i6x1200x600x60", "i4x240x180x", "i4", "i", "i4x240x", "ix240x180", "i4x240.5x180", "i4x0240x180", "i04x240x180", "i+4x240x180",
   "i4x24e1x180", "i4X240x180", "I4x240x180", "i4x240x180 ", " i4x240x180", "i 4x240x180", "iNaNx240x180", "a2x50:i4x240x180"
 ].map(p => ({ p: p, ok: T.prog(p) === p }));
 const ends = (m, p) => T.table(m, p).at.slice(1);

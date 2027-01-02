@@ -62,7 +62,9 @@
 //! - `BEEP_PAGE=settings-intervals`, `test-intervals` (interval training:
 //!   ready, or with `--running` the watch half way through the second hard
 //!   part, or `BEEP_AT` seconds in), `done-intervals` (that, just saved),
-//!   `results-intervals` and `result-intervals` (sessions kept).
+//!   `results-intervals`, `result-intervals` and `progress-intervals`
+//!   (sessions kept). `BEEP_METRIC` is what the progress chart goes up by:
+//!   `average`, `hard` or `max`.
 //! - `BEEP_INTERVALS`: how the intervals pages' go, `i4x480x180` (4 x 8 min,
 //!   3 min between); `i4x240x180` unset. `BEEP_BPM`: the heart rate the
 //!   pretend watch says from then on.
@@ -117,6 +119,7 @@ use beep_android::run;
 use beep_android::store::{LogState, Store, Theme};
 use beep_android::sync::Input;
 use beep_android::tables::{self, Prog};
+use beep_android::ui::chart::Metric;
 use beep_android::ui::{App, Page};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -351,6 +354,12 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
         "result-nolog" => find(&|r| r.log == LogState::NoLog),
         _ => None,
     };
+    app.set_progress_metric(match std::env::var("BEEP_METRIC").as_deref() {
+        Ok("average") => Metric::Average,
+        Ok("hard") => Metric::Hard,
+        Ok("max") => Metric::Max,
+        _ => Metric::Level,
+    });
     match page {
         "status" | "watch" => app.open(Page::Status),
         "settings" => app.open(Page::Settings),
@@ -506,16 +515,18 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
             });
         }
         // Sessions kept: the last with one more than planned.
-        "results-intervals" | "result-intervals" | "done-intervals" => {
+        "results-intervals" | "result-intervals" | "done-intervals" | "progress-intervals" => {
             let max = beep_android::heart::load(store).max.unwrap_or(185);
             let p = intervals();
-            let each = p.intervals().map_or(0.0, |iv| f64::from(iv.each()));
+            let (each, warm) = p
+                .intervals()
+                .map_or((0.0, 0.0), |iv| (f64::from(iv.each()), f64::from(iv.warm)));
             let now = beep_android::health::now_s();
             let mut last = None;
             for (days, t) in [
-                (8, 3.0 * each + 200.0),
-                (4, 4.0 * each),
-                (0, 5.0 * each - 20.0),
+                (8, warm + 3.0 * each + 200.0),
+                (4, warm + 4.0 * each),
+                (0, warm + 5.0 * each - 20.0),
             ] {
                 let start = now - days * 86_400 - t as i64;
                 let kept = beep_android::ui::demo::interval_log(start, p, max, t);
@@ -538,6 +549,9 @@ fn open(app: &mut App, store: &Arc<Store>, page: &str) {
                         app.demo_interval_trail(iv, max, f64::from(e.dur));
                     }
                     app.open(Page::Test);
+                }
+                ("progress-intervals", _) => {
+                    app.show_progress(beep_android::ui::progress::Range::All, true);
                 }
                 _ => app.open(Page::Results),
             }

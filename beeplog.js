@@ -14,7 +14,7 @@
         out.tzOffset = +p[2] || 0;
         out.course = +p[3] || 20;
         // interval training, "i4x240x180": a level is an interval, its
-        // shuttle 0 the hard part and 1 the recovery
+        // shuttle 0 the hard part and 1 the recovery, and a warm-up level 0
         out.intervals = p[4] !== undefined && p[4][0] == "i";
       } else if (p[0] == "clock") {
         // the watch's clock was set by this much (s) during the test
@@ -125,7 +125,7 @@
         x.push('     </Trackpoint>');
       });
       x.push('    </Track>');
-      x.push('    <Notes>' + (log.intervals ? 'Interval ' + lap.level + (lap.shuttle ? ' recovery' : ' hard') : 'Level ' + lap.level) + '</Notes>');
+      x.push('    <Notes>' + (log.intervals ? !lap.level ? 'Warm-up' : 'Interval ' + lap.level + (lap.shuttle ? ' recovery' : ' hard') : 'Level ' + lap.level) + '</Notes>');
       x.push('   </Lap>');
     });
     x.push('   <Notes>' + esc(resultText(log, opts.result)) + '</Notes>');

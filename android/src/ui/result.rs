@@ -112,6 +112,7 @@ pub(crate) fn row_cells(row: &LevelRow) -> [String; 5] {
     let hr = |v: Option<u32>| v.map_or_else(|| "-".to_string(), |v| v.to_string());
     [
         match row.recovery {
+            _ if row.is_warm_up() => "Warm-up".into(),
             None => row.level.to_string(),
             Some(false) => format!("{} hard", row.level),
             Some(true) => format!("{} easy", row.level),

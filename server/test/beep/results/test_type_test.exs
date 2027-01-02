@@ -87,7 +87,9 @@ defmodule Beep.Results.TestTypeTest do
     assert TestType.intervals?(intervals) and not TestType.intervals?(type(%{"p" => 0}))
     assert TestType.key(intervals) == "20/i4x240x180/0"
     assert TestType.label(intervals) == "Intervals"
-    assert TestType.prog("i3x480x120") == {:intervals, 3, 480, 120}
+    assert TestType.prog("i3x480x120") == {:intervals, 3, 480, 120, 0}
+    assert TestType.prog("i3x480x120x600") == {:intervals, 3, 480, 120, 600}
+    assert TestType.of(%{"m" => 20, "p" => "i3x480x120x600"}) == TestType.of(%{"p" => "i1x30x30"})
     assert TestType.prog("i3x") == {:preset, 0}
 
     other = type(%{"m" => 30, "p" => "a2x50:0", "tm" => 7})
@@ -98,7 +100,7 @@ defmodule Beep.Results.TestTypeTest do
              Map.put(TestType.colors([other]), intervals, "#8b8f98")
 
     # The hard parts run to their end are what it did.
-    score = fn l, s -> TestType.score_text(20, l, s, {:intervals, 4, 240, 180}, 0) end
+    score = fn l, s -> TestType.score_text(20, l, s, {:intervals, 4, 240, 180, 600}, 0) end
 
     assert for({l, s} <- [{0, 0}, {1, 0}, {1, 1}, {2, 0}, {5, 0}, {5, 1}], do: score.(l, s)) ==
              [

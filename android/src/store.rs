@@ -153,6 +153,7 @@ pub const INTERVALS: Kind = (
         sets: 4,
         work: 240,
         rest: 180,
+        warm: 0,
     }),
     0,
 );

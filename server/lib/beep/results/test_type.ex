@@ -33,7 +33,7 @@ defmodule Beep.Results.TestType do
 
   # Interval training's one type (`store::INTERVALS`), and its colour here: none of the palette's,
   # as it has no dots on the graph.
-  @intervals {20, {:intervals, 4, 240, 180}, 0}
+  @intervals {20, {:intervals, 4, 240, 180, 0}, 0}
   @intervals_color "#8b8f98"
 
   @shuttles_20 [7, 8, 8, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16, 16]
@@ -48,13 +48,16 @@ defmodule Beep.Results.TestType do
   """
   def of(entry) when is_map(entry) do
     case prog(entry["p"]) do
-      {:intervals, _, _, _} -> @intervals
+      {:intervals, _, _, _, _} -> @intervals
       p -> {course_of(entry["m"]), p, tm_kind(entry["tm"])}
     end
   end
 
   @doc "Whether the type is interval training: no score, so no best, and not on the graph."
   def intervals?(kind), do: kind == @intervals
+
+  @doc "Whether `key` (`key/1`) is interval training's."
+  def intervals_key?(key), do: key == key(@intervals)
 
   defp course_of(m) when is_integer(m), do: m
   defp course_of(m) when is_float(m), do: trunc(m)
@@ -92,10 +95,12 @@ defmodule Beep.Results.TestType do
   end
 
   # Interval training (`tables::Intervals`): "i4x240x180", 4 hard parts of 240 s with 180 s of
-  # recovery after each. No speeds.
+  # recovery after each, or "i4x240x180x600" with a warm-up of 600 s before them. No speeds.
   def prog("i" <> rest) do
-    [sets, work, rest] = rest |> String.split("x") |> Enum.map(&parse_int/1)
-    {:intervals, sets, work, rest}
+    case rest |> String.split("x") |> Enum.map(&parse_int/1) do
+      [sets, work, rest] -> {:intervals, sets, work, rest, 0}
+      [sets, work, rest, warm] -> {:intervals, sets, work, rest, warm}
+    end
   rescue
     _ -> {:preset, 0}
   end
@@ -164,7 +169,11 @@ defmodule Beep.Results.TestType do
   defp prog_text({:preset, i}), do: Integer.to_string(i)
   defp prog_text({:custom, start, inc}), do: "#{js_number(start)}+#{js_number(inc)}"
   defp prog_text({:table, text, _}), do: text
-  defp prog_text({:intervals, sets, work, rest}), do: "i#{sets}x#{work}x#{rest}"
+  defp prog_text({:intervals, sets, work, rest, 0}), do: "i#{sets}x#{work}x#{rest}"
+
+  defp prog_text({:intervals, sets, work, rest, warm}),
+    do: "i#{sets}x#{work}x#{rest}x#{warm}"
+
   defp prog_text({:alternating, p, back, pct}), do: "a#{back}x#{pct}:#{prog_text(p)}"
 
   # A number as JavaScript writes it: 8, 8.5, 8.25.
@@ -179,7 +188,7 @@ defmodule Beep.Results.TestType do
   Alternating (3 back, 40%)"; then on a treadmill "20 m · Treadmill", "20 m ·
   Treadmill (air)", "20 m · Treadmill 2.0%". Interval training is "Intervals".
   """
-  def label({_, {:intervals, _, _, _}, _}), do: "Intervals"
+  def label({_, {:intervals, _, _, _, _}, _}), do: "Intervals"
 
   def label({m, p, tm}) do
     case treadmill_short(tm) do
@@ -297,7 +306,7 @@ defmodule Beep.Results.TestType do
   then alternating levels by their speeds; between two lines before a treadmill. Interval training
   comes last.
   """
-  def sort_key({m, {:intervals, _, _, _} = p, tm}), do: {3, m, prog_order(p), tm}
+  def sort_key({m, {:intervals, _, _, _, _} = p, tm}), do: {3, m, prog_order(p), tm}
 
   def sort_key({m, p, tm}) do
     rank =
@@ -314,7 +323,7 @@ defmodule Beep.Results.TestType do
   defp prog_order({:custom, start, inc}), do: {1, start, inc}
   defp prog_order({:table, _, levels}), do: {2, levels, 0}
   defp prog_order({:alternating, p, back, pct}), do: {3, prog_order(p), {back, pct}}
-  defp prog_order({:intervals, sets, work, rest}), do: {4, sets, {work, rest}}
+  defp prog_order({:intervals, sets, work, rest, warm}), do: {4, sets, {work, rest, warm}}
 
   @doc """
   Where a score of `level.shuttle` is in levels on an `m` metre course in progression `p`
@@ -332,8 +341,8 @@ defmodule Beep.Results.TestType do
   speeds' (a step back runs fewer, and scores nothing). An interval has two: its hard part and its
   recovery.
   """
-  def shuttles(_m, {:intervals, _, work, rest}),
-    do: List.duplicate(2, min(99, div(3 * 3600, work + rest)))
+  def shuttles(_m, {:intervals, _, work, rest, warm}),
+    do: List.duplicate(2, min(99, div(3 * 3600 - warm, work + rest)))
 
   def shuttles(m, {:alternating, p, _, _}), do: shuttles(m, p)
   def shuttles(_m, {:preset, i}) when i in [@police, @police_doc], do: @police_shuttles
@@ -355,7 +364,7 @@ defmodule Beep.Results.TestType do
   5 run to its end is "5.9", then "5.9+1" a shuttle into the step back, and "6.0" at the end of it.
   Interval training says how many hard parts were run to their end, "4 intervals".
   """
-  def score_text(_m, l, s, {:intervals, _, _, _}, _distance) do
+  def score_text(_m, l, s, {:intervals, _, _, _, _}, _distance) do
     case max(l - 1, 0) + if(l > 0 and s > 0, do: 1, else: 0) do
       1 -> "1 interval"
       n -> "#{n} intervals"

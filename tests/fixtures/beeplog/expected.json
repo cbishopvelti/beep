@@ -94,6 +94,13 @@
   "tcx50": "intervals.min50.tcx",
   "csv": "intervals.csv"
  },
+ "warmup": {
+  "resultText": "Interval training, 1 interval",
+  "fileBase": "beeptest-intervals-2026-06-21-11-00",
+  "tcx": "warmup.tcx",
+  "tcx50": "warmup.min50.tcx",
+  "csv": "warmup.csv"
+ },
  "unfinished": {
   "resultText": "15m beep test (incomplete log)",
   "fileBase": "beeptest-15m-2026-06-09-12-13",

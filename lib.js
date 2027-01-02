@@ -106,21 +106,23 @@ function parseA(p, once) {
   return a;
 }
 // Interval training (0.0.37): "i<n>x<w>x<r>", n intervals planned (1 to 20) of
-// w seconds hard (30 to 1200) and r of recovery after each (30 to 600), at
-// most IVMAX in all, "i4x240x180". There are no speeds and no course: an
+// w seconds hard (30 to 1200) and r of recovery after each (30 to 600), and
+// with a warm-up before the first "x<W>" more, its seconds (60 to 1800), at
+// most IVMAX in all, "i4x240x180x600". There are no speeds and no course: an
 // interval is a level, and its hard part and its recovery are its two
-// shuttles (0 and 1), each as long as it says. It isn't over at the n-th:
+// shuttles (0 and 1), each as long as it says. The warm-up is level 0, of
+// one shuttle. It isn't over at the n-th:
 // another follows it, and another, until it's stopped (at IVMAX at the
 // latest: N is how many that is, 99 at most). As a table, valid only as it
 // prints, and the last one parsed is kept.
-var IV = "i4x240x180", IVMAX = 10800, iv1;
+var IV = "i4x240x180x600", IVMAX = 10800, iv1;
 function parseI(p) {
   if (iv1 && iv1.k === p) return iv1;
-  if (typeof p != "string" || p[0] != "i" || p.length > 12) return;
-  var a = p.slice(1).split("x").map(function (x) { return +x; }), n = a[0], w = a[1], r = a[2], i;
-  for (i = 0; i < 3; i++) if (!(a[i] == Math.floor(a[i]))) return;
-  if (a.length != 3 || !(n >= 1 && n <= 20 && w >= 30 && w <= 1200 && r >= 30 && r <= 600 && n * (w + r) <= IVMAX) || "i" + a.join("x") != p) return;
-  iv1 = { k: p, n: n, w: w, r: r, N: Math.min(99, Math.floor(IVMAX / (w + r))) };
+  if (typeof p != "string" || p[0] != "i" || p.length > 17) return;
+  var a = p.slice(1).split("x").map(function (x) { return +x; }), n = a[0], w = a[1], r = a[2], W = a.length == 4 ? a[3] : 0, i;
+  for (i = 0; i < a.length; i++) if (!(a[i] == Math.floor(a[i]))) return;
+  if (a.length < 3 || a.length > 4 || a.length == 4 && !(W >= 60 && W <= 1800) || !(n >= 1 && n <= 20 && w >= 30 && w <= 1200 && r >= 30 && r <= 600 && n * (w + r) + W <= IVMAX) || "i" + a.join("x") != p) return;
+  iv1 = { k: p, n: n, w: w, r: r, W: W, N: Math.min(99, Math.floor((IVMAX - W) / (w + r))) };
   return iv1;
 }
 // The intervals run to their hard part's end, by a result's l and s
@@ -315,10 +317,12 @@ function position(m, t, pr) {
 }
 
 function ivPosition(iv, t) {
-  var c = iv.w + iv.r, i = Math.max(0, Math.floor(t / c)), at = i * c, N = iv.N, s, r;
-  if (i >= N) return { level: N, shuttle: 2, total: 2 * N, shuttleStart: N * c, nextAt: N * c, done: true, of: 2 };
+  var W = iv.W;
+  if (W && t < W) return { level: 0, shuttle: 0, total: 0, shuttleStart: 0, nextAt: W, done: false, of: 1, next: 1 };
+  var c = iv.w + iv.r, i = Math.max(0, Math.floor((t - W) / c)), at = W + i * c, N = iv.N, n = W ? 1 : 0, s, r;
+  if (i >= N) return { level: N, shuttle: 2, total: n + 2 * N, shuttleStart: W + N * c, nextAt: W + N * c, done: true, of: 2 };
   s = at + iv.w > t ? 0 : 1;
-  r = { level: i + 1, shuttle: s, total: 2 * i + s, shuttleStart: s ? at + iv.w : at, nextAt: s ? at + c : at + iv.w, done: false, of: 2 };
+  r = { level: i + 1, shuttle: s, total: n + 2 * i + s, shuttleStart: s ? at + iv.w : at, nextAt: s ? at + c : at + iv.w, done: false, of: 2 };
   if (i < N - 1) r.next = i + 2;
   return r;
 }

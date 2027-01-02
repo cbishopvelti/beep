@@ -188,25 +188,28 @@ alternated last (`"2x100"`), for the menu's switch; the phone keeps the
 same in `test.json` (`alt`).
 
 **Interval training** (from 0.0.37) is a `p` too, a string of its own:
-`i<intervals>x<hard part, s>x<recovery, s>`, `"i4x240x180"`. 1 to 20
-intervals, 30 to 1200 s hard, 30 to 600 s of recovery, three hours in all
+`i<intervals>x<hard part, s>x<recovery, s>`, with `x<warm-up, s>` after it
+when it has one, `"i4x240x180x600"`. 1 to 20 intervals, 30 to 1200 s hard,
+30 to 600 s of recovery, 60 to 1800 s of warm-up, three hours in all
 at the most, canonical only (`lib.js` `parseI`; `tables.rs` `Intervals`;
 the server's `test_type.ex`). To the engine it's a test whose every level
 is an interval, of two shuttles that aren't as long: 0 the hard part, 1
-the recovery. So live events, pausing, history entries and logs carry it
+the recovery. The warm-up is level 0, of one shuttle, before them. So live events, pausing, history entries and logs carry it
 with no new fields: `l` is the interval and `s` 1 once its hard part is
-run, and `l - 1 + (s > 0)` how many were. It runs on past those planned,
+run, and `l - 1 + (s > 0)` how many were (none in level 0). It runs on past those planned,
 to as many as fit in three hours. There is no course (`m` is left as it
 is), speed or distance (`d` 0), and `tm` and `miss` are 0. A log has a
 sample at each part's start, and its export (`beeplog.js`, `beeplog.rs`)
 a lap a part, a recovery's `Resting`. On the phone and the server every
 session is one test type whatever its `p` (`store::INTERVALS`), with no
-best and no place on the progress chart.
+best and no place on the progress chart by level. By heart rate it has one
+(`chart::Metric`, the server's `Graph.by`), the hard parts' average from
+the log (`beeplog::hard_average`, `Beep.Heart.hard_average`).
 
 A preset keeps its index for good (results, logs and both sides' settings
 have it), so a new one goes on the end of `PROGS` (and `tables.rs`
 `PROGRESSIONS`), and `PROGS.length` is how many there are. The watch's
-Speeds menu and the phone's Settings show them by their speeds, not their
+Mode menu and the phone's Settings show them by their speeds, not their
 index (`app.js` `speeds`, `tables.rs` `SHOWN`): 8, 9 / 8, 8.5 / 8.5, 9 /
 8.5, 9.5 / the police test, then the custom speeds (or table).
 Where `p` travels as text (`state`'s and `live`'s `p`, the log's start
@@ -605,7 +608,7 @@ while ago.
 | Level 8 starts in 10 s, 20m | `require("beeptest").start(20,{start:Date.now()-432000})` |
 | The end of level 21 (test complete) in 10 s | `require("beeptest").start(20,{start:Date.now()-1311000})` |
 | 15m course, with GPS speed | `require("beeptest").start(15,{gps:true})` |
-| 8.5, 9.5, 10.0... km/h speeds (`p` is 0, 1 or 2, as in the Speeds menu) | `require("beeptest").start(20,{p:2})` |
+| 8.5, 9.5, 10.0... km/h speeds (`p` is 0, 1 or 2, as in the Mode menu) | `require("beeptest").start(20,{p:2})` |
 | An 18m course, custom speeds 8.5 km/h and 0.25 more a level | `require("beeptest").start(18,{p:[8.5,0.25]})` |
 | The UK police test (always 15m, whatever course is given), level 5 starts in 10 s | `require("beeptest").start(15,{p:3,start:Date.now()-183100})` |
 | A custom table, three short levels on 10m (3, 2.5 and 2 s a shuttle), to its end in 12.5 s | `require("beeptest").start(10,{p:"t12x2;14.4x1;18x2"})` |
@@ -640,7 +643,7 @@ before a check that needs the watch on your wrist.
    the watch opens Beep Test and counts down with it, the buzzes and the
    phone's beeps together, and the phone shows the watch's heart rate.
    Stop it on the watch: the phone stops too. Edit a level in the phone's
-   Levels (Speeds on Custom): the watch's Speeds says Table, and a test
+   Levels (Mode on Custom): the watch's Mode says Table, and a test
    on it buzzes each level on the table's times.
 
 ## Releasing to the Bangle.js App Loader

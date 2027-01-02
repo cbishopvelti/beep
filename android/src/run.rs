@@ -353,6 +353,9 @@ pub fn words(reached: &[Reached], levels: &[NewLevel], settings: &TestSettings) 
 /// the heart rate is out of a hard part's range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Coach {
+    /// The warm-up before them begins, `secs` long, with the heart rate to
+    /// get to (none with no maximum heart rate set).
+    Warm { secs: u32, target: Option<u32> },
     /// A hard part begins: interval `n` of `of` planned (past them, an
     /// extra one), `secs` long, with the heart rate to get to (none with no
     /// maximum heart rate set).
@@ -390,6 +393,11 @@ fn spoken_time(secs: u32) -> String {
 impl Coach {
     pub fn words(&self) -> String {
         match *self {
+            Coach::Warm { secs, target } => {
+                let target =
+                    target.map_or_else(String::new, |bpm| format!(" Heart rate about {bpm}."));
+                format!("Warm up, {}.{target}", spoken_time(secs))
+            }
             Coach::Hard {
                 n,
                 of,
@@ -1147,14 +1155,14 @@ impl Test {
                 continue;
             }
             let cue = match b {
-                Boundary { level: 0, .. } => Cue::End,
+                b if b.is_end() => Cue::End,
                 Boundary { first: true, .. } => Cue::Level,
                 _ => Cue::Shuttle,
             };
             out.cues.push(cue);
             // (No levels, targets or personal best in interval training.)
             if let Some(iv) = self.p.intervals() {
-                if b.level > 0 {
+                if !b.is_end() {
                     out.coach.push(self.pulse.part(iv, b, i as u32, store));
                 }
                 continue;
@@ -1298,7 +1306,12 @@ impl Pulse {
     /// `part`th.
     fn part(&mut self, iv: Intervals, b: &Boundary, part: u32, store: &Store) -> Coach {
         let (n, of) = (b.level, u32::from(iv.sets));
-        if b.first {
+        if n == 0 {
+            Coach::Warm {
+                secs: iv.warm.into(),
+                target: crate::heart::load(store).recovery(),
+            }
+        } else if b.first {
             Coach::Hard {
                 n,
                 of,
@@ -1335,7 +1348,11 @@ impl Pulse {
 
     fn out_of_range(&mut self, iv: Intervals, t: f64, store: &Store) -> Option<Coach> {
         // How far into its hard part the interval is.
-        let into = t.max(0.0) % f64::from(iv.each());
+        let t0 = t - f64::from(iv.warm);
+        if t0 < 0.0 {
+            return None;
+        }
+        let into = t0 % f64::from(iv.each());
         if into < COACH_AFTER_S || f64::from(iv.work) - into < COACH_UNTIL_S {
             return None;
         }
@@ -2290,7 +2307,7 @@ pub fn phone_log(
     let levels: Vec<f64> = tables::boundaries(m, p)
         .iter()
         // (A recovery's start is a lap's too.)
-        .filter(|b| (b.first || p.intervals().is_some()) && b.t > 0.0 && b.level > 0 && b.t < end)
+        .filter(|b| (b.first || p.intervals().is_some()) && b.t > 0.0 && !b.is_end() && b.t < end)
         .map(|b| b.t)
         .collect();
     let mut next_level = levels.iter().peekable();
