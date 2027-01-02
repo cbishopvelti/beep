@@ -14,7 +14,8 @@
 //! (`Progress::words`), and a small progress chart of results over time
 //! with a colour per course and progression that has results, up a level
 //! axis (`Entry::level_position`: 7.5 of 10 halfway up level 7,
-//! `ui/chart.rs`), a dot a result and no lines between them. With results of more than one test type (a course and
+//! `ui/chart.rs`) or by a heart rate, interval training's too
+//! (`chart::Metric`, chips above it), a dot a result and no lines between them. With results of more than one test type (a course and
 //! speed progression: [`test_types`]), a row of small chips above the
 //! chart, "All" and one a type with its dots' colour (so the chart's key);
 //! tapping types shows theirs alone, chart and cards, as many types as are
@@ -23,14 +24,17 @@
 //! on it when the watch needs it (`ui::watch::update_offer`). Tapping a card opens it
 //! (`Page::Result`).
 
+use super::chart::Metric;
 use super::{App, Page, card, chart, chip, medium, status};
+use crate::beeplog;
 use crate::health;
 use crate::link;
 use crate::platform;
-use crate::store::{Kind, LogState, TestResult};
+use crate::store::{INTERVALS, Kind, LogState, Store, TestResult};
 use crate::sync::{Input, Progress};
 use crate::tables::{Alt, Prog};
 use egui::{Frame, Margin, RichText};
+use std::collections::BTreeMap;
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -39,7 +43,7 @@ const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 pub(crate) struct CardText {
     /// "Sat 28 Nov, 14:05" (with the year when it isn't this year's).
     pub when: String,
-    /// "20 m".
+    /// "20 m"; empty in interval training, which has none.
     pub course: String,
     /// "Treadmill (braking, air)", for a test run on one, on a line of its
     /// own (beside the score it runs past the card on a narrow phone).
@@ -57,6 +61,13 @@ pub(crate) struct CardText {
     pub edited: Option<String>,
     /// The start of its note, when it has one ([`note_line`]).
     pub note: Option<String>,
+}
+
+impl CardText {
+    /// The course after the score: "on 20 m".
+    pub fn on(&self) -> Option<String> {
+        (!self.course.is_empty()).then(|| format!("on {}", self.course))
+    }
 }
 
 /// The most of a note a card shows, in characters.
@@ -159,14 +170,23 @@ pub(crate) const ON_PHONE: &str = "📱 Run on the phone, no heart rate";
 /// What the card for `r` says, at `now_s`.
 pub(crate) fn card_text(r: &TestResult, now_s: i64) -> CardText {
     let e = &r.entry;
+    let intervals = e.p.intervals().is_some();
     CardText {
         when: when(e.t, now_s),
-        course: format!("{} m", e.m),
+        course: if intervals {
+            String::new()
+        } else {
+            format!("{} m", e.m)
+        },
         treadmill: treadmill_label(e.tm),
         score: e.score_text(),
         facts: format!(
-            "{} m · {} · {}",
-            e.d,
+            "{}{} · {}",
+            if intervals {
+                String::new()
+            } else {
+                format!("{} m · ", e.d)
+            },
             super::duration(f64::from(e.dur)),
             if e.on_phone() {
                 ON_PHONE.to_string()
@@ -210,8 +230,12 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     let filter = app.results.filter.clone();
     let shows = |r: &TestResult| shows(&filter, r.entry.kind());
     if app.view.results.iter().filter(|r| shows(r)).count() >= 2 {
-        let mut series = chart::progress_series(&app.view.results);
+        app.results.read_hard(&app.store, &app.view.results);
+        let metric = app.results.metric;
+        let mut series =
+            chart::progress_series_by(&app.view.results, |r| app.results.charted_at(r));
         series.retain(|s| self::shows(&filter, s.kind()));
+        let mut tapped = None;
         let mut expand = false;
         card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -224,12 +248,18 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Progress").font(medium(16.0)).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("level").small().weak());
+                        ui.label(RichText::new(metric.unit()).small().weak());
                     });
                 });
             });
+            tapped = metric_chips(ui, metric);
+            if series.is_empty() {
+                ui.label(RichText::new(none_text(metric, &filter)).weak());
+                return;
+            }
             // Tapped, it opens on a page of its own.
-            let chart = chart::progress(ui, &series, 130.0);
+            let zones = super::heart::chart_zones(ui, &app.view.heart);
+            let chart = chart::progress(ui, &series, 130.0, metric, &zones);
             chart.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Open the progress chart")
             });
@@ -241,6 +271,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 chart::series_legend(ui, &series);
             }
         });
+        if let Some(m) = tapped {
+            app.results.metric = m;
+        }
         if expand {
             app.open(Page::Progress);
             return;
@@ -259,8 +292,32 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// The chips for what the progress chart goes up by; the one tapped.
+pub(super) fn metric_chips(ui: &mut egui::Ui, on: Metric) -> Option<Metric> {
+    let mut tapped = None;
+    filter_row(ui, |ui| {
+        for m in Metric::CHIPS {
+            if chip::choice(ui, m.label(), m == on, chip::FILTER).clicked() {
+                tapped = Some(m);
+            }
+        }
+    });
+    tapped
+}
+
+/// What the chart says with nothing on it for `metric`.
+pub(super) fn none_text(metric: Metric, filter: &[Kind]) -> &'static str {
+    match metric {
+        Metric::Level if filter == [INTERVALS] => {
+            "Interval training has no level. Pick another view."
+        }
+        Metric::Level | Metric::Levels | Metric::Time => "No results.",
+        _ => "No heart rates in these results.",
+    }
+}
+
 /// Results' own state: the test types it shows, none for all of them,
-/// and on the progress chart's page the dates it covers and the result
+/// what its chart goes up by, and on the progress chart's page the dates it covers and the result
 /// whose dot was tapped. Kept while the app runs, whichever page is open.
 #[derive(Debug, Default)]
 pub struct State {
@@ -268,6 +325,12 @@ pub struct State {
     pub filter: Vec<Kind>,
     pub range: super::progress::Range,
     pub picked: Vec<String>,
+    /// What the progress chart goes up by.
+    pub metric: Metric,
+    /// The average heart rate of the hard parts of each interval session
+    /// whose log has been read for it ([`State::read_hard`]), by the log's
+    /// name.
+    hard: BTreeMap<String, Option<u32>>,
 }
 
 /// A chip of the filter tapped ([`type_filter`]).
@@ -280,6 +343,35 @@ pub enum Tap {
 }
 
 impl State {
+    /// Reads the hard parts' average of the interval sessions in `results`
+    /// that it hasn't yet, when the chart goes by it: it's in their logs
+    /// alone, so each log is read once.
+    pub(super) fn read_hard(&mut self, store: &Store, results: &[TestResult]) {
+        if self.metric != Metric::Hard {
+            return;
+        }
+        for r in results {
+            let e = &r.entry;
+            if e.p.intervals().is_some()
+                && r.log == LogState::Complete
+                && !self.hard.contains_key(&e.f)
+            {
+                let hard = store.log(&e.f).and_then(|l| beeplog::hard_average(&l));
+                self.hard.insert(e.f.clone(), hard);
+            }
+        }
+    }
+
+    /// The hard parts' average of `r`, as read.
+    pub(super) fn hard(&self, r: &TestResult) -> Option<u32> {
+        self.hard.get(&r.entry.f).copied().flatten()
+    }
+
+    /// Where `r` goes up the chart, `None` when it isn't on it.
+    pub(super) fn charted_at(&self, r: &TestResult) -> Option<f64> {
+        self.metric.of(r, self.hard(r))
+    }
+
     /// Drops the picked types no longer in `types` (their results have
     /// all gone): with none left, all of them again.
     pub(crate) fn keep(&mut self, types: &[Kind]) {
@@ -315,16 +407,19 @@ pub(crate) fn shows(filter: &[Kind], k: Kind) -> bool {
 /// The test types in `results`, a course, speed progression and
 /// treadmill setting each (as the chart's colours and Best: a result
 /// compares only with its own type's), in the chart's order (20 m first,
-/// the standard speeds first, between two lines before a treadmill).
+/// the standard speeds first, between two lines before a treadmill); then
+/// interval training.
 pub(crate) fn test_types(results: &[TestResult]) -> Vec<Kind> {
+    let intervals = results.iter().any(|r| r.entry.kind() == INTERVALS);
     chart::progress_series(results)
         .into_iter()
         .map(|s| s.kind())
+        .chain(intervals.then_some(INTERVALS))
         .collect()
 }
 
 /// What the filter calls a test type, short enough for a chip: "20 m";
-/// on other speeds, how the watch's Speeds menu says them after the
+/// on other speeds, how the watch's Mode menu says them after the
 /// course, "20 m · 8.5, 9.5", "20 m · 8.5 +0.25" or "20 m · Table"; the
 /// police test (always on 15 m), "UK police" ("UK police (printed)" on its
 /// printed times); then alternating levels, "20 m · Alternating" (as
@@ -333,6 +428,9 @@ pub(crate) fn test_types(results: &[TestResult]) -> Vec<Kind> {
 /// [`treadmill_short`], "20 m · Treadmill" (as it's set at first),
 /// "20 m · Treadmill (air)", "20 m · Treadmill 2.0%".
 pub(crate) fn type_label((m, p, tm): Kind) -> String {
+    if p.intervals().is_some() {
+        return "Intervals".into();
+    }
     let speeds = p.base();
     let mut course = if speeds == Prog::POLICE_DOC {
         "UK police (printed)".into()
@@ -397,12 +495,12 @@ pub(super) fn type_filter(
             tapped = Some(Tap::All);
         }
         for &k in types {
-            let text = type_label(k);
-            let dot = colors
-                .iter()
-                .find(|c| c.0 == k)
-                .map_or(chart::PALETTE[0], |c| c.1);
-            if chip::choice_dot(ui, &text, on.contains(&k), chip::FILTER, dot).clicked() {
+            let (text, lit) = (type_label(k), on.contains(&k));
+            let chip = match colors.iter().find(|c| c.0 == k) {
+                Some(&(_, dot)) => chip::choice_dot(ui, &text, lit, chip::FILTER, dot),
+                None => chip::choice(ui, &text, lit, chip::FILTER),
+            };
+            if chip.clicked() {
                 tapped = Some(Tap::Type(k));
             }
         }
@@ -470,7 +568,9 @@ pub(super) fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i6
         ui.horizontal(|ui| {
             ui.label(RichText::new(&text.score).font(medium(34.0)).strong());
             ui.add_space(2.0);
-            ui.label(RichText::new(format!("on {}", text.course)).weak());
+            if let Some(on) = text.on() {
+                ui.label(RichText::new(on).weak());
+            }
         });
         if let Some(edited) = &text.edited {
             ui.label(RichText::new(edited).small().weak());
@@ -496,17 +596,20 @@ pub(super) fn result_card(ui: &mut egui::Ui, r: &TestResult, best: bool, now: i6
             egui::WidgetType::Button,
             true,
             format!(
-                "Result {}{} on {}{}, {}",
+                "Result {}{}{}{}, {}",
                 text.score,
                 if text.edited.is_some() {
                     " (edited)"
                 } else {
                     ""
                 },
-                text.course,
+                text.on().map(|on| format!(" {on}")).unwrap_or_default(),
                 text.speeds
                     .as_ref()
-                    .map(|speeds| format!(" at {speeds}"))
+                    .map(|speeds| match text.on() {
+                        Some(_) => format!(" at {speeds}"),
+                        None => format!(" ({speeds})"),
+                    })
                     .unwrap_or_default(),
                 text.when
             ),
@@ -755,7 +858,7 @@ mod tests {
     }
 
     /// A test type's chip: the course, then on other speeds what the
-    /// watch's Speeds menu calls them; the police test by name.
+    /// watch's Mode menu calls them; the police test by name.
     #[test]
     fn a_test_type_is_named_short_enough_for_a_chip() {
         assert_eq!(type_label((20, Prog::STANDARD, 0)), "20 m");

@@ -99,6 +99,73 @@ defmodule BeepWeb.GraphTest do
     assert [%{ids: ["b"], slices: [], color: "#1b7f2a"}] = chart.dots
   end
 
+  test "by a heart rate: every type that has one, interval training too, up in tens of bpm" do
+    session = %{"m" => 20, "p" => "i4x240x180x600"}
+
+    results = [
+      Map.merge(result("a", 20, 7), %{avg: 168, max: 190}),
+      Map.merge(result("b", 10, 4, session), %{avg: 151, max: 184}),
+      # None read.
+      Map.merge(result("c", 2, 8), %{avg: nil, max: nil})
+    ]
+
+    at = fn metric, hard ->
+      for r <- Graph.by(results, metric, hard), do: {r.id, r.value}
+    end
+
+    assert at.("level", %{}) == [{"a", 7.0}, {"c", 8.0}]
+    assert at.("average", %{}) == [{"a", 168}, {"b", 151}]
+    assert at.("max", %{}) == [{"a", 190}, {"b", 184}]
+    # A beep test's hard part is all of it; a session whose log isn't here has none.
+    assert at.("hard", %{"b" => 171}) == [{"a", 168}, {"b", 171}]
+    assert at.("hard", %{}) == [{"a", 168}]
+
+    chart = Graph.build(results, [], nil, metric: "average")
+    assert ids(chart) == [["a"], ["b"]]
+    assert Enum.map(chart.y_ticks, & &1.label) == ~w(140 150 160 170 180)
+    assert List.last(chart.dots).color == "#5cdb14"
+    assert List.last(chart.dots).title =~ ~r/^151 bpm · .* · Intervals$/
+    assert Graph.build([], [], nil, metric: "max").count == 0
+    assert chart.zones == []
+
+    # With a maximum, the zones that begin on it: 151 is in zone 3 (from 133), so it goes down to
+    # that one's start. Round numbers are kept clear of theirs.
+    chart = Graph.build(results, [], nil, metric: "average", max_hr: 190)
+
+    assert Enum.map(chart.zones, &{&1.name, &1.bpm}) == [
+             {"Z3", "133"},
+             {"Z4", "152"},
+             {"Z5", "171"}
+           ]
+
+    assert Enum.map(chart.y_ticks, & &1.label) == ~w(140 160 180)
+    assert chart.plot.right < chart.width - 14
+    assert Enum.all?(chart.zones, &(&1.y > chart.plot.top and &1.y < chart.plot.bottom))
+    assert Graph.build(results, [], nil, max_hr: 190).zones == []
+  end
+
+  test "by levels completed and by time, interval training too" do
+    session = %{"m" => 20, "p" => "i4x240x180x600"}
+
+    results = [
+      Map.merge(result("a", 20, 7), %{completed: 6, duration: 450}),
+      Map.merge(result("b", 10, 4, session), %{completed: 4, duration: 2280}),
+      Map.merge(result("c", 2, 8), %{completed: 7, duration: nil})
+    ]
+
+    chart = Graph.build(results, [], nil, metric: "levels", max_hr: 190)
+    assert ids(chart) == [["a"], ["b"], ["c"]]
+    assert Enum.map(chart.y_ticks, & &1.label) == ~w(3 4 5 6 7 8)
+    assert chart.zones == []
+    assert hd(chart.dots).title =~ ~r/^6 levels completed · 7.0 · .* · 20 m$/
+
+    chart = Graph.build(results, [], nil, metric: "time", max_hr: 190)
+    assert ids(chart) == [["a"], ["b"]]
+    assert Enum.map(chart.y_ticks, & &1.label) == ~w(5 10 15 20 25 30 35 40)
+    assert List.last(chart.dots).title =~ ~r/^38:00 · .* · Intervals$/
+    assert Graph.build(results, ["20/0/0"], nil, metric: "time").count == 1
+  end
+
   test "From and To are whole days, either way round, either left open" do
     {a, b} = Graph.window("custom", "2025-12-01", "2025-12-03", @now)
     assert b - a == 3 * @day - 1

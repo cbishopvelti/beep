@@ -14,7 +14,10 @@ var HISTORY = "beeptest.json";
 /* The settings: m the course, p the speeds (an index into bt.PROGS,
    bt.POLICE, the UK police test, always on 15m, custom [start, inc] or a
    custom table, "t8.5x7;9x8", kept as its string, or any of them
-   alternating levels, "a2x50:0", bt.withAlt), al how they alternated last
+   alternating levels, "a2x50:0", bt.withAlt, or interval training,
+   "i4x240x180", bt.interval, which has no course or speeds), iv the
+   intervals last set (on the phone) and bp the speeds they took the place
+   of, which Intervals turns on and back off to, al how they alternated last
    ("2x50", set on the phone), which Alternating turns on again, gps, miss (the beeps
    missed in a row that stop a test, from turn detection: 0 off, 1 to 5,
    default 2), mt (true: those in the whole test, not in a row), mw (true:
@@ -24,7 +27,7 @@ var HISTORY = "beeptest.json";
    bt.TM_AIR, chosen on the phone), cd (the countdown before a test, 1 to 60
    s, default 3: bt.cdSet); cm and cp the
    last custom course and speeds the phone set, which
-   Course and Speeds offer after the standard ones. Speeds lists the presets
+   Course and Mode offer after the standard ones. Mode lists the presets
    by their speeds, not their index (a new one has the next index): 8, 9 /
    8, 8.5 / 8.5, 9 / 8.5, 9.5, then the police test */
 var settings, courses, speeds;
@@ -39,11 +42,15 @@ function readSettings() {
   if (s.mw !== true) delete s.mw;
   if (s.m != 20 && s.m != 15) s.cm = s.m;
   var q = bt.base(s.p);
-  if (typeof q != "number") s.cp = q;
+  if (bt.interval(q)) s.iv = q;
+  else if (typeof q != "number") s.cp = q;
+  if (!bt.interval(s.iv)) delete s.iv;
+  s.bp = bt.prog(s.bp);
+  if (s.bp === undefined || bt.interval(s.bp)) delete s.bp;
   if (bt.alt(s.p)) s.al = bt.alt(s.p);
   if (!bt.course(s.cm) || s.cm == 20 || s.cm == 15) delete s.cm;
   var c = bt.prog(s.cp);
-  if (c === undefined || typeof c == "number") delete s.cp;
+  if (c === undefined || typeof c == "number" || bt.interval(c)) delete s.cp;
   else s.cp = c;
   courses = [20, 15];
   if (s.cm) courses.push(s.cm);
@@ -86,6 +93,8 @@ function onTm() { return bt.tmSet(settings.tm) & bt.TM_ON; }
 // "UK police test", or "Custom table" (not parsed: a result's or the
 // setting's is valid already)
 function fmtSpeeds(p) {
+  var iv = bt.interval(p);
+  if (iv) return iv.n + " x " + fmtTime(iv.w) + " hard, " + fmtTime(iv.r) + " easy";
   // alternating levels: "8.0, 9.0... 2 back 50%"
   var a = bt.alt(p);
   if (a) {
@@ -111,8 +120,9 @@ function fmtProg(p) {
 
 // A result's course, "15m", "police" for the police test, or "table" for
 // a custom table (as short: the Results list has little room), and "alt"
-// with alternating levels
+// with alternating levels, or "intervals"
 function fmtCourse(res) {
+  if (bt.interval(res.p)) return "intervals";
   var p = bt.base(res.p);
   return (bt.isPolice(p) ? "police" : typeof p == "string" ? "table" : (res.m || 20) + "m") +
     (p !== res.p ? " alt" : "") + (res.tm ? " tm" : "");
@@ -177,9 +187,10 @@ function showReady() {
   if (bt.active()) return showRun();
   setScreen("ready", { touch: startCountdown });
   var R = Bangle.appRect, cx = R.x + R.w / 2;
-  g.setFontAlign(0, -1).setFont("6x8", 2).drawString(onTm() ? "Treadmill" : "Beep Test", cx, R.y + 4);
-  g.setFont("Vector", 40).drawString(settings.m + "m", cx, R.y + 24);
-  g.setFont("6x8").drawString(fmtSpeeds(settings.p), cx, R.y + 64);
+  g.setFontAlign(0, -1).setFont("6x8", 2).drawString(bt.interval(settings.p) ? "Intervals" : onTm() ? "Treadmill" : "Beep Test", cx, R.y + 4);
+  var iv = bt.interval(settings.p);
+  g.setFont("Vector", iv ? 32 : 40).drawString(iv ? iv.n + " x " + fmtTime(iv.w) : settings.m + "m", cx, R.y + (iv ? 28 : 24));
+  g.setFont("6x8").drawString(iv ? (iv.W ? "" : "hard, ") + fmtTime(iv.r) + " recovery" + (iv.W ? ", " + fmtTime(iv.W) + " warm-up" : "") : fmtSpeeds(settings.p), cx, R.y + 64);
   g.setFont("6x8", 2).drawString("Tap to start", cx, R.y + 80);
   var last = (storage.readJSON(HISTORY, 1) || [])[0];
   g.setFont("6x8");
@@ -201,7 +212,7 @@ function startCountdown() {
 function drawCountdown(s) {
   var R = Bangle.appRect, cx = R.x + R.w / 2;
   g.reset().clearRect(R);
-  g.setFontAlign(0, 0).setFont("6x8", 2).drawString("Get ready " + s.m + "m", cx, R.y + 20);
+  g.setFontAlign(0, 0).setFont("6x8", 2).drawString("Get ready" + (s.iv ? "" : " " + s.m + "m"), cx, R.y + 20);
   g.setFont("Vector", 60).drawString(Math.ceil(-s.t), cx, R.y + R.h / 2 + 5);
   var set = s.tm && levelKmh(1, s.p) + "km/h " + fmtIncline(s.m, 1, s.p, s.tm);
   if (set) {
@@ -246,6 +257,7 @@ function drawRun() {
   if (!s) return;
   view = s.t < 0 ? "countdown" : "run";
   if (s.t < 0) return drawCountdown(s);
+  if (s.iv) return drawInterval(s);
   var R = Bangle.appRect, cx = R.x + R.w / 2;
   var f = 1 - s.left / s.dur; // through this shuttle
   if (f < 0) f = 0;
@@ -293,6 +305,26 @@ function drawRun() {
   if (s.gps) g.setFontAlign(1, 1).drawString("GPS " + (isNaN(s.gpsSpeed) ? "--" : s.gpsSpeed.toFixed(1)) + " km/h", R.x2 - 4, R.y2 - 2);
 }
 
+// Interval training: the interval (of those planned; past them, the extra
+// ones have only their number), hard or recovery with the time left in it,
+// and the heart rate. The bars: this part, and the whole interval. Before the
+// first, the warm-up (level 0).
+function drawInterval(s) {
+  var R = Bangle.appRect, cx = R.x + R.w / 2, iv = s.iv, warm = !s.level, rest = warm || s.shuttle > 0, by = R.y + 92;
+  var dark = g.theme.dark, cH = dark ? "#f44" : "#c00", cR = dark ? "#0f0" : "#080", c = rest ? cR : cH;
+  var f = Math.max(0, Math.min(1, 1 - s.left / s.dur)), all = warm ? iv.W : iv.w + iv.r;
+  g.reset().clearRect(R).setFontAlign(0, -1).setFont("6x8", 2);
+  g.drawString(warm ? iv.n + " x " + fmtTime(iv.w) : (s.level > iv.n ? "Extra " + s.level : s.level + " of " + iv.n), cx, R.y + 4);
+  g.setColor(c).drawString(s.paused ? "PAUSED" : warm ? "WARM UP" : rest ? "RECOVER" : "HARD", cx, R.y + 24);
+  g.setColor(g.theme.fg).setFont("Vector", 44).drawString(fmtTime(Math.ceil(s.left)), cx, R.y + 44);
+  g.drawRect(R.x + 4, by, R.x2 - 4, by + 19);
+  bar(R.x + 6, by + 2, R.x2 - 6, by + 8, 0, f, c);
+  bar(R.x + 6, by + 11, R.x2 - 6, by + 17, 0, ((rest && !warm ? iv.w : 0) + f * s.dur) / all, dark ? "#0ff" : "#00f");
+  heart(R.x + 14, by + 37, 8);
+  g.setFont("Vector", 26).setFontAlign(-1, -1).drawString(s.bpm > 0 ? Math.round(s.bpm) : "--", R.x + 28, by + 27);
+  g.setFont("6x8").setFontAlign(1, 1).drawString(fmtTime(s.t), R.x2 - 4, by + 49);
+}
+
 // The test started (here or from the phone), ended, or was cancelled
 // (from the phone, say) while its screens show
 Bangle.on("beeptest", function (e) {
@@ -337,10 +369,31 @@ function showMenu(stopAt, sel) {
   } else {
     // a change that shows or hides items (Treadmill, Auto stop) builds it
     // again, with the item changed still chosen
+    var iv = bt.interval(settings.p);
     var again = function (i) { setTimeout(function () { if (view == "menu" && menuOf == "main") showMenu(undefined, i); }, 10); };
     m = {
       "": { title: "Beep Test", back: showReady, selected: sel },
       "Start test": startCountdown,
+      // the speeds, or last intervals: hard parts and recoveries by the
+      // clock, with no course or speeds (set on the phone)
+      "Mode": {
+        value: iv ? speeds.length : typeof bt.base(settings.p) != "number" ? speeds.length - 1 : speeds.indexOf(bt.base(settings.p)),
+        min: 0, max: speeds.length,
+        format: function (v) { return v < speeds.length ? fmtProg(speeds[v]) : "Intervals"; },
+        onchange: function (v) {
+          var was = bt.interval(settings.p), on = v == speeds.length;
+          if (on) { if (!was) { settings.bp = settings.p; settings.p = settings.iv || bt.IV; } }
+          else {
+            settings.p = bt.withAlt(speeds[v], bt.alt(was ? settings.bp : settings.p));
+            // (and the police test sets the course to 15m)
+            if (bt.isPolice(settings.p)) settings.m = 15;
+            if (m.Course) m.Course.value = courses.indexOf(settings.m);
+          }
+          storage.writeJSON(SETTINGS, settings);
+          require("beeptest.sync").state();
+          if (!was != !on) again(1);
+        }
+      },
       "Course": {
         value: courses.indexOf(settings.m),
         min: 0, max: courses.length - 1,
@@ -348,19 +401,7 @@ function showMenu(stopAt, sel) {
         // the police test is on 15m only: another course, the standard speeds
         onchange: function (v) {
           settings.m = courses[v];
-          if (bt.isPolice(settings.p) && settings.m != 15) { settings.p = bt.withAlt(0, bt.alt(settings.p)); m.Speeds.value = 0; }
-          storage.writeJSON(SETTINGS, settings);
-          require("beeptest.sync").state();
-        }
-      },
-      "Speeds": {
-        value: typeof bt.base(settings.p) != "number" ? speeds.length - 1 : speeds.indexOf(bt.base(settings.p)),
-        min: 0, max: speeds.length - 1,
-        format: function (v) { return fmtProg(speeds[v]); },
-        // (and the police test sets the course to 15m)
-        onchange: function (v) {
-          settings.p = bt.withAlt(speeds[v], bt.alt(settings.p));
-          if (bt.isPolice(settings.p)) m.Course.value = courses.indexOf(settings.m = 15);
+          if (bt.isPolice(settings.p) && settings.m != 15) { settings.p = bt.withAlt(0, bt.alt(settings.p)); m.Mode.value = 0; }
           storage.writeJSON(SETTINGS, settings);
           require("beeptest.sync").state();
         }
@@ -393,8 +434,10 @@ function showMenu(stopAt, sel) {
     };
     // turn detection: off, warnings only (1), or stop after so many
     // beeps missed (2 to 6: 1 to 5), in a row or in the whole test. Not
-    // on a treadmill (no turns), and Count late only with it on.
-    if (!onTm()) {
+    // on a treadmill (no turns), and Count late only with it on. Nor for
+    // intervals, which have no speeds or course either.
+    if (iv) ["Course", "Alternating", "Treadmill"].forEach(function (k) { delete m[k]; });
+    else if (!onTm()) {
       var after = {
         "Auto stop": {
           value: autoStop(),
@@ -440,9 +483,10 @@ function showResult(res, back) {
   var ed = res.el !== undefined;
   var sc = fmtScore(res);
   g.setFont("Vector", sc.length > 6 ? 32 : 40).drawString(sc, cx, R.y + 14); // ("12.12+10")
-  g.setFont("6x8").drawString((ed ? "* recorded " + fmtRecorded(res) : res.late ? "stopped: " + res.late + " late" : res.tm ? "on a treadmill" : "level . shuttle") + "  (" + (res.m || 20) + "m)", cx, R.y + 56);
+  var iv = bt.interval(res.p);
+  g.setFont("6x8").drawString(iv ? (sc == 1 ? "interval" : "intervals") + " done" : (ed ? "* recorded " + fmtRecorded(res) : res.late ? "stopped: " + res.late + " late" : res.tm ? "on a treadmill" : "level . shuttle") + "  (" + (res.m || 20) + "m)", cx, R.y + 56);
   g.setFont("6x8", 2);
-  g.drawString((ed && res.ed !== undefined ? res.ed : res.d) + "m  " + fmtTime(res.dur), cx, R.y + 76);
+  g.drawString((iv ? "" : (ed && res.ed !== undefined ? res.ed : res.d) + "m  ") + fmtTime(res.dur), cx, R.y + 76);
   g.drawString("HR " + (res.avg || "--") + " / " + (res.max || "--"), cx, R.y + 100);
   g.setFont("6x8").drawString("avg / max bpm", cx, R.y + 118);
   g.drawString(fmtSpeeds(res.p || 0), cx, R.y + 136);

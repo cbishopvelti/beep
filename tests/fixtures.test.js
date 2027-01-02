@@ -417,9 +417,10 @@ test("tests/fixtures/phone-lines.txt: the watch reads every line the phone app b
   assert(has(m => m.t == "beeptest-edit" && m.l !== undefined) && has(m => m.t == "beeptest-edit" && m.l === undefined && m.s === undefined),
     "an edit and its removal");
   assert.eq(h.eval('require("Storage").readJSON("beeptest.sync.json",1).edit'), 1, "the watch keeps that it does");
-  assert(has(m => m.t == "beeptest-set" && typeof m.p == "string") && has(m => m.t == "beeptest-start" && typeof m.p == "string"),
+  assert(has(m => m.t == "beeptest-set" && m.p === "i4x240x180x600"), "a set with interval training");
+  assert(has(m => m.t == "beeptest-set" && /^t/.test(m.p)) && has(m => m.t == "beeptest-start" && typeof m.p == "string"),
     "a set and a start with a custom table");
-  assert(lines.filter(l => /"p":"/.test(l)).every(l => /^\x10GB\(.*"p":"t[0-9.x;]+"[,}]/.test(l)), "tables in their one form");
+  assert(lines.filter(l => /"p":"/.test(l)).every(l => /^\x10GB\(.*"p":"(t[0-9.x;]+|i[0-9]+x[0-9]+x[0-9]+(x[0-9]+)?)"[,}]/.test(l)), "tables in their one form");
   assert(!h.eval(`require("beeptest").active()`), "the tests it started stopped");
   assert(!h.log.some(l => /GB Unknown/.test(l)), "none reached Android Integration");
   assert.eq(h.errors, []);

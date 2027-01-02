@@ -81,6 +81,42 @@ defmodule Beep.Results.TestTypeTest do
   end
 
   # The same types and colours as the phone's (`chart.rs`, `each_type_has_its_own_colour`).
+  test "interval training is one type, however many and however long, and the last listed" do
+    intervals = type(%{"m" => 20, "p" => "i4x240x180"})
+    assert intervals == type(%{"m" => 15, "p" => "i3x480x120", "tm" => 7})
+    assert TestType.intervals?(intervals) and not TestType.intervals?(type(%{"p" => 0}))
+    assert TestType.key(intervals) == "20/i4x240x180/0"
+    assert TestType.label(intervals) == "Intervals"
+    assert TestType.prog("i3x480x120") == {:intervals, 3, 480, 120, 0}
+    assert TestType.prog("i3x480x120x600") == {:intervals, 3, 480, 120, 600}
+    assert TestType.of(%{"m" => 20, "p" => "i3x480x120x600"}) == TestType.of(%{"p" => "i1x30x30"})
+    assert TestType.prog("i3x") == {:preset, 0}
+
+    other = type(%{"m" => 30, "p" => "a2x50:0", "tm" => 7})
+    assert Enum.sort_by([intervals, other], &TestType.sort_key/1) == [other, intervals]
+
+    # Its colour takes none of the others'.
+    assert TestType.colors([intervals, other]) ==
+             Map.put(TestType.colors([other]), intervals, "#5cdb14")
+
+    # The hard parts run to their end are what it did.
+    assert TestType.completed(20, 0, 0, {:intervals, 4, 240, 180, 600}, 0) == 0
+    assert TestType.completed(20, 5, 1, {:intervals, 4, 240, 180, 600}, 0) == 5
+    assert TestType.completed(20, 5, 0, {:intervals, 4, 240, 180, 600}, 0) == 4
+
+    score = fn l, s -> TestType.score_text(20, l, s, {:intervals, 4, 240, 180, 600}, 0) end
+
+    assert for({l, s} <- [{0, 0}, {1, 0}, {1, 1}, {2, 0}, {5, 0}, {5, 1}], do: score.(l, s)) ==
+             [
+               "0 intervals",
+               "0 intervals",
+               "1 interval",
+               "1 interval",
+               "4 intervals",
+               "5 intervals"
+             ]
+  end
+
   test "each type has its own colour, whatever comes after it" do
     standard = type(%{"m" => 20, "p" => 0})
     course_15 = type(%{"m" => 15, "p" => 0})

@@ -270,6 +270,8 @@ pub struct Output {
     /// each bell ([`run::Out::reached`]): said before [`Output::say`] with
     /// Say each target and new PB.
     pub reached: Vec<run::Reached>,
+    /// What to say now of interval training ([`run::prompts`]), last.
+    pub coach: Vec<run::Coach>,
     /// Whether the store changed in a way the pages show (results, logs,
     /// the watch's state): the UI reloads. [`Engine::progress`] may change
     /// without it.
@@ -571,12 +573,13 @@ fn police_turns_roles_on(was: Prog, set: &mut TestSettings) {
 /// it (`presets`, [`State::presets`]: the police test from 0.0.8, 8.5, 9.0,
 /// 9.5... from 0.0.9), a custom table needs it to say `table` (0.0.10), and
 /// alternating levels `alt` (0.0.27), and `altmax` for a step back longer
-/// than its level (0.0.32).
+/// than its level (0.0.32), and interval training `iv` (0.0.37).
 /// What it can't take stays pending, on the phone alone.
 fn prog_ok(p: Prog, can: tables::Can) -> bool {
     match p {
         Prog::Preset(i) if i >= tables::CLASSIC_PRESETS => i < can.presets,
         Prog::Table(_) => can.table,
+        Prog::Intervals(_) => can.iv,
         Prog::Alternating(_) => p.alt().is_some_and(|a| a.pct <= can.alt) && prog_ok(p.base(), can),
         _ => can.live || !p.is_custom(),
     }
@@ -772,6 +775,7 @@ impl Engine {
         out.cues.extend(o.cues);
         out.say.extend(o.say);
         out.reached.extend(o.reached);
+        out.coach.extend(o.coach);
         out.changed |= o.changed;
     }
 
@@ -1171,6 +1175,7 @@ impl Engine {
             presets: s.presets,
             table: s.table,
             alt: s.alt,
+            iv: s.iv,
         };
         let (m_ok, p_ok) = (course_ok(set.m, s.live), prog_ok(set.p, can));
         let m = if tables::is_course(s.m) {
@@ -1466,6 +1471,7 @@ impl Engine {
             presets: s.presets,
             table: s.table,
             alt: s.alt,
+            iv: s.iv,
             edit: s.edit,
             shift: s.shift,
             pause: s.pause,
@@ -1871,6 +1877,7 @@ mod tests {
             presets: 3,
             table: false,
             alt: 0,
+            iv: false,
             edit: false,
             shift: false,
             pause: true,
@@ -3411,6 +3418,7 @@ mod tests {
             speed: false,
             bpm: false,
             role: false,
+            coach: false,
         };
         assert!(t.go(Input::SetSay(none)).is_empty());
         let (s, pending) = t.store.test_settings_pending();

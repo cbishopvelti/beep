@@ -31,6 +31,11 @@ defmodule Beep.Results.TestType do
   # The order the phone shows the presets in (`SHOWN`).
   @shown [0, 1, 4, 2, @police, @police_doc]
 
+  # Interval training's one type (`store::INTERVALS`), and its colour here: none of the palette's,
+  # as it has no dots on the graph.
+  @intervals {20, {:intervals, 4, 240, 180, 0}, 0}
+  @intervals_color "#5cdb14"
+
   @shuttles_20 [7, 8, 8, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 15, 15, 16, 16]
   @shuttles_15 [9, 10, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 17, 17, 18, 18, 19, 19, 20, 20, 21]
   @police_shuttles [7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 12, 12, 13, 13, 13, 14]
@@ -38,11 +43,21 @@ defmodule Beep.Results.TestType do
   @doc """
   A result's type, from the entry the phone synced (its `m`, `p` and `tm`): `{m, prog, tm}`, where
   `prog` is `{:preset, i}`, `{:custom, start, inc}` or `{:table, text, [{speed, shuttles}]}`, or
-  `{:alternating, prog, back, percent}` on one of those.
+  `{:alternating, prog, back, percent}` on one of those. Interval training is one type, however many
+  and however long (`store::INTERVALS`): it has no score, so nothing to compare.
   """
   def of(entry) when is_map(entry) do
-    {course_of(entry["m"]), prog(entry["p"]), tm_kind(entry["tm"])}
+    case prog(entry["p"]) do
+      {:intervals, _, _, _, _} -> @intervals
+      p -> {course_of(entry["m"]), p, tm_kind(entry["tm"])}
+    end
   end
+
+  @doc "Whether the type is interval training: no score, so no best, and not on the graph."
+  def intervals?(kind), do: kind == @intervals
+
+  @doc "Whether `key` (`key/1`) is interval training's."
+  def intervals_key?(key), do: key == key(@intervals)
 
   defp course_of(m) when is_integer(m), do: m
   defp course_of(m) when is_float(m), do: trunc(m)
@@ -75,6 +90,17 @@ defmodule Beep.Results.TestType do
     [alt, base] = String.split(rest, ":", parts: 2)
     [back, pct] = String.split(alt, "x")
     {:alternating, prog_of_text(base), parse_int(back), parse_int(pct)}
+  rescue
+    _ -> {:preset, 0}
+  end
+
+  # Interval training (`tables::Intervals`): "i4x240x180", 4 hard parts of 240 s with 180 s of
+  # recovery after each, or "i4x240x180x600" with a warm-up of 600 s before them. No speeds.
+  def prog("i" <> rest) do
+    case rest |> String.split("x") |> Enum.map(&parse_int/1) do
+      [sets, work, rest] -> {:intervals, sets, work, rest, 0}
+      [sets, work, rest, warm] -> {:intervals, sets, work, rest, warm}
+    end
   rescue
     _ -> {:preset, 0}
   end
@@ -136,13 +162,18 @@ defmodule Beep.Results.TestType do
   @doc """
   The type as text, to key it by (on the page, in the filter): `"20/0/0"`, the course, the
   progression as the phone writes it (`Prog::text`: `"0"`, `"8.5+0.25"`, `"t8.5x7;9x8"`,
-  `"a2x50:0"`) and the treadmill setting.
+  `"a2x50:0"`, `"i4x240x180"`) and the treadmill setting.
   """
   def key({m, p, tm}), do: "#{m}/#{prog_text(p)}/#{tm}"
 
   defp prog_text({:preset, i}), do: Integer.to_string(i)
   defp prog_text({:custom, start, inc}), do: "#{js_number(start)}+#{js_number(inc)}"
   defp prog_text({:table, text, _}), do: text
+  defp prog_text({:intervals, sets, work, rest, 0}), do: "i#{sets}x#{work}x#{rest}"
+
+  defp prog_text({:intervals, sets, work, rest, warm}),
+    do: "i#{sets}x#{work}x#{rest}x#{warm}"
+
   defp prog_text({:alternating, p, back, pct}), do: "a#{back}x#{pct}:#{prog_text(p)}"
 
   # A number as JavaScript writes it: 8, 8.5, 8.25.
@@ -155,8 +186,10 @@ defmodule Beep.Results.TestType do
   "20 m · Table"; the police test, "UK police", or "UK police (printed)"
   on the printed times; then alternating levels, "20 m · Alternating" (2 back, 100%) or "20 m ·
   Alternating (3 back, 40%)"; then on a treadmill "20 m · Treadmill", "20 m ·
-  Treadmill (air)", "20 m · Treadmill 2.0%".
+  Treadmill (air)", "20 m · Treadmill 2.0%". Interval training is "Intervals".
   """
+  def label({_, {:intervals, _, _, _, _}, _}), do: "Intervals"
+
   def label({m, p, tm}) do
     case treadmill_short(tm) do
       nil -> course_label(m, p)
@@ -243,16 +276,19 @@ defmodule Beep.Results.TestType do
   were first run: 20 m blue, 15 m orange and the police test green, and every other type the first
   colour no type before it has, so no two are alike until there are more than ten (then the
   colours go round again). Give it every type the account has, not only the ones on show: a type
-  then keeps its colour whatever the filter, and a new one doesn't change the others'.
+  then keeps its colour whatever the filter, and a new one doesn't change the others'. Interval
+  training's is a lime green of its own, so it takes none of theirs.
   """
   def colors(types) do
+    {intervals, types} = types |> Enum.uniq() |> Enum.split_with(&intervals?/1)
+
     types
-    |> Enum.uniq()
     |> Enum.reduce({%{}, %{}}, fn type, {colors, used} ->
       i = slot(@own_colors[type], used)
       {Map.put(colors, type, Enum.at(@palette, i)), Map.update(used, i, 1, &(&1 + 1))}
     end)
     |> elem(0)
+    |> Map.merge(Map.new(intervals, &{&1, @intervals_color}))
   end
 
   # The type's own colour if nothing has it, or the least used, those nobody owns first.
@@ -267,8 +303,11 @@ defmodule Beep.Results.TestType do
   @doc """
   The order the phone lists types in (`chart::progress_series`): 20 m, then 15 m, then other
   courses by length; the presets in the order they're shown, then custom speeds, then tables,
-  then alternating levels by their speeds; between two lines before a treadmill.
+  then alternating levels by their speeds; between two lines before a treadmill. Interval training
+  comes last.
   """
+  def sort_key({m, {:intervals, _, _, _, _} = p, tm}), do: {3, m, prog_order(p), tm}
+
   def sort_key({m, p, tm}) do
     rank =
       case m do
@@ -284,6 +323,7 @@ defmodule Beep.Results.TestType do
   defp prog_order({:custom, start, inc}), do: {1, start, inc}
   defp prog_order({:table, _, levels}), do: {2, levels, 0}
   defp prog_order({:alternating, p, back, pct}), do: {3, prog_order(p), {back, pct}}
+  defp prog_order({:intervals, sets, work, rest, warm}), do: {4, sets, {work, rest, warm}}
 
   @doc """
   Where a score of `level.shuttle` is in levels on an `m` metre course in progression `p`
@@ -298,8 +338,12 @@ defmodule Beep.Results.TestType do
 
   @doc """
   The shuttles in each level, level 1 first (`tables::shuttles`); alternating levels have their
-  speeds' (a step back runs fewer, and scores nothing).
+  speeds' (a step back runs fewer, and scores nothing). An interval has two: its hard part and its
+  recovery.
   """
+  def shuttles(_m, {:intervals, _, work, rest, warm}),
+    do: List.duplicate(2, min(99, div(3 * 3600 - warm, work + rest)))
+
   def shuttles(m, {:alternating, p, _, _}), do: shuttles(m, p)
   def shuttles(_m, {:preset, i}) when i in [@police, @police_doc], do: @police_shuttles
   def shuttles(_m, {:table, _, levels}), do: Enum.map(levels, &elem(&1, 1))
@@ -318,23 +362,61 @@ defmodule Beep.Results.TestType do
   The score of a test of `distance` metres, as the phone writes it (`tables::Point::text`): "9.4".
   With alternating levels the next level's 0 is reached once the step back before it is run: level
   5 run to its end is "5.9", then "5.9+1" a shuttle into the step back, and "6.0" at the end of it.
+  Interval training says how many hard parts were run to their end, "4 intervals".
   """
-  def score_text(m, l, 0, {:alternating, p, back, pct}, distance)
-      when is_integer(m) and m > 0 and is_integer(distance) and l > 2 do
-    n = shuttles(m, p)
-    part = fn level -> back_shuttles(n, level, back, pct) end
+  def score_text(m, l, s, {:intervals, _, _, _, _} = p, distance) do
+    case completed(m, l, s, p, distance) do
+      1 -> "1 interval"
+      n -> "#{n} intervals"
+    end
+  end
 
-    with true <- l <= length(n),
-         before = Enum.sum(Enum.take(n, l - 1)) + Enum.sum(for i <- 2..(l - 2)//1, do: part.(i)),
-         run = div(distance, m) - before,
-         true <- run < part.(l - 1) do
-      "#{l - 1}.#{Enum.at(n, l - 2)}" <> if(run > 0, do: "+#{run}", else: "")
-    else
-      _ -> "#{l}.0"
+  def score_text(m, l, 0, {:alternating, p, _, _} = alt, distance) do
+    case in_step_back(m, l, alt, distance) do
+      nil -> "#{l}.0"
+      run -> "#{l - 1}.#{Enum.at(shuttles(m, p), l - 2)}" <> if(run > 0, do: "+#{run}", else: "")
     end
   end
 
   def score_text(_m, l, s, _p, _distance), do: "#{l}.#{s}"
+
+  # The shuttles run of the step back before level `l` by a test that scored `l.0` and stopped in
+  # it, by its distance; nil when it ran all of it, or there's none.
+  defp in_step_back(m, l, {:alternating, p, back, pct}, distance)
+       when is_integer(m) and m > 0 and is_integer(distance) and l > 2 do
+    n = shuttles(m, p)
+    part = fn level -> back_shuttles(n, level, back, pct) end
+
+    if l <= length(n) do
+      before = Enum.sum(Enum.take(n, l - 1)) + Enum.sum(for i <- 2..(l - 2)//1, do: part.(i))
+      run = div(distance, m) - before
+      if run < part.(l - 1), do: run
+    end
+  end
+
+  defp in_step_back(_m, _l, _p, _distance), do: nil
+
+  @doc """
+  How many levels a test that scored `l.s` ran to their end (the phone's `Entry::levels_done`), each
+  step back of alternating levels one too (`distance` says whether it stopped in one); in interval
+  training, how many hard parts.
+  """
+  def completed(_m, l, s, {:intervals, _, _, _, _}, _distance),
+    do: max(l - 1, 0) + if(l > 0 and s > 0, do: 1, else: 0)
+
+  def completed(m, l, s, p, distance) do
+    n = shuttles(m, p)
+    whole = if l >= 1 and s > 0 and s >= Enum.at(n, l - 1, s + 1), do: 1, else: 0
+    min(max(l - 1, 0), length(n)) + whole + step_backs(m, l, s, p, length(n), distance)
+  end
+
+  # The steps back run to their end: one after each level from 2 to the last but one.
+  defp step_backs(m, l, s, {:alternating, _, _, _} = p, last, distance) do
+    stopped = s == 0 and in_step_back(m, l, p, distance) != nil
+    max(min(l - 1, last - 1) - 1 - if(stopped, do: 1, else: 0), 0)
+  end
+
+  defp step_backs(_m, _l, _s, _p, _last, _distance), do: 0
 
   # The step back after `level` (`tables::Alt::shuttles`): to the nearest shuttle, a half up.
   defp back_shuttles(n, level, back, pct),

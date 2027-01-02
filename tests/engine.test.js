@@ -755,6 +755,86 @@ test("alternating levels: run to its end, a level's cue at each change of level"
   assert.eq(h.errors, []);
 });
 
+// ---------- interval training ("i4x240x180": 4 x 4 minutes hard, 3 minutes of recovery after each) ----------
+
+test("intervals: the strings shared with the phone, taken and refused alike; no speeds, distance or alternating", async h => {
+  const fx = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "fixtures/table-strings.json"), "utf8"));
+  for (const c of fx.intervals) assert.eq(h.eval(`${BT}.prog(${q(c.p)})===${q(c.p)}`), c.ok, JSON.stringify(c.p));
+  const p = q("i4x240x180");
+  assert.eq(h.eval(`[${BT}.withAlt(${p},"2x50"),${BT}.base(${p}),${BT}.speed(3,${p}),${BT}.ran(20,${p},3,1),${BT}.courseFor(18,${p}),${BT}.isPolice(${p})]`),
+    ["i4x240x180", "i4x240x180", 0, 0, 18, false]);
+});
+
+test("intervals: each is a hard part and a recovery, and more follow the planned ones, to 3 hours", async h => {
+  const at = t => h.eval(`(function(p){return [p.level,p.shuttle,p.shuttleStart,p.nextAt,p.next,p.done]})(${BT}.position(20,${t},"i4x240x180"))`);
+  assert.eq(at(0), [1, 0, 0, 240, 2, false]);
+  assert.eq(at(239.9), [1, 0, 0, 240, 2, false]);
+  assert.eq(at(240), [1, 1, 240, 420, 2, false]);
+  assert.eq(at(420), [2, 0, 420, 660, 3, false]);
+  assert.eq(at(4 * 420 + 1), [5, 0, 1680, 1920, 6, false], "a fifth, unasked");
+  assert.eq(h.eval(`[${BT}.shuttles(20,"i4x240x180").length,${BT}.shuttles(20,"i6x1200x600").length,${BT}.shuttles(20,"i1x30x30").length]`), [25, 6, 99]);
+  assert.eq(at(25 * 420).slice(5), [true]);
+  // how many were run, by a result's level and shuttle
+  const score = (l, s) => h.eval(`${BT}.score(20,"i4x240x180",${l},${s},0)`);
+  assert.eq([score(0, 0), score(1, 1), score(4, 1), score(5, 0), score(5, 1), score(25, 2)], ["0", "1", "4", "4", "5", "25"]);
+});
+
+test("intervals: a warm-up is level 0, before the first, and scores nothing", async h => {
+  const at = t => h.eval(`(function(p){return [p.level,p.shuttle,p.total,p.shuttleStart,p.nextAt,p.next,p.of]})(${BT}.position(20,${t},"i4x240x180x600"))`);
+  assert.eq(at(-3), [0, 0, 0, 0, 600, 1, 1]);
+  assert.eq(at(599.9), [0, 0, 0, 0, 600, 1, 1]);
+  assert.eq(at(600), [1, 0, 1, 600, 840, 2, 2]);
+  assert.eq(at(840), [1, 1, 2, 840, 1020, 2, 2]);
+  assert.eq(at(600 + 4 * 420), [5, 0, 9, 2280, 2520, 6, 2]);
+  assert.eq(h.eval(`${BT}.shuttles(20,"i4x240x180x600").length`), 24, "the warm-up is in the three hours");
+  // from it into the first hard part, with its cue and a lap's sample
+  spyBuzz(h);
+  startAgo(h, 20, 58, { p: q("i2x60x30x60") });
+  const f = h.eval(`${BT}.status().f`);
+  h.tx('Bangle.emit("HRM",{bpm:120,confidence:90})');
+  assert.eq(h.eval(`[${BT}.status().level,${BT}.status().dur]`), [0, 60]);
+  await h.wait(3000);
+  assert.eq(h.eval(`[${BT}.status().level,${BT}.status().shuttle]`), [1, 0]);
+  assert.eq(h.eval("BUZZ").length, 3 + 3);
+  const lines = readFile(h, f).trim().split("\n");
+  assert(lines.includes("60.0,120,90,1,0,0.0") && lines.some(l => /^5\d\.\d,120,90,0,0,0\.0$/.test(l)), lines.slice(-5).join(" "));
+  const r = h.eval(`${BT}.stop(false)`);
+  assert.eq([r.l, r.s, h.eval(`${BT}.score(20,"i2x60x30x60",${r.l},${r.s},0)`)], [0, 0, "0"]);
+  assert.eq(h.errors, []);
+});
+
+test("intervals: a test, its log a lap a part, without turns, treadmill or distance, going on past the last planned until it's stopped", async h => {
+  // 2 x 60 s with 30 s; the second's recovery is over at 180 s
+  spyBuzz(h);
+  startAgo(h, 20, 178, { p: q("i2x60x30") });
+  const f = h.eval(`${BT}.status().f`);
+  assert.eq(readFile(h, f).split("\n")[0].split(",").slice(3), ["20", "i2x60x30"]);
+  h.tx('Bangle.emit("HRM",{bpm:171,confidence:90})');
+  await h.wait(3000);
+  const s = h.eval(`${BT}.status()`);
+  assert.eq([s.level, s.shuttle, s.iv.n, s.dist, s.speed, s.tm, s.turn], [3, 0, 2, 0, 0, 0, undefined]);
+  assert.eq(h.eval("BUZZ").length, 3 + 3, "the start's, then an interval's start");
+  const lines = readFile(h, f).trim().split("\n");
+  assert(lines.includes("180.0,171,90,3,0,0.0"), "a sample as it starts: " + lines.slice(-4));
+  const r = h.eval(`${BT}.stop(false)`);
+  assert.eq([r.l, r.s, r.d, r.p, r.max, r.tm], [3, 0, 0, "i2x60x30", 171, undefined]);
+  assert(/^end,18\d\.\d,3,0,0,171,171$/.test(readFile(h, f).trim().split("\n").pop()));
+  assert.eq(h.errors, []);
+});
+
+test("intervals: the recovery starts with a buzz and a sample; turn detection and treadmill asked for are off", async h => {
+  spyBuzz(h);
+  h.tx(`${BT}.start(20,{p:${q("i4x60x30")},ms:2,tm:7,start:Date.now()-58500})`);
+  const st = h.eval('require("Storage").readJSON("beeptest.state.json",1)');
+  assert.eq([st.ms, st.tm], [0, undefined]);
+  await h.wait(3000);
+  assert.eq(h.eval("BUZZ").map(b => b[1]), [250, 250, 250, 300]);
+  assert(readFile(h, st.file).includes("\n60.0,0,0,1,1,0.0\n"));
+  const r = h.eval(`${BT}.stop(false)`);
+  assert.eq([r.l, r.s], [1, 1], "one done");
+  assert.eq(h.errors, []);
+});
+
 // ---------- the UK police 15 m test (progression 3) ----------
 
 /* Its table, written out here rather than read from lib.js: [shuttles,

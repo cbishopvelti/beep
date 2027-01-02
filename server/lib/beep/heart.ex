@@ -84,6 +84,31 @@ defmodule Beep.Heart do
   end
 
   @doc """
+  The average heart rate over interval training's hard parts alone, in whole bpm: without the
+  warm-up before them (level 0) and the recoveries (shuttle 1), nor the last when it was stopped
+  before its end, unless it's all there is: its heart rate was still climbing. Every reading above 0 counts, as
+  in the watch's average of all of it and the phone's `beeplog::hard_average`. nil with no
+  readings. Give it an interval session's log only.
+  """
+  def hard_average(log) when is_binary(log) do
+    lines = String.split(log, ["\r\n", "\n"], trim: true)
+    # (A hard part is over once its recovery began.)
+    over = for line <- lines, [{_, level, 1}] <- [sample(line)], do: level
+    to = Enum.max(over, fn -> :all end)
+
+    # (An atom is more than any number.)
+    bpms =
+      for line <- lines,
+          [{_, bpm}] <- [reading(line, 0)],
+          [{_, level, 0}] when level >= 1 and level <= to <- [sample(line)],
+          do: bpm
+
+    if bpms != [], do: round(Enum.sum(bpms) / length(bpms))
+  end
+
+  def hard_average(_log), do: nil
+
+  @doc """
   Where each level starts in a log, and where the test stopped: `{[{level, start s}], {end s,
   level, shuttle}}`, for drawing a test by level (`BeepWeb.HeartChart`). A level starts at its
   first sample (the first at 0), as the phone's level rows (`beeplog::level_rows`); the stop is
@@ -147,7 +172,7 @@ defmodule Beep.Heart do
          t when is_number(t) <- number(t),
          level when is_number(level) <- number(level),
          shuttle when is_number(shuttle) <- number(shuttle),
-         true <- t >= 0 and t <= @longest_s and level >= 1 do
+         true <- t >= 0 and t <= @longest_s and level >= 0 do
       [{t, trunc(level), trunc(shuttle)}]
     else
       _ -> []

@@ -114,7 +114,7 @@
 
 use crate::link::{self, Ended, Live, LiveRun};
 use crate::store::{Entry, Say, Store, TestSettings, WatchState};
-use crate::tables::{self, Boundary, Point, Prog, Score};
+use crate::tables::{self, Boundary, Intervals, Point, Prog, Score};
 use crate::turns::{Motion, OnYou, Turned, Turns};
 
 /// How often `beeptest-live` goes again while the Test page shows, s.
@@ -348,6 +348,106 @@ pub fn words(reached: &[Reached], levels: &[NewLevel], settings: &TestSettings) 
     (!text.is_empty()).then(|| text.join(" "))
 }
 
+/// Interval training, as the phone says it ([`Out::coach`], with
+/// Settings' "Spoken prompts" on): each part as it starts, and a word when
+/// the heart rate is out of a hard part's range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Coach {
+    /// The warm-up before them begins, `secs` long, with the heart rate to
+    /// get to (none with no maximum heart rate set).
+    Warm { secs: u32, target: Option<u32> },
+    /// A hard part begins: interval `n` of `of` planned (past them, an
+    /// extra one), `secs` long, with the heart rate to get to (none with no
+    /// maximum heart rate set).
+    Hard {
+        n: u32,
+        of: u32,
+        secs: u32,
+        target: Option<(u32, u32)>,
+    },
+    /// Its recovery begins; the highest heart rate heard in the hard part,
+    /// if any was.
+    Recover {
+        n: u32,
+        of: u32,
+        secs: u32,
+        high: Option<u32>,
+    },
+    /// The heart rate is under the hard part's range.
+    Faster,
+    /// It's over it.
+    Ease,
+}
+
+/// Seconds in words: "4 minutes", "1 minute 30 seconds".
+fn spoken_time(secs: u32) -> String {
+    let of = |n: u32, unit: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {unit}")),
+        n => Some(format!("{n} {unit}s")),
+    };
+    let parts = [of(secs / 60, "minute"), of(secs % 60, "second")];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+impl Coach {
+    pub fn words(&self) -> String {
+        match *self {
+            Coach::Warm { secs, target } => {
+                let target =
+                    target.map_or_else(String::new, |bpm| format!(" Heart rate about {bpm}."));
+                format!("Warm up, {}.{target}", spoken_time(secs))
+            }
+            Coach::Hard {
+                n,
+                of,
+                secs,
+                target,
+            } => {
+                let which = if n > of {
+                    format!("Extra interval {n}.")
+                } else {
+                    format!("Interval {n} of {of}.")
+                };
+                let target = target
+                    .map_or_else(String::new, |(lo, hi)| format!(" Heart rate {lo} to {hi}."));
+                format!("{which} Hard, {}.{target}", spoken_time(secs))
+            }
+            Coach::Recover { n, of, secs, high } => {
+                let high = high.map_or_else(String::new, |h| format!(" Heart rate got to {h}."));
+                let over = if n == of {
+                    " That was the last one planned. Press pause to finish, or carry on."
+                } else {
+                    ""
+                };
+                format!("Recover, {}.{high}{over}", spoken_time(secs))
+            }
+            Coach::Faster => "Go faster.".into(),
+            Coach::Ease => "Ease off.".into(),
+        }
+    }
+}
+
+/// What the phone says of interval training at one instant, in one line;
+/// `None` with the prompts off, or nothing to say.
+pub fn prompts(coach: &[Coach], settings: &TestSettings) -> Option<String> {
+    let text: Vec<String> = coach.iter().map(Coach::words).collect();
+    (settings.say.coach && !text.is_empty()).then(|| text.join(" "))
+}
+
+/// The heart rate lags behind the effort: nothing is said of it in a hard
+/// part's first two minutes (Chris, 2 Jan), s.
+pub const COACH_AFTER_S: f64 = 120.0;
+/// Nor in its last seconds, when there's nothing more to be had of it.
+pub const COACH_UNTIL_S: f64 = 15.0;
+/// It's the mean of what was heard over this long that's in the range or
+/// out of it, s, with at least [`COACH_READINGS`] heard (the watch sends
+/// one a second).
+pub const COACH_OVER_S: f64 = 10.0;
+pub const COACH_READINGS: usize = 5;
+/// How long after one word of it the next can come, s.
+pub const COACH_AGAIN_S: f64 = 30.0;
+
 /// The time, as the engine is given it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Clock {
@@ -425,6 +525,8 @@ pub struct Out {
     /// The targets completed and the personal best passed now, one with
     /// each [`Cue::Role`]: said before [`Out::say`].
     pub reached: Vec<Reached>,
+    /// What to say of interval training now ([`prompts`]).
+    pub coach: Vec<Coach>,
     /// The store changed (a result the phone ran alone was saved).
     pub changed: bool,
 }
@@ -501,8 +603,19 @@ impl Finished {
 
     /// That in words, as Results has it (`store::Entry::score_text`).
     pub fn score_text(&self) -> String {
+        if let Some(n) = self.intervals_done() {
+            return format!("{n} interval{}", if n == 1 { "" } else { "s" });
+        }
         self.point()
             .text(&tables::shuttles(self.m, self.p), self.p.alt())
+    }
+}
+
+impl Finished {
+    /// How many intervals were run to the end of their hard part, when it
+    /// was interval training.
+    pub fn intervals_done(&self) -> Option<u32> {
+        self.p.intervals().map(|_| Intervals::done(self.score))
     }
 }
 
@@ -597,6 +710,9 @@ pub struct Snapshot {
     /// A test the phone runs alone with Auto stop on, and the phone has
     /// been still a while: it isn't on the runner, and can't see turns.
     pub off_you: bool,
+    /// Interval training: the heart rate is out of the hard part's range
+    /// ([`Coach::Faster`] or [`Coach::Ease`]), as of now.
+    pub coach: Option<Coach>,
     /// On a treadmill (ready: the phone's setting), the treadmill
     /// setting ([`link::TM_ON`] and its options; 0 off one): the page
     /// shows the level's incline ([`tables::incline`]), and the next
@@ -652,7 +768,17 @@ impl Snapshot {
         }
         self.speed = tables::speed(pos.level, self.p);
         self.total = pos.total;
-        self.dist = pos.total * self.m;
+        self.dist = metres(self.m, self.p, pos.total);
+    }
+}
+
+/// Metres run in `total` shuttles: none in interval training, which has no
+/// course.
+fn metres(m: u32, p: Prog, total: u32) -> u32 {
+    if p.intervals().is_some() {
+        0
+    } else {
+        total * m
     }
 }
 
@@ -719,6 +845,8 @@ struct Test {
     /// ([`tables::stages`], the first at 0):
     /// their sum and how many, for [`NewLevel::bpm`].
     rates: Vec<(u64, u32)>,
+    /// Interval training's heart rate.
+    pulse: Pulse,
     /// The boundary at which the test passes the personal best on its
     /// type ([`pb_boundary`]), worked out for that type (the course, speeds
     /// and treadmill setting can change as the watch's test is followed).
@@ -731,6 +859,25 @@ struct Test {
     moved: f64,
     /// What the watch was last told of it, and when (mono s).
     told: Option<(String, f64)>,
+}
+
+/// What interval training keeps of the heart rate heard from the watch.
+#[derive(Debug, Clone, Default)]
+struct Pulse {
+    /// The last [`COACH_OVER_S`]: when, s since the start, and bpm.
+    recent: Vec<(f64, u32)>,
+    /// The highest in the part (its [`tables::Position::total`]) last heard
+    /// in, and in the one heard in before it.
+    high: [Option<(u32, u32)>; 2],
+    /// The hard parts' range, looked up once (the maximum in Settings).
+    range: Option<Option<(u32, u32)>>,
+    /// Out of the hard part's range now.
+    now: Option<Coach>,
+    /// The last word said of it, and when, s since the start.
+    said: Option<(Coach, f64)>,
+    /// Nothing's wrong with the heart rate until then, s since the start:
+    /// it's climbing again after a pause ([`Pulse::rested`]).
+    rested_to: f64,
 }
 
 /// A pause.
@@ -809,6 +956,7 @@ impl Test {
             wall_origin_ms: now.wall_ms + ((origin - now.mono) * 1000.0).round() as i64,
             boundaries: tables::boundaries(m, p),
             rates: Vec::new(),
+            pulse: Pulse::default(),
             pb: None,
             paused: None,
             pauses: 0,
@@ -849,6 +997,7 @@ impl Test {
         let Some(p) = self.paused.take() else {
             return;
         };
+        let rest = self.t(now) - p.t;
         self.origin += d;
         self.moved += d;
         if let Some((from, _)) = &mut self.slew {
@@ -858,6 +1007,7 @@ impl Test {
         // (No cue for what went by meanwhile.)
         self.cue_t = if d > 0.0 { p.t } else { self.t(now) };
         let t = self.t(now);
+        self.pulse.rested(t, rest);
         if let Some(turns) = &mut self.turns {
             turns.resumed(t);
         }
@@ -980,6 +1130,7 @@ impl Test {
         if (m, p) != (self.m, self.p) {
             self.boundaries = tables::boundaries(m, p);
             self.rates.clear();
+            self.pulse = Pulse::default();
         }
         (self.m, self.p, self.gps) = (m, p, gps);
     }
@@ -1009,11 +1160,18 @@ impl Test {
                 continue;
             }
             let cue = match b {
-                Boundary { level: 0, .. } => Cue::End,
+                b if b.is_end() => Cue::End,
                 Boundary { first: true, .. } => Cue::Level,
                 _ => Cue::Shuttle,
             };
             out.cues.push(cue);
+            // (No levels, targets or personal best in interval training.)
+            if let Some(iv) = self.p.intervals() {
+                if !b.is_end() {
+                    out.coach.push(self.pulse.part(iv, b, i as u32, store));
+                }
+                continue;
+            }
             // (Worked out only at a beep: the targets can change while the
             // test runs.)
             let roles = settings
@@ -1047,6 +1205,9 @@ impl Test {
             }
         }
         self.cue_t = t;
+        if let Some(iv) = self.p.intervals() {
+            out.coach.extend(self.pulse.coach(iv, t, store));
+        }
     }
 
     /// What there is to say of the level that begins at `b`: the first has
@@ -1078,7 +1239,11 @@ impl Test {
         if bpm == 0 || !(0.0..tables::test_length(self.m, self.p)).contains(&t) {
             return;
         }
-        let i = tables::position(self.m, t, self.p).stage;
+        let pos = tables::position(self.m, t, self.p);
+        if self.p.intervals().is_some() {
+            self.pulse.heard(bpm, t, pos.total);
+        }
+        let i = pos.stage;
         if self.rates.len() <= i {
             self.rates.resize(i + 1, (0, 0));
         }
@@ -1099,7 +1264,7 @@ impl Test {
             m: self.m,
             p: self.p,
             score: tables::result(self.m, &pos, self.p),
-            dist: pos.total * self.m,
+            dist: metres(self.m, self.p, pos.total),
             dur: t,
             f,
             on_phone,
@@ -1119,6 +1284,108 @@ impl Test {
             let mut turns = Turns::new(self.m, self.p, self.ms);
             (turns.mt, turns.mw) = (self.mt, self.mw);
             self.turns = Some(turns);
+        }
+    }
+}
+
+impl Pulse {
+    /// A heart rate heard `t` s in, in part `part`.
+    fn heard(&mut self, bpm: u32, t: f64, part: u32) {
+        self.recent
+            .retain(|&(at, _)| at <= t && t - at < COACH_OVER_S);
+        self.recent.push((t, bpm));
+        match &mut self.high[0] {
+            Some((p, high)) if *p == part => *high = (*high).max(bpm),
+            now => self.high[1] = now.replace((part, bpm)),
+        }
+    }
+
+    /// On again at `t` after a pause of `rest` s: the heart rate came down
+    /// meanwhile, so it has as long to climb again, up to the
+    /// [`COACH_AFTER_S`] it has as a hard part starts.
+    fn rested(&mut self, t: f64, rest: f64) {
+        self.rested_to = t + rest.clamp(0.0, COACH_AFTER_S);
+        self.recent.clear();
+        self.now = None;
+    }
+
+    /// The hard parts' range, from the maximum heart rate set.
+    fn range(&mut self, store: &Store) -> Option<(u32, u32)> {
+        *self
+            .range
+            .get_or_insert_with(|| crate::heart::load(store).hard())
+    }
+
+    /// What's said as the part begins that starts at boundary `b`, the
+    /// `part`th.
+    fn part(&mut self, iv: Intervals, b: &Boundary, part: u32, store: &Store) -> Coach {
+        let (n, of) = (b.level, u32::from(iv.sets));
+        if n == 0 {
+            Coach::Warm {
+                secs: iv.warm.into(),
+                target: crate::heart::load(store).recovery(),
+            }
+        } else if b.first {
+            Coach::Hard {
+                n,
+                of,
+                secs: iv.work.into(),
+                target: self.range(store),
+            }
+        } else {
+            // (The recovery's own first reading may have come already.)
+            let before = self.high.into_iter().flatten().find(|h| h.0 + 1 == part);
+            Coach::Recover {
+                n,
+                of,
+                secs: iv.rest.into(),
+                high: before.map(|(_, high)| high),
+            }
+        }
+    }
+
+    /// At `t`: whether the heart rate is out of the hard part's range
+    /// ([`Pulse::now`]), and that to say, when it hasn't been said for
+    /// [`COACH_AGAIN_S`].
+    fn coach(&mut self, iv: Intervals, t: f64, store: &Store) -> Option<Coach> {
+        self.now = self.out_of_range(iv, t, store);
+        let now = self.now?;
+        if self
+            .said
+            .is_some_and(|(_, at)| (0.0..COACH_AGAIN_S).contains(&(t - at)))
+        {
+            return None;
+        }
+        self.said = Some((now, t));
+        Some(now)
+    }
+
+    fn out_of_range(&mut self, iv: Intervals, t: f64, store: &Store) -> Option<Coach> {
+        // How far into its hard part the interval is.
+        let t0 = t - f64::from(iv.warm);
+        if t0 < 0.0 || t < self.rested_to {
+            return None;
+        }
+        let into = t0 % f64::from(iv.each());
+        if into < COACH_AFTER_S || f64::from(iv.work) - into < COACH_UNTIL_S {
+            return None;
+        }
+        let recent = self
+            .recent
+            .iter()
+            .filter(|&&(at, _)| (0.0..COACH_OVER_S).contains(&(t - at)));
+        let (sum, n) = recent.fold((0, 0), |(sum, n), &(_, bpm)| (sum + bpm, n + 1));
+        if n < COACH_READINGS {
+            return None;
+        }
+        let (lo, hi) = self.range(store)?;
+        let mean = f64::from(sum) / n as f64;
+        if mean < f64::from(lo) {
+            Some(Coach::Faster)
+        } else if mean > f64::from(hi) {
+            Some(Coach::Ease)
+        } else {
+            None
         }
     }
 }
@@ -1414,9 +1681,15 @@ impl Run {
         let mut test = Test::new(m, p, gps, now.mono + f64::from(cd), with, now);
         test.countdown = f64::from(cd);
         test.from_phone = true;
-        // On a treadmill there are no turns to see.
-        test.tm = if settings.treadmill() { settings.tm } else { 0 };
-        test.ms = if settings.treadmill() {
+        // On a treadmill there are no turns to see, and in interval
+        // training neither turns nor inclines.
+        let intervals = p.intervals().is_some();
+        test.tm = if settings.treadmill() && !intervals {
+            settings.tm
+        } else {
+            0
+        };
+        test.ms = if settings.treadmill() || intervals {
             0
         } else {
             settings.miss.min(link::MAX_MISS)
@@ -1861,7 +2134,12 @@ impl Run {
             gps_speed: None,
             late: None,
             off_you: false,
-            tm: if settings.treadmill() { settings.tm } else { 0 },
+            tm: if settings.treadmill() && settings.p.intervals().is_none() {
+                settings.tm
+            } else {
+                0
+            },
+            coach: None,
             result: None,
             cancelled_on_watch: false,
         };
@@ -1931,6 +2209,10 @@ impl Run {
                     .gs
                     .filter(|&(_, at)| live && test.gps && recent(at))
                     .map(|(g, _)| g);
+                s.coach = test
+                    .pulse
+                    .now
+                    .filter(|_| s.bpm.is_some() && s.paused.is_none());
                 s.late = test.late.filter(|_| live);
                 if let Some(turns) = test.turns.as_ref().filter(|_| !live && t >= 0.0) {
                     s.late = turns.sure().then_some(Late {
@@ -2022,7 +2304,11 @@ pub fn phone_log(
         if f > 1.0 {
             f = 1.0;
         }
-        let dist = (f64::from(pos.total) + f) * f64::from(m);
+        let dist = if p.intervals().is_some() {
+            0.0
+        } else {
+            (f64::from(pos.total) + f) * f64::from(m)
+        };
         s.push_str(&format!(
             "{},0,0,{},{},{}\n",
             to_fixed(t, 1),
@@ -2034,7 +2320,8 @@ pub fn phone_log(
     let end = done.dur.max(0.0);
     let levels: Vec<f64> = tables::boundaries(m, p)
         .iter()
-        .filter(|b| b.first && b.stage > 0 && b.level > 0 && b.t < end)
+        // (A recovery's start is a lap's too.)
+        .filter(|b| (b.first || p.intervals().is_some()) && b.t > 0.0 && !b.is_end() && b.t < end)
         .map(|b| b.t)
         .collect();
     let mut next_level = levels.iter().peekable();
@@ -2183,6 +2470,205 @@ mod tests {
             late: None,
             tm: 0,
         }))
+    }
+
+    /// Interval training `iv` on the watch, followed from its start, with a
+    /// maximum heart rate of 200: hard parts at 180 to 190.
+    fn intervals(iv: &str) -> T {
+        let mut t = T::new(true);
+        t.watch.iv = true;
+        t.settings.p = Prog::parse_text(iv).unwrap();
+        let heart = crate::heart::Heart {
+            max: Some(200),
+            ..Default::default()
+        };
+        crate::heart::save(&t.store, heart).unwrap();
+        // (Heard of in its countdown.)
+        t.now = 998.0;
+        t
+    }
+
+    /// Runs on `to` s into the test started at mono 1000, the watch saying
+    /// `bpm` each second: what the phone says, and when.
+    fn coached(t: &mut T, to: i32, bpm: u32) -> Vec<(i32, String)> {
+        let mut said = Vec::new();
+        let mut at = (t.now - 1000.0).round() as i32;
+        while at <= to {
+            t.now = 1000.0 + f64::from(at);
+            let Input::Live(Live::Run(run)) = run_event(f64::from(at), bpm) else {
+                unreachable!()
+            };
+            let p = t.settings.p;
+            let mut out = t.go(Input::Live(Live::Run(LiveRun { p, ..run })));
+            out.coach.extend(t.go(Input::Frame).coach);
+            if let Some(words) = prompts(&out.coach, &t.settings) {
+                said.push((at, words));
+            }
+            at += 1;
+        }
+        said
+    }
+
+    #[test]
+    fn intervals_are_said_and_the_heart_rate_coached() {
+        let mut t = intervals("i2x240x60");
+        let own = |s: &[(i32, &str)]| -> Vec<(i32, String)> {
+            s.iter().map(|&(at, w)| (at, w.to_string())).collect()
+        };
+        // Nothing of a low heart rate until two minutes in, as it takes
+        // that long to climb; then every half a minute while it's low.
+        assert_eq!(
+            coached(&mut t, 170, 150),
+            own(&[
+                (
+                    0,
+                    "Interval 1 of 2. Hard, 4 minutes. Heart rate 180 to 190."
+                ),
+                (120, "Go faster."),
+                (150, "Go faster."),
+            ])
+        );
+        assert_eq!(t.snap().coach, Some(Coach::Faster));
+        // In the range, it's left alone.
+        assert_eq!(coached(&mut t, 200, 185), own(&[]));
+        assert_eq!(t.snap().coach, None);
+        // Over it, to ease off: but not in the last seconds of it.
+        assert_eq!(coached(&mut t, 222, 196), own(&[(205, "Ease off.")]));
+        assert_eq!(t.snap().coach, Some(Coach::Ease));
+        // The recovery, with the highest the hard part got to. Nothing is
+        // wrong with a heart rate there.
+        assert_eq!(
+            coached(&mut t, 299, 196),
+            own(&[(240, "Recover, 1 minute. Heart rate got to 196.")])
+        );
+        assert_eq!(
+            coached(&mut t, 400, 130),
+            own(&[(
+                300,
+                "Interval 2 of 2. Hard, 4 minutes. Heart rate 180 to 190."
+            )])
+        );
+        // The last one planned, and then another by itself, to run until
+        // it's paused.
+        assert_eq!(
+            coached(&mut t, 600, 185),
+            own(&[
+                (
+                    540,
+                    "Recover, 1 minute. Heart rate got to 185. That was the last one planned. \
+                     Press pause to finish, or carry on."
+                ),
+                (
+                    600,
+                    "Extra interval 3. Hard, 4 minutes. Heart rate 180 to 190."
+                ),
+            ])
+        );
+        let s = t.snap();
+        assert_eq!((s.level, s.shuttle, s.dist, s.dur), (3, 0, 0, 240.0));
+    }
+
+    #[test]
+    fn intervals_say_nothing_with_spoken_prompts_off_and_no_targets_without_a_maximum() {
+        let mut t = intervals("i2x240x60");
+        t.settings.say.coach = false;
+        assert_eq!(coached(&mut t, 245, 150), Vec::new());
+        // (What to do still shows.)
+        assert_eq!(coached(&mut t, 421, 150), Vec::new());
+        assert_eq!(t.snap().coach, Some(Coach::Faster));
+
+        let mut t = intervals("i2x240x60");
+        crate::heart::save(&t.store, crate::heart::Heart::default()).unwrap();
+        assert_eq!(
+            coached(&mut t, 200, 150),
+            [(0, "Interval 1 of 2. Hard, 4 minutes.".to_string())]
+        );
+    }
+
+    /// After a pause the heart rate has as long to climb again as it had to
+    /// come down, two minutes at the most, before it's Go faster.
+    #[test]
+    fn a_pause_in_a_hard_part_gives_the_heart_rate_time_to_climb_again() {
+        let t = intervals("i2x480x60");
+        let iv = t.settings.p.intervals().unwrap();
+        let mut pulse = Pulse::default();
+        let at = |pulse: &mut Pulse, s: i32| {
+            pulse.heard(140, f64::from(s), 0);
+            pulse.coach(iv, f64::from(s), &t.store)
+        };
+        // (From, to, s: when it's first told to go faster.)
+        let first = |pulse: &mut Pulse, from, to| (from..to).find(|&s| at(pulse, s).is_some());
+        assert_eq!(first(&mut pulse, 0, 130), Some(120));
+        pulse.rested(130.0, 45.0);
+        assert_eq!(first(&mut pulse, 130, 200), Some(175));
+        pulse.rested(200.0, 1800.0);
+        assert_eq!(first(&mut pulse, 200, 400), Some(320));
+    }
+
+    /// Paused and finished early: in the warm-up, a hard part or a recovery.
+    #[test]
+    fn intervals_finished_early_count_the_hard_parts_run_to_their_end() {
+        for (at, text, secs) in [
+            (40.0, "0 intervals", 40),
+            (75.0, "0 intervals", 75),
+            (100.0, "1 interval", 100),
+            (135.0, "1 interval", 135),
+        ] {
+            let mut t = T::new(false);
+            t.settings.p = Prog::parse_text("i4x30x30x60").unwrap();
+            t.go(Input::Start);
+            let start = 1000.0 + f64::from(t.settings.cd);
+            t.frames(start + at, 0.5);
+            t.go(Input::Pause);
+            // (Long enough for what was left of it and more.)
+            t.frames(t.now + 90.0, 0.5);
+            t.go(Input::Stop { cancel: false });
+            assert_eq!(t.snap().result.unwrap().score_text(), text, "{at}");
+            let e = &t.store.results()[0].entry;
+            assert_eq!(e.dur, secs, "{at}");
+            let done = text.split(' ').next().unwrap();
+            assert_eq!(e.levels_done().to_string(), done, "{at}");
+        }
+    }
+
+    #[test]
+    fn intervals_on_the_phone_alone_go_on_until_stopped_and_have_no_score() {
+        let mut t = T::new(false);
+        t.settings.p = Prog::parse_text("i2x30x30").unwrap();
+        // (Auto stop and the treadmill are a beep test's.)
+        t.settings.tm = link::TM_ON | link::DEFAULT_TM;
+        t.go(Input::Start);
+        let cd = f64::from(t.settings.cd);
+        t.frames(1000.0 + cd + 135.0, 0.5);
+        let s = t.snap();
+        assert_eq!((s.level, s.shuttle, s.tm), (3, 0, 0));
+        assert!(s.active());
+        t.go(Input::Pause);
+        t.frames(t.now + 20.0, 0.5);
+        t.go(Input::Stop { cancel: false });
+        let done = t.snap().result.unwrap();
+        assert_eq!((done.score_text().as_str(), done.dist), ("2 intervals", 0));
+        let results = t.store.results();
+        let e = &results[0].entry;
+        assert_eq!((e.l, e.s, e.d, e.dur), (3, 0, 0, 135));
+        assert_eq!(e.kind(), crate::store::INTERVALS);
+        assert!(t.store.bests().is_empty());
+        let log = t.store.log(&e.f).unwrap();
+        let rows = crate::beeplog::level_rows(&log, 0.0);
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|r| (r.level, r.recovery, r.start_s, r.end_s))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (1, Some(false), 0.0, 30.0),
+                (1, Some(true), 30.0, 60.0),
+                (2, Some(false), 60.0, 90.0),
+                (2, Some(true), 90.0, 120.0),
+                (3, Some(false), 120.0, 135.0),
+            ]
+        );
     }
 
     /// Technical settings' Countdown: the phone's ticks, the watch's start and the
@@ -3296,6 +3782,7 @@ mod tests {
                 speed: false,
                 bpm: false,
                 role: true,
+                coach: false,
             },
             ..on
         };
@@ -4526,6 +5013,7 @@ mod tests {
             speed: false,
             bpm: true,
             role: true,
+            coach: false,
         };
         assert_eq!(words(&level("9.0", None), only_bpm), None);
         assert_eq!(

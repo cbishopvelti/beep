@@ -169,15 +169,26 @@ defmodule BeepWeb.HeartChart do
   # width, so tests with different timings line up level by level. A whole level runs from its
   # start to the next one's; the last runs from its start to where the test stopped, its level
   # and the share of its shuttles run (`TestType.level_position/4`: 9 and 4 of 11 shuttles is
-  # 9.36). Readings outside every level (none, with a sound log) are left out.
+  # 9.36). Readings outside every level are left out: the warm-up's before intervals, level 0.
   defp along_levels(readings, log, {m, p, _}) do
-    case Heart.levels(log) do
+    case run_levels(Heart.levels(log)) do
       nil ->
         []
 
       {starts, {stop_t, stop_level, stop_shuttle}} ->
-        stop = TestType.level_position(m, stop_level, stop_shuttle, p)
         {last_level, last_t} = List.last(starts)
+
+        # (An interval's hard part and recovery aren't as long as each other: how far into the
+        # last one it stopped goes by the time the one before took.)
+        stop =
+          case {p, Enum.take(starts, -2)} do
+            {{:intervals, _, _, _, _}, [{_, t0}, {_, t1}]} when t1 > t0 ->
+              last_level + min((stop_t - last_t) / (t1 - t0), 1.0)
+
+            _ ->
+              TestType.level_position(m, stop_level, stop_shuttle, p)
+          end
+
         # A last level with no shuttle run still gets a sliver, so its readings have room.
         last = {last_level, last_t, stop_t, max(stop, last_level + 0.02)}
 
@@ -199,6 +210,15 @@ defmodule BeepWeb.HeartChart do
               []
           end
         end)
+    end
+  end
+
+  defp run_levels(nil), do: nil
+
+  defp run_levels({starts, stop}) do
+    case Enum.reject(starts, fn {level, _} -> level < 1 end) do
+      [] -> nil
+      starts -> {starts, stop}
     end
   end
 

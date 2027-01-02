@@ -106,6 +106,21 @@ impl Heart {
         Some((bpm / max * 100.0).clamp(0.0, 999.0))
     }
 
+    /// Where an interval's hard part should have the heart rate, bpm,
+    /// inclusive: 90 to 95% of the maximum ([`HARD`]). `None` with no
+    /// maximum.
+    pub fn hard(&self) -> Option<(u32, u32)> {
+        let max = self.max.filter(|&m| m > 0)?;
+        Some(((max * HARD.0).div_ceil(100), max * HARD.1 / 100))
+    }
+
+    /// Where its recovery should bring it down to, bpm: about 70% of the
+    /// maximum ([`RECOVERY`]).
+    pub fn recovery(&self) -> Option<u32> {
+        let max = self.max.filter(|&m| m > 0)?;
+        Some((max * RECOVERY + 50) / 100)
+    }
+
     /// Where each zone begins, bpm: zone 1's, zone 2's... zone 5's. Half a
     /// percent under [`ZONE_FROM`]'s, as [`Heart::percent`] is rounded, so a
     /// rate over one is in the zone the rest of the app says it is. `None`
@@ -115,6 +130,12 @@ impl Heart {
         Some(ZONE_FROM.map(|from| max * (f64::from(from) - 0.5) / 100.0))
     }
 }
+
+/// Interval training's targets, percent of the maximum: a hard part's
+/// range, and what a recovery comes down to (the 4 x 4 minutes of Helgerud
+/// and Hoff's studies).
+pub const HARD: (u32, u32) = (90, 95);
+pub const RECOVERY: u32 = 70;
 
 /// The percentage each zone begins at: zone 1's, zone 2's... zone 5's.
 pub const ZONE_FROM: [u32; 5] = [50, 60, 70, 80, 90];

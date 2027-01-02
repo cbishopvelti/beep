@@ -83,7 +83,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-mod chart;
+pub mod chart;
 mod chip;
 pub mod demo;
 mod dialog;
@@ -254,7 +254,9 @@ pub(crate) type DayBests =
 /// furthest distance, as the best of them all is (`Store::bests`).
 pub(crate) fn day_bests(results: &[TestResult]) -> DayBests {
     let mut best: BTreeMap<_, BTreeMap<_, &crate::store::Entry>> = BTreeMap::new();
-    for e in results.iter().map(|r| &r.entry) {
+    // (Interval training has no score, so no best.)
+    let scored = |e: &&crate::store::Entry| e.p.intervals().is_none();
+    for e in results.iter().map(|r| &r.entry).filter(scored) {
         let Some(day) = crate::health::local_day(e.t.div_euclid(1000)) else {
             continue;
         };
@@ -436,6 +438,17 @@ impl App {
     /// dot was tapped there.
     pub fn progress_state(&self) -> (progress::Range, &[String]) {
         (self.results.range, &self.results.picked)
+    }
+
+    /// What the progress chart goes up by.
+    pub fn progress_metric(&self) -> chart::Metric {
+        self.results.metric
+    }
+
+    /// Has the progress chart go up by `metric` (the desktop's
+    /// screenshots).
+    pub fn set_progress_metric(&mut self, metric: chart::Metric) {
+        self.results.metric = metric;
     }
 
     /// Shows test types `filter` on Results, none for all of them (the

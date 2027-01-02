@@ -1,14 +1,16 @@
 //! The progress chart on a page of its own, opened by tapping it on
 //! Results: taller, with chips for the dates it covers ([`Range`]: the
 //! last month, 3 months, 6 months, year, or all of them) under Results'
-//! test type chips (the same filter), and a dot tapped shows its result's
+//! test type chips (the same filter) and those of what it
+//! goes up by (`chart::Metric`: the level, or a heart rate), and a dot tapped shows its result's
 //! card under it (or each one's, when it's several over one another), which
 //! opens the result. Back (the arrow, the back key)
 //! goes to Results; back from a result opened here comes here.
 
+use super::chart::Metric;
 use super::{App, Page, card, chart, chip, medium, results};
 use crate::health;
-use crate::store::TestResult;
+use crate::store::{INTERVALS, TestResult};
 use egui::RichText;
 
 /// The dates the chart covers.
@@ -102,21 +104,27 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
     {
         app.results.tap(tap, &types);
     }
+    if let Some(m) = results::metric_chips(ui, app.results.metric) {
+        app.results.metric = m;
+    }
     if let Some(r) = range_chips(ui, app.results.range) {
         app.results.range = r;
     }
     let filter = app.results.filter.clone();
     let range = app.results.range;
     let window = range.window(now);
-    let mut series = chart::progress_series(&app.view.results);
+    app.results.read_hard(&app.store, &app.view.results);
+    let metric = app.results.metric;
+    let mut series = chart::progress_series_by(&app.view.results, |r| app.results.charted_at(r));
     series.retain(|s| results::shows(&filter, s.kind()));
+    let mut picked = std::mem::take(&mut app.results.picked);
     let shown = |r: &TestResult| {
-        results::shows(&filter, r.entry.kind())
+        app.results.charted_at(r).is_some()
+            && results::shows(&filter, r.entry.kind())
             && window.is_none_or(|(a, b)| (a..=b).contains(&r.entry.t.div_euclid(1000)))
     };
     let count = app.view.results.iter().filter(|r| shown(r)).count();
     // Not those of the dot picked that the chips have since hidden.
-    let mut picked = std::mem::take(&mut app.results.picked);
     picked.retain(|f| app.view.result(f).is_some_and(shown));
     app.results.picked.clone_from(&picked);
     let height = chart_height(ui.ctx().content_rect().height());
@@ -131,17 +139,24 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
                 };
                 ui.label(RichText::new(n).font(medium(16.0)).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("level").small().weak());
+                    ui.label(RichText::new(metric.unit()).small().weak());
                 });
             });
         });
         if count == 0 {
+            let none = match metric {
+                Metric::Level if filter == [INTERVALS] => results::none_text(metric, &filter),
+                Metric::Level | Metric::Levels | Metric::Time => range.none_text(),
+                _ => results::none_text(metric, &filter),
+            };
             ui.add_sized(
                 egui::Vec2::new(ui.available_width(), height),
-                egui::Label::new(RichText::new(range.none_text()).weak()),
+                egui::Label::new(RichText::new(none).weak()).wrap(),
             );
         } else {
-            let (chart, tapped) = chart::progress_in(ui, &series, height, window, &picked);
+            let zones = super::heart::chart_zones(ui, &app.view.heart);
+            let (chart, tapped) =
+                chart::progress_in(ui, &series, height, window, &picked, metric, &zones);
             chart.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "Progress chart")
             });
@@ -162,6 +177,12 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui) {
         .filter_map(|f| app.view.result(f))
         .collect();
     for r in &picked {
+        // (A card says the other two.)
+        if metric == Metric::Hard
+            && let Some(bpm) = app.results.hard(r)
+        {
+            ui.label(format!("Hard parts: ♥ {bpm} bpm on average"));
+        }
         if results::result_card(ui, r, app.view.is_best(r), now) {
             open = Some(r.entry.f.clone());
         }

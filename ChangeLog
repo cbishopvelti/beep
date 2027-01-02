@@ -32,3 +32,4 @@
 0.0.34: The heart rate log's last reading is the heart rate as of when the test stopped (the pause, or opening the menu), not of when Stop or Finish was pressed: no steep drop at the end of the heart rate graph
 0.0.35: Rejoining a paused test puts the heart rate of the pause in its log, average and highest, as if it had never been paused: no hole in the heart rate graph
 0.0.36: With alternating levels, a test stopped as level 5 ends scores 5.9, 3 shuttles into the step back after it 5.9+3, and 6.0 once the step back is done (it was 6.0 all along)
+0.0.37: Interval training: hard parts and recoveries by the clock (4 x 4 minutes with 3 minutes between after a 10 minute warm-up, or as set on the phone), picked as Intervals in the menu's Mode, which was Speeds, or from the phone app. It goes on past the last one until it's stopped

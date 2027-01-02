@@ -37,10 +37,14 @@ function fmtSpeeds(p) {
     var q = a[3], b = fmtSpeeds(q[0] == "t" ? q : q.indexOf("+") > 0 ? q.split("+") : +q);
     return (b ? b + ", " : "") + "alternating, " + a[1] + " back " + a[2] + "%";
   }
+  if (isInterval(p)) return p.slice(1).split("x").map(function (n, i) { return (i ? Math.floor(n / 60) + ":" + ("0" + n % 60).slice(-2) : n + " x") + ["", " hard,", " recovery,", " warm-up"][i]; }).join(" ").replace(/,$/, "");
   if (typeof p == "string") return "Custom table, " + p.split(";").length + " levels";
   if (Array.isArray(p)) return p[0] + " +" + p[1] + " km/h";
   return ["", "8, 8.5 km/h", "8.5, 9.5 km/h", "UK police test", "8.5, 9 km/h", "UK police test, printed times"][p] || "";
 }
+
+// Interval training, "i4x240x180", which has no course, distance or level
+function isInterval(p) { return typeof p == "string" && p[0] == "i"; }
 
 // The score edited on the phone of each result that has one (el, es and
 // ed on its history entry), by log name, for the TCX's notes
@@ -66,10 +70,10 @@ function render(hist, files, running) {
   hist.forEach(function(h, i) {
     var live = h.f == running;
     html += "<tr><td>" + fmtDate(h.t) + "</td>" +
-      "<td>" + (h.l !== undefined ? (h.m || 20) + " m" + (fmtSpeeds(h.p) ? "<br><small>" + fmtSpeeds(h.p) + "</small>" : "") : "") + "</td>" +
+      "<td>" + (h.l !== undefined ? (isInterval(h.p) ? "Intervals" : (h.m || 20) + " m") + (fmtSpeeds(h.p) ? "<br><small>" + fmtSpeeds(h.p) + "</small>" : "") : "") + "</td>" +
       "<td>" + (live ? "In progress" : h.el !== undefined ? h.el + "." + h.es + "<br><small>edited; recorded " + h.l + "." + h.s + "</small>" :
-        h.l !== undefined ? h.l + "." + h.s : "?") + "</td>" +
-      "<td>" + (h.ed !== undefined ? h.ed + " m" : h.d !== undefined ? h.d + " m" : "") + "</td>" +
+        h.l !== undefined ? (isInterval(h.p) ? BeepLog.intervals(h.l, h.s) + " done" : h.l + "." + h.s) : "?") + "</td>" +
+      "<td>" + (h.ed !== undefined ? h.ed + " m" : h.d !== undefined && !isInterval(h.p) ? h.d + " m" : "") + "</td>" +
       "<td>" + (h.avg !== undefined ? (h.avg || "-") + " / " + (h.max || "-") : "") + "</td>" +
       '<td><button class="btn btn-primary btn-sm" data-act="tcx" data-f="' + h.f + '">TCX</button> ' +
       '<button class="btn btn-sm" data-act="csv" data-f="' + h.f + '">CSV</button> ' +

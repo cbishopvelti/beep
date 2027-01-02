@@ -173,7 +173,8 @@ fn table_strings_are_taken_or_refused_as_lib_js_does() {
 
     // Alternating levels' strings too.
     let (mut ok, mut bad) = (0, 0);
-    for c in all["alts"].as_array().unwrap() {
+    let strings = ["alts", "intervals"].map(|k| all[k].as_array().unwrap());
+    for c in strings.into_iter().flatten() {
         let s = c["p"].as_str().unwrap();
         let taken = Prog::parse_text(s);
         assert_eq!(taken.is_some(), c["ok"] == true, "{s:?}");

@@ -5,7 +5,7 @@
   "use strict";
 
   function parse(text) {
-    var out = { startMs: 0, tzOffset: 0, course: 20, samples: [], end: null };
+    var out = { startMs: 0, tzOffset: 0, course: 20, intervals: false, samples: [], end: null };
     text.split(/\r?\n/).forEach(function (line) {
       if (!line) return;
       var p = line.split(",");
@@ -13,6 +13,9 @@
         out.startMs = +p[1];
         out.tzOffset = +p[2] || 0;
         out.course = +p[3] || 20;
+        // interval training, "i4x240x180": a level is an interval, its
+        // shuttle 0 the hard part and 1 the recovery, and a warm-up level 0
+        out.intervals = p[4] !== undefined && p[4][0] == "i";
       } else if (p[0] == "clock") {
         // the watch's clock was set by this much (s) during the test
         out.startMs += +p[1] * 1000;
@@ -39,9 +42,18 @@
 
   function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 
+  // The intervals run to the end of their hard part, by the end's level
+  // and shuttle
+  function intervals(level, shuttle) { return level > 0 ? level - 1 + (shuttle > 0 ? 1 : 0) : 0; }
+
   // res: {l, s, d}, a score edited on the phone (the history entry's el,
   // es and ed), said in place of the one the log's end line recorded
   function resultText(log, res) {
+    if (log.intervals) {
+      if (!log.end) return "Interval training (incomplete log)";
+      var n = intervals(log.end.level, log.end.shuttle);
+      return "Interval training, " + n + (n == 1 ? " interval" : " intervals");
+    }
     var name = log.course + "m beep test";
     if (res) return name + " result " + res.l + "." + res.s + ", " + res.d + " m";
     if (!log.end) return name + " (incomplete log)";
@@ -59,12 +71,12 @@
     var start = log.startMs;
     var id = iso(start);
 
-    // one lap per level
+    // one lap per level, or with intervals one per hard part and recovery
     var laps = [];
     samples.forEach(function (s) {
       var lap = laps[laps.length - 1];
-      if (!lap || lap.level != s.level) {
-        lap = { level: s.level, pts: [] };
+      if (!lap || lap.level != s.level || log.intervals && lap.shuttle != s.shuttle) {
+        lap = { level: s.level, shuttle: s.shuttle, pts: [] };
         laps.push(lap);
       }
       lap.pts.push(s);
@@ -97,8 +109,8 @@
         x.push('    <AverageHeartRateBpm><Value>' + Math.round(avg) + '</Value></AverageHeartRateBpm>');
         x.push('    <MaximumHeartRateBpm><Value>' + Math.max.apply(null, hrs) + '</Value></MaximumHeartRateBpm>');
       }
-      x.push('    <Intensity>Active</Intensity>');
-      x.push('    <TriggerMethod>Distance</TriggerMethod>');
+      x.push('    <Intensity>' + (log.intervals && lap.shuttle ? 'Resting' : 'Active') + '</Intensity>');
+      x.push('    <TriggerMethod>' + (log.intervals ? 'Time' : 'Distance') + '</TriggerMethod>');
       x.push('    <Track>');
       lap.pts.forEach(function (p) {
         x.push('     <Trackpoint>');
@@ -113,7 +125,7 @@
         x.push('     </Trackpoint>');
       });
       x.push('    </Track>');
-      x.push('    <Notes>Level ' + lap.level + '</Notes>');
+      x.push('    <Notes>' + (log.intervals ? !lap.level ? 'Warm-up' : 'Interval ' + lap.level + (lap.shuttle ? ' recovery' : ' hard') : 'Level ' + lap.level) + '</Notes>');
       x.push('   </Lap>');
     });
     x.push('   <Notes>' + esc(resultText(log, opts.result)) + '</Notes>');
@@ -136,10 +148,10 @@
 
   function fileBase(log) {
     var d = new Date(log.startMs - log.tzOffset * 60000); // local time for the name
-    return "beeptest-" + log.course + "m-" + d.toISOString().substr(0, 16).replace(/[:T]/g, "-");
+    return "beeptest-" + (log.intervals ? "intervals" : log.course + "m") + "-" + d.toISOString().substr(0, 16).replace(/[:T]/g, "-");
   }
 
-  var api = { parse: parse, toTCX: toTCX, toCSV: toCSV, resultText: resultText, fileBase: fileBase };
+  var api = { parse: parse, toTCX: toTCX, toCSV: toCSV, resultText: resultText, intervals: intervals, fileBase: fileBase };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BeepLog = api;
 })(this);

@@ -1,8 +1,9 @@
 defmodule BeepWeb.GraphPage do
   @moduledoc """
-  Your results over time: a dot a result, across by when and up by where its score is in levels,
-  coloured by test type, as the phone's Progress page (`BeepWeb.Graph` works it out). Above it,
-  the test type filter (`BeepWeb.ResultsFilter`, shared with Results) and the dates it covers:
+  Your results over time: a dot a result, across by when and up by where its score is in levels or
+  by a heart rate (the average, the hard part's or the highest), coloured by test type, as the
+  phone's Progress page (`BeepWeb.Graph` works it out). Above it, the test type filter
+  (`BeepWeb.ResultsFilter`, shared with Results), what it goes up by, and the dates it covers:
   chips for the last month, 3 months, 6 months, year or all of them, and From and To boxes for
   any other. A dot clicked shows its result under the chart, or each of them when it's several that
   lie over one another (it's split in slices then). It follows the phones' syncs
@@ -11,8 +12,11 @@ defmodule BeepWeb.GraphPage do
 
   use Hologram.Page
 
+  alias Beep.Accounts
   alias Beep.Results
+  alias Beep.Results.TestType
   alias BeepWeb.Graph
+  alias BeepWeb.HeartPage
   alias BeepWeb.ResultsFilter
   alias BeepWeb.ResultsPage
 
@@ -26,18 +30,21 @@ defmodule BeepWeb.GraphPage do
     user = get_stash(server, :current_user)
     list = Results.list(user.id)
     {results, types} = ResultsPage.load(list)
+    metric = metric(get_session(server, :graph_metric))
     filter = ResultsPage.saved_filter(server, types)
     dates = get_session(server, :graph_dates) || %{}
     range = if dates["range"] in range_keys(), do: dates["range"], else: "all"
     from = dates["from"]
     to = dates["to"]
-    chart = chart(list, filter, range, from, to)
+    chart = chart(user.id, list, filter, {range, from, to}, metric)
 
     component =
       component
       |> put_state(:results, results)
       |> put_state(:types, types)
       |> put_state(:filter, filter)
+      |> put_state(:metrics, for({key, label} <- Graph.metrics(), do: %{key: key, label: label}))
+      |> put_state(:metric, metric)
       |> put_state(:ranges, for({key, label} <- Graph.ranges(), do: %{key: key, label: label}))
       |> put_state(:range, range)
       |> put_state(:from, chart.from)
@@ -48,6 +55,10 @@ defmodule BeepWeb.GraphPage do
 
     {component, put_subscription(server, Results.channel(user.id))}
   end
+
+  # One of the metrics' keys: the level, for anything else.
+  defp metric(key),
+    do: if(List.keymember?(Graph.metrics(), key, 0), do: key, else: "level")
 
   defp range_keys, do: Enum.map(Graph.ranges(), &elem(&1, 0)) ++ ["custom"]
 
@@ -61,6 +72,11 @@ defmodule BeepWeb.GraphPage do
       </div>
     {%else}
       <div class="mt-6"><ResultsFilter types={@types} filter={@filter} /></div>
+      <div id="metric-filter" class="mt-3 flex flex-wrap items-center gap-1.5">
+        {%for m <- @metrics}
+          <button class={"metric-chip " <> ResultsFilter.chip_class(@metric == m.key)} data-metric={m.key} aria-pressed={if @metric == m.key do "true" else "false" end} $click={:metric, metric: m.key}>{m.label}</button>
+        {/for}
+      </div>
       <div id="range-filter" class="mt-3 flex flex-wrap items-center gap-1.5">
         {%for r <- @ranges}
           <button class={"range-chip " <> ResultsFilter.chip_class(@range == r.key)} data-range={r.key} aria-pressed={if @range == r.key do "true" else "false" end} $click={:range, range: r.key}>{r.label}</button>
@@ -75,12 +91,21 @@ defmodule BeepWeb.GraphPage do
       <div class="mt-4 rounded-box border border-base-300 p-3">
         <div class="flex items-baseline">
           <span id="graph-count" class="font-semibold">{count_text(@chart.count)}</span>
-          <span class="ml-auto text-xs text-base-content/60">level</span>
+          <span class="ml-auto text-xs text-base-content/60">{@chart.unit}</span>
         </div>
-        <svg id="graph" class="mt-1 block h-auto w-full select-none" viewBox={"0 0 #{@chart.width} #{@chart.height}"} role="img" aria-label="Results over time, by level">
+        <svg id="graph" class="mt-1 block h-auto w-full select-none" viewBox={"0 0 #{@chart.width} #{@chart.height}"} role="img" aria-label={"Results over time, by " <> @chart.unit}>
           {%for t <- @chart.y_ticks}
-            <line x1={@chart.plot.left} x2={@chart.plot.right} y1={t.y} y2={t.y} stroke="currentColor" stroke-opacity="0.12" />
+            {%if @chart.zones == []}
+              <line x1={@chart.plot.left} x2={@chart.plot.right} y1={t.y} y2={t.y} stroke="currentColor" stroke-opacity="0.12" />
+            {/if}
             <text x={@chart.plot.left - 6} y={t.y + 4} text-anchor="end" font-size="13" fill="currentColor" fill-opacity="0.6">{t.label}</text>
+          {/for}
+          {%for zone <- @chart.zones}
+            <g class={"graph-zone " <> HeartPage.zone_class(zone.zone)}>
+              <line x1={@chart.plot.left} x2={@chart.plot.right} y1={zone.y} y2={zone.y} stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="0 4" />
+              <text x={@chart.plot.left - 6} y={zone.y + 4} text-anchor="end" font-size="13" fill="currentColor">{zone.bpm}</text>
+              <text x={@chart.plot.right + 10} y={zone.y + 4} font-size="13" fill="currentColor">{zone.name}</text>
+            </g>
           {/for}
           {%for t <- @chart.x_ticks}
             <line x1={t.x} x2={t.x} y1={@chart.plot.bottom} y2={@chart.plot.bottom + 4} stroke="currentColor" stroke-opacity="0.4" />
@@ -88,7 +113,7 @@ defmodule BeepWeb.GraphPage do
           {/for}
           <line x1={@chart.plot.left} x2={@chart.plot.right} y1={@chart.plot.bottom} y2={@chart.plot.bottom} stroke="currentColor" stroke-opacity="0.4" />
           {%if @chart.count == 0}
-            <text id="graph-none" x={(@chart.plot.left + @chart.plot.right) / 2} y={(@chart.plot.top + @chart.plot.bottom) / 2} text-anchor="middle" font-size="14" fill="currentColor" fill-opacity="0.6">No results in these dates.</text>
+            <text id="graph-none" x={(@chart.plot.left + @chart.plot.right) / 2} y={(@chart.plot.top + @chart.plot.bottom) / 2} text-anchor="middle" font-size="14" fill="currentColor" fill-opacity="0.6">{@chart.none}</text>
           {/if}
           {%for d <- @chart.dots}
             <g class="graph-dot cursor-pointer" data-ids={Enum.join(d.ids, " ")} $click={:pick, ids: d.ids}>
@@ -100,6 +125,9 @@ defmodule BeepWeb.GraphPage do
             </g>
           {/for}
         </svg>
+        {%if @chart.zones != []}
+          <p id="graph-zones" class="mt-1 text-sm text-base-content/70">The dotted lines are where each heart rate zone begins, from the maximum heart rate in the phone app's Settings.</p>
+        {/if}
         {%if length(@types) == 1}
           <p class="mt-1 flex items-center gap-1.5 text-sm"><span class="inline-block size-2.5 rounded-full" style={"background-color: " <> hd(@types).color}></span>{hd(@types).label}</p>
         {/if}
@@ -149,6 +177,12 @@ defmodule BeepWeb.GraphPage do
     |> redraw()
   end
 
+  def action(:metric, %{metric: metric}, component) do
+    component
+    |> put_state(:metric, metric)
+    |> redraw()
+  end
+
   def action(:range, %{range: range}, component) do
     component
     |> put_state(:range, range)
@@ -195,19 +229,28 @@ defmodule BeepWeb.GraphPage do
 
     component
     |> put_state(:seq, seq)
-    |> put_command(:draw, seq: seq, filter: s.filter, range: s.range, from: s.from, to: s.to)
+    |> put_command(:draw,
+      seq: seq,
+      filter: s.filter,
+      metric: s.metric,
+      range: s.range,
+      from: s.from,
+      to: s.to
+    )
   end
 
   def command(:draw, params, server) do
     user = get_stash(server, :current_user)
     list = Results.list(user.id)
     {results, types} = ResultsPage.load(list)
+    metric = metric(params.metric)
     filter = ResultsFilter.keep(params.filter, Enum.map(types, & &1.key))
     range = if params.range in range_keys(), do: params.range, else: "all"
-    chart = chart(list, filter, range, params.from, params.to)
+    chart = chart(user.id, list, filter, {range, params.from, params.to}, metric)
 
     server
     |> ResultsPage.keep_filter(filter)
+    |> put_session(:graph_metric, metric)
     |> put_session(:graph_dates, %{"range" => range, "from" => params.from, "to" => params.to})
     |> put_action(:drawn,
       seq: params.seq,
@@ -218,8 +261,28 @@ defmodule BeepWeb.GraphPage do
     )
   end
 
-  defp chart(list, filter, range, from, to) do
+  defp chart(user_id, list, filter, {range, from, to}, metric) do
     window = Graph.window(range, from, to, System.os_time(:second))
-    Graph.build(list, filter, window)
+    # (Read from the logs, so only when it's asked for.)
+    hard = if metric == "hard", do: Results.hard_averages(user_id, list), else: %{}
+
+    list
+    |> Graph.build(filter, window,
+      metric: metric,
+      hard: hard,
+      max_hr: Accounts.max_heart_rate(user_id)
+    )
+    |> Map.merge(%{unit: Graph.unit(metric), none: none_text(metric, filter)})
   end
+
+  defp none_text("level", [key]) do
+    if TestType.intervals_key?(key),
+      do: "Interval training has no level. Pick another view.",
+      else: "No results in these dates."
+  end
+
+  defp none_text(metric, _filter) when metric in ["level", "levels", "time"],
+    do: "No results in these dates."
+
+  defp none_text(_metric, _filter), do: "No heart rates in these dates."
 end
